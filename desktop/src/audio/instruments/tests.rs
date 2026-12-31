@@ -1230,7 +1230,7 @@ fn a_seek_into_a_long_note_lands_in_the_same_place() {
     host.render(&mut out, None);
     assert!(out[..] == all[528_000..]);
     // An hour in. Phases are free, but level and colour are right.
-    let start = std::time::Instant::now();
+    let start = crate::audio::pace::Watch::start();
     let mut host = Host::new(program(&p, &[]));
     host.chase(&[on(0, 1, 50, 100)], RATE as u64 * 3_600);
     out.fill([0.; 2]);
@@ -1306,22 +1306,7 @@ fn the_classic_kit_preset_is_the_old_kit() -> Result<()> {
 
 /// Processor time this thread has used, which other work does not change.
 pub(super) fn busy_seconds() -> f64 {
-    #[repr(C)]
-    struct Time {
-        seconds: i64,
-        nanoseconds: i64,
-    }
-    extern "C" {
-        fn clock_gettime(clock: i32, time: *mut Time) -> i32;
-    }
-    const THREAD: i32 = 3;
-    let mut t = Time {
-        seconds: 0,
-        nanoseconds: 0,
-    };
-    // SAFETY: writes one value of the C layout for 64-bit Linux.
-    assert_eq!(unsafe { clock_gettime(THREAD, &mut t) }, 0);
-    t.seconds as f64 + t.nanoseconds as f64 / 1e9
+    crate::audio::pace::worked().as_secs_f64()
 }
 
 /// Sixty-four voices on a single processor core. Optimized builds must beat

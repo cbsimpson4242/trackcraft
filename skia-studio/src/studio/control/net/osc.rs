@@ -480,7 +480,7 @@ mod tests {
             assert_eq!(fits(p, x), want, "{p} {x}");
         }
         // One that is made to take for ever comes back at once.
-        let began = std::time::Instant::now();
+        let began = crate::audio::pace::Watch::start();
         let evil = format!("/{}b", "*a".repeat(60));
         assert!(!fits(&evil, &format!("/{}", "a".repeat(200))));
         assert!(began.elapsed() < Duration::from_secs(1));

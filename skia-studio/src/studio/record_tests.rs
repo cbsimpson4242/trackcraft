@@ -949,9 +949,14 @@ fn takes_of_a_program_that_died_come_back_as_they_were_recorded() -> Result<()> 
     r.looping = true;
     r.toggle_record()?;
     r.until(110_000)?;
-    // The program goes away here. Its number belongs to nobody now.
-    std::thread::sleep(Duration::from_millis(50));
+    // Two rounds are in the file. The program goes away here. Its number belongs
+    // to nobody now.
     let dir = r._dir.path().join("Takes");
+    let all = || std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path());
+    audio::tests::wait("the take does not grow", || {
+        let mut sound = all().filter(|p| p.extension().is_some_and(|x| x == "wav"));
+        sound.any(|p| audio::tests::frames_in(&p) >= 96_000)
+    });
     let pid = std::process::id().to_string();
     for f in std::fs::read_dir(&dir)?.flatten() {
         if f.path().extension().is_some_and(|x| x == "journal") {

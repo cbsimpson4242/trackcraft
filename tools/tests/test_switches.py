@@ -1,7 +1,10 @@
-"""No Rust file switches off the warnings about unused code without a reason.
+"""No Rust file switches off the warnings about unused code, or a test, without
+a reason.
 
 Such a switch hides code that nobody uses any more. So each stands on one item,
-with the reason beside it on the same line, and none covers a whole file.
+with the reason beside it on the same line, and none covers a whole file. A test
+that is ignored says why in the words that the test program prints. The Skia
+suite of the merge gate runs those tests as well.
 
 Run from the repository root:
     python3 -m unittest discover -s tools/tests -v
@@ -50,6 +53,23 @@ class Switches(unittest.TestCase):
                 if re.match(r'(pub(\([^)]*\))? )?mod \w+', item) and (name, item) not in WHOLE:
                     wrong.append(f'{name}:{line}: covers a whole module')
         self.assertGreater(seen, 10, 'the search finds the switches that there are')
+        self.assertEqual(wrong, [])
+
+    def test_every_ignored_test_says_why(self):
+        seen, wrong = 0, []
+        for name in sources(ROOT):
+            if not name.endswith('.rs'):
+                continue
+            text = (ROOT/name).read_text(encoding='utf-8')
+            # The words in a sample of source are no switch.
+            for found in re.finditer(r'(?m)^[ \t]*#\[(?:cfg_attr\([^\]\n]*?)?\bignore\b(.*)', text):
+                if name.endswith('exact/calls.rs'):
+                    continue
+                seen += 1
+                reason = re.match(r'\s*=\s*"([^"]+)"', found[1])
+                if not reason or len(reason[1].split()) < 3:
+                    wrong.append(f'{name}:{text.count(chr(10), 0, found.start()) + 1}: no reason')
+        self.assertGreater(seen, 10, 'the search finds the tests that there are')
         self.assertEqual(wrong, [])
 
     def test_the_search_finds_every_form(self):

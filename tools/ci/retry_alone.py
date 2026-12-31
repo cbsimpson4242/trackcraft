@@ -19,6 +19,8 @@ its last line, a list of failures that does not agree with the counts, a run
 from which tests are missing, or more failures than a busy machine explains.
 No test is skipped and no limit is changed.
 
+A test that cannot do its work here, since a tool is missing, says so in a line
+with `SKIPPED:` or `NOT RUN:` and passes. The end of the run names those lines.
 At the end it says how much memory the suite took at most. A suite that takes
 nearly all of the machine is ended and has failed.
 """
@@ -38,6 +40,8 @@ RESULT = re.compile(r'test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; '
                     r'(\d+) ignored; (\d+) measured; (\d+) filtered out')
 # cargo names each test program before it starts it.
 PROGRAM = re.compile(r'\s+(?:Running (?:unittests )?\S.*\(.+\)|Doc-tests \S+)$')
+# What a test says that has not tested anything, or not all.
+IDLE = re.compile(r'\b(?:SKIPPED|Skipped|NOT RUN): .*')
 COUNTS = ('passed', 'failed', 'ignored', 'measured', 'filtered')
 
 
@@ -96,6 +100,11 @@ def read_output(text):
     return total, failed
 
 
+def idle(text):
+    """What tests say that they left out, each once and in order."""
+    return list(dict.fromkeys(m[0].strip() for m in IDLE.finditer(text)))
+
+
 def is_cargo(program):
     return Path(program[0]).name == 'cargo'
 
@@ -151,8 +160,9 @@ def passes_alone(program, arguments, test, runner=run):
 
 def check(program, arguments, whole=False, most=25, runner=run):
     """Run a suite. Returns whether it passes and a report of what happened."""
-    report = dict(passed=False, counts=None, alone={}, why='')
+    report = dict(passed=False, counts=None, alone={}, why='', idle=[])
     code, text = runner(command(program, arguments))
+    report['idle'] = idle(text)
     try:
         counts, failed = read_output(text)
     except Broken as why:
@@ -187,6 +197,8 @@ def tell(report, name, file=sys.stdout):
         print(report['why'] + '\n', file=file)
     if report.get('memory'):
         print(report['memory'] + '\n', file=file)
+    for said in report['idle']:
+        print(f'- {said}', file=file)
     for test, good in report['alone'].items():
         print(f'- `{test}` failed in the suite and passed {good} of {RUNS} runs alone', file=file)
 

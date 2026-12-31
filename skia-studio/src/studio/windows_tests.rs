@@ -962,7 +962,7 @@ fn three_windows_on_hundreds_of_tracks_stay_quick() -> Result<()> {
     let fonts = fonts();
     let mut least = f64::MAX;
     for _ in 0..12 {
-        let t = Instant::now();
+        let t = crate::audio::pace::Watch::start();
         a.tick()?;
         for id in a.window_ids() {
             let mut recorder = skia_safe::PictureRecorder::new();

@@ -11,7 +11,7 @@ use super::{
     wire::{Arg, Kind},
     *,
 };
-use crate::audio::instruments::Kind as Instrument;
+use crate::audio::{instruments::Kind as Instrument, pace::Watch};
 
 #[path = "front_tests.rs"]
 mod front;
@@ -843,7 +843,7 @@ fn without_a_bus_or_a_reader_nothing_is_made_and_nothing_waits() {
     let nobody = format!("unix:path={}", dir.path().join("bus").display());
     for address in [None, Some(nobody), Some("rubbish".into())] {
         let mut a = song();
-        let begin = Instant::now();
+        let begin = Watch::start();
         a.access_start(address.clone(), Arc::new(|| ()));
         assert!(begin.elapsed() < Duration::from_millis(500));
         work(&mut a);
@@ -894,7 +894,7 @@ fn a_reader_that_comes_later_is_found() {
 #[test]
 fn a_picture_takes_no_longer_while_nobody_listens() {
     let round = |a: &mut Studio, k: usize| {
-        let begin = Instant::now();
+        let begin = Watch::start();
         a.access_tick();
         let _ = keys(
             a,

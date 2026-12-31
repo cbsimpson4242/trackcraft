@@ -180,7 +180,7 @@ fn a_search_asks_first_and_ends_at_once() -> Result<()> {
         assert!(Instant::now() < end);
         thread::sleep(Duration::from_millis(2));
     }
-    let start = Instant::now();
+    let start = crate::audio::pace::Watch::start();
     drop(look);
     let took = start.elapsed();
     assert!(took < Duration::from_secs(2), "{took:?}");

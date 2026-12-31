@@ -1273,7 +1273,7 @@ mod pixel_tests {
         // The CPU draws here, which is far slower than the window's OpenGL.
         let took = (0..5)
             .map(|_| {
-                let now = Instant::now();
+                let now = audio::pace::Watch::start();
                 frame(&mut app, window, 1).map(|_| now.elapsed())
             })
             .collect::<Result<Vec<_>>>()?;

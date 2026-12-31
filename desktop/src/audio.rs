@@ -54,6 +54,8 @@ pub(crate) mod graph_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]
+pub(crate) mod pace;
+#[cfg(test)]
 pub mod simulated;
 #[cfg(test)]
 mod note_tools_tests;

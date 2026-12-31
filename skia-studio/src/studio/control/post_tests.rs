@@ -283,10 +283,10 @@ fn one_order_for_everything_that_is_due_at_once() -> Result<()> {
     ));
     own[1].push(letter(100, rank::SONG, &[0xf3, 1], state(2)));
     own[0].push(letter(101, rank::SONG, &[0xf3, 2], state(1)));
-    std::thread::sleep(Duration::from_millis(10));
+    crate::audio::tests::wait("all of it is out", || out.written());
     desk.take("gear");
     sweep(std::slice::from_mut(&mut line), &mut own, 100.);
-    std::thread::sleep(Duration::from_millis(10));
+    crate::audio::tests::wait("all of it is out", || out.written());
     let got = desk.take("gear");
     let want = [
         &[0x90, 40, 90][..],

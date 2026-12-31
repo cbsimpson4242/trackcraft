@@ -69,8 +69,9 @@ mod tests {
             r#"{"path":"/untrusted.clap","id":"x","label":"Untrusted"}"#,
         )?;
         project.tracks[0].lane.plugin = Some(plugin.clone());
-        let mut hosted = crate::audio::sound::Module::new(crate::audio::sound::Kind::Gain);
-        hosted.hosted = Some(Box::new(plugin));
+        let hosted = crate::audio::sound::Module::host(plugin);
+        let bus = project.routing.add("Echo")?;
+        assert_eq!(bus, project.routing.buses[0].id);
         project.routing.buses[0].effects.modules.push(hosted);
         let path = dir.path().join("received.tcs");
         project.save(&path, false)?;

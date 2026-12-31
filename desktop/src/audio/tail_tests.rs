@@ -270,15 +270,7 @@ mod below {
 
 /// Processor time of this thread.
 fn busy_seconds() -> f64 {
-    #[repr(C)]
-    struct Time(i64, i64);
-    extern "C" {
-        fn clock_gettime(clock: i32, time: *mut Time) -> i32;
-    }
-    let mut t = Time(0, 0);
-    // SAFETY: a clock that every Linux system has, and a place for its answer.
-    assert_eq!(unsafe { clock_gettime(3, &mut t) }, 0);
-    t.0 as f64 + t.1 as f64 / 1e9
+    super::pace::worked().as_secs_f64()
 }
 fn noise(at: usize) -> f32 {
     random(9, at as u64) * 0.5

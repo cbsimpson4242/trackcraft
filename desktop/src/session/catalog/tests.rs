@@ -140,11 +140,11 @@ fn hundreds_of_projects_are_found_without_waiting() -> Result<()> {
     // Links into the tree and around it lead nowhere.
     symlink(dir.path(), dir.path().join("1/round"))?;
 
-    let begun = Instant::now();
+    let (begun, watch) = (Instant::now(), crate::audio::pace::Watch::start());
     let index = Index::open(Some(kept.clone()));
     index.ask(wish(dir.path()));
     let (list, number) = (index.list(), index.number());
-    let asked = begun.elapsed();
+    let asked = watch.elapsed();
     assert!(asked < Duration::from_millis(100), "{asked:?}");
     assert!(list.all.len() < MANY && number < 100);
     let l = wait(&index);

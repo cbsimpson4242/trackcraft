@@ -329,7 +329,7 @@ fn crowd() -> Result<Studio> {
 fn times(n: usize, mut f: impl FnMut(usize)) -> (f64, f64) {
     let (mut best, mut worst) = (f64::MAX, 0f64);
     for k in 0..n {
-        let t = Instant::now();
+        let t = crate::audio::pace::Watch::start();
         f(k);
         let ms = t.elapsed().as_secs_f64() * 1000.;
         (best, worst) = (best.min(ms), worst.max(ms));

@@ -6,7 +6,7 @@ use super::super::{
     *,
 };
 use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
-use crate::audio::routing::Output;
+use crate::audio::{pace::Watch, routing::Output};
 use session::folders::Row;
 
 const BAR: u64 = 96_000;
@@ -717,7 +717,7 @@ fn drawing_hundreds_of_tracks_and_strips_stays_quick() -> Result<()> {
         look(&mut a, (1920, 1080));
         let mut best = f64::MAX;
         for _ in 0..8 {
-            let t = Instant::now();
+            let t = Watch::start();
             look(&mut a, (1920, 1080));
             best = best.min(t.elapsed().as_secs_f64() * 1000.);
         }
@@ -732,7 +732,7 @@ fn drawing_hundreds_of_tracks_and_strips_stays_quick() -> Result<()> {
         for _ in 0..12 {
             let mut recorder = skia_safe::PictureRecorder::new();
             let canvas = recorder.begin_recording(skia_safe::Rect::from_wh(1920., 1080.), false);
-            let t = Instant::now();
+            let t = Watch::start();
             a.tick()?;
             a.refresh_tools(1080.);
             let mut hits = vec![];

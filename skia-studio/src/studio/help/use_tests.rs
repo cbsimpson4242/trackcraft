@@ -1642,7 +1642,7 @@ fn drawing_stays_quick_with_the_help_open() -> Result<()> {
     let frame = |a: &mut Studio| -> Result<f64> {
         let mut recorder = skia_safe::PictureRecorder::new();
         let canvas = recorder.begin_recording(skia_safe::Rect::from_wh(1920., 1080.), false);
-        let t = Instant::now();
+        let t = crate::audio::pace::Watch::start();
         a.tick()?;
         a.refresh_tools(1080.);
         let mut hits = vec![];

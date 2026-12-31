@@ -647,7 +647,7 @@ fn two_hundred_thousand_notes_do_not_stall_the_window() -> Result<()> {
     let debug = cfg!(debug_assertions);
     let least = |f: &mut dyn FnMut()| {
         let all = (0..5).map(|_| {
-            let t = Instant::now();
+            let t = crate::audio::pace::Watch::start();
             f();
             t.elapsed()
         });

@@ -3,11 +3,13 @@
 use super::super::{shell_tests::*, *};
 use super::{add_send, Lane};
 use crate::{
-    audio::routing::{Output, Send},
+    audio::{
+        pace::Watch,
+        routing::{Output, Send},
+    },
     paint,
 };
 use layout::Kind;
-use std::time::Instant;
 
 const TRACKS: usize = 1_000;
 const BUSES: usize = 200;
@@ -36,7 +38,7 @@ fn frame(a: &mut Studio, fonts: &paint::Fonts) -> Result<f64> {
     let size = (1920., 1080.);
     let mut recorder = skia_safe::PictureRecorder::new();
     let canvas = recorder.begin_recording(skia_safe::Rect::from_wh(size.0, size.1), false);
-    let t = Instant::now();
+    let t = Watch::start();
     a.tick()?;
     a.refresh_tools(size.1);
     let mut hits = vec![];
@@ -118,11 +120,11 @@ fn edits_among_a_thousand_tracks_are_quick() -> Result<()> {
         let mut best = f64::MAX;
         for _ in 0..3 {
             let steps = a.undo.len();
-            let t = Instant::now();
+            let t = Watch::start();
             change(a)?;
             best = best.min(t.elapsed().as_secs_f64() * 1000.);
             assert_eq!(a.undo.len(), steps + 1, "{what} is one step");
-            let t = Instant::now();
+            let t = Watch::start();
             keys(a, "Ctrl+Z")?;
             best = best.max(t.elapsed().as_secs_f64() * 1000.);
             frame(a, &fonts)?;

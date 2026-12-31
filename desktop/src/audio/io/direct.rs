@@ -345,7 +345,7 @@ mod tests {
             thread::sleep(CLOSING * 3);
             let _ = tell.send(());
         });
-        let began = std::time::Instant::now();
+        let began = crate::audio::pace::Watch::start();
         drop(Keeper {
             stop: Some(stop),
             done,

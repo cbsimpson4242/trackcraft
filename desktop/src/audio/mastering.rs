@@ -863,6 +863,9 @@ pub(super) mod tests {
 
     #[test]
     fn a_running_export_can_be_cancelled_at_once() -> Result<()> {
+        super::super::pace::undisturbed(Duration::from_millis(100), cancelled_at_once)
+    }
+    fn cancelled_at_once() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("long.wav");
         let mut asked = None;
@@ -871,7 +874,8 @@ pub(super) mod tests {
             p.cancel();
         })?;
         assert!(result.is_err());
-        assert!(asked.unwrap().elapsed() < Duration::from_secs(2));
+        let took = asked.unwrap().elapsed();
+        ensure!(took < Duration::from_secs(2), "it went on for {took:?}");
         assert_eq!(fs::read_dir(dir.path())?.count(), 0);
         Ok(())
     }

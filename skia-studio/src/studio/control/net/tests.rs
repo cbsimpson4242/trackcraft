@@ -47,6 +47,11 @@ impl Client {
         })
     }
     fn raw(&self, r: &mut Rig, bytes: &[u8]) -> Result<()> {
+        self.hand_over(r, bytes)?;
+        r.tick()
+    }
+    /// Send it, and wait until the program has it.
+    fn hand_over(&self, r: &Rig, bytes: &[u8]) -> Result<()> {
         let before: u64 = r.control.net.counts().iter().sum();
         self.socket.send_to(bytes, self.to)?;
         // The thread that listens counts what it has handed over.
@@ -55,7 +60,7 @@ impl Client {
             assert!(began.elapsed() < Duration::from_secs(5), "nothing came");
             std::thread::sleep(Duration::from_millis(1));
         }
-        r.tick()
+        Ok(())
     }
     /// Send a message and let the program act on it.
     fn send(&self, r: &mut Rig, address: &str, args: &[Arg]) -> Result<()> {
@@ -249,9 +254,8 @@ fn each_family_of_addresses_does_what_it_says() -> Result<()> {
     assert!(at(&r, 0, &Param::Balance) > 0.);
     c.send(&mut r, "/program/status", &[text("Hello")])?;
     assert_eq!(r.status, "Hello");
-    c.socket
-        .send_to(&osc::write(&m("/notes/play", &[int(60), float(0.5)])), c.to)?;
-    std::thread::sleep(Duration::from_millis(30));
+    let play = m("/notes/play", &[int(60), float(0.5)]);
+    c.hand_over(&r, &osc::write(&play))?;
     let played = r.control_messages();
     let on = LiveMidi::On {
         channel: 0,
@@ -336,18 +340,18 @@ fn bundles_wait_for_their_time_and_come_in_order() -> Result<()> {
     // Two that wait, sent in the wrong order.
     let now = SystemTime::now();
     let later = |ms| osc::tag(now + Duration::from_millis(ms));
-    c.bundle(&mut r, later(600), &[level(0.4)])?;
-    c.bundle(&mut r, later(400), &[level(0.2)])?;
+    c.bundle(&mut r, later(1600), &[level(0.4)])?;
+    c.bundle(&mut r, later(1400), &[level(0.2)])?;
     near(at(&r, 0, &Param::Volume), 0.7);
-    while SystemTime::now() < now + Duration::from_millis(410) {
+    while SystemTime::now() < now + Duration::from_millis(1410) {
         std::thread::sleep(Duration::from_millis(5));
     }
     r.tick()?;
     let first = at(&r, 0, &Param::Volume);
-    if SystemTime::now() < now + Duration::from_millis(600) {
+    if SystemTime::now() < now + Duration::from_millis(1600) {
         near(first, 0.2);
     }
-    while SystemTime::now() < now + Duration::from_millis(610) {
+    while SystemTime::now() < now + Duration::from_millis(1610) {
         std::thread::sleep(Duration::from_millis(5));
     }
     r.tick()?;
@@ -407,7 +411,7 @@ fn a_pattern_stands_for_every_address_that_it_fits() -> Result<()> {
     assert_eq!(r.now.id, before);
     assert_eq!(c.take()[0].address, "/error");
     // One that would go on for ever is given up.
-    let began = Instant::now();
+    let began = crate::audio::pace::Watch::start();
     let long = format!("/tracks/{}/level", "*?".repeat(200));
     c.send(&mut r, &long, &[float(0.)])?;
     c.send(&mut r, "/param/*/*/*/*/*/*/*/*", &[])?;

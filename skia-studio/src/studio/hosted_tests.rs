@@ -753,7 +753,7 @@ fn saving_a_large_state_never_holds_the_window_up() -> Result<()> {
     let mut longest = Duration::ZERO;
     while a.writes() {
         assert!(began.elapsed() < Duration::from_secs(120), "{}", a.status);
-        let one = Instant::now();
+        let one = crate::audio::pace::Watch::start();
         a.tick()?;
         longest = longest.max(one.elapsed());
         std::thread::sleep(Duration::from_millis(2));
@@ -767,7 +767,6 @@ fn saving_a_large_state_never_holds_the_window_up() -> Result<()> {
     let p = read.seats()[0].2;
     assert!(p.state().bytes()?.len() > 64 << 20);
     assert_eq!((p.params()[0].value, p.params()[0].base), (50., 50.));
-    // The turns are short, but this machine may be busy with something else.
     assert!(longest < began.elapsed() / 2, "{longest:?}");
     Ok(())
 }

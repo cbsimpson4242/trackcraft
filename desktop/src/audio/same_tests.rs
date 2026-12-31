@@ -337,7 +337,9 @@ fn another_maths_library_changes_no_sound() -> Result<()> {
     // The tests keep what they build beside the program, so this one has a
     // folder of its own.
     let own = dir.path().join("sounds");
-    std::fs::copy(std::env::current_exe()?, &own)?;
+    let this = std::env::current_exe()?;
+    tests::write_program(&own, File::open(&this)?)?;
+    std::fs::set_permissions(&own, std::fs::metadata(&this)?.permissions())?;
     let parts = match std::env::var_os("SAME_ALL") {
         Some(_) => 0..PARTS,
         None => 0..1,

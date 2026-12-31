@@ -341,8 +341,8 @@ impl Browser {
         };
         match from.map_or(0, |f| f.skipped) {
             0 => text,
-            1 => text + ", 1 folder could not be read",
-            n => format!("{text}, {n} folders could not be read"),
+            1 => text + ", 1 folder was left out",
+            n => format!("{text}, {n} folders were left out"),
         }
     }
     /// Folders are still being read.

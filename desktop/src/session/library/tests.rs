@@ -492,7 +492,7 @@ fn a_hundred_thousand_files_are_no_trouble() {
         let begun = Instant::now();
         let mut asked = vec![];
         loop {
-            let at = Instant::now();
+            let at = crate::audio::pace::Watch::start();
             let c = l.catalogue();
             asked.push(at.elapsed());
             if !c.busy && c.files == FILES {
@@ -524,7 +524,7 @@ fn a_hundred_thousand_files_are_no_trouble() {
         tags: vec!["made here".into()],
         ..Filter::default()
     };
-    let begun = Instant::now();
+    let (begun, typing) = (Instant::now(), crate::audio::pace::Watch::start());
     for number in 1..=20 {
         // As if somebody types.
         finder.ask(Ask {
@@ -535,7 +535,7 @@ fn a_hundred_thousand_files_are_no_trouble() {
             book: Arc::default(),
         });
     }
-    let asked = begun.elapsed();
+    let asked = typing.elapsed();
     let found = loop {
         if let Some(f) = finder.answer().filter(|f| f.number == 20) {
             break f;

@@ -495,22 +495,7 @@ fn live_edits_glide_and_match_a_fresh_build() {
 
 /// Seconds this thread has spent on a processor, whatever else is running.
 fn busy() -> f64 {
-    #[repr(C)]
-    struct Time {
-        seconds: i64,
-        nanos: i64,
-    }
-    extern "C" {
-        fn clock_gettime(clock: i32, time: *mut Time) -> i32;
-    }
-    const THREAD: i32 = 3;
-    let mut t = Time {
-        seconds: 0,
-        nanos: 0,
-    };
-    // SAFETY: the call fills in a live value of the C layout on 64-bit Linux.
-    unsafe { clock_gettime(THREAD, &mut t) };
-    t.seconds as f64 + t.nanos as f64 * 1e-9
+    crate::audio::pace::worked().as_secs_f64()
 }
 
 /// Every setting that can move while a sound plays is moved a third of its

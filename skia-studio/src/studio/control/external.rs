@@ -308,6 +308,19 @@ impl External {
             let _ = rx.recv_timeout(Duration::from_millis(500));
         }
     }
+    /// Wait until the thread has gone round after this moment, so that it has
+    /// sent all that was due by now.
+    #[cfg(test)]
+    pub fn caught_up(&mut self) {
+        // The first answer can come before it has looked, the second one not.
+        for _ in 0..2 {
+            if self.running() {
+                let (tx, rx) = mpsc::channel();
+                self.send(Order::Settle(tx));
+                rx.recv_timeout(Duration::from_secs(20)).expect("it hangs");
+            }
+        }
+    }
     pub fn stop(&mut self) {
         if self.running() {
             self.send(Order::Stop);

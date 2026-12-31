@@ -324,6 +324,18 @@ impl Sync {
             let _ = rx.recv_timeout(Duration::from_millis(500));
         }
     }
+    /// Wait until the thread has gone round after this moment, so that it has
+    /// sent all that was due by now.
+    #[cfg(test)]
+    pub fn caught_up(&self) {
+        for _ in 0..2 {
+            if self.enabled() {
+                let (tx, rx) = mpsc::channel();
+                self.order(Order::Settle(tx));
+                rx.recv_timeout(Duration::from_secs(20)).expect("it hangs");
+            }
+        }
+    }
     pub fn disconnect(&mut self) {
         // The worker stops the receiver and puts out its lights first.
         self.orders = None;

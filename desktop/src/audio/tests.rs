@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use std::fs;
+use std::{fs, io::Read};
 use tempfile::tempdir;
 
 pub(super) fn fixture(dir: &Path) -> Result<Session> {
@@ -31,6 +31,30 @@ pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
         assert!(std::time::Instant::now() < until, "{what}");
         thread::sleep(Duration::from_micros(50));
     }
+}
+/// Write a program that a test starts. Another process does it: while this one
+/// has the file open, a test beside this one may start a program, which takes
+/// the open file along for a moment, and what is open for writing cannot run.
+pub(crate) fn write_program(path: &Path, from: impl Read) -> Result<()> {
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$0\""])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    std::io::copy(&mut { from }, &mut child.stdin.take().context("no input")?)?;
+    ensure!(child.wait()?.success(), "the program was not written");
+    Ok(())
+}
+/// How many frames of audio lie in a WAV file by now, whatever its head says.
+/// Some of the last ones may be on their way.
+pub(crate) fn frames_in(path: &Path) -> u64 {
+    let mut head = [0; 44];
+    let mut file = File::open(path).unwrap();
+    if file.read_exact(&mut head).is_err() {
+        return 0;
+    }
+    let one = u16::from_le_bytes([head[32], head[33]]).max(1);
+    file.metadata().unwrap().len().saturating_sub(4_096) / u64::from(one)
 }
 impl Speaker {
     /// Until so many frames are in the queue, or no more come.

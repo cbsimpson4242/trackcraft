@@ -1029,7 +1029,7 @@ fn a_big_library_never_holds_up_a_frame() -> Result<()> {
     let (mut worst, begun) = (Duration::ZERO, Instant::now());
     let mut n = 0;
     loop {
-        let t = Instant::now();
+        let t = crate::audio::pace::Watch::start();
         a.tick()?;
         if n % 7 == 0 {
             a.type_text(if n % 2 == 0 { "s" } else { "o" })?;
@@ -1382,4 +1382,24 @@ fn a_library_that_is_full_says_so() -> Result<()> {
     let text = format!("{before}, more files are not listed");
     assert_eq!(a.browser.total(), text);
     Ok(())
+}
+/// A folder of the user's that is gone, as when a disk is not plugged in.
+#[test]
+fn a_folder_that_cannot_be_read_is_spoken_of() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    key(&mut a, "Ctrl+Shift+J")?;
+    settle(&mut a)?;
+    assert!(!a.browser.total().contains("left out"));
+    let more = dir.path().join("Disk");
+    std::fs::create_dir(&more)?;
+    a.folder_add(more.to_str().context("no name")?)?;
+    settle(&mut a)?;
+    assert!(!a.browser.total().contains("left out"));
+    std::fs::remove_dir(&more)?;
+    a.browser.library.as_ref().context("closed")?.again();
+    // The folders are read again behind the window.
+    until(&mut a, "told", |a| {
+        a.browser.total().ends_with(", 1 folder was left out")
+    })
 }

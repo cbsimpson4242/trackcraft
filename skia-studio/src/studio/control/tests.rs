@@ -69,13 +69,11 @@ impl Rig {
     }
     pub fn send_from(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
         self.desk.send(id, bytes);
-        // The input thread looks every two milliseconds, or later on a machine
-        // that is busy with other things. That the bytes are gone is not enough:
-        // it may not have handed them on yet.
-        let began = Instant::now();
-        while !self.desk.done(id) && began.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        // That the bytes are gone is not enough: whoever took them may not have
+        // handed them on yet.
+        audio::tests::wait("nobody took the message", || {
+            self.desk.done(id) || !self.a.control.ports.reads(id)
+        });
         self.tick()
     }
     /// What the device was sent since the last time.
@@ -83,8 +81,14 @@ impl Rig {
         self.back_from("dev")
     }
     pub fn back_from(&mut self, id: &str) -> Vec<u8> {
-        std::thread::sleep(Duration::from_millis(8));
+        self.told();
         self.desk.take(id)
+    }
+    /// Wait until the devices have all that they were to get by now.
+    pub fn told(&mut self) {
+        self.a.control.external.caught_up();
+        self.a.sync.caught_up();
+        audio::tests::wait("a port takes nothing", || self.a.control.ports.written());
     }
     pub fn play(&mut self) -> Result<()> {
         self.a.live.desk = Some(vec![]);
@@ -106,9 +110,9 @@ impl Rig {
             left -= n;
             self.tick()?;
         }
-        // The thread that sends the notes looks every millisecond, unless the
-        // machine is busy with other things.
+        // The thread that sends the notes goes by the time since the last block.
         std::thread::sleep(Duration::from_millis(30));
+        self.told();
         Ok(())
     }
 }
@@ -688,7 +692,7 @@ fn a_surface_that_comes_back_is_told_everything_again() -> Result<()> {
     r.send(&[0xb0, 90, 5])?;
     r.back();
     r.desk.unplug("dev");
-    std::thread::sleep(Duration::from_millis(12));
+    audio::tests::wait("nobody saw it go", || !r.control.ports.reads("dev"));
     r.control.ports.refresh();
     let _ = r.tick();
     assert!(r.status.contains("disconnected"), "{}", r.status);
@@ -928,7 +932,7 @@ fn knobs_reach_every_setting_of_every_device_and_module() -> Result<()> {
     let at = places.iter().position(|p| p.0 == Place::Patch).unwrap();
     a.control.focus.device = at;
     a.open_control(Kind::Remote)?;
-    let began = Instant::now();
+    let began = crate::audio::pace::Watch::start();
     for _ in 0..20 {
         a.control_tools();
     }
@@ -1568,9 +1572,12 @@ fn controllers_outside_follow_their_curves() -> Result<()> {
     Ok(())
 }
 
+/// In real time, since that is what this is about.
 #[test]
 fn a_late_instrument_gets_its_notes_early() -> Result<()> {
-    // In real time, since that is what this is about.
+    audio::pace::undisturbed(Duration::from_millis(4), late_and_early)
+}
+fn late_and_early() -> Result<()> {
     let mut apart = vec![];
     for latency in [0., 40.] {
         let mut r = outside(vec![note(480, 60, 100)], Output::default())?;
@@ -1591,8 +1598,8 @@ fn a_late_instrument_gets_its_notes_early() -> Result<()> {
         let late = on.0.saturating_duration_since(began).as_secs_f64() - 0.5;
         apart.push(late * 1000.);
     }
-    assert!(apart[0].abs() < 12., "{apart:?} ms");
-    assert!((apart[0] - apart[1] - 40.).abs() < 12., "{apart:?} ms");
+    ensure!(apart[0].abs() < 12., "{apart:?} ms");
+    ensure!((apart[0] - apart[1] - 40.).abs() < 12., "{apart:?} ms");
     Ok(())
 }
 
@@ -1600,6 +1607,9 @@ fn a_late_instrument_gets_its_notes_early() -> Result<()> {
 /// on the port and the channel it is set to.
 #[test]
 fn a_hardware_instrument_is_sent_the_notes_of_its_track() -> Result<()> {
+    audio::pace::undisturbed(Duration::from_millis(8), hardware_in_time)
+}
+fn hardware_in_time() -> Result<()> {
     use audio::{
         io::{double::Double, Jack},
         sound::{Kind as Fx, Module, Patch},
@@ -1640,10 +1650,10 @@ fn a_hardware_instrument_is_sent_the_notes_of_its_track() -> Result<()> {
     };
     let (one, two) = (on(60).context("no first")?, on(64).context("no second")?);
     let apart = two.duration_since(one).as_secs_f64() * 1000.;
-    assert!((apart - 500.).abs() < 20., "{apart} ms");
+    ensure!((apart - 500.).abs() < 20., "{apart} ms");
     // The first one had to leave before the song begins to be heard.
     let first = one.duration_since(began).as_secs_f64() * RATE as f64;
-    assert!(first < 8_192., "{first} frames");
+    ensure!(first < 8_192., "{first} frames");
     let other = |b: &u8| (0x90..0xa0).contains(b) && *b != 0x93;
     assert!(!packets.iter().any(|p| p.1.iter().any(other)));
     Ok(())

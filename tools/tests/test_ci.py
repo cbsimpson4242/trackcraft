@@ -69,6 +69,16 @@ class RetryAlone(unittest.TestCase):
         self.assertEqual(suite.lines[1], ['cargo', 'test', '--no-fail-fast', '--', '--include-ignored',
                                           '--nocapture', '--test-threads=1', '--exact', 'a::b'])
 
+    def test_what_tests_left_out_is_named_once(self):
+        said = ('test a::b ... SKIPPED: no encoder\nok\nNOT RUN: the real-time part of c.\n'
+                'test a::d ... SKIPPED: no encoder\nok\nNothing was SKIPPED here')
+        report = check(Suite(output(3, before=said), 0))
+        self.assertTrue(report['passed'])
+        self.assertEqual(report['idle'], ['SKIPPED: no encoder', 'NOT RUN: the real-time part of c.'])
+        lines = io.StringIO()
+        retry_alone.tell(report, 'Suite', lines)
+        self.assertIn('- SKIPPED: no encoder', lines.getvalue())
+
     def test_one_failure_alone_is_enough_to_fail(self):
         report = check(Suite(output(3, ['a', 'b']), 101, lambda test, n: test == 'a' or n != 2))
         self.assertFalse(report['passed'])
