@@ -7,12 +7,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 
 CI = Path(__file__).resolve().parents[1] / 'ci'
 sys.path.insert(0, str(CI))
 import commit_identity  # noqa: E402
+import memory  # noqa: E402
 import retry_alone  # noqa: E402
 import shards  # noqa: E402
 
@@ -133,8 +135,42 @@ class RetryAlone(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn('::warning title=Some::slow passed 3 of 3 runs alone', run.stdout)
             self.assertIn('`slow`', summary.read_text())
+            for text in run.stdout, summary.read_text():
+                self.assertRegex(text, r'Highest memory use: \d+ MiB after \d+ s, with at least \d+ MiB left')
             told = json.loads(report.read_text())
             self.assertEqual((told['name'], told['alone'], told['counts']['failed']), ('Some', {'slow': 3}, 1))
+
+
+class Memory(unittest.TestCase):
+    # A shell with a child that holds 200 MiB for a while, and says when.
+    HOLDS = ['sh', '-c', f'"{sys.executable}" -c "import time; x = bytearray(200 << 20); '
+             'x[::4096] = bytes([1]) * len(x[::4096]); print(1, flush=True); time.sleep(60)"; echo end']
+
+    def test_children_count_and_the_end_comes_before_the_machine_is_full(self):
+        # As much is left as the machine says, until there is less than wanted.
+        free = [memory.SPARE << 21]
+        child = subprocess.Popen(self.HOLDS, stdout=subprocess.PIPE, text=True)
+        with memory.Watch(child.pid, every=0.02, free=lambda: free[0]) as watch:
+            self.assertEqual(child.stdout.readline(), '1\n')
+            limit = time.monotonic() + 30
+            while watch.most < 200 << 20 and time.monotonic() < limit:
+                time.sleep(0.02)
+            self.assertIsNone(child.poll())
+            self.assertFalse(watch.ended)
+            free[0] = (memory.SPARE << 20) - 1
+            # The child has gone as well, or the pipe would stay open.
+            self.assertEqual(child.stdout.read(), '')
+            self.assertNotEqual(child.wait(), 0)
+            child.stdout.close()
+        self.assertTrue(watch.ended)
+        self.assertGreaterEqual(watch.most, 200 << 20)
+        self.assertIn(f'at least {memory.SPARE - 1} MiB left', str(watch))
+        self.assertIn('ended before', str(watch))
+
+    def test_the_machine_says_what_is_left(self):
+        self.assertGreater(memory.left(), 0)
+        self.assertIn(os.getpid(), memory.family(os.getppid(), memory.processes()))
+        self.assertEqual(memory.family(-5, memory.processes()), [])
 
 
 class Shards(unittest.TestCase):
@@ -144,10 +180,20 @@ class Shards(unittest.TestCase):
             path.write_text(json.dumps(given))
             return shards.load(path)
 
-    def test_the_split_of_the_suite_can_be_read(self):
-        split = shards.load()
-        self.assertGreater(len(split), 1)
-        self.assertEqual(split[-1][1], [])
+    def test_the_split_of_each_suite_can_be_read(self):
+        for suite in shards.SUITES:
+            split = shards.load(shards.FOLDER / f'{suite}_shards.json')
+            self.assertGreater(len(split), 1)
+            self.assertEqual(split[-1][1], [])
+
+    def test_a_suite_is_named(self):
+        for given in ([], ['names'], ['other', 'names'], ['skia'], ['skia', 'arguments', 'nothing']):
+            with self.assertRaises(SystemExit):
+                shards.main(given)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(shards.main(['skia', 'names']), 0)
+        names = [s[0] for s in shards.load(shards.FOLDER / 'skia_shards.json')]
+        self.assertEqual(json.loads(out.getvalue()), names)
 
     def test_the_last_shard_takes_the_rest(self):
         split = self.split([dict(name='a', filters=['audio::'], skip=['audio::plugins']),
@@ -173,6 +219,9 @@ class Shards(unittest.TestCase):
         def report(name, passed, ignored=0):
             return dict(name=name, counts=dict(passed=passed, failed=0, ignored=ignored, measured=0, filtered=7))
         self.assertEqual(shards.total(split, tests, [report('a', 1, 1), report('b', 1)])[1], [])
+        # Where the ignored tests have to run, nobody may leave one out.
+        self.assertTrue(shards.total(split, tests, [report('a', 1, 1), report('b', 1)], True)[1])
+        self.assertEqual(shards.total(split, tests, [report('a', 2), report('b', 1)], True)[1], [])
         for reports in ([report('a', 2)], [report('a', 1), report('b', 1)], [report('a', 1), report('b', 2)],
                         [report('a', 2), report('b', 1), report('b', 1)],
                         [report('a', 2), dict(name='b', counts=None)]):

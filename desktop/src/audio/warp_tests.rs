@@ -44,9 +44,7 @@ fn live(s: &Session, frames: usize) -> Result<Vec<f32>> {
     let mut out = vec![0f32; frames * 2];
     for part in out.chunks_mut(512) {
         // The queue is filled by the engine thread as it would be for a device.
-        while speaker.rx.slots() < part.len() / 2 && !speaker.rx.is_abandoned() {
-            thread::sleep(Duration::from_millis(1));
-        }
+        speaker.until_there(part.len() / 2);
         speaker.fill(part);
     }
     drop(speaker);

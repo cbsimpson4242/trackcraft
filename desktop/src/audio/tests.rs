@@ -22,6 +22,24 @@ pub(super) fn fixture(dir: &Path) -> Result<Session> {
     Ok(s)
 }
 
+/// Look until something is so. It sleeps in between: a test that spins while it
+/// waits takes a processor from the very threads that it waits for, and one
+/// without an end keeps it for ever when they have stopped.
+pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(std::time::Instant::now() < until, "{what}");
+        thread::sleep(Duration::from_micros(50));
+    }
+}
+impl Speaker {
+    /// Until so many frames are in the queue, or no more come.
+    pub(crate) fn until_there(&self, frames: usize) {
+        let there = || self.rx.slots() >= frames || self.rx.is_abandoned();
+        wait("the queue never filled", there);
+    }
+}
+
 /// The device's side of a playback that has no device.
 pub struct Listener(Speaker);
 impl Listener {
@@ -30,9 +48,7 @@ impl Listener {
         let mut out: Vec<Frame> = vec![];
         while out.len() < frames && !self.0.stats.finished.load(Relaxed) {
             let want = (frames - out.len()).min(256);
-            while self.0.rx.slots() < want && !self.0.rx.is_abandoned() {
-                thread::yield_now();
-            }
+            self.0.until_there(want);
             let n = self.0.rx.slots().min(want);
             let mut data = vec![0f32; want * 2];
             self.0.fill(&mut data);

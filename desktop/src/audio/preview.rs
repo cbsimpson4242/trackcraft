@@ -134,7 +134,7 @@ impl Port {
                 return;
             }
             assert!(begun.elapsed() < Duration::from_secs(20), "never filled");
-            thread::yield_now();
+            thread::sleep(Duration::from_micros(50));
         }
     }
     pub fn frame(&mut self, at: u64) -> Frame {

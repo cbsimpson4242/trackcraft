@@ -98,11 +98,7 @@ fn loudest(x: &[Frame]) -> usize {
 pub(super) fn listen(p: &Playback, speaker: &mut Speaker, most: usize) -> Vec<Frame> {
     let mut heard = vec![];
     for size in [64, 441, 512, 1024].into_iter().cycle() {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while speaker.rx.slots() < size && !speaker.rx.is_abandoned() {
-            assert!(Instant::now() < deadline, "the queue never filled");
-            thread::yield_now();
-        }
+        speaker.until_there(size);
         let mut data = vec![0f32; size * 2];
         let before = p.stats.frames.load(Relaxed);
         assert_eq!(allocations(|| speaker.fill(&mut data)), 0);
