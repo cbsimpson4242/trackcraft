@@ -247,6 +247,11 @@ impl Studio {
                 self.mastering_options()?;
                 Ok(vec![self.export_stems_to("types")?])
             }
+            Work::Click => {
+                self.mastering_options()?;
+                let ending = self.mastering_spec().format.extension();
+                Ok(vec![self.stamped(&format!("click.{ending}"))?])
+            }
             Work::Analyze => {
                 self.mastering_options()?;
                 Ok(vec![self.stamped("wav")?])
