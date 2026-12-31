@@ -465,7 +465,7 @@ fn points_of_a_slot_have_random_ranges_as_those_of_a_lane() -> Result<()> {
     })?;
     a.curve_of_slot(row, 1)?;
     // The arrangement shows another time, which is nothing to a slot.
-    (a.start, a.span, a.cursor) = (40 * BEAT, 4 * BEAT, 43 * BEAT);
+    (a.start, a.span, a.cursor) = (40 * BEAT, 4 * BEAT, 40 * BEAT);
     look(&mut a, SIZES[0]);
     let spread = |a: &Studio| -> Vec<f32> {
         let x = a.now.session.sweep(row, 1).unwrap();
@@ -500,6 +500,7 @@ fn points_of_a_slot_have_random_ranges_as_those_of_a_lane() -> Result<()> {
     let range = rows.iter().find(|r| r.label == "Random range").unwrap();
     assert!(range.value.starts_with('±'), "{}", range.value);
     // What the page shows while it plays is what is heard.
+    a.cursor = 0;
     let mut r = Rig::new(a)?;
     r.app.grid_focus(0, 1);
     r.key(Key::Enter(false))?;
@@ -509,8 +510,10 @@ fn points_of_a_slot_have_random_ranges_as_those_of_a_lane() -> Result<()> {
     let value = first(&r);
     let (low, high) = points[0].reach();
     assert!((low..=high).contains(&value) && (value - 0.5).abs() > 1e-4, "{value}");
-    // Other dice for the whole song reach what plays as well.
-    r.app.dice_song()?;
+    // Those of the whole song wait for the end of the performance, as every
+    // edit of the song does. Those of the clip are heard at once.
+    assert!(r.app.dice_song().is_err());
+    r.app.curve_key(Curves::Dice, false)?;
     r.out.settle();
     r.run(2 * BEAT + 2_000)?;
     assert!((first(&r) - value).abs() > 1e-4);

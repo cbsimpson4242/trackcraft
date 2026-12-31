@@ -299,7 +299,8 @@ fn audio_is_chosen_and_compared_by_its_events() -> Result<()> {
     let at = |k| (2, Place::Clip(k));
     // Any track can play it, but no clip changes its kind.
     assert_eq!(s.pattern_refusal(from, (0, Place::Slot(0))), None);
-    let keys = lay(&mut s, 0, 0, 1, &[40])?;
+    // The note is heard where neither of them is.
+    let keys = lay(&mut s, 0, 4, 1, &[40])?;
     assert_eq!(s.pattern_refusal(from, keys), Some("This clip plays notes"));
     assert_eq!(s.pattern_refusal(keys, from), Some("This clip plays audio"));
     let before = render(&s);
@@ -461,10 +462,15 @@ fn both_kinds_on_one_track_have_patterns_of_their_own() -> Result<()> {
     s.tracks[1].lane.clips[0].len = FULL;
     lay(&mut s, 0, 0, 1, &[40, 41])?;
     lay(&mut s, 0, 1, 1, &[40, 41])?;
-    // Twice the same sound among them, at the same time as the notes.
-    for bar in 0..2 {
-        s.copy_clips(&[(1, 0)], (bar * FULL) as i64, |_| Some(0), false)?;
-    }
+    // Twice the same sound among them, at the same time as the notes. What comes
+    // from another track brings its own recording along, so one is a copy.
+    s.copy_clips(&[(1, 0)], 0, |_| Some(0), false)?;
+    let sound = |s: &Session| {
+        let t = &s.tracks[0];
+        t.lane.clips.iter().position(|c| t.kind(c) == Kind::Audio)
+    };
+    let first = sound(&s).unwrap();
+    s.copy_clips(&[(0, first)], FULL as i64, Some, false)?;
     s.tracks.pop();
     let of = |s: &Session, kind: Kind| -> Vec<Spot> {
         let t = &s.tracks[0];
