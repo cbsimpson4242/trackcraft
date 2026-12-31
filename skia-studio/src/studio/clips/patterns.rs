@@ -189,8 +189,14 @@ impl Studio {
             _ => "No two of these clips on one track are equal and not linked yet",
         };
         // Only looking finds out, and then nothing has gone wrong.
-        if self.now.session.clone().link_equal(&aims)? == 0 {
-            self.status = none.into();
+        let mut tried = self.now.session.clone();
+        if tried.link_equal(&aims)? == 0 {
+            let linked = |x: &Spot| tried.tracks[x.0].lane.linked_at(x.1);
+            self.status = match aims.iter().any(linked) {
+                true => "Every clip that is equal is linked already",
+                false => none,
+            }
+            .into();
             return Ok(());
         }
         let mut n = 0;
@@ -210,14 +216,15 @@ impl Studio {
     }
     /// How a clip is linked, for its settings.
     pub(in crate::studio) fn link_text(&self, x: Spot) -> String {
-        let links = self.clip_there(x).map(|_| {
-            let lane = &self.now.session.tracks[x.0].lane;
-            lane.links(x.1)
-        });
-        match links {
-            None => "Choose".into(),
-            Some(0) => "Its own".into(),
-            Some(n) => format!("Linked, {}", n + 1),
+        if self.clip_there(x).is_none() {
+            return "Choose".into();
+        }
+        let lane = &self.now.session.tracks[x.0].lane;
+        match lane.links(x.1) {
+            // Clips of an older project are linked without a mark of it.
+            0 if lane.linked_at(x.1) => "Linked".into(),
+            0 => "Its own".into(),
+            n => format!("Linked, {}", n + 1),
         }
     }
 

@@ -306,8 +306,7 @@ impl Studio {
         let end = match (same, bars) {
             (Some(len), _) => Some(start + len),
             (_, 0) => None,
-            // Bars of the grid, so that a new tempo on the way counts too.
-            _ => Some((0..bars).fold(start, |at, _| p.boundary_after(at, Quantum::Bar))),
+            _ => Some(p.bars_after(start, bars)),
         };
         ensure!(end.unwrap_or(start) < MAX_FRAMES, "At the timeline limit");
         let mut round = self.take_round(&items)?;

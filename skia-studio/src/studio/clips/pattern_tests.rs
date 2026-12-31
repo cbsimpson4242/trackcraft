@@ -137,7 +137,7 @@ fn equal_clips_become_one_from_the_arrangement_and_the_roll() -> Result<()> {
         assert!(lane.clips[0].linked_to(&lane.clips[2]) && !lane.clips[1].linked());
         let n = steps(&a);
         run(&mut a, id)?;
-        assert!(a.status.starts_with("No other clip") && steps(&a) == n, "{}", a.status);
+        assert!(a.status.starts_with("Every clip that is equal") && steps(&a) == n, "{}", a.status);
         // An edit in one is one in both.
         a.now.session.edit_notes_of(&[(0, 0)], |q, _| {
             q.notes.iter_mut().for_each(|n| n.key += 1);
@@ -145,6 +145,29 @@ fn equal_clips_become_one_from_the_arrangement_and_the_roll() -> Result<()> {
         })?;
         assert_eq!(keys_of(&a, (0, Place::Clip(2))), [61, 63, 65, 66]);
     }
+    Ok(())
+}
+
+#[test]
+fn clips_of_an_older_project_say_that_they_are_linked() -> Result<()> {
+    let mut a = studio()?;
+    let mut seq = crate::session::Sequence::new(a.now.session.bpm, 1);
+    seq.notes = beats(&[60, 62]);
+    let mut t = crate::session::sequence_track("Old".into(), seq, Voice::Saw, 0, &[])?;
+    let mut twin = t.lane.clips[0].clone();
+    twin.start = twin.end();
+    t.lane.clips.push(twin);
+    assert!(!t.lane.phrased());
+    a.now.session.tracks.push(t);
+    let i = a.now.session.tracks.len() - 1;
+    pick(&mut a, &[(i, 1)]);
+    see(&mut a);
+    assert_eq!(a.link_text((i, Place::Clip(1))), "Linked");
+    // Nothing is left to do, and looking does not change the project.
+    let (n, before) = (steps(&a), bytes(&a.now.session)?);
+    run(&mut a, "clips.same")?;
+    assert_eq!(a.status, "Every clip that is equal is linked already");
+    assert!(steps(&a) == n && bytes(&a.now.session)? == before);
     Ok(())
 }
 

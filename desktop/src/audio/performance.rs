@@ -382,6 +382,17 @@ impl Playback {
     pub fn boundary_after(&self, frame: u64, q: Quantum) -> u64 {
         line_after(&self.sections, self.lap(), frame, q)
     }
+    /// The frame a number of whole bars after another one. From a bar line that
+    /// is a bar line, and from anywhere else as many beats as the bars have. A
+    /// new tempo or meter on the way counts.
+    #[allow(dead_code)] // Classic records up to the next bar line.
+    pub fn bars_after(&self, frame: u64, bars: u8) -> u64 {
+        let line = |at| self.boundary_after(at, Quantum::Bar);
+        if frame == 0 || line(frame - 1) == frame {
+            return (0..bars).fold(frame, |at, _| line(at));
+        }
+        session::follow::after(&self.sections, self.lap(), frame, bars.into(), 0)
+    }
     /// Whether another state of the session can take over without a restart.
     pub fn carries(&self, s: &Session) -> bool {
         !self.done()

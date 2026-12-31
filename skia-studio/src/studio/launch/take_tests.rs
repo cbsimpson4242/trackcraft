@@ -92,6 +92,63 @@ fn every_round_of_audio_becomes_a_take_and_one_plays_on_without_a_gap() -> Resul
 }
 
 #[test]
+fn a_round_begun_between_two_bar_lines_has_whole_bars() -> Result<()> {
+    const BEAT: u64 = BAR / 4;
+    let mut app = studio()?;
+    app.now.session.set_launch_quantum(session::launcher::Quantum::Quarter);
+    let l = &mut app.now.session.launcher;
+    (l.take_bars, l.rounds) = (1, Rounds::Count(2));
+    app.arm(1)?;
+    app.now.track = 1;
+    app.live.slot = 2;
+    let mut r = Rig::new(app)?;
+    r.run(10_240)?;
+    r.sing(1, 2, r.played)?;
+    r.out.settle();
+    let start = r.app.live.take.as_ref().unwrap().start;
+    assert!(start % BEAT == 0 && start % BAR != 0, "{start}");
+    let p = r.app.play.as_ref().unwrap();
+    assert_eq!(p.bars_after(start, 1), start + BAR);
+    assert_eq!(p.bars_after(start, 3), start + 3 * BAR);
+    // From a line on, these are the lines.
+    assert_eq!((p.bars_after(0, 1), p.bars_after(BAR, 2)), (BAR, 3 * BAR));
+    r.run(start + 2 * BAR + 24_064)?;
+    r.mic = None;
+    r.finish()?;
+    r.run(start + 5 * BAR)?;
+    assert_eq!(lens(&r, 1, 2), [BAR; 2]);
+    goes_round(&r, start + 2 * BAR, start + BAR, BAR);
+    r.app.pause()
+}
+
+#[test]
+fn the_row_of_the_slot_stays_in_view_when_its_takes_take_room() -> Result<()> {
+    let mut r = taken()?;
+    let tracks = r.app.now.session.tracks.len();
+    let i = tracks - 1;
+    let area = |h| Hit { action: Grid(Part::Area), x: 0., y: 0., w: 960., h };
+    let draw = |r: &mut Rig, rows: usize| {
+        r.app.hits = vec![area(76. + 36. * rows as f32)];
+        assert_eq!(r.app.grid_layout().rows, rows);
+        r.app.grid_tidy();
+    };
+    draw(&mut r, tracks);
+    r.app.grid_focus(i, 1);
+    assert_eq!(r.app.live.top, 0);
+    draw(&mut r, 1);
+    assert_eq!(r.app.live.top, i);
+    // With room again everything is there, and a row that somebody scrolled
+    // out of view is not brought back.
+    draw(&mut r, tracks);
+    assert_eq!(r.app.live.top, 0);
+    draw(&mut r, tracks - 1);
+    r.app.live.top = 0;
+    draw(&mut r, 1);
+    assert_eq!(r.app.live.top, 0);
+    r.app.pause()
+}
+
+#[test]
 fn an_open_recording_goes_round_until_it_is_pressed_again() -> Result<()> {
     let mut r = ready(0, Rounds::Open, Plays::Last)?;
     r.run(2 * BAR + 20_000)?;

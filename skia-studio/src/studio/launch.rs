@@ -311,6 +311,8 @@ pub struct Live {
     /// First row and scene in view.
     pub top: usize,
     pub left: usize,
+    /// Rows that had room when the grid was last drawn.
+    room: usize,
     pub armed: Vec<bool>,
     pub chips: Vec<Chip>,
     pub help: bool,
@@ -573,7 +575,7 @@ impl Studio {
     pub fn grid_ready(&self) -> bool {
         self.tab == Tab::Tools(9) && !self.now.session.tracks.is_empty()
     }
-    fn grid_layout(&self) -> Layout {
+    pub(super) fn grid_layout(&self) -> Layout {
         let area = self.hits.iter().find(|h| h.action == Grid(Part::Area));
         let (tracks, scenes) = (self.grid_rows().len(), self.now.session.scene_count());
         area.map_or(Layout::default(), |h| {
@@ -592,9 +594,17 @@ impl Studio {
         }
         self.grid_settle();
         let (l, rows) = (self.grid_layout(), self.grid_rows().len());
+        let row = self.grid_row();
         let live = &mut self.live;
         live.slot = live.slot.min(scenes - 1);
         live.left = live.left.min(scenes.saturating_sub(l.cols));
+        // Takes below the grid and a smaller window leave less room. Then the
+        // chosen row stays in view, if it was.
+        let had = std::mem::replace(&mut live.room, l.rows);
+        let seen = |i: &usize| (live.top..live.top + had).contains(i);
+        if let Some(i) = row.filter(|i| (1..had).contains(&l.rows) && seen(i)) {
+            live.top = live.top.max((i + 1).saturating_sub(l.rows));
+        }
         live.top = live.top.min(rows.saturating_sub(l.rows));
         self.slot_lanes_follow();
     }
