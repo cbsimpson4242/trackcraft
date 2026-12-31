@@ -4,6 +4,8 @@
 mod audio;
 #[path = "../../skia-studio/src/bridge.rs"]
 mod bridge;
+#[path = "../../skia-studio/src/carry.rs"]
+mod carry;
 #[path = "../../skia-studio/src/display/mod.rs"]
 mod display;
 #[path = "../../skia-studio/src/paint.rs"]
@@ -209,6 +211,7 @@ fn run() -> Result<()> {
         home.as_ref().map(|h| h.join("Music/TrackCraft/Skia")),
     );
     app.load_start(place("XDG_CACHE_HOME", ".cache"));
+    app.load_outgoing(place("XDG_CACHE_HOME", ".cache"));
     app.open_shelf(
         keys.as_ref().map(|p| p.with_file_name("projects.json")),
         path.is_none(),
@@ -226,6 +229,7 @@ fn run() -> Result<()> {
     let (video, mut screens) = open_display(&sdl, &mut app)?;
     app.look_for_plugins();
     let wake = screens::waker(&sdl)?;
+    let mut carrier = carry::Carrier::open(&screens, wake.clone());
     app.access_start(studio::access::bus::session(), wake);
     let fonts = paint::Fonts::new()?;
     let cursors = [
@@ -331,6 +335,12 @@ fn run() -> Result<()> {
                 // Not yet text: an input method still puts it together.
                 Event::TextEditing { text, .. } => {
                     screens.compose(if app.typing() { &text } else { "" });
+                    Ok(())
+                }
+                // Our own files, let go over our own windows.
+                Event::DropFile { ref filename, .. }
+                    if carrier.swallows(&app, Path::new(filename)) =>
+                {
                     Ok(())
                 }
                 Event::DropFile { filename, .. } if screens.wayland() => {
@@ -446,15 +456,28 @@ fn run() -> Result<()> {
                     let by = (xrel as f32, yrel as f32);
                     let lock = || screens.lock(id, &sdl.mouse());
                     let (x, y) = hold.moved((x as f32, y as f32), by, lock);
+                    let at = (x, y);
                     let (x, y) = spot.at(x, y);
-                    app.window_motion(id, x, y);
+                    if !app.out_away() {
+                        app.window_motion(id, x, y);
+                    }
+                    carrier.moved(&mut app, &screens, id, at);
                     Ok(())
                 }
                 Event::Window {
                     win_event: WindowEvent::FocusLost,
                     ..
-                } if app.window_held_beside(id) => {
+                } if app.window_held_beside(id) || app.out_holds() => {
                     app.piano_blur();
+                    Ok(())
+                }
+                Event::MouseButtonUp {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } if carrier.up(&mut app, &screens, id, (x as f32, y as f32)) => {
+                    sdl.mouse().capture(false);
                     Ok(())
                 }
                 Event::MouseButtonUp {
@@ -573,6 +596,11 @@ fn run() -> Result<()> {
         report(&mut app, r);
         let r = app.tick();
         report(&mut app, r);
+        while let Some(r) = carrier.news(&mut app, &screens) {
+            report(&mut app, r);
+            redraw = true;
+        }
+        redraw |= carrier.turn(&mut app, &screens, &fonts);
         if !redraw {
             app.access_show(screens.active(), false);
             continue;
@@ -586,6 +614,8 @@ fn run() -> Result<()> {
         app.access_show(screens.active(), true);
         redraw = false;
     }
+    // It uses the connection of the windows.
+    carrier.close();
     Ok(())
 }
 fn main() {

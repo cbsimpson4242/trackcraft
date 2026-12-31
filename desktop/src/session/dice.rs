@@ -29,7 +29,7 @@ impl Session {
     }
     /// The same project without any ranges, for programs that do not know them:
     /// every point is where it lands on the first pass. None if there are none.
-    pub fn settled(&self) -> Option<Self> {
+    pub fn without_ranges(&self) -> Option<Self> {
         if !self.diced() {
             return None;
         }

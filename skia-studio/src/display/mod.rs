@@ -7,6 +7,7 @@ pub mod density;
 pub mod frame;
 pub mod icon;
 pub mod input;
+pub mod outgoing;
 pub mod wayland;
 pub mod x11;
 
@@ -100,6 +101,7 @@ impl Known {
                     from => Trait("Scale", from, Works, "The scale of the display comes from here. Displays that share one density cannot differ"),
                 },
                 Trait("Plug-in windows", "Direct", Works, "Plug-ins open their windows on the same display system"),
+                Trait("Dragging out", "As files", Works, "What is dragged out of the window arrives in other programs as files. Escape cancels"),
             ];
         }
         vec![
@@ -136,6 +138,10 @@ impl Known {
                 false => Trait("To the front", "Not possible", Not, "The desktop does not let a program bring a window to the front"),
             },
             Trait("Pinch to zoom", "Touch screens", Partly, "The SDL library passes no pinch of a touchpad on. Hold Ctrl and scroll with two fingers"),
+            match f.hands_out() {
+                true => Trait("Dragging out", "As files", Works, "What is dragged out of the window arrives in other programs as files. The desktop decides whether Escape cancels"),
+                false => Trait("Dragging out", "Not here", Not, "The desktop passes nothing between programs. Open the folder on the page Files out instead"),
+            },
             match self.x_server {
                 true => Trait("Plug-in windows", "Via XWayland", Works, "Most plug-ins need X11 for their windows, and XWayland has it"),
                 false => Trait("Plug-in windows", "No XWayland", Not, "Most plug-ins cannot open their window without XWayland. Their controls on the plug-ins page work"),

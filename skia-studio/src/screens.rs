@@ -527,6 +527,66 @@ impl Screens {
     pub fn wayland(&self) -> bool {
         self.wayland
     }
+    /// The windows that there are, by the numbers that `Studio` has for them.
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.list.iter().map(|g| g.id)
+    }
+    pub fn window_of(&self, id: u32) -> Option<&Window> {
+        let g = self.list.iter().find(|g| g.id == id)?;
+        Some(&g.window)
+    }
+    /// Units of SDL for one of the page.
+    #[cfg(test)]
+    pub fn point(&self, id: u32) -> f32 {
+        self.of(id).spot.scale()
+    }
+    pub fn driver(&self) -> &'static str {
+        self.video.current_video_driver()
+    }
+    /// A place that SDL tells lies in the window.
+    pub fn holds_point(&self, id: u32, (x, y): (f32, f32)) -> bool {
+        let (w, h) = self.of(id).window.size();
+        x >= 0. && y >= 0. && x < w as f32 && y < h as f32
+    }
+    /// Move the pointer to a place that SDL would tell.
+    pub fn go(&self, app: &mut Studio, id: u32, (x, y): (f32, f32)) {
+        let (x, y) = self.of(id).spot.at(x, y);
+        app.window_motion(id, x, y);
+    }
+    /// Pixels for one point of a picture beside the pointer. Wayland shows only
+    /// pictures of a whole scale.
+    pub fn picture_scale(&self, id: u32) -> f32 {
+        let g = self.of(id);
+        match self.wayland {
+            true => g.dense.max(1.).ceil(),
+            false => g.view.sx.max(1.),
+        }
+    }
+    /// The button is up, though SDL has not heard of it.
+    pub fn let_go(&self) {
+        self.video.sdl().mouse().capture(false);
+    }
+    /// The left button went down, and SDL has kept that to itself.
+    pub fn press(&self) {
+        let (mut x, mut y) = (0, 0);
+        // SAFETY: writes two integers, and asks for a window that SDL has.
+        let window_id = unsafe {
+            sys::SDL_GetMouseState(&mut x, &mut y);
+            sys::SDL_GetWindowID(sys::SDL_GetMouseFocus())
+        };
+        let down = Event::MouseButtonDown {
+            timestamp: 0,
+            window_id,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x,
+            y,
+        };
+        if let (true, Ok(events)) = (window_id != 0, self.video.sdl().event()) {
+            let _ = events.push_event(down);
+        }
+    }
     /// Where the pointer is in the page, also during a drag from outside.
     pub fn pointer(&self, id: u32) -> (f32, f32) {
         let g = self.of(id);

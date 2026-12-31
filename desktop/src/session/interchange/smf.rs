@@ -949,8 +949,21 @@ pub fn write(
     let known =
         |e: &std::ffi::OsStr| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi");
     ensure!(path.extension().is_some_and(known), "Use .mid or .midi");
-    let settled = s.settled();
-    let s = settled.as_ref().unwrap_or(s);
+    let (count, bytes) = bytes(s, title, None, effects, report)?;
+    atomic_file(path, false, |out| Ok(out.write_all(&bytes)?))?;
+    Ok(count)
+}
+/// The same file in memory. With a place for its end it is exactly so long,
+/// and does not say what the project does behind that.
+pub(super) fn bytes(
+    s: &Session,
+    title: &str,
+    until: Option<u64>,
+    effects: bool,
+    report: &mut Report,
+) -> Result<(usize, Vec<u8>)> {
+    let landed = s.without_ranges();
+    let s = landed.as_ref().unwrap_or(s);
     let plain = s.flattened();
     let s = plain.as_ref().unwrap_or(s);
     let clock = Clock::of(s);
@@ -1027,6 +1040,13 @@ pub fn write(
     }
     let end = end.max(keys.last().map_or(0, |k| k.0));
     let end = end.max(s.cues.last().map_or(0, |f| tick(f.frame)));
+    let end = match until.map(tick) {
+        Some(until) => {
+            lead.0.retain(|e| e.0 == 0 || e.0 < until);
+            until
+        }
+        None => end,
+    };
     let header = Header::new(Format::Parallel, Timing::Metrical((TICKS as u16).into()));
     let mut file = Smf::new(header);
     file.tracks.push(lead.finish(end));
@@ -1154,11 +1174,9 @@ pub fn write(
     }
     report.kept(format!("{count} tracks of notes with tempo and meter"));
     report.sort();
-    atomic_file(path, false, |out| {
-        file.write_std(BufWriter::new(out))?;
-        Ok(())
-    })?;
-    Ok(count)
+    let mut out = vec![];
+    file.write_std(&mut out)?;
+    Ok((count, out))
 }
 fn controller(e: &mut Events, at: u64, channel: u8, n: u8, value: u8) {
     let (controller, value) = (n.into(), value.into());
