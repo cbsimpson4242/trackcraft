@@ -22,6 +22,7 @@ mod live;
 mod pads;
 mod tape;
 pub use live::Live;
+#[allow(unused_imports)] // Classic does not show it.
 pub use pads::PadLevels;
 pub(crate) use live::{Alone, Moving, Second};
 
