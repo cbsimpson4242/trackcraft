@@ -108,7 +108,7 @@ Turning clips around, sliding what is in them, stretching them and giving them m
 <lanes.carry> is about tracks alone, so a lane of a folder follows clips only by a rule of its own.
 The lanes of a folder and those of its tracks do not get in each other’s way. The tracks come first, each with its own lanes, and the folder’s bus then changes the sum of them: two faders at half make a quarter.
 ## New lanes
-“New lanes” under Playing in the settings chooses the rule that a lane begins with when you open it for a setting without a curve.
+“New lanes” under Editing in the settings chooses the rule that a lane begins with when you open it for a setting without a curve.
 ! lanes.rule lanes.rule-*
 
 # page.random-ranges

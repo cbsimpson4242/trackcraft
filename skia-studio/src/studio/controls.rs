@@ -631,7 +631,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing", "Solos", "=", "Whether a solo joins the others or ends them. Ctrl+click always joins, Shift+click always ends them"),
             ("Playing", "Snap at first", "=", "Whether projects start with snap to grid"),
             ("Playing", "Loop at first", "=", "Whether projects start with loop turned on"),
-            ("Playing", "New lanes", "goes back one", "What the automation curve of a new lane does when clips or time are moved"),
+            ("Editing", "New lanes", "goes back one", "What the automation curve of a new lane does when clips or time are moved"),
             ("Playing", "Sync", "=", "@go.sync"),
             ("Editing", "Double-click clip", "goes back one", "What a double-click on a clip of the arrangement does"),
             ("Editing", "Double-click track", "goes back one", "What a double-click on the name of a track does"),

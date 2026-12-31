@@ -79,8 +79,14 @@ fn both_kinds_on_one_track_are_scattered_each_as_it_is() -> Result<()> {
     let both = vec![(BASS, find(true).unwrap()), (BASS, find(false).unwrap())];
     a.now.id += 1;
     a.midi.roll.tools.spray.density = 4;
-    a.pick_clips(both);
+    a.pick_clips(both.clone());
     once(&mut a, "both kinds", |a| stroke(a, (4 * BAR, BASS), (7 * BAR, BASS)))?;
+    // What was made is selected after a stroke, and not after a step is redone.
+    a.action(Undo)?;
+    settle(&mut a);
+    a.pick_clips(both);
+    see(&mut a);
+    stroke(&mut a, (4 * BAR, BASS), (7 * BAR, BASS))?;
     let t = &a.now.session.tracks[BASS];
     assert!(t.lane.clips.len() > old + 1);
     let new: Vec<_> = a.picked().into_iter().map(|(_, j)| &t.lane.clips[j]).collect();
