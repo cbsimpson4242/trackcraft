@@ -68,10 +68,15 @@ jobs:
           target: skia-studio
       - run: cargo clippy --locked --release --manifest-path skia-studio/Cargo.toml --all-targets -- -D warnings
 
-  skia:
-    name: Skia suite
+  # Both suites are built once and then tested in shards, each on a machine of
+  # its own: two runs on one machine would share the folder with the test
+  # plug-ins and disturb the tests that measure time.
+  skia-build:
+    name: Skia suite, build
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    outputs:
+      shards: ${{ steps.split.outputs.shards }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/prepare
@@ -79,16 +84,83 @@ jobs:
           cache: skia
           target: skia-studio
       - name: Build
-        run: cargo test --no-run --locked --release --manifest-path skia-studio/Cargo.toml
-      - name: Test, ignored tests included
         run: |
-          xvfb-run -a python3 tools/ci/retry_alone.py --name 'Skia suite' --whole -- \
-            cargo test --locked --release --manifest-path skia-studio/Cargo.toml -- \
-            --include-ignored --nocapture --test-threads=2
+          cargo test --no-run --locked --release --manifest-path skia-studio/Cargo.toml --message-format=json-render-diagnostics |
+            python3 -c '
+          import json, sys
+          built = [m["executable"] for m in map(json.loads, sys.stdin)
+                   if m.get("executable") and m["profile"]["test"]]
+          assert len(built) == 1, built
+          print(built[0])' > program
+          mkdir skia
+          cp "$(cat program)" skia/suite
+      - name: Every test falls into exactly one shard
+        id: split
+        run: |
+          (cd skia-studio && ../skia/suite --list) > skia/list
+          python3 tools/ci/shards.py skia check < skia/list | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "shards=$(python3 tools/ci/shards.py skia names)" >> "$GITHUB_OUTPUT"
+          tar -czf skia.tar.gz skia
+      - uses: actions/upload-artifact@v7
+        with:
+          name: skia-suite
+          path: skia.tar.gz
+          compression-level: 0
+          retention-days: 3
 
-  # The Classic suite is built once and then tested in shards, each on a
-  # machine of its own: two runs on one machine would share the folder with the
-  # test plug-ins and disturb the tests that measure time.
+  skia:
+    name: Skia suite, ${{ matrix.shard }}
+    needs: skia-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.skia-build.outputs.shards) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+      - uses: actions/download-artifact@v8
+        with:
+          name: skia-suite
+      - name: Test
+        run: |
+          tar -xzf skia.tar.gz
+          mkdir reports
+          mapfile -t filters < <(python3 tools/ci/shards.py skia arguments "$SHARD")
+          test "${#filters[@]}" -gt 0
+          cd skia-studio
+          xvfb-run -a python3 ../tools/ci/retry_alone.py --name "$SHARD" --report "../reports/$SHARD.json" -- \
+            ../skia/suite -- --include-ignored --nocapture --test-threads=2 "${filters[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: skia-report-${{ matrix.shard }}
+          path: reports
+          retention-days: 3
+
+  skia-total:
+    name: Skia suite, no test left out
+    needs: [skia-build, skia]
+    if: always() && needs.skia-build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: skia-suite
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: skia-report-*
+          path: reports
+          merge-multiple: true
+      - run: |
+          tar -xzf skia.tar.gz
+          python3 tools/ci/shards.py skia total reports/*.json < skia/list | tee -a "$GITHUB_STEP_SUMMARY"
+
   classic-build:
     name: Classic suite, build
     runs-on: ubuntu-24.04
@@ -116,8 +188,8 @@ jobs:
         id: split
         run: |
           (cd desktop && ../classic/suite --list) > classic/list
-          python3 tools/ci/shards.py check < classic/list | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "shards=$(python3 tools/ci/shards.py names)" >> "$GITHUB_OUTPUT"
+          python3 tools/ci/shards.py classic check < classic/list | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "shards=$(python3 tools/ci/shards.py classic names)" >> "$GITHUB_OUTPUT"
           tar -czf classic.tar.gz classic
       - uses: actions/upload-artifact@v7
         with:
@@ -147,7 +219,7 @@ jobs:
         run: |
           tar -xzf classic.tar.gz
           mkdir reports
-          mapfile -t filters < <(python3 tools/ci/shards.py arguments "$SHARD")
+          mapfile -t filters < <(python3 tools/ci/shards.py classic arguments "$SHARD")
           test "${#filters[@]}" -gt 0
           cd desktop
           xvfb-run -a python3 ../tools/ci/retry_alone.py --name "$SHARD" --report "../reports/$SHARD.json" -- \
@@ -177,7 +249,7 @@ jobs:
           merge-multiple: true
       - run: |
           tar -xzf classic.tar.gz
-          python3 tools/ci/shards.py total reports/*.json < classic/list | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/ci/shards.py classic total reports/*.json < classic/list | tee -a "$GITHUB_STEP_SUMMARY"
 
   # What is shipped builds, and the browser preview, the helpers and the native
   # command-line tool still work together.
@@ -244,7 +316,7 @@ jobs:
 
   gate:
     name: Merge gate
-    needs: [identity, tools, clippy, skia, classic-build, classic, classic-total, package, distribution]
+    needs: [identity, tools, clippy, skia-build, skia, skia-total, classic-build, classic, classic-total, package, distribution]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

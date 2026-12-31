@@ -180,10 +180,20 @@ class Shards(unittest.TestCase):
             path.write_text(json.dumps(given))
             return shards.load(path)
 
-    def test_the_split_of_the_suite_can_be_read(self):
-        split = shards.load()
-        self.assertGreater(len(split), 1)
-        self.assertEqual(split[-1][1], [])
+    def test_the_split_of_each_suite_can_be_read(self):
+        for suite in shards.SUITES:
+            split = shards.load(shards.FOLDER / f'{suite}_shards.json')
+            self.assertGreater(len(split), 1)
+            self.assertEqual(split[-1][1], [])
+
+    def test_a_suite_is_named(self):
+        for given in ([], ['names'], ['other', 'names'], ['skia'], ['skia', 'arguments', 'nothing']):
+            with self.assertRaises(SystemExit):
+                shards.main(given)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(shards.main(['skia', 'names']), 0)
+        names = [s[0] for s in shards.load(shards.FOLDER / 'skia_shards.json')]
+        self.assertEqual(json.loads(out.getvalue()), names)
 
     def test_the_last_shard_takes_the_rest(self):
         split = self.split([dict(name='a', filters=['audio::'], skip=['audio::plugins']),
@@ -209,6 +219,9 @@ class Shards(unittest.TestCase):
         def report(name, passed, ignored=0):
             return dict(name=name, counts=dict(passed=passed, failed=0, ignored=ignored, measured=0, filtered=7))
         self.assertEqual(shards.total(split, tests, [report('a', 1, 1), report('b', 1)])[1], [])
+        # Where the ignored tests have to run, nobody may leave one out.
+        self.assertTrue(shards.total(split, tests, [report('a', 1, 1), report('b', 1)], True)[1])
+        self.assertEqual(shards.total(split, tests, [report('a', 2), report('b', 1)], True)[1], [])
         for reports in ([report('a', 2)], [report('a', 1), report('b', 1)], [report('a', 1), report('b', 2)],
                         [report('a', 2), report('b', 1), report('b', 1)],
                         [report('a', 2), dict(name='b', counts=None)]):

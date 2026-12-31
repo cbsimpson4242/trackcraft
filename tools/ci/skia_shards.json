@@ -1,0 +1,15 @@
+[
+  {"name": "graphs", "filters": ["audio::graph_tests::", "audio::device_tests::", "audio::size_tests::"]},
+  {"name": "automation", "filters": ["audio::automation::", "audio::modulation::", "audio::notes::"]},
+  {"name": "plug-ins", "filters": ["audio::plugins::", "audio::rig::", "audio::instruments::", "audio::guests::",
+                                   "audio::sound::", "audio::modular::", "audio::tail_tests::"]},
+  {"name": "audio", "filters": ["audio::"],
+   "skip": ["audio::graph_tests::", "audio::device_tests::", "audio::size_tests::",
+            "audio::automation::", "audio::modulation::", "audio::notes::",
+            "audio::plugins::", "audio::rig::", "audio::instruments::", "audio::guests::",
+            "audio::sound::", "audio::modular::", "audio::tail_tests::"]},
+  {"name": "commands", "filters": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::"]},
+  {"name": "editor", "filters": ["studio::"],
+   "skip": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::"]},
+  {"name": "session"}
+]
