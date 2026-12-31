@@ -614,6 +614,7 @@ impl Studio {
             mix,
             click: self.control.click,
             beat: self.phones.beat,
+            style: self.phones.style,
             ..roll
         };
         let play = self.tape_rolling(s, at, cycle, roll);

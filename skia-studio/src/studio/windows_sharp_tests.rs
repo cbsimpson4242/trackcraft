@@ -103,7 +103,7 @@ fn mixing(a: &mut Studio) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 39] = [
+const SHOWN: [(&str, Way); 41] = [
     ("display system", |a| run(a, "go.display")),
     ("files out", |a| run(a, "go.files-out")),
     ("sync", |a| run(a, "go.sync")),
@@ -113,6 +113,8 @@ const SHOWN: [(&str, Way); 39] = [
     ("audio connectors", |a| run(a, "go.audio-connectors")),
     ("audio hardware", |a| run(a, "go.audio-hardware")),
     ("audio in use", |a| run(a, "go.audio-used")),
+    ("several audio devices", |a| run(a, "go.audio-set")),
+    ("audio system check", |a| run(a, "go.audio-check")),
     ("stem types", |a| {
         a.now.track = 0;
         run(a, "stem.drums")?;

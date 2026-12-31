@@ -208,9 +208,11 @@ impl Inset {
             // The first one has the name that all of them had.
             Self::Audio(face) => Some(match face {
                 Face::Device => "Audio",
+                Face::Set => "Audio several devices",
                 Face::Monitors => "Audio monitors",
                 Face::Connectors => "Audio connectors",
                 Face::Hardware => "Audio hardware",
+                Face::Check => "Audio system check",
                 Face::Used => "Audio in use",
                 Face::Missing => "Audio missing routes",
             }),

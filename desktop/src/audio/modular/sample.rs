@@ -9,7 +9,7 @@ use std::sync::Arc;
 /// Longest recording in seconds.
 pub const MAX_SECONDS: u32 = 10;
 /// Numbers in the longest one: two channels at 48 kHz.
-const MAX_NUMBERS: usize = MAX_SECONDS as usize * 48000 * 2;
+const MAX_NUMBERS: usize = MAX_SECONDS as usize * crate::session::RATE as usize * 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {

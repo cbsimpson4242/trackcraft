@@ -20,14 +20,14 @@ impl Studio {
             return rows;
         };
         let input = kind.hears_gear();
-        let count = self.ask_channels(input).unwrap_or(2);
+        self.ask_channels(input);
         let volts = kind.sends_volts();
         let sound = matches!(kind, Kind::GearIn | Kind::GearOut);
         let mut all: Vec<Jack> = vec![];
         if sound {
-            all.extend(self.ports(input).iter().map(|p| p.jack));
+            all.extend(self.port_choice(input));
         }
-        let single = (0..count as u8).map(Jack::Mono);
+        let single = self.port_singles(input).into_iter();
         all.extend(single.filter(|j| !all.contains(j)).collect::<Vec<_>>());
         for jack in all {
             let no = match input {

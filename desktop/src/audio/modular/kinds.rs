@@ -7,6 +7,9 @@
 use super::spec::{choice, lin, log, Spec, Unit::*};
 use crate::audio::io::{ports::MOST, Jack};
 
+/// The rate of the engine in Hz.
+const ENGINE: f32 = crate::session::RATE as f32;
+
 /// What a port carries. Only for colours and hints, as any output reaches any
 /// input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -784,7 +787,7 @@ kinds! {
         [AUDIO, ctl("Bits"), pitch("Rate")] [AUDIO]
         [
             lin("Bits", 1., 16., 8., Number),
-            log("Rate", 100., 48000., 48000., Hz),
+            log("Rate", 100., ENGINE, ENGINE, Hz),
             MIX
         ];
     Harmonics "Harmonics" Shaper "Adds chosen harmonics to a full-level sine"

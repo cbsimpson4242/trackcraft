@@ -68,7 +68,7 @@ pub use link::{latency, OUTLET};
 use link::{Cue, KeyRing, NoteLog};
 use tap::Tap;
 
-const RATE: f32 = 48000.;
+const RATE: f32 = crate::session::RATE as f32;
 /// Modulation is evaluated on timeline multiples of this many frames.
 const TICK: usize = 16;
 const _: () = assert!(TICK as u64 == GRID);
@@ -2053,7 +2053,7 @@ impl Piece {
     /// that tempo.
     fn pace(&self, frame: u64) -> (f64, Bpm) {
         let s = self.section.here(frame);
-        let origin = s.beats * 60. * 48000. / s.bpm.f64() - s.frame as f64;
+        let origin = s.beats * 60. * f64::from(RATE) / s.bpm.f64() - s.frame as f64;
         (origin, s.bpm)
     }
 }
