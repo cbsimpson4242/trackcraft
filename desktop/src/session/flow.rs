@@ -426,6 +426,9 @@ impl Track {
         if c.repeat().is_some() || c.reel.is_some() {
             return MAX_FRAMES * 2;
         }
+        if c.audio {
+            return self.media_of(c).frames;
+        }
         match (&c.flow, &self.lane.sequence) {
             (Some(f), Some(seq)) => f.frame(seq.ticks() as f64),
             _ => self.source_frames(),
@@ -509,7 +512,8 @@ impl Session {
                 continue;
             };
             let swing = t.lane.swing;
-            for c in t.lane.clips.iter_mut().filter(|c| !c.is_blank()) {
+            let notes = |c: &&mut Clip| !c.is_blank() && !c.audio;
+            for c in t.lane.clips.iter_mut().filter(notes) {
                 c.lie_down(seq.bpm, swing, one, &map);
             }
             for c in t.lane.slots.iter_mut().flatten().flatten() {
@@ -563,7 +567,8 @@ impl Session {
             if one {
                 // Most of its music decides, for a track with several tempos.
                 let mut heard: std::collections::BTreeMap<u64, u64> = Default::default();
-                for (c, pace) in t.lane.clips.iter().zip(&paces) {
+                let all = t.lane.clips.iter().zip(&paces);
+                for (c, pace) in all.filter(|c| !c.0.audio) {
                     *heard.entry(*pace).or_default() += c.len;
                 }
                 let most = heard.iter().max_by_key(|h| (*h.1, *h.0 == EVEN));
@@ -587,6 +592,10 @@ impl Session {
             }
             let now = seq.bpm;
             for (c, pace) in t.lane.clips.iter_mut().zip(paces) {
+                if c.audio {
+                    // It goes along with everything that is no notes.
+                    continue;
+                }
                 let b = snapped(before, c.start as i64);
                 if c.is_blank() {
                     c.start = frame(after, b);
@@ -596,7 +605,8 @@ impl Session {
             }
             if now != was {
                 let (old, new) = (Axis::of(was, None), Axis::of(now, None));
-                for c in t.lane.slots.iter_mut().flatten().flatten() {
+                let slots = t.lane.slots.iter_mut().flatten().flatten();
+                for c in slots.filter(|c| !c.audio) {
                     *c = c.recast(|x| new.frame(old.whole(x, swing)));
                 }
             }
@@ -604,7 +614,7 @@ impl Session {
             let whole = seq.frames();
             let slots = t.lane.slots.iter_mut().flatten().flatten();
             for c in t.lane.clips.iter_mut().chain(slots) {
-                if c.flow.is_none() && c.repeat().is_none() {
+                if c.flow.is_none() && c.repeat().is_none() && !c.audio {
                     c.offset = c.offset.min(whole - 1);
                     c.len = c.len.min(whole - c.offset);
                 }
@@ -630,16 +640,15 @@ impl Session {
         let all = 0..self.tracks.len();
         for i in all.filter(|i| scope.is_none_or(|s| s.contains(i))) {
             let t = &mut self.tracks[i];
-            let notes = t.sequence().is_ok();
+            let notes = t.takes_notes();
             let lane = &mut t.lane;
-            if !notes {
-                lane.carry_events(to, false);
-            }
+            // Notes have no events of audio.
+            lane.carry_events(to, false);
             for c in &mut lane.clips {
                 if let Some(song) = c.turn.as_mut().and_then(|t| t.song.as_mut()) {
                     song.at = to(song.at.max(0) as u64) as i64 + song.at.min(0);
                 }
-                if !notes {
+                if !notes || c.audio {
                     c.start = to(c.start);
                 }
             }
@@ -927,7 +936,7 @@ impl Session {
         for t in &mut s.tracks {
             if let Ok(seq) = t.sequence() {
                 let swing = t.lane.swing;
-                for c in &mut t.lane.clips {
+                for c in t.lane.clips.iter_mut().filter(|c| !c.audio) {
                     *c = c.loose(seq.bpm, swing);
                 }
             }
@@ -944,7 +953,7 @@ impl Session {
         };
         for t in &mut s.tracks {
             if t.sequence().is_ok() {
-                let clips = t.lane.clips.iter_mut();
+                let clips = t.lane.clips.iter_mut().filter(|c| !c.audio);
                 clips.for_each(|c| c.start = moved.to(c.start));
             }
         }

@@ -5,6 +5,7 @@
 //! and the printed arrangement share it, so they agree on every frame.
 use super::takes::rounds::{Plays, Rounds};
 use super::{
+    mixed::Kind,
     notefx::{Part, Plan, Song, Turn},
     *,
 };
@@ -590,7 +591,7 @@ impl Clip {
     /// The end of a printed hand-over is there for its audio only, and so is
     /// the odd frame that keeps a loop in time.
     pub fn sounds_notes(&self) -> bool {
-        !self.blend.iter().any(|e| e.out)
+        !self.audio && !self.blend.iter().any(|e| e.out)
     }
     /// This clip's part of one hand-over that began `age` frames before it.
     fn blended(mut self, age: u64, out: bool) -> Self {
@@ -737,13 +738,18 @@ fn continues(new: &Arc<Media>, old: &Arc<Media>) -> bool {
 }
 
 impl Track {
-    /// Whether slots of this track record notes rather than audio.
+    /// Whether this track has notes. It may have clips of audio beside them.
     pub fn takes_notes(&self) -> bool {
-        self.sequence().is_ok()
+        self.lane.takes_notes()
     }
     /// Whether this track still holds all the audio another state of it had.
     pub fn continues(&self, old: &Track) -> bool {
-        continues(&self.media, &old.media)
+        // Clips of audio move to a tape once there are notes beside them.
+        let sound = match (old.sounds(), self.sounds()) {
+            (Some(old), Some(new)) => continues(new, old),
+            (old, _) => old.is_none(),
+        };
+        sound && (!old.takes_notes() || self.takes_notes() && continues(&self.media, &old.media))
     }
     /// Record `bars` of notes behind this track's own, and return the clip
     /// that plays the first `len` frames of them.
@@ -766,7 +772,14 @@ impl Track {
     /// Existing clips keep their place. `skip` is where the part starts in the
     /// file. Frames the file does not have are silent.
     pub fn append_take(&self, path: &Path, skip: i64, len: u64) -> Result<Self> {
-        ensure!(!self.takes_notes(), "This track records notes");
+        if self.takes_notes() {
+            let mut next = self.clone();
+            next.on_audio(|t| {
+                *t = t.append_take(path, skip, len)?;
+                Ok(())
+            })?;
+            return Ok(next);
+        }
         let found = wave::open(path).context("Unexpected take format")?;
         let lead = (-skip).clamp(0, len as i64) as u64;
         let first = skip.max(0) as u64;
@@ -859,7 +872,7 @@ impl Track {
                 Ok(clip)
             }
             (_, Ok(_)) => bail!(
-                "{} plays notes. Choose an audio track for this clip",
+                "The notes of {} do not take in a clip of audio",
                 self.lane.name
             ),
             _ if continues(&self.media, &from.media)
@@ -886,7 +899,6 @@ impl Track {
         }
     }
     fn append_take_of(&self, from: &Track, c: &Clip) -> Result<Self> {
-        ensure!(!self.takes_notes(), "This track records notes");
         let mut reader = from.media.reader()?;
         let mut block = vec![0f32; 1 << 15];
         let media = splice(&self.media, self.media.frames, |write| {
@@ -984,8 +996,7 @@ impl Session {
         ensure!(clip.len > 0 && clip.valid_launch(), "Invalid clip settings");
         Ok(())
     }
-    /// Put a clip that belongs to `from` into a slot, on any track that can
-    /// play it.
+    /// Put a clip that belongs to `from` into a slot of any track.
     pub fn paste_slot(&mut self, from: &Track, c: &Clip, track: usize, slot: usize) -> Result<()> {
         self.bring_slot(from, c, track, slot, false)
     }
@@ -1000,14 +1011,11 @@ impl Session {
     ) -> Result<()> {
         let count = self.scene_count();
         ensure!(slot < count, "Choose a slot from 1 to {count}");
-        let live = self.played(from);
-        let t = self.tracks.get_mut(track).context("Choose a track")?;
-        if let Some(why) = live.filter(|_| !t.takes_notes()) {
-            bail!(notefx::Unplayed(from.lane.name.clone(), why));
-        }
-        let clip = t.graft(from, c)?;
+        let clip = self.graft(track, from, c)?;
         let clip = if linked { clip } else { clip.unlinked() };
-        self.put_slot(track, slot, Some(clip))
+        self.put_slot(track, slot, Some(clip))?;
+        self.tracks[track].settle_kinds();
+        Ok(())
     }
     /// Add notes to a track that keeps its length, as after an overdub.
     pub fn add_notes(&mut self, track: usize, notes: &[Note]) -> Result<()> {
@@ -1076,7 +1084,8 @@ impl Session {
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         let c = t.lane.launched(slot).context("This slot is empty")?;
         let c = c.into_owned();
-        if t.lane.phrased() || !t.takes_notes() && c.launch.is_some() && c.whole_loop() {
+        let keys = t.keys(&c);
+        if keys && t.lane.phrased() || !keys && c.launch.is_some() && c.whole_loop() {
             return self.arrange_clip(track, &c, at);
         }
         let motion = Motion::new(&c, bpm);
@@ -1084,12 +1093,12 @@ impl Session {
             let (a, b) = c.loop_range();
             // The way into the loop, and one whole cycle. Notes must not begin
             // another one, however short.
-            let keys = t.takes_notes();
             a.saturating_sub(motion.entry()) + if keys { motion.cycle(1) } else { b - a }
         } else {
             c.len - motion.entry()
         };
         ensure!(at + len <= MAX_FRAMES, "Timeline limit reached");
+        t.cut_covered((at, at + len));
         let old = &t.lane.clips;
         let around = |c: &Clip| [c.slice(0, at), c.slice(at + len, MAX_FRAMES)];
         let mut clips: Vec<Clip> = old.iter().flat_map(around).flatten().collect();
@@ -1097,7 +1106,6 @@ impl Session {
             t.lane.slots = Some(t.lane.stand_ins(scenes));
         }
         let from = (motion.entry(), motion.entry(), 0);
-        let keys = t.takes_notes();
         pieces(&c, &motion, from, at, 0, len, keys, None, |p, _| {
             clips.push(p.unprinted());
             Ok(())
@@ -1414,6 +1422,7 @@ impl Heard {
                     }
                     add(part, place)
                 };
+                let keys = keys && !c.audio;
                 pieces(c, motion, *from, a, a - since, b - a, keys, Some((ground, *bpm)), &mut add)
             }
         }
@@ -1470,9 +1479,20 @@ impl Session {
             let keys = self.tracks[i].takes_notes();
             // As it is played: repeats one by one, and nothing that is covered.
             // Clips with events stay what they are, and parts of them are windows.
-            let own = match lane.has_events() {
-                true => ground.turned(&lane.clips),
-                false => self.tracks[i].laid_out(true),
+            let own = match (lane.has_events(), &self.tracks[i].tape) {
+                (true, Some(_)) => {
+                    let part = |kind| {
+                        let mut t = self.tracks[i].clone();
+                        t.lane.clips.retain(|c| lane.kind(c) == kind);
+                        t
+                    };
+                    let mut all = part(Kind::Notes).laid_out(true).into_owned();
+                    all.extend(ground.turned(&part(Kind::Audio).lane.clips).iter().cloned());
+                    all.sort_by_key(|c| c.start);
+                    Cow::Owned(all)
+                }
+                (true, None) => ground.turned(&lane.clips),
+                (false, _) => self.tracks[i].laid_out(true),
             };
             let mut score = Score::new(self, i, (laps > 1).then_some(lap))?;
             // Which play of its notes each clip of the arrangement is.
@@ -1491,7 +1511,8 @@ impl Session {
                     rest.to_mut().cut_covered((0, end));
                 }
                 let place = |c: &Clip| {
-                    let same = |x: &Clip| (x.start, x.offset) == (c.start, c.offset);
+                    let at = |x: &Clip| (x.start, x.offset, x.audio);
+                    let same = |x: &Clip| at(x) == at(c);
                     places[own.iter().position(same)?]
                 };
                 let all = rest.lane.clips.iter().enumerate();
@@ -1582,7 +1603,7 @@ impl Session {
                 changed |= !matches!(after, Heard::Arrangement);
                 let before = std::mem::replace(&mut state, after);
                 if let (Heard::Clip(c, motion, from, _), Some(score), true) =
-                    (&state, &mut score, e.joins)
+                    (&state, &mut score, e.joins && !matches!(&state, Heard::Clip(c, ..) if c.audio))
                 {
                     let by = Place::of_round(c, motion.turn(*from, 0), e.frame);
                     score.replaced(e.frame, &by);
@@ -1939,16 +1960,30 @@ mod tests {
         let path = dir.path().join("pasted.tcs");
         s.save(&path, false)?;
         assert_eq!(left(&Session::open(&path)?.tracks[1])?, left(&s.tracks[1])?);
-        // Audio cannot become notes. Nothing changes when it is refused.
+        // Onto a track with notes audio stays audio, beside them.
         s.tracks
             .push(synth(120, vec![(0, 60, 90)], Voice::Sine, 0)?);
-        let before = s.tracks[2].lane.clone();
-        assert!(s.paste_slot(&far, &clip(0, 100), 2, 0).is_err());
-        assert_eq!(s.tracks[2].lane, before);
-        // Notes become audio, as they sound.
         let keys = s.tracks[2].clone();
+        s.paste_slot(&far, &clip(0, 100), 2, 3)?;
+        let t = &s.tracks[2];
+        let got = t.lane.slot(3).unwrap();
+        assert!(got.audio && t.keys(&t.lane.clips[0]));
+        let tape = left(&Track {
+            media: t.media_of(got).clone(),
+            ..t.clone()
+        })?;
+        assert_eq!(tape[got.offset as usize..][..100], left(&far)?[..100]);
+        // Notes stay notes on a track of audio, whose own clips stay audio.
+        let own = left(&s.tracks[0])?;
         s.paste_slot(&keys, &keys.lane.clips[0], 0, 1)?;
-        assert_eq!(left(&s.tracks[0])?[7_777..], left(&keys)?);
+        let t = &s.tracks[0];
+        assert!(t.keys(t.lane.slot(1).unwrap()) && t.lane.mute_keys());
+        assert_eq!(t.sequence()?.notes.len(), 1);
+        let tape = left(&Track {
+            media: t.media_for(crate::session::mixed::Kind::Audio).clone(),
+            ..t.clone()
+        })?;
+        assert_eq!(tape[..own.len()], own);
         Ok(())
     }
 

@@ -257,6 +257,38 @@ fn a_performance_runs_past_the_end_and_prints_as_one_undo_step() -> Result<()> {
     Ok(())
 }
 
+/// A track of notes plays a slot of audio to the frame, and printing keeps it.
+#[test]
+fn a_track_of_notes_plays_and_prints_a_slot_of_audio() -> Result<()> {
+    let mut app = studio()?;
+    let from = app.now.session.tracks[0].clone();
+    let clip = from.lane.slot(0).cloned().unwrap();
+    // Its own notes are far shorter than the audio.
+    app.now.session.paste_slot(&from, &clip, 2, 0)?;
+    app.now.session.tracks[0].lane.slots.as_mut().unwrap()[0] = None;
+    app.live.capture = true;
+    app.now.track = 2;
+    let mut rig = Rig::new(app)?;
+    rig.key(Key::Enter(false))?;
+    rig.run(960_000)?;
+    assert_eq!(rig.state(2, 0), Now::Playing);
+    for n in (96_200..960_000).step_by(997) {
+        assert_eq!(rig.at(n), mark((n - 96_000) % 96_000), "frame {n}");
+    }
+    let end = rig.played;
+    rig.app.action(Play)?;
+    let s = &rig.app.now.session;
+    assert_eq!(s.end(), end);
+    let l = &s.tracks[2].lane;
+    let sounds = l.clips.iter().filter(|c| c.audio && c.heard());
+    assert_eq!(sounds.map(|c| c.len).sum::<u64>(), end - 96_000);
+    let heard = crate::audio::tests::render(s)?;
+    for n in (96_200..950_000).step_by(997) {
+        assert_eq!(heard[n * 2], rig.at(n as u64), "frame {n} of the print");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_loop_stays_on_below_a_performance() -> Result<()> {
     let mut app = studio()?;
@@ -433,8 +465,12 @@ fn slots_and_scenes_are_copied_cut_pasted_and_moved_by_keys() -> Result<()> {
     // The audio came along, behind what the track had.
     let c = app.now.session.tracks[1].lane.slot(2).unwrap();
     assert_eq!((c.offset, c.len), (192_000, 96_000));
-    // Audio does not turn into notes, and an occupied slot is not lost.
-    assert!(app.grid_key(Key::Carry(0, 1), false).is_err());
+    // On a track with notes it stays audio, and it comes back as it was.
+    app.grid_key(Key::Carry(0, 1), false)?;
+    let t = &app.now.session.tracks[2];
+    assert!(t.takes_notes() && t.lane.slot(2).is_some_and(|c| c.audio));
+    app.grid_key(Key::Carry(0, -1), false)?;
+    assert!(app.now.session.tracks[1].lane.slot(2).is_some_and(|c| !c.audio));
     app.grid_key(Key::Carry(0, -1), false)?;
     app.live.slot = 5;
     app.grid_key(Key::Cut, false)?;
@@ -996,8 +1032,11 @@ fn slots_and_scenes_are_dragged_by_the_pointer() -> Result<()> {
     assert_eq!(held(&app), (vec![0, 6], vec![], vec![]));
     drag(&mut app, 150., (250., 510.), false)?;
     assert_eq!(held(&app), (vec![0], vec![1], vec![]));
-    // Not onto notes, not outside, and not while the button is still down.
-    assert!(drag(&mut app, 250., (350., 510.), false).is_err());
+    // Onto a track with notes as well.
+    drag(&mut app, 250., (350., 510.), false)?;
+    assert_eq!(held(&app), (vec![0], vec![], vec![1]));
+    app.action(Undo)?;
+    // Not outside, and not while the button is still down.
     drag(&mut app, 50., (700., 300.), false)?;
     app.press(50., 510.)?;
     app.motion(150., 510.);

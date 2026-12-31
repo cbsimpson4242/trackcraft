@@ -7,8 +7,9 @@
 //! that it has: its place, its length in the arrangement, its launch settings,
 //! its fades, its level and its automation. On the track of the pattern the
 //! clip is linked with it afterwards. Another track gets the content for itself,
-//! since links do not reach across tracks, and one that has the same already
-//! takes that.
+//! since links do not reach across tracks, and one that has the same notes
+//! already takes those. A pattern keeps its kind: an empty slot of any track
+//! takes notes or audio, and a clip only what is of its own kind.
 //!
 //! Clips are equal when they would play the same with the other's content. What
 //! lies hidden beyond their edges does not count, and is gone where a clip takes
@@ -22,6 +23,7 @@ use super::{
 };
 use crate::session::{
     launcher::{Rail, Sweep},
+    mixed::Kind,
     takes::Place,
 };
 use std::collections::HashMap;
@@ -211,7 +213,8 @@ impl Track {
             return None;
         }
         if a.notes.is_none() || b.notes.is_none() {
-            if a.notes.is_some() != b.notes.is_some() || a.is_blank() || b.is_blank() {
+            let differ = a.notes.is_some() != b.notes.is_some() || a.past != b.past;
+            if differ || a.is_blank() || b.is_blank() {
                 return None;
             }
             let (a, mut b) = (a.opened(), b.opened());
@@ -339,19 +342,22 @@ impl Session {
         let (Some(a), Some(b)) = (self.tracks.get(from.0), self.tracks.get(to.0)) else {
             return Some("Choose a track");
         };
-        match (a.takes_notes(), b.takes_notes()) {
-            (true, false) => return Some("This track plays audio"),
-            (false, true) => return Some("This track plays notes"),
-            _ => {}
-        }
         if let Place::Slot(j) = to.1 {
             if self.sweep(Rail::Track(to.0), j).is_some() {
                 return Some("This slot holds automation");
             }
         }
-        let c = self.at_spot(to);
-        if matches!(to.1, Place::Clip(_)) && c.is_none_or(Clip::is_blank) {
+        let c = self.at_spot(to).filter(|c| !c.is_blank());
+        if matches!(to.1, Place::Clip(_)) && c.is_none() {
             return Some("Select a clip first");
+        }
+        // An empty slot takes either kind, a clip only its own.
+        if let Some((x, c)) = self.at_spot(from).zip(c) {
+            match (a.kind(x), b.kind(c)) {
+                (Kind::Notes, Kind::Audio) => return Some("This clip plays audio"),
+                (Kind::Audio, Kind::Notes) => return Some("This clip plays notes"),
+                _ => {}
+            }
         }
         if c.is_some_and(|c| c.takes.is_some()) {
             return Some("Flatten the takes of this clip first");
@@ -402,7 +408,7 @@ impl Session {
             }
             None => {
                 let bare = shape.unlinked();
-                let new = self.tracks[to.0].graft(&source, &bare)?;
+                let new = self.graft(to.0, &source, &bare)?;
                 match self.twin(to.0, &new, slot(to.1)) {
                     Some((p, mut twin)) => {
                         let t = &mut self.tracks[to.0];
@@ -432,6 +438,7 @@ impl Session {
             });
             (new.start, new.off, new.comment) = (0, false, String::new());
             self.put_slot(to.0, j, Some(new))?;
+            self.tracks[to.0].settle_kinds();
             return Ok(linked);
         };
         let mut out = match new.notes.is_some() {
@@ -441,6 +448,8 @@ impl Session {
                 out.moved(new.offset as i64 - out.offset as i64);
                 out.offset = new.offset;
                 out.reel = new.reel.clone();
+                // Its sound has been through the devices, or it has not.
+                out.past = new.past;
                 out
             }
         };
@@ -631,10 +640,10 @@ impl Track {
 // ------------------------------------------------------------------- names
 
 /// What a new clip is, for its name.
-fn kind(notes: bool) -> &'static str {
-    match notes {
-        true => "notes",
-        false => "audio",
+fn word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Notes => "notes",
+        Kind::Audio => "audio",
     }
 }
 
@@ -669,10 +678,10 @@ impl Session {
         for &(i, p) in spots {
             let Some(t) = self.tracks.get(i) else { continue };
             let bare = |c: &&Clip| !c.is_blank() && c.name().is_empty();
-            if t.lane.at_place(p).filter(bare).is_none() {
+            let Some(c) = t.lane.at_place(p).filter(bare) else {
                 continue;
-            }
-            let name = self.next_name(&t.lane.name, kind(t.takes_notes()));
+            };
+            let name = self.next_name(&t.lane.name, word(t.kind(c)));
             if let Some(c) = self.tracks[i].lane.at_place_mut(p) {
                 c.set_cue(|x| x.name = name);
             }

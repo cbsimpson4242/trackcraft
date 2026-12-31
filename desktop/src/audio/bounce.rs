@@ -80,6 +80,10 @@ pub struct Tap {
     pub point: Point,
     /// With the returns of all buses that it sends to. Alone in its render.
     pub returns: bool,
+    /// Its sound goes back to the track as a clip of audio, so it is taken
+    /// where such a clip comes in: ahead of a patch that listens to the track,
+    /// and behind the devices ahead of the dynamics.
+    pub alone: bool,
     /// In order, none over another.
     pub cuts: Vec<Cut>,
 }
@@ -160,6 +164,10 @@ fn open(s: &mut Session, taps: &[Tap]) {
             Spot::Track(i) => {
                 let lane = &mut s.tracks[i].lane;
                 lane.mute = false;
+                if tap.point == Point::Raw {
+                    // This is ahead of the way in that they have.
+                    lane.all_clips_mut().for_each(|c| c.past = false);
+                }
                 // Tracks that are turned all the way down are not even read.
                 if tap.point != Point::Strip && lane.volume == 0. {
                     lane.volume = 1.;
@@ -242,7 +250,8 @@ pub fn side(s: &Session, tap: &Tap) -> Option<routing::Side> {
 enum Port {
     /// Ahead of the devices of a track, this many frames late.
     Ear(usize, u64),
-    Pre(usize, Wait),
+    /// Behind the devices, with or without what the dynamics do.
+    Pre(usize, Wait, bool),
     /// Nodes that leave together.
     Nodes(Vec<usize>),
     /// One behind its fader and ahead of the crossfader.
@@ -281,7 +290,13 @@ impl Port {
                 let source = g.sources.get_mut(i).context("Choose a track")?;
                 let t = &s.tracks[i];
                 source.ear = Some(Box::new(Ear {
-                    patched: !source.instrument && t.lane.modular.active() && t.sequence().is_ok(),
+                    patched: match tap.alone {
+                        true => source.patched(),
+                        false => {
+                            let notes = t.sequence().is_ok();
+                            !source.instrument && t.lane.modular.active() && notes
+                        }
+                    },
                     at: 0,
                     pcm: vec![],
                 }));
@@ -303,7 +318,7 @@ impl Port {
                     router.listen(i);
                     wait = router.late(i).1;
                 }
-                Self::Pre(i, Wait::new(wait))
+                Self::Pre(i, Wait::new(wait), !tap.alone)
             }
             (Spot::Track(i), Point::Strip) => Self::Nodes(vec![i]),
             (Spot::Bus(id), Point::Strip) => Self::Nodes(vec![node(id).context("No such bus")?]),
@@ -327,13 +342,13 @@ impl Port {
                 std::mem::swap(&mut ear.pcm, out);
                 ear.at as i64 - *late as i64
             }
-            Self::Pre(i, wait) => {
+            Self::Pre(i, wait, turned) => {
                 out.extend_from_slice(&g.mixer.heard(*i).unwrap_or(&[])[..len]);
                 wait.run(out);
                 let Some(router) = &g.router else {
                     return first;
                 };
-                if let Some(gains) = router.gains(*i) {
+                if let Some(gains) = router.gains(*i).filter(|_| *turned) {
                     for (f, g) in out.chunks_exact_mut(2).zip(gains) {
                         f.iter_mut().for_each(|x| *x *= g);
                     }
@@ -745,7 +760,7 @@ impl Graph {
 pub fn take_slot(
     s: &Session,
     (track, slot): (usize, usize),
-    point: Point,
+    (point, alone): (Point, bool),
     tail: Option<u64>,
     dir: &Path,
     share: Share,
@@ -764,6 +779,7 @@ pub fn take_slot(
         spot: Spot::Track(track),
         point,
         returns: false,
+        alone,
         cuts: vec![],
     };
     open(&mut s, std::slice::from_ref(&tap));

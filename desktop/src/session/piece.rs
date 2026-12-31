@@ -5,7 +5,7 @@
 //!
 //! What is kept for other projects says nothing about the machine that it was
 //! made on, see `uproot`.
-use super::{folders::Place, transfer::Tracks, *};
+use super::{folders::Place, mixed::Kind, transfer::Tracks, *};
 use crate::audio::{
     automation::Param,
     io::{Jack, Side},
@@ -115,14 +115,21 @@ impl Session {
             guests: s.guests.clone(),
             ..Default::default()
         };
+        let pace = self.pace();
         for t in &mut self.tracks {
-            let stays = if t.takes_notes() {
-                keep.clips
-            } else {
-                keep.audio
-            };
-            if !stays {
-                *t = t.emptied()?;
+            for kind in Kind::ALL {
+                let stays = match kind {
+                    Kind::Notes => keep.clips,
+                    Kind::Audio => keep.audio,
+                };
+                if stays {
+                    continue;
+                }
+                if t.only(kind) {
+                    *t = t.emptied()?;
+                } else if t.tape.is_some() {
+                    t.without(kind, pace)?;
+                }
             }
             if keep.automation {
                 continue;

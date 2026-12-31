@@ -9,6 +9,8 @@ use audio::simulated::{Mouth, Output};
 mod events;
 #[path = "record/joint_session_tests.rs"]
 mod joint;
+#[path = "record/mixed_tests.rs"]
+mod mixed;
 
 const N: u64 = 512;
 const BEAT: u64 = 24_000;

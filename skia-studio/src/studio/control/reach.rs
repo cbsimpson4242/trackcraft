@@ -750,6 +750,11 @@ impl<'a> Reach<'a> {
             Field::Mute => l.mute.into(),
             Field::Solo => l.solo.into(),
             Field::Arm => self.a.live.armed(i).into(),
+            Field::Records => {
+                let all = session::takes::Wanted::ALL;
+                let at = all.iter().position(|w| *w == l.record.takes);
+                at.unwrap_or(0).into()
+            }
             Field::Monitor => {
                 let all = session::takes::Monitor::ALL;
                 let at = all.iter().position(|m| *m == l.record.monitor);
@@ -838,6 +843,16 @@ impl<'a> Reach<'a> {
                         s.tracks[i].lane.look.color = color;
                         Ok(())
                     });
+                    self.say(done);
+                }
+            }
+            Field::Records => {
+                let want = number(v)?.round() as i32;
+                let all = session::takes::Wanted::ALL;
+                let now = all.iter().position(|w| *w == l.record.takes);
+                let now = now.unwrap_or(0) as i32;
+                if want != now {
+                    let done = self.a.kinds_step(i, want - now);
                     self.say(done);
                 }
             }
@@ -1042,6 +1057,9 @@ impl World for Reach<'_> {
                     Part::Start => beat(c.start).into(),
                     Part::Length => (beat(c.start + c.len) - beat(c.start)).into(),
                     Part::Loops => c.loops().into(),
+                    Part::Audio => (!t.lane.keys(c)).into(),
+                    Part::Devices if t.lane.keys(c) => Value::None,
+                    Part::Devices => (!c.past).into(),
                     Part::Linked => t.lane.linked_at(session::takes::Place::Clip(a.now.clip)).into(),
                 }
             }
@@ -1304,6 +1322,10 @@ impl World for Reach<'_> {
                     self.a.envelope.mode = mode;
                     self.a.status = format!("Automation   •   {}", envelope::MODES[mode]);
                 }
+            }
+            Spot::Clip(Part::Devices) => {
+                let done = self.a.clip_through(v.yes());
+                self.say(done);
             }
             Spot::Clip(Part::Loops) => {
                 let a = &self.a;

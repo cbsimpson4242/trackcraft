@@ -17,7 +17,7 @@
 pub use super::media::Tape;
 mod comp;
 pub mod rounds;
-use super::{edits::Cut, media::Build, sequence::Expression, stretch::Progress, *};
+use super::{edits::Cut, media::Build, mixed::Kind, sequence::Expression, stretch::Progress, *};
 use crate::audio::{
     automation::{self, Curve, Point},
     routing::{self, Key},
@@ -114,6 +114,21 @@ pub struct Takes {
     pub(super) stretched: bool,
 }
 
+/// Which kinds of clips a recording makes on a track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Wanted {
+    /// Notes where something plays them, else audio.
+    #[default]
+    Usual,
+    Notes,
+    Audio,
+    /// Both at once, each into a clip of its own.
+    Both,
+}
+impl Wanted {
+    pub const ALL: [Self; 4] = [Self::Usual, Self::Notes, Self::Audio, Self::Both];
+}
 /// What a track records, and whether it is heard on the way in. Notes come
 /// from the port and channel of the track's MIDI settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +138,8 @@ pub struct Setup {
     pub input: Input,
     #[serde(skip_serializing_if = "plain")]
     pub monitor: Monitor,
+    #[serde(skip_serializing_if = "plain")]
+    pub takes: Wanted,
 }
 impl Setup {
     pub fn is_default(&self) -> bool {
@@ -455,6 +472,14 @@ pub struct Pass {
     pub take: Take,
     /// Notes are added to what the clip plays there already.
     pub over: bool,
+}
+impl Pass {
+    pub fn kind(&self) -> Kind {
+        match self.take.from {
+            Some(_) => Kind::Audio,
+            None => Kind::Notes,
+        }
+    }
 }
 
 /// Whether two ranges share a frame.
@@ -919,7 +944,9 @@ impl Track {
         len: u64,
         mut fill: impl FnMut(u64, &mut [f32]) -> Result<()>,
     ) -> Result<u64> {
-        ensure!(!self.takes_notes(), "This track records notes");
+        if self.takes_notes() {
+            return self.on_audio(|t| t.append_audio(len, fill));
+        }
         ensure!(
             self.media.frames + len <= MAX_MEDIA,
             "A track holds up to 24 hours of audio"
@@ -940,7 +967,9 @@ impl Track {
     /// A stretch of a recording behind the media, without a copy. `skip` is
     /// where it starts there. Frames the recording does not have are silent.
     pub fn append_tape(&mut self, tape: &Tape, skip: i64, len: u64) -> Result<u64> {
-        ensure!(!self.takes_notes(), "This track records notes");
+        if self.takes_notes() {
+            return self.on_audio(|t| t.append_tape(tape, skip, len));
+        }
         ensure!(
             len > 0 && self.media.frames + len <= MAX_MEDIA,
             "A track holds up to 24 hours of audio"
@@ -1105,7 +1134,14 @@ impl Session {
     /// Put recorded passes on a track, in order. Every clip that a pass touches
     /// keeps its part as another take, and grows over free time beside it. Time
     /// without a clip gets one. Returns the clips that were recorded into.
+    ///
+    /// Notes go into clips of notes and audio goes into clips of audio, which
+    /// may lie at the same place.
     pub fn lay_passes(&mut self, track: usize, passes: &[Pass]) -> Result<Vec<usize>> {
+        let t = self.tracks.get(track).context("Choose a track")?;
+        if !passes.iter().all(|p| t.only(p.kind())) {
+            return self.lay_kinds(track, passes);
+        }
         if self.winds(track) {
             return self.straight(track, |s, to| {
                 let all: Vec<Pass> = passes.iter().map(|p| p.placed(to)).collect();
@@ -1185,6 +1221,22 @@ impl Session {
         self.tracks[track] = t;
         Ok(out)
     }
+    fn lay_kinds(&mut self, track: usize, passes: &[Pass]) -> Result<Vec<usize>> {
+        let mut next = self.clone();
+        let mut done = vec![];
+        for kind in Kind::ALL {
+            let own: Vec<Pass> = passes.iter().filter(|p| p.kind() == kind).cloned().collect();
+            if !own.is_empty() {
+                let laid = next.on_half(track, kind, |s| s.lay_passes(track, &own))?;
+                done.extend(laid.into_iter().map(|n| (kind, n)));
+            }
+        }
+        *self = next;
+        let lane = &self.tracks[track].lane;
+        let mut out: Vec<usize> = done.iter().filter_map(|d| lane.nth(d.0, d.1)).collect();
+        out.sort_unstable();
+        Ok(out)
+    }
     /// A clip for a pass over empty time. Clips of notes begin on a bar and
     /// last whole ones, where there is room for that. Returns the clip and the
     /// length of its comp.
@@ -1254,7 +1306,8 @@ impl Session {
     /// Put recorded passes into a slot, over the clip that it may have. They
     /// count from the start of the slot's clip.
     /// `tidy` takes audio that nothing plays any more out of the media, which
-    /// an engine that plays the slots has to be told about.
+    /// an engine that plays the slots has to be told about. A slot holds one
+    /// clip: notes take the place of audio that was there, and the reverse.
     pub fn lay_in_slot(
         &mut self,
         track: usize,
@@ -1274,6 +1327,16 @@ impl Session {
         plays: Option<usize>,
         tidy: bool,
     ) -> Result<()> {
+        let kind = passes.first().context("Nothing was recorded")?.kind();
+        ensure!(
+            passes.iter().all(|p| p.kind() == kind),
+            "A slot takes notes or audio, not both at once"
+        );
+        let t = self.tracks.get(track).context("Choose a track")?;
+        if !t.only(kind) {
+            let at = (kind, Place::Slot(slot));
+            return self.at_half(track, at, |s, _| s.lay_rounds(track, slot, passes, plays, tidy));
+        }
         if self.winds(track) {
             // Slots are at one tempo, but the notes are shared with the clips.
             return self.straight(track, |s, _| s.lay_rounds(0, slot, passes, plays, tidy));
@@ -1337,6 +1400,9 @@ impl Session {
         p: Place,
         edit: impl FnOnce(&mut Takes) -> Result<Vec<(u64, u64)>>,
     ) -> Result<()> {
+        if let Some(at) = self.halved(track, p) {
+            return self.at_half(track, at, |s, p| s.edit_takes(track, p, edit));
+        }
         self.takes(track, p)?;
         if self.winds(track) {
             return self.straight_takes(track, p, edit, Track::resume, |t, p, changed| {
@@ -1359,6 +1425,9 @@ impl Session {
     /// stays as events. Takes of notes stay below what was written, until they
     /// are removed.
     pub fn flatten_takes(&mut self, track: usize, p: Place) -> Result<()> {
+        if let Some(at) = self.halved(track, p) {
+            return self.at_half(track, at, |s, p| s.flatten_takes(track, p));
+        }
         let t = self.takes(track, p)?;
         ensure!(!t.flat, "This comp is written out already");
         if !self.tracks[track].takes_notes() {
@@ -1372,6 +1441,9 @@ impl Session {
     }
     /// Let go of the takes. The clip goes on playing what it does.
     pub fn drop_takes(&mut self, track: usize, p: Place) -> Result<()> {
+        if let Some(at) = self.halved(track, p) {
+            return self.at_half(track, at, |s, p| s.drop_takes(track, p));
+        }
         let mut t = self.tracks.get(track).context("Select a clip")?.clone();
         let old = t.leave_takes(p)?;
         t.reclaim(old.iter())?;
@@ -1380,6 +1452,9 @@ impl Session {
     }
     /// Remove one take, and its audio if nothing else plays it.
     pub fn remove_take(&mut self, track: usize, p: Place, k: usize) -> Result<()> {
+        if let Some(at) = self.halved(track, p) {
+            return self.at_half(track, at, |s, p| s.remove_take(track, p, k));
+        }
         self.takes(track, p)?;
         if self.winds(track) {
             return self.straight(track, |s, _| s.remove_take(0, p, k));
@@ -1427,6 +1502,9 @@ impl Session {
         cut: Cut,
         progress: &Progress,
     ) -> Result<Vec<u64>> {
+        if let Some((s, p)) = self.aside(track, p)? {
+            return s.comp_cuts(track, p, take, cut, progress);
+        }
         let takes = self.takes(track, p)?;
         let t = &self.tracks[track];
         let c = t.lane.at_place(p).context("Select a clip")?;
@@ -1470,8 +1548,11 @@ impl Session {
     }
     /// The same for the last few takes.
     pub fn quantize_last(&mut self, track: usize, p: Place, grid: u32, n: usize) -> Result<()> {
+        if let Some(at) = self.halved(track, p) {
+            return self.at_half(track, at, |s, p| s.quantize_last(track, p, grid, n));
+        }
         let t = self.tracks.get(track).context("Choose a track")?;
-        ensure!(t.takes_notes(), "This track records audio");
+        ensure!(t.takes_notes(), "Select takes of notes");
         if self.winds(track) {
             return self.straight(track, |s, _| s.quantize_last(0, p, grid, n));
         }

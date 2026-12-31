@@ -9,7 +9,7 @@ use crate::studio::{
 };
 use session::takes::{
     rounds::{Plays, Rounds},
-    Pass, Place, Take as One,
+    Pass, Place, Take as One, Wanted,
 };
 
 const BAR: u64 = 96_000;
@@ -249,6 +249,60 @@ fn rounds_of_notes_are_takes_that_do_not_join() -> Result<()> {
     command(&mut r, "launcher.best")?;
     assert_eq!(whole(&r, 2, 4), Some(0));
     assert!(r.app.take_best().is_err(), "it plays already");
+    r.app.pause()
+}
+
+/// Armed for both kinds, a track goes round in two slots. Each has the same
+/// rounds as takes, with the same marks, and the notes play on.
+#[test]
+fn rounds_of_both_kinds_go_into_two_slots() -> Result<()> {
+    let mut app = studio()?;
+    let s = &mut app.now.session;
+    let l = &mut s.launcher;
+    (l.take_bars, l.rounds, l.plays) = (1, Rounds::Count(2), Plays::Best);
+    s.tracks[2].lane.record.takes = Wanted::Both;
+    s.tracks[2].lane.record.input = s.tracks[1].lane.record.input;
+    // The slot between them holds automation, which nobody records over.
+    s.put_sweep(session::launcher::Rail::Track(2), 3, Some(session::launcher::Sweep::new(4)))?;
+    app.arm(2)?;
+    app.now.track = 2;
+    app.live.slot = 2;
+    let mut r = Rig::new(app)?;
+    r.app.set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    r.run(10_240)?;
+    r.sing(2, 2, r.played)?;
+    r.run(BAR + 24_512)?;
+    let on = LiveMidi::On { channel: 0, key: 60, velocity: 100 };
+    r.app.live_midi(r.time(BAR + 24_000), on, 0);
+    r.run(BAR + 36_864)?;
+    r.app.live_midi(r.time(BAR + 36_000), LiveMidi::Off { channel: 0, key: 60 }, 0);
+    command(&mut r, "launcher.mark")?;
+    r.run(3 * BAR + 24_064)?;
+    r.mic = None;
+    r.finish()?;
+    r.run(4 * BAR)?;
+    let lane = &r.app.now.session.tracks[2].lane;
+    let filled: Vec<_> = (0..8).filter(|j| lane.slot(*j).is_some()).collect();
+    assert_eq!(filled, [2, 4], "{}", r.app.status);
+    assert!(lane.keys_at(Place::Slot(2)) && !lane.keys_at(Place::Slot(4)));
+    let names = [2, 4].map(|j| lane.slot(j).unwrap().name());
+    assert_eq!(names, ["Keys notes 1", "Keys audio 1"]);
+    for j in [2, 4] {
+        assert_eq!((lens(&r, 2, j), whole(&r, 2, j)), (vec![BAR; 2], Some(0)));
+        let t = r.app.now.session.takes(2, Place::Slot(j))?;
+        assert_eq!(t.takes.iter().map(|t| t.mark).collect::<Vec<_>>(), [1, 0]);
+    }
+    let t = &r.app.now.session.tracks[2];
+    let c = t.lane.slot(4).unwrap();
+    let mut x = vec![0f32; c.len as usize * 2];
+    let mut scratch = x.clone();
+    c.mix(&mut t.media_of(c).reader()?, c.offset, &mut x, &mut scratch)?;
+    assert!((128..BAR).all(|n| x[n as usize * 2] == sung(BAR + n)));
+    assert_eq!(r.state(2, 2), Now::Playing);
+    // Another take of the audio goes round in its own slot.
+    r.app.live.slot = 4;
+    command(&mut r, "launcher.best").unwrap_err();
+    assert_eq!(r.app.undo.len(), 1);
     r.app.pause()
 }
 

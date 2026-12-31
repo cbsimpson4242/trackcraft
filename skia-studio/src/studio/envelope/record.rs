@@ -688,7 +688,7 @@ pub(in crate::studio) fn one_move(old: &Session, new: &Session) -> Option<(Owner
         Owner::Track(i) | Owner::Clip(i, _) => {
             // Clips follow a render of new instrument settings.
             let (a, b) = (&trial.tracks[i], &new.tracks[i]);
-            let media = std::sync::Arc::ptr_eq(&a.media, &b.media);
+            let media = a.same_audio(b);
             a.lane == b.lane && (media || param.played())
         }
         Owner::PROJECT => {

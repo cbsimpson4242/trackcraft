@@ -306,7 +306,7 @@ fn waves(d: &mut Draw<'_>, v: &View<'_>, g: &Stage, s: &Scene, t: &Track, hue: u
         let at = |i: usize| (g.start + i as f64 * step).max(0.) as u64;
         let all: Vec<(f32, f32)> = (0..n)
             .map(|i| {
-                let p = s.c.crest(&t.media, (at(i), at(i + 1)));
+                let p = s.c.crest(t.media_of(&s.c), (at(i), at(i + 1)));
                 (a.x + i as f32 / d.sx, (soft(p) * room).max(uy * 0.5))
             })
             .collect();
@@ -324,7 +324,7 @@ fn waves(d: &mut Draw<'_>, v: &View<'_>, g: &Stage, s: &Scene, t: &Track, hue: u
         }
         let zero = e.offset as f64 - e.start as f64;
         let time = |i: usize| g.start + (from + i) as f64 * step + zero;
-        let columns = v.wave.columns(&t.media, to - from, time);
+        let columns = v.wave.columns(t.media_of(&s.c), to - from, time);
         let strips: Vec<(f32, f32, f32)> = columns
             .iter()
             .enumerate()

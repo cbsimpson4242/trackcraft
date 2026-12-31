@@ -26,7 +26,7 @@ Click the arrangement or press <view.switch> to give it the keys. Then <arrange.
 title: Clips in the arrangement
 see: page.arranger, page.lanes, page.events, page.clip, page.audio-clip, page.piano, page.launcher, panel.take-lanes
 A clip is a window on a recording or on notes. Moving or trimming it changes neither, and trimming only hides what lies outside.
-Audio clips go on audio tracks and note clips on tracks with an instrument. Where audio clips overlap both are heard, and a crossfade makes the change smooth. Of note clips that overlap only one plays: the clip that starts later takes over, and the one before ends there.
+Clips of audio and clips of notes go on any track, [guide.mixed-tracks|side by side if you like]. Where audio clips overlap both are heard, and a crossfade makes the change smooth. Of note clips that overlap only one plays: the clip that starts later takes over, and the one before ends there.
 Drag a clip with Ctrl held to copy it. Drag its edges to trim it. Drag the handles at its top to fade in and out, and right-click a handle for another curve. The [panel.inspector|inspector] shows name, start, length, gain and fades of the selected clips.
 ## Copies and linked copies
 Every clip has notes of its own. A copy begins with the same notes, and an edit of one leaves the other alone.
@@ -50,7 +50,7 @@ title: Patterns
 see: page.clips, page.launcher, page.piano, page.events
 What a clip plays is its pattern: its notes, or the events of its audio. Clips that play the same are one row in this list, wherever they are, in the arrangement or in a slot. It shows the length of each pattern, how many notes it has, and where it is played. The patterns of the clip’s own track come first.
 Type part of a name, or of the name of its track, and press <choose.accept>. The clip then plays that pattern. Its place, its length in the arrangement, its fades, its level, its launch settings and its automation stay as they are, and it takes the name and the color of the pattern. A pattern that is shorter than the clip goes round until the clip is over. A slot takes the pattern with its own length, and an empty slot can take one, too.
-On the same track the clips are linked afterwards, so an edit in one is an edit in both. A clip on another track gets a copy, or is linked with a clip there that is equal already. Notes only go to tracks with an instrument, and audio only to audio tracks. A clip with takes has to be flattened first.
+On the same track the clips are linked afterwards, so an edit in one is an edit in both. A clip on another track gets a copy, or, if it is one of notes, is linked with a clip there that is equal already. A clip takes a pattern of its own kind, notes or audio. An empty slot takes either, on every track. Notes on a track with nothing to play them are silent until it gets an instrument. A clip with takes has to be flattened first.
 ## Equal clips
 “Equal clips” in the inspector and below the grid of the launcher, <clips.same>, <launcher.same> and <notes.same> make clips that are equal note for note one linked clip. With several clips selected, those among them that are equal are linked. With one, all others on its track are compared with it, in the arrangement and in slots. Nothing changes for the ear. What a clip hides beyond its edges does not count, and is gone in those that take the content of another one.
 ## Names of new clips
@@ -189,7 +189,7 @@ Choose the key from a list by typing, such as D Dorian. A key change lies in the
 # page.piano
 title: Piano roll
 see: page.velocity, page.note-tools, page.tools, page.layers, page.event-curves, page.expression, page.operators, page.step-input, page.note-detail, page.instruments
-The notes of one clip: keys from bottom to top, time from left to right. It opens on the Notes tab for a track with an instrument, and shows the selected clip or the chosen slot of the launcher.
+The notes of one clip: keys from bottom to top, time from left to right. It opens on the Notes tab for a clip of notes, and shows the selected clip or the chosen slot of the launcher.
 With the draw tool, drag on an empty place to write a note; its length follows the pointer. Drag a note to move it, drag its end to change its length, and right-click it to delete it. With the select tool the same drag frames several notes. Ctrl switches between the two while it is held.
 On the keyboard there is a note cursor. The arrows move it, <notes.insert> writes a note there, and <notes.next> goes from one note to the next. Ctrl with the arrows moves the selected notes, Alt changes their length and velocity, and Shift makes a selection or finer steps.
 - The wheel scrolls the keys, with Shift the time, with Ctrl it zooms and with Alt it changes the height of the rows.
@@ -296,7 +296,7 @@ The amount says how late every second step lands, and “Step” how large the s
 title: Takes page
 see: page.recording, panel.take-lanes, page.stretch, panel.track-ports, page.audio-connectors
 Recording from the inputs of the audio device: what each track records, punch points, and quick corrections of timing.
-Arm the tracks that should record, choose their input under “Records”, and press <transport.record>. If no track is armed, a new one is made. Punch points limit the recording to a part of the song: playback starts earlier, and only what lies between the points is kept.
+Arm the tracks that should record, choose their input under “Records”, and press <transport.record>. If no track is armed, a new one is made. “Kind” says whether a track records notes, audio, or [guide.mixed-tracks|both at once]. As it plays means notes where an instrument is, and audio elsewhere. Punch points limit the recording to a part of the song: playback starts earlier, and only what lies between the points is kept.
 “Offset frames” moves new takes earlier if they still sound late although the delay of the devices is made up for. The [page.audio-hardware|audio page] measures how much is right.
 An anchor is a quick way to correct one late sound: set it on the sound, move the playhead, and use “Move anchor”.
 ! go.takes

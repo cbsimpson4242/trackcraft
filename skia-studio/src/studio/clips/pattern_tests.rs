@@ -52,7 +52,7 @@ fn a_pattern_is_found_by_typing_and_put_in_with_a_key() -> Result<()> {
         assert_eq!(rows[a.pattern_start(Aim::Clips)].why, Some("This clip plays it already"));
         assert_eq!(rows[1].name, "Refrain");
         assert!(rows[1].about.starts_with("1 bar") && rows[1].about.contains("2 notes"), "{}", rows[1].about);
-        assert_eq!(rows[3].why, Some("This track plays notes"));
+        assert_eq!(rows[3].why, Some("This clip plays notes"));
         a.type_text("refr")?;
         keys(a, "Enter")
     })?;

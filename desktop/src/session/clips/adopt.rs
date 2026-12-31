@@ -29,7 +29,7 @@ struct Group {
 fn groups(seq: &Sequence, clips: &[&Clip], swing: u8) -> Vec<Group> {
     let bar = BAR as f64;
     let mut all: Vec<Group> = vec![];
-    for (i, c) in clips.iter().enumerate().filter(|(_, c)| !c.is_blank()) {
+    for (i, c) in clips.iter().enumerate().filter(|(_, c)| !c.is_blank() && !c.audio) {
         let path = Path::of(seq, swing, c);
         let (mut a, mut b) = (path.first, path.last);
         if let Some(t) = &c.takes {
@@ -152,7 +152,9 @@ impl Track {
         }
         let mut end = 0;
         let clips = &self.lane.clips;
-        let mut order: Vec<usize> = (0..clips.len()).filter(|&i| !clips[i].is_blank()).collect();
+        let mut order: Vec<usize> = (0..clips.len())
+            .filter(|&i| !clips[i].is_blank() && !clips[i].audio)
+            .collect();
         order.sort_by_key(|&i| (clips[i].start, i));
         for i in order {
             let c = &clips[i];

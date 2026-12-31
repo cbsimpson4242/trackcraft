@@ -293,6 +293,7 @@ fn picture(
             start: start.max(0) as u64,
             offset: from + skip,
             len: take.len - skip,
+            audio: c.audio,
             level: Level {
                 gain: c.level.gain,
                 ..Default::default()

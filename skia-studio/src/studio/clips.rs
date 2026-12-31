@@ -103,6 +103,9 @@ fn repeat(s: &mut Session, clips: &[(usize, usize)], by: i64) -> Result<()> {
     }
     Ok(())
 }
+/// Why the pages about notes have nothing to show.
+pub(super) const NO_NOTES: &str =
+    "There are no notes on this track. Draw a clip first, or choose another track";
 const FILL: &str = "Mark time behind the clips, or put the playhead there";
 /// An edge or the content of clips on its way.
 pub struct Pull {
@@ -117,7 +120,7 @@ impl Studio {
     /// Clips of notes and of sound among the selected ones.
     fn kinds(&self) -> (Picked, Picked) {
         let s = &self.now.session;
-        let notes = |c: &(usize, usize)| s.tracks[c.0].takes_notes();
+        let notes = |c: &(usize, usize)| !s.tracks[c.0].sound_at(c.1);
         self.picked().into_iter().partition(notes)
     }
     /// The bar line at or before a frame, and the one after it.
@@ -322,10 +325,7 @@ impl Studio {
         let (notes, audio) = self.kinds();
         let none = notes.is_empty() && audio.is_empty();
         match k {
-            Key::Draw => {
-                let t = &s.tracks[self.now.track];
-                (!t.takes_notes()).then_some("This track plays audio")
-            }
+            Key::Draw => None,
             Key::ToScene => {
                 let marked = self.arrange.range.is_some();
                 (!marked).then_some("Mark some time on the ruler first")
@@ -392,10 +392,9 @@ impl Studio {
     }
     /// New clips without notes. The last one is open for notes at once.
     pub(super) fn clip_draw(&mut self, tracks: &[usize], from: u64, to: u64) -> Result<()> {
-        let s = &self.now.session;
-        let fit = |i: &&usize| s.tracks.get(**i).is_some_and(session::Track::takes_notes);
-        let tracks: Vec<usize> = tracks.iter().filter(fit).copied().collect();
-        ensure!(!tracks.is_empty(), "This track plays audio");
+        let count = self.now.session.tracks.len();
+        let tracks: Vec<usize> = tracks.iter().filter(|i| **i < count).copied().collect();
+        ensure!(!tracks.is_empty(), "Choose a track");
         let named = self.names_clips();
         let new = self.arrange_change("New clip", |s| {
             let draw = |i: &usize| Ok((*i, s.draw_clip(*i, from, to)?));
@@ -407,7 +406,11 @@ impl Studio {
             Ok(new)
         })?;
         self.pick_new(new);
-        self.status = "New clip   •   Enter opens it, Ctrl+Z takes it away".into();
+        let mut all = tracks.iter().map(|i| &self.now.session.tracks[*i].lane);
+        self.status = match all.any(|l| l.mute_keys()) {
+            true => "New clip of notes   •   No instrument plays them on this track yet".into(),
+            false => "New clip   •   Enter opens it, Ctrl+Z takes it away".into(),
+        };
         Ok(())
     }
     /// A clip where an empty lane was double-clicked: the bar there, as far as
@@ -562,7 +565,7 @@ impl Studio {
         let (i, j) = (self.now.track, self.live.slot);
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
         ensure!(t.lane.slot(j).is_some(), "This slot is empty");
-        if !t.takes_notes() {
+        if !t.lane.keys_at(Place::Slot(j)) {
             return self.events_of_slot(i, j);
         }
         self.action(Tab(Tab::Notes))?;

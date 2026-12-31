@@ -35,7 +35,7 @@ pub(super) struct History {
 }
 
 fn same(a: &Track, b: &Track) -> bool {
-    Arc::ptr_eq(&a.media, &b.media)
+    a.same_audio(b)
         && a.bank.len() == b.bank.len()
         && a.bank.iter().zip(&b.bank).all(|(x, y)| Arc::ptr_eq(x, y))
         && a.lane == b.lane
@@ -101,6 +101,12 @@ impl History {
                 data += weigh(&t);
                 if !last.iter().any(|x| Arc::ptr_eq(&x.media, &t.media)) {
                     audio += t.media.frames * 8;
+                }
+                if let Some(own) = &t.tape {
+                    let same = |x: &Arc<Track>| x.tape.as_ref().is_some_and(|x| Arc::ptr_eq(x, own));
+                    if !last.iter().any(same) {
+                        audio += own.frames * 8;
+                    }
                 }
                 Arc::new(t)
             })
@@ -206,7 +212,7 @@ pub(super) fn describe(a: &Session, b: &Session) -> String {
     let (x, y) = (a.tracks.len(), b.tracks.len());
     if x != y {
         // The first place where the two lists part.
-        let at = (0..x.min(y)).find(|&i| !Arc::ptr_eq(&a.tracks[i].media, &b.tracks[i].media));
+        let at = (0..x.min(y)).find(|&i| !a.tracks[i].same_audio(&b.tracks[i]));
         let at = at.unwrap_or(x.min(y));
         let (s, word) = if y > x { (b, "Add") } else { (a, "Remove") };
         let name = &s.tracks[at.min(s.tracks.len() - 1)].lane.name;
@@ -225,10 +231,10 @@ pub(super) fn describe(a: &Session, b: &Session) -> String {
     let moved = |i: &usize| {
         let t = &b.tracks[*i];
         a.tracks.iter().any(|o| {
-            Arc::ptr_eq(&o.media, &t.media)
+            o.same_audio(t)
                 && o.lane.name == t.lane.name
                 && o.lane.clips == t.lane.clips
-        }) && !Arc::ptr_eq(&a.tracks[*i].media, &t.media)
+        }) && !a.tracks[*i].same_audio(t)
     };
     if changed.len() > 1 && changed.iter().all(moved) {
         return "Reorder tracks".into();
@@ -328,7 +334,7 @@ fn kind(a: &Track, b: &Track) -> &'static str {
             l.group != m.group || l.bus != m.bus || l.duck != m.duck,
             "Group",
         ),
-        (!Arc::ptr_eq(&a.media, &b.media), "Edit audio"),
+        (!a.same_audio(b), "Edit audio"),
     ];
     let found = checks.iter().find(|c| c.0);
     found.map_or("Track settings", |c| c.1)

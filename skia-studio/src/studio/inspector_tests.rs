@@ -299,3 +299,42 @@ fn selected_notes_show_and_take_their_values() -> Result<()> {
     assert!(notes(&a).iter().any(|n| n.velocity != 90));
     Ok(())
 }
+/// A track of audio takes a clip of notes, and its rows say what it lacks and
+/// what each clip goes through.
+#[test]
+fn rows_follow_the_kind_of_clip_that_is_chosen() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    let mut t = session::create("Voice".into(), |w| {
+        (0..96_000).try_for_each(|i| Ok(w.write_sample((i as f32 * 0.03).sin() * 0.3)?))
+    })?;
+    t.lane.clips[0].len = 48_000;
+    a.now.session.tracks = vec![t];
+    (a.now.track, a.now.clip) = (0, 0);
+    a.arrange_refresh();
+    see(&mut a);
+    a.pick_clips(vec![(0, 0)]);
+    typed(&mut a, Field::Through, "off")?;
+    assert!(a.now.session.tracks[0].lane.clips[0].past);
+    a.action(Undo)?;
+    assert!(!a.now.session.tracks[0].lane.clips[0].past);
+    // Notes behind it, drawn with the tool from the keys.
+    a.cursor = 192_000;
+    a.arrange.clips.clear();
+    a.arrange_use(crate::studio::tools::Tool::Pencil, false)?;
+    let t = &a.now.session.tracks[0];
+    assert!(t.lane.mixed() && t.lane.mute_keys(), "{}", a.status);
+    assert!(a.status.contains("No instrument"), "{}", a.status);
+    let at = (a.now.track, a.now.clip);
+    assert!(t.lane.keys(&t.lane.clips[at.1]));
+    see(&mut a);
+    assert!(a.inspector.rows.iter().all(|r| r.field != Field::Through));
+    assert_eq!(row(&a, Field::Instrument).value, "No instrument");
+    // One is chosen, and they are heard.
+    a.nest_add(
+        crate::studio::nest::edits::New::Instrument(None),
+        crate::studio::nest::edits::Where::Instead,
+    )?;
+    let l = &a.now.session.tracks[0].lane;
+    assert!(!l.mute_keys() && !l.rest.instrument && l.mixed());
+    Ok(())
+}

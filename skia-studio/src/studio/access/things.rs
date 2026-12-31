@@ -37,6 +37,14 @@ impl Search {
     }
 }
 
+/// What a clip holds, where the clips of its track are not all of one kind.
+pub(super) fn holds(l: &session::Lane, c: &session::Clip) -> &'static str {
+    match l.kind(c) {
+        _ if !l.mixed() => "",
+        session::mixed::Kind::Notes => "notes",
+        session::mixed::Kind::Audio => "audio",
+    }
+}
 impl Studio {
     /// Whether the rows of a list have the keys, or the field above it. Only
     /// what is the user's `own` choice leads from the field to the rows, not
@@ -74,7 +82,10 @@ impl Studio {
 
     pub(super) fn clip_name(&self, i: usize, j: usize) -> String {
         let s = &self.now.session;
-        let Some(c) = s.tracks.get(i).and_then(|t| t.lane.clips.get(j)) else {
+        let Some(t) = s.tracks.get(i) else {
+            return String::new();
+        };
+        let Some(c) = t.lane.clips.get(j) else {
             return String::new();
         };
         let own = c.cue().name.clone();
@@ -90,6 +101,7 @@ impl Studio {
         let word = |on: bool, word: &'static str| if on { word } else { "" };
         say::list([
             &*format!("Clip {name}"),
+            holds(&t.lane, c),
             &place,
             word(c.silent, "muted"),
             word(c.off, "deactivated"),

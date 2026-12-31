@@ -28,6 +28,7 @@ fn tap(spot: Spot, point: Point, cuts: Vec<Cut>) -> Tap {
         spot,
         point,
         returns: false,
+        alone: false,
         cuts,
     }
 }
@@ -490,7 +491,7 @@ fn a_loop_goes_on_from_its_end_as_it_does_live() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let print = |tail| {
             let p = Progress::default();
-            take_slot(&s, (0, 0), Point::Devices, tail, dir.path(), ALONE, &p)
+            take_slot(&s, (0, 0), (Point::Devices, false), tail, dir.path(), ALONE, &p)
         };
         let got = pcm(&print(Some(CEILING))?)?;
         assert_eq!(got.len() as u64, len * 2);
@@ -555,7 +556,7 @@ fn a_single_pass_keeps_its_tail_and_its_entry() -> Result<()> {
     let got = pcm(&take_slot(
         &s,
         (0, 0),
-        Point::Devices,
+        (Point::Devices, false),
         t,
         dir.path(),
         ALONE,

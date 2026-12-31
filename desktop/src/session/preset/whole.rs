@@ -11,6 +11,7 @@ use crate::{
     audio::io::Side,
     session::{
         catalog::usual::{Kind, New},
+        mixed,
         folders::Place,
         piece::Keep,
     },
@@ -28,6 +29,19 @@ pub struct Whole {
 /// An audio track with as much audio as it plays, by the rule that presets of
 /// clips have: takes stay behind, and what is played of them comes along.
 fn tight(t: &Track) -> Result<Option<Track>> {
+    if t.tape.is_some() {
+        // Its notes come along as they are.
+        let half = t.half(mixed::Kind::Audio, t.sequence()?.bpm)?;
+        let Some(mut new) = tight(&half)? else {
+            return Ok(None);
+        };
+        if t.lane.slots.is_none() {
+            new.lane.slots = None;
+        }
+        let mut t = t.clone();
+        t.weave(mixed::Kind::Audio, &half, new);
+        return Ok(Some(t));
+    }
     let l = &t.lane;
     let slots = || l.slots.iter().flatten().flatten();
     let clips = || l.clips.iter().chain(slots()).filter(|c| !c.is_blank());
@@ -155,9 +169,9 @@ impl Whole {
         let end = real().map(Clip::end).max().unwrap_or(0);
         let notes = self.piece.tracks.iter().filter(|t| t.takes_notes());
         let notes = notes.filter_map(|t| t.lane.sequence.as_ref());
-        let samples = self.piece.tracks.iter().filter(|t| !t.takes_notes());
+        let samples = self.piece.tracks.iter().filter_map(|t| t.sounds());
         Facts {
-            samples: samples.filter(|t| t.media.frames > 0).count() as u32,
+            samples: samples.filter(|m| m.frames > 0).count() as u32,
             seconds: (end - from) as f64 / RATE as f64,
             notes: notes.map(|s| s.notes.len() as u32).sum(),
             ..Facts::default()

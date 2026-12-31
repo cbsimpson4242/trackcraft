@@ -254,20 +254,20 @@ fn a_track_and_a_range_are_one_file_with_the_silence_between() -> Result<()> {
     s.tracks[0].lane.clips = vec![one(5_000, 100, 1_000), one(9_000, 3_000, 2_000), off];
     let clips = s.tracks[0].lane.clips.clone();
     let all: Vec<&Clip> = clips[..2].iter().collect();
-    let got = sound(&s, &Piece::Track(0), BARE);
+    let got = sound(&s, &Piece::Track(0, Kind::Audio), BARE);
     assert!(got == heard(&s, &all, (5_000, 11_000)));
     assert!(got[1_000..4_000].iter().all(|x| *x == [0.; 2]));
     assert!(got[0] == ramp(100) && got[4_000] == ramp(3_000));
     // Between two frames it is exactly as long as they are apart.
-    let got = sound(&s, &Piece::Span(0, (5_500, 20_000)), BARE);
+    let got = sound(&s, &Piece::Span(0, (5_500, 20_000), Kind::Audio), BARE);
     assert_eq!(got.len(), 14_500);
     assert!(got == heard(&s, &all, (5_500, 20_000)));
     for span in [(20_000, 30_000), (199_000, 210_000), (5, 5)] {
-        assert!(s.goods(&Piece::Span(0, span), BARE).is_err(), "{span:?}");
+        assert!(s.goods(&Piece::Span(0, span, Kind::Audio), BARE).is_err(), "{span:?}");
     }
     let stop = Progress::default();
     stop.cancel();
-    let goods = s.goods(&Piece::Track(0), BARE)?;
+    let goods = s.goods(&Piece::Track(0, Kind::Audio), BARE)?;
     assert!(goods.pour(&mut vec![], &stop).is_err());
     Ok(())
 }
@@ -441,7 +441,7 @@ fn notes_stay_on_their_ticks_where_the_tempo_changes() -> Result<()> {
     assert_eq!(t.tempo.last(), Some(&(8 * 960, 6_000)));
     let from = tempo::frame(&s.sections(), 4.);
     let to = tempo::frame(&s.sections(), 12.);
-    let t = told(&s, &Piece::Span(0, (from, to)), BARE);
+    let t = told(&s, &Piece::Span(0, (from, to), Kind::Notes), BARE);
     assert_eq!((t.notes, t.end), (want(4, 12), 8 * 960));
     assert!((8_500..9_200).contains(&t.tempo[0].1), "{:?}", t.tempo);
     Ok(())
@@ -468,24 +468,24 @@ fn a_track_and_a_range_of_notes() -> Result<()> {
             .collect()
     };
     let both = [want(0, 4), later(want(12, 16), 12)].concat();
-    let t = told(&s, &Piece::Track(0), BARE);
+    let t = told(&s, &Piece::Track(0, Kind::Notes), BARE);
     assert_eq!((t.notes, t.end), (both.clone(), 16 * 960));
     // The range is as long as its ends are apart, with the rests on both sides.
-    let t = told(&s, &Piece::Span(0, (BAR, 8 * BAR)), BARE);
+    let t = told(&s, &Piece::Span(0, (BAR, 8 * BAR), Kind::Notes), BARE);
     assert_eq!((t.notes, t.end), (later(both, 4), 28 * 960));
     // It may begin and end inside of clips.
     let half = BAR / 2;
-    let t = told(&s, &Piece::Span(0, (2 * BAR + half, 5 * BAR + half)), BARE);
+    let t = told(&s, &Piece::Span(0, (2 * BAR + half, 5 * BAR + half), Kind::Notes), BARE);
     assert_eq!(t.notes, [want(2, 4), later(want(12, 14), 10)].concat());
     assert_eq!(t.end, 12 * 960);
-    assert!(s.goods(&Piece::Span(0, (0, BAR)), BARE).is_err());
+    assert!(s.goods(&Piece::Span(0, (0, BAR), Kind::Notes), BARE).is_err());
     // One clip on another hides what is below, also where both are cut.
     s.tracks[0].lane.clips = vec![part(0, 0), {
         let mut c = part(0, 1);
         (c.start, c.offset, c.len) = (half, c.offset + half, half);
         c
     }];
-    let t = told(&s, &Piece::Span(0, (0, BAR)), BARE);
+    let t = told(&s, &Piece::Span(0, (0, BAR), Kind::Notes), BARE);
     assert_eq!(t.notes, [want(0, 2), later(want(6, 8), 2)].concat());
     Ok(())
 }
@@ -566,10 +566,65 @@ fn looking_a_piece_up_changes_nothing() -> Result<()> {
         Ok(())
     };
     file(&s, &mut a)?;
-    for piece in [HERE, Piece::Track(0), Piece::Span(0, (100, 50_000))] {
+    for piece in [HERE, Piece::Track(0, Kind::Notes), Piece::Span(0, (100, 50_000), Kind::Notes)] {
         s.goods(&piece, PRINT)?;
     }
     file(&s, &mut b)?;
     assert!(a == b);
+    Ok(())
+}
+/// Of a track with both kinds, each clip and each kind leaves as it does from a
+/// track of its own.
+#[test]
+fn both_kinds_of_one_track_leave_as_files_that_fit() -> Result<()> {
+    use crate::session::mixed::tests as both;
+    let mut s = both::mixed()?;
+    s.tracks[0].lane.clips.iter_mut().for_each(|c| c.silent = false);
+    let apart = both::song(vec![both::keys()?, both::sounds()?]);
+    let poured = |s: &Session, piece: &Piece, shape| -> Result<(Sort, Vec<u8>)> {
+        let goods = s.goods(piece, shape)?;
+        let mut out = vec![];
+        goods.pour(&mut out, &Progress::default())?;
+        Ok((goods.sort, out))
+    };
+    let t = &s.tracks[0];
+    let (mut keys, mut sounds) = (0, 0);
+    for shape in [PRINT, BARE] {
+        for (j, c) in t.lane.clips.iter().enumerate() {
+            let other = match t.keys(c) {
+                true => 0,
+                false => 1,
+            };
+            let mut twins = apart.tracks[other].lane.clips.iter();
+            let k = twins.position(|x| x.start == c.start).unwrap();
+            let own = poured(&s, &Piece::Clip(0, Place::Clip(j)), shape)?;
+            // A file of notes tells the name of its track.
+            let mut twin = apart.clone();
+            twin.tracks[other].lane.name.clone_from(&t.lane.name);
+            let twin = poured(&twin, &Piece::Clip(other, Place::Clip(k)), shape)?;
+            assert_eq!(own.0, twin.0);
+            assert!(own.1 == twin.1, "clip {j}");
+            match own.0 {
+                Sort::Notes => keys += 1,
+                _ => sounds += 1,
+            }
+        }
+    }
+    assert_eq!((keys, sounds), (4, 4));
+    // From the first clip of any kind to the end of the last.
+    let from = t.lane.clips.iter().map(|c| c.start).min().unwrap();
+    let to = t.lane.clips.iter().map(Clip::end).max().unwrap();
+    let audio = s.goods(&Piece::Track(0, Kind::Audio), BARE)?;
+    assert_eq!((audio.sort, audio.frames()), (Sort::Sound, to - from));
+    let mut twin = apart.clone();
+    twin.tracks[0].lane.name.clone_from(&t.lane.name);
+    for (i, kind) in Kind::ALL.into_iter().enumerate() {
+        let span = Piece::Span(i, (from, to), kind);
+        let whole = poured(&s, &Piece::Track(0, kind), BARE)?;
+        assert!(whole.1 == poured(&twin, &span, BARE)?.1, "{kind:?}");
+        // Where nothing of a kind is, there is no file of it.
+        let empty = Piece::Span(0, (to, to + 100), kind);
+        assert!(s.goods(&empty, BARE).is_err());
+    }
     Ok(())
 }

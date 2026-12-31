@@ -61,7 +61,7 @@ fn struck(step: u32, key: u8) -> Note {
 }
 fn level(s: &Session, at: u64) -> Result<f32> {
     let c = s.tracks[0].lane.slot(3).context("empty")?;
-    let mut media = s.tracks[0].media.reader()?;
+    let mut media = s.tracks[0].media_of(c).reader()?;
     let mut x = vec![0.; c.len as usize * 2];
     let mut scratch = x.clone();
     c.mix(&mut media, c.offset, &mut x, &mut scratch)?;
@@ -265,5 +265,62 @@ fn a_comp_of_notes_goes_there_and_back_too() -> Result<()> {
     s.paste_slot(&track, &track.lane.clips[j], 0, 3)?;
     assert_eq!(heard(&s)?, want);
     assert_eq!(s.takes(0, HERE)?.takes.len(), 3);
+    Ok(())
+}
+/// A track may hold both kinds. Rounds of one leave the other alone.
+#[test]
+fn rounds_of_either_kind_are_recorded_beside_the_other() -> Result<()> {
+    let mut s = keys()?;
+    let tune = |key| (0..4).map(|k| struck(k, key)).collect::<Vec<_>>();
+    let other = Place::Slot(4);
+    s.lay_rounds(0, 4, &[pass(L, None, tune(60)), pass(L, None, tune(61))], Some(0), true)?;
+    let all = sung(&mut s, &[0.1, 0.2, 0.3], L)?;
+    let kept = s.takes(0, other)?.clone();
+    s.lay_rounds(0, 3, &all, Some(1), false)?;
+    let kind = |s: &Session, p| s.tracks[0].lane.kind_at(p);
+    assert_eq!(kind(&s, HERE), Some(mixed::Kind::Audio));
+    assert_eq!(kind(&s, other), Some(mixed::Kind::Notes));
+    assert_eq!(s.takes(0, HERE)?.whole(), Some(1));
+    assert_eq!(level(&s, 1_000)?, 0.2);
+    // Marks, comps and more rounds go to the slot that they are meant for.
+    s.mark_take(0, HERE, 2, 3)?;
+    comped(&mut s)?;
+    let at = [100, L / 4 + 100, L / 2 + 100];
+    for (at, want) in at.iter().zip([0.1, 0.2, 0.2]) {
+        assert_eq!(level(&s, *at)?, want);
+    }
+    assert_eq!(*s.takes(0, other)?, kept);
+    s.quantize_last(0, other, STEP, 2)?;
+    assert!(s.quantize_last(0, HERE, STEP, 2).is_err());
+    let was = s.takes(0, HERE)?.clone();
+    s.lay_rounds(0, 4, &[pass(L, None, tune(62))], Some(0), true)?;
+    assert_eq!((s.takes(0, other)?.takes.len(), s.takes(0, other)?.whole()), (3, Some(2)));
+    assert_eq!(*s.takes(0, HERE)?, was);
+    // Both go to the arranger with their comps, and the audio back again.
+    for (slot, bar) in [(3, 2), (4, 3)] {
+        s.arrange_slot(0, slot, bar * 2 * L)?;
+        let j = s.tracks[0].lane.clips.iter().position(|c| c.start == bar * 2 * L);
+        let there = s.takes(0, Place::Clip(j.context("It is not there")?))?;
+        let here = s.takes(0, Place::Slot(slot))?;
+        assert_eq!((&there.takes.len(), &there.comp), (&here.takes.len(), &here.comp));
+    }
+    let track = s.tracks[0].clone();
+    let c = track.lane.clips.iter().find(|c| c.audio).context("no audio")?;
+    s.put_slot(0, 3, None)?;
+    s.paste_slot(&track, c, 0, 3)?;
+    assert_eq!(s.takes(0, HERE)?.best(), Some(2));
+    for (at, want) in at.iter().zip([0.1, 0.2, 0.2]) {
+        assert_eq!(level(&s, *at)?, want);
+    }
+    // The file has all of it.
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("both.tcs");
+    s.save(&path, false)?;
+    assert!(Session::open(&path)?.tracks[0].lane == s.tracks[0].lane);
+    // Automation in a slot is in the way of either kind.
+    s.put_sweep(launcher::Rail::Track(0), 6, Some(launcher::Sweep::new(4)))?;
+    for one in [&all[..1], &[pass(L, None, tune(60))]] {
+        assert!(s.lay_rounds(0, 6, one, None, false).is_err());
+    }
     Ok(())
 }

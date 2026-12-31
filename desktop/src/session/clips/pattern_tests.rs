@@ -297,7 +297,8 @@ fn audio_is_chosen_and_compared_by_its_events() -> Result<()> {
     s.split_clips(&[(2, 0)], FULL)?;
     s.copy_clips(&[(2, 0)], 8 * FULL as i64, Some, false)?;
     let at = |k| (2, Place::Clip(k));
-    assert_eq!(s.pattern_refusal(from, (0, Place::Slot(0))), Some("This track plays notes"));
+    // An empty slot takes it beside the notes of a track.
+    assert_eq!(s.pattern_refusal(from, (0, Place::Slot(0))), None);
     let before = render(&s);
     assert_eq!(s.link_equal(&[at(0)])?, 2);
     assert!(clip(&s, at(0)).linked() && !clip(&s, at(1)).linked());
@@ -442,5 +443,90 @@ fn a_clip_under_a_tempo_curve_takes_a_pattern_on_the_beat() -> Result<()> {
     s.loop_clips(&[(0, 1)], Looping::Off)?;
     s.resize_clips(&[(0, 1)], false, tempo::frame(&map, 12.) as i64 - old.end() as i64)?;
     assert_eq!(s.link_equal(&[from])?, 2);
+    Ok(())
+}
+
+/// A pattern keeps its kind, and a clip takes one of its own kind alone.
+#[test]
+fn a_track_has_patterns_of_both_kinds() -> Result<()> {
+    let mut s = song(2)?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("sound.wav");
+    let mut dry = song(1)?;
+    lay(&mut dry, 0, 0, 2, &[40, 41, 42, 43, 44, 45, 46, 47])?;
+    crate::audio::export(&dry, &file)?;
+    s.tracks.push(crate::session::import(&file)?);
+    s.tracks[2].lane.name = "Vox".into();
+    let notes = lay(&mut s, 0, 0, 1, &[40, 41])?;
+    let sound = (2, Place::Clip(0));
+    // Audio goes into a slot of a track that has notes, and the reverse.
+    let slot = |i, j| (i, Place::Slot(j));
+    assert_eq!(s.pattern_refusal(sound, notes), Some("This clip plays notes"));
+    assert!(s.put_pattern(sound, notes).is_err());
+    assert!(!s.put_pattern(sound, slot(0, 5))?);
+    assert!(!s.put_pattern(notes, slot(2, 5))?);
+    let kind = |s: &Session, x: Spot| s.tracks[x.0].kind(clip(s, x));
+    assert_eq!(kind(&s, slot(0, 5)), Kind::Audio);
+    assert_eq!(kind(&s, slot(2, 5)), Kind::Notes);
+    assert_eq!(heard(&s, slot(2, 5)), heard(&s, notes));
+    assert_eq!(s.pattern_refusal(notes, slot(0, 5)), Some("This clip plays audio"));
+    // Again on the same track they are linked, each with its own kind.
+    assert!(s.put_pattern(slot(0, 5), slot(0, 6))?);
+    // Audio is not compared with what the tape has, so it comes again.
+    assert!(!s.put_pattern(sound, slot(0, 7))?);
+    assert!(s.put_pattern(notes, slot(0, 8))?);
+    let told = |s: &Session| -> Result<Vec<_>> {
+        let all = s.patterns()?.into_iter().filter(|p| p.at.0 == 0);
+        Ok(all.map(|p| (s.tracks[0].lane.keys_at(p.at.1), p.clips, p.parts)).collect())
+    };
+    // The clip of the arrangement stands in the first slot as well.
+    assert_eq!(told(&s)?, [(true, 3, 2), (false, 2, 1), (false, 1, 1)]);
+    let back = reopened(&s)?;
+    assert_eq!(told(&back)?, told(&s)?);
+    // Names go by the clip and not by the track.
+    for x in [notes, slot(0, 5), slot(2, 5)] {
+        s.tracks[x.0].lane.at_place_mut(x.1).unwrap().set_cue(|c| c.name.clear());
+    }
+    s.name_new(&[notes, slot(0, 5), slot(2, 5)]);
+    let name = |x| clip(&s, x).name().to_string();
+    assert_eq!(name(notes), "Bass notes 1");
+    assert_eq!(name(slot(0, 5)), "Bass audio 1");
+    assert_eq!(name(slot(2, 5)), "Vox notes 1");
+    Ok(())
+}
+
+/// Clips that are equal are found among those of their kind, on a track that
+/// has both. Audio that skips the devices is not equal to audio that does not.
+#[test]
+fn equal_clips_are_linked_on_a_track_with_both_kinds() -> Result<()> {
+    let mut s = crate::session::mixed::tests::mixed()?;
+    let find = |s: &Session, kind| {
+        let l = &s.tracks[0].lane;
+        l.clips.iter().position(|c| l.kind(c) == kind).unwrap()
+    };
+    let all = Kind::ALL.map(|k| (0, find(&s, k)));
+    s.copy_clips(&all, 16 * FULL as i64, Some, false)?;
+    let places = |s: &Session, kind| -> Vec<Spot> {
+        let l = &s.tracks[0].lane;
+        let own = (0..l.clips.len()).filter(|j| l.kind(&l.clips[*j]) == kind);
+        own.map(|j| (0, Place::Clip(j))).collect()
+    };
+    let before = render(&s);
+    for kind in Kind::ALL {
+        let own = places(&s, kind);
+        let far = *own.iter().max_by_key(|x| clip(&s, **x).start).unwrap();
+        let mut other = s.clone();
+        assert_eq!(s.link_equal(&[far])?, 2, "{kind:?}");
+        let near = own.iter().filter(|x| clip(&s, **x).linked_to(clip(&s, far)));
+        assert_eq!(near.count(), 2);
+        assert_eq!(render(&s), before);
+        if kind == Kind::Audio {
+            other.each_clip(&[(0, match far.1 {
+                Place::Clip(j) => j,
+                Place::Slot(_) => unreachable!(),
+            })], |c| c.past = true)?;
+            assert_eq!(other.link_equal(&[far])?, 0);
+        }
+    }
     Ok(())
 }

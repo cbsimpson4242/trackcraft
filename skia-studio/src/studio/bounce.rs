@@ -17,6 +17,7 @@ use crate::{
 use session::{
     bounce::{Order, Source, Spot, Tail, Take, What, MAX_BARS},
     join::{Joined, Pieces},
+    takes::Place,
     notefx::Unplayed,
     stretch, Clip, Track,
 };
@@ -58,6 +59,8 @@ pub struct Settings {
     /// Folders and buses with what they send to others.
     returns: bool,
     source: Source,
+    /// A clip that is bounced in place stays beside the new one, switched off.
+    keep: bool,
     /// The file of a recorded master leaves out the silence ahead of it.
     pub(super) from_sound: bool,
     /// What one file of a recorded master holds.
@@ -76,19 +79,16 @@ pub enum Way {
 }
 type Print = Option<Arc<audio::io::bay::Print>>;
 type Again = Box<dyn FnOnce(&mut Studio) -> Result<()>>;
-type Lent = Box<dyn FnOnce(&mut Studio, Track, Clip) -> Result<()>>;
 enum Then {
     Done,
     /// The edit that could not do without it.
     Again(Again),
-    Lent(Lent),
 }
 enum Made {
     Tracks(Vec<Take>, Source),
     Inside(Vec<Take>),
     Files(Files),
     Joined(Vec<Joined>),
-    Lent(Box<(Track, Clip)>),
 }
 #[derive(Clone)]
 enum Gauge {
@@ -221,6 +221,13 @@ impl Studio {
     fn bounce_about(&self) -> Option<(From, Option<Spot>)> {
         let shown = self.printer.page && self.tab == Tab::Tools(2);
         self.printer.about.filter(|_| shown && !self.arrange.focus)
+    }
+    /// Whoever goes to the arranger while the page is there means what is
+    /// chosen there, also after a click on the page.
+    pub(super) fn bounce_refresh(&mut self) {
+        if self.printer.page && self.tab == Tab::Tools(2) && self.arrange.focus {
+            self.printer.about = None;
+        }
     }
     /// The bus with the focus in the mixer.
     fn bounce_bus(&self) -> Option<Spot> {
@@ -610,10 +617,14 @@ impl Studio {
                 .collect(),
         };
         ensure!(!todo.is_empty(), "No clips in this range");
-        for (i, _) in &todo {
-            if !s.tracks[*i].takes_notes() {
-                s.written(*i)?;
-            } else {
+        for (i, what) in &todo {
+            let t = &s.tracks[*i];
+            let meant = |(j, c): (usize, &Clip)| match what {
+                Pieces::Clips(all) => all.contains(&j),
+                Pieces::Range(a, b) => c.start < *b && c.end() > *a,
+            };
+            let mut keys = t.lane.clips.iter().enumerate();
+            if keys.any(|(j, c)| t.keys(c) && meant((j, c))) {
                 s.joinable(*i)?;
             }
         }
@@ -629,8 +640,21 @@ impl Studio {
 
     // --------------------------------------------------- "bounce this first"
 
+    /// The clips of notes that an edit of the selected clip, or of the marked
+    /// ones around it, would take the sound of.
+    fn first_clips(&self, i: usize) -> Vec<(usize, usize)> {
+        let t = &self.now.session.tracks[i];
+        let extent = self.wave.extent.filter(|e| e.0 == i);
+        let clips = t.lane.clips.iter().enumerate();
+        let meant = |(j, c): &(usize, &Clip)| match extent {
+            Some((_, from, to)) => c.start < to && c.end() > from,
+            None => *j == self.now.clip,
+        };
+        let meant = clips.filter(meant).filter(|c| t.keys(c.1) && c.1.heard());
+        meant.map(|c| (i, c.0)).collect()
+    }
     /// Some edits need the sound of notes that only play live. Offers to bounce
-    /// the track, and to go on with the edit after that. True if it did.
+    /// the clip, and to go on with the edit after that. True if it did.
     pub(super) fn print_first(
         &mut self,
         again: impl FnOnce(&mut Studio) -> Result<()> + 'static,
@@ -639,6 +663,10 @@ impl Studio {
         let Err(why) = self.now.session.flat(i) else {
             return Ok(false);
         };
+        if self.now.session.tracks[i].sound_at(self.now.clip) && self.first_clips(i).is_empty() {
+            // It is audio already, whatever plays the notes beside it.
+            return Ok(false);
+        }
         if !why.is::<Unplayed>() || self.bounce_refusal().is_some() {
             return Err(why);
         }
@@ -649,15 +677,15 @@ impl Studio {
         self.printer.again = Some(Box::new(again));
         self.ask(entry::Ask {
             matter: entry::Matter::Bounce,
-            title: format!("Bounce {name} first?"),
+            title: format!("Bounce this clip of {name} first?"),
             lines: vec![
                 match self.now.session.written(i) {
                     Ok(()) => "This edit works on audio. Clips repeat or cover others here.",
                     Err(_) => "This edit works on audio. The notes of this track play live.",
                 }
                 .into(),
-                "Its clips become audio, and the edit goes on. Undo brings the".into(),
-                "notes and the instrument back.".into(),
+                "The clip becomes audio, and the edit goes on. The other clips".into(),
+                "stay as they are, and undo brings the notes back.".into(),
             ],
             choices: vec!["Bounce and go on", "Cancel"],
             at: 0,
@@ -665,12 +693,12 @@ impl Studio {
         self.status = why.to_string();
         Ok(true)
     }
-    /// A bounce in place that takes as little as possible away from a track.
+    /// A bounce in place that takes as little as possible away from the clips.
     fn first_order(&self, i: usize) -> Result<Order> {
         let mut last = None;
         for point in Point::ALL {
             let order = Order {
-                what: What::Spots(vec![Spot::Track(i)], None),
+                what: What::Clips(self.first_clips(i)),
                 point,
                 tail: Tail::None,
                 returns: false,
@@ -702,36 +730,6 @@ impl Studio {
         let name = self.now.session.tracks[i].lane.name.clone();
         self.bounce_start(order, Way::Inside, Source::Mute, name, Then::Again(again))
     }
-    /// The same for a clip that goes to a slot of a track with audio: it is
-    /// printed on the way, and its own track stays as it is. True if it is.
-    pub(super) fn lend(
-        &mut self,
-        from: &Track,
-        clip: &Clip,
-        to: usize,
-        then: impl FnOnce(&mut Studio, Track, Clip) -> Result<()> + 'static,
-    ) -> Result<bool> {
-        let s = &self.now.session;
-        let there = s.tracks.get(to).context("Choose a track")?;
-        if there.takes_notes() || s.played(from).is_none() {
-            return Ok(false);
-        }
-        ensure!(!self.capturing(), commands::TAKING);
-        ensure!(!self.filing(), commands::BUSY);
-        self.hosted_flush();
-        let dir = self.place("Takes")?;
-        let (session, from, clip) = (self.now.session.clone(), from.clone(), clip.clone());
-        let progress = Arc::new(Progress::default());
-        let gauge = Gauge::Render(progress.clone());
-        let doing = format!("Bouncing the clip of {}", from.lane.name);
-        let work = move || {
-            let made = session.lend(&from, &clip, &dir, &progress)?;
-            Ok(Made::Lent(made.into()))
-        };
-        self.bounce_spawn(work, gauge, doing, Then::Lent(Box::new(then)))?;
-        Ok(true)
-    }
-
     // ------------------------------------------------------------ its result
 
     pub(super) fn bounce_tick(&mut self) -> Result<()> {
@@ -744,11 +742,7 @@ impl Studio {
         }
         let (held, live) = (self.drag.is_some(), self.live.running);
         let taking = self.capturing();
-        let ready = |w: &mut Worker| {
-            // A clip on its way to a slot may land during a performance.
-            let free = !live || matches!(w.then, Then::Lent(_));
-            w.handle.is_finished() && !held && !taking && free
-        };
+        let ready = |w: &mut Worker| w.handle.is_finished() && !held && !taking && !live;
         let Some(w) = self.bounce.take_if(ready) else {
             return Ok(());
         };
@@ -793,15 +787,31 @@ impl Studio {
                     Some(t.lane.clips.get(clip)?.start)
                 };
                 let at = start(&self.now.session, self.now.clip);
-                self.arrange_change("Bounce in place", |s| s.in_place(&takes))?;
+                // An edit that waits for it wants the clip gone.
+                let keep = self.bouncer().keep && !matches!(w.then, Then::Again(_));
+                let made =
+                    self.arrange_change("Bounce in place", |s| s.take_place(&takes, keep))?;
                 // The clip that has the sound of the one selected before.
                 if let (Some(at), Some(t)) = (at, self.now.session.tracks.get(track)) {
-                    let mut clips = t.lane.clips.iter();
-                    let new = clips.position(|c| c.start <= at && at < c.end() && c.heard());
+                    let own = made.iter().filter(|m| m.0 == track);
+                    let own = own.filter_map(|m| match m.1 {
+                        Place::Clip(j) => Some(j),
+                        _ => None,
+                    });
+                    let covers = |j: &usize| {
+                        let c = t.lane.clips.get(*j);
+                        c.is_some_and(|c| c.start <= at && at < c.end() && c.heard())
+                    };
+                    let all = || 0..t.lane.clips.len();
+                    let new = own.chain(all()).find(covers);
                     self.now.clip = new.unwrap_or(self.now.clip);
                 }
                 self.arrange.clips.clear();
-                self.status = "Bounced in place   •   Ctrl+Z brings the original back".into();
+                self.status = match (made.is_empty(), keep) {
+                    (false, true) => "Bounced in place   •   What it was made of is kept, switched off",
+                    _ => "Bounced in place   •   Ctrl+Z brings the original back",
+                }
+                .into();
             }
             Made::Files(mut files) => {
                 // They stay from here on.
@@ -827,11 +837,6 @@ impl Studio {
                     1 => "Consolidated into one clip   •   Ctrl+Z to undo".into(),
                     n => format!("Consolidated on {n} tracks   •   Ctrl+Z to undo"),
                 };
-            }
-            Made::Lent(made) => {
-                if let Then::Lent(then) = w.then {
-                    return then(self, made.0, made.1);
-                }
             }
         }
         if short {
@@ -955,6 +960,12 @@ impl Studio {
                 self.key_text("bounce.join"),
                 false,
             ),
+            tool(
+                "Clips",
+                "Old clip",
+                if set.keep { "Kept, off" } else { "Removed" },
+                set.keep,
+            ),
         ];
         // The format is the one of the Export page, with its limits.
         let export = self.mastering_tools();
@@ -1022,10 +1033,18 @@ impl Studio {
                 }
             }),
             10 => self.consolidate()?,
-            11..=13 => self.mastering_tool(k - 7, d)?,
-            14 => self.bounce_folder_ask(),
-            15..=18 => self.master_tool(k - 15, d)?,
-            k => self.split_row(k - 19, d)?,
+            11 => {
+                self.bouncer_set(|s| s.keep ^= true);
+                self.status = match self.bouncer().keep {
+                    true => "Clips bounced in place leave what they were made of beside them",
+                    false => "Clips bounced in place are replaced",
+                }
+                .into();
+            }
+            12..=14 => self.mastering_tool(k - 8, d)?,
+            15 => self.bounce_folder_ask(),
+            16..=19 => self.master_tool(k - 16, d)?,
+            k => self.split_row(k - 20, d)?,
         }
         Ok(())
     }

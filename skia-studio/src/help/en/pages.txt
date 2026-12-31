@@ -360,7 +360,7 @@ A finger cannot drag things out. Copy them as files instead.
 <out.copy> puts what has the focus on the clipboard as files. Paste it in a file manager. <out.show> writes the file and opens its folder. On this page the arrow keys choose a row, and Enter copies it.
 ## Selected here
 Each row is something that can go out. Drag it, click it to copy the files, or right-click it to open the folder with them.
-- “Clips” are the selected clips, one file each. “Tracks” joins all clips of each chosen track in one file, with the silence between them. “Loop range” is what the chosen tracks play between the ends of the loop, or the whole song without one.
+- “Clips” are the selected clips, one file each. “Tracks” joins all clips of each chosen track in one file, with the silence between them. “Loop range” is what the chosen tracks play between the ends of the loop, or the whole song without one. A track with notes and audio gives a file for each kind; joined, both begin and end together, so they fit when you put them side by side.
 - “Take” is the take with the focus, whole and as it was recorded. “Slice” is the slice with the mark in the sampler, or the sample of the pad on show.
 - “Preset” is the device that the last page was about, or all devices of the track. “Browser item” is the chosen file of the browser as it is.
 - “Made lately” lists what exports and bounces have made since the program began.
@@ -380,7 +380,7 @@ see: guide.bounce, guide.stems, page.rest, page.export, page.audio-hardware, pag
 Turns what is played live into audio: clips, a marked time, whole tracks, folders, buses, or a slot of the launcher. The result has everything that the sound went through.
 “Source” says what is bounced. Usually that is whatever you selected last; the other choices always take clips, the marked time, tracks or slots. “Tap point” says where the sound is taken: ahead of the devices, ahead of the fader, or behind volume and pan.
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
-- “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. On a track with notes all clips are printed. Folders and buses have no clips of their own and go to a new track.
+- “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. With clips selected, only those are turned into audio, [guide.mixed-tracks|beside all others], and the devices stay on for the rest: what was taken behind them comes in behind them. “Old clip” removes what they were made of, or keeps it there, switched off. In the launcher the old clip goes to the next free slot below. Folders and buses have no clips of their own and go to a new track.
 - “To files” writes audio files and leaves the project as it is.
 - “Join selected” makes one clip out of several. Notes stay notes.
 - “Split into stems” takes a recording apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
@@ -531,6 +531,6 @@ Pitch and formants of audio are rendered when you are done, so they are heard on
 title: Input and output of a track
 see: page.audio-connectors, page.audio-missing, page.takes, page.buses, panel.inspector
 Where a track records from and where it plays to. The rows are in the inspector; the output is also on the strip in the mixer, and the input on the Takes page.
-“Records” chooses the input: a port of the audio device, a single channel of it, the master, a bus, another track, or none. An armed track whose input is not there is left out of the recording. “Heard” says when the input is heard: always, never, or on Auto while the song stands and while it records.
+“Records” chooses the input: a port of the audio device, a single channel of it, the master, a bus, another track, or none. An armed track whose input is not there is left out of the recording. “Kind” says whether the track records notes, audio, or both at once, each into a clip of its own. “Heard” says when the input is heard: always, never, or on Auto while the song stands and while it records.
 “Output” sends the track to the master, to a bus, to nothing but its sends, or straight to a port of the device. A track with a port of its own is not part of the mix. It is not heard on the speakers with the master, and the export of the master leaves it out.
 “Input, all” and “Monitor, all” belong to every track: the device that records, and whether inputs are heard at all.

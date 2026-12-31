@@ -805,6 +805,11 @@ impl Studio {
             self.now.session.settle_folders();
         }
         self.now.session.settle_plugins();
+        if !more {
+            // Clips of audio that got notes beside them, and now an instrument.
+            let pairs = self.now.session.tracks.iter_mut().zip(&base.session.tracks);
+            pairs.for_each(|(new, old)| new.wake_keys(old));
+        }
         // Notes live in clips from the first edit on, whatever it was.
         let s = &mut self.now.session;
         if let Err(e) = s.use_phrases_everywhere().and_then(|()| s.tidy_phrases()) {

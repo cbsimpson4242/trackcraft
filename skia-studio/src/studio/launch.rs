@@ -524,11 +524,12 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
         && (a.bus_gain, &a.extra_groups) == (b.bus_gain, &b.extra_groups)
         && buses(a) == buses(b)
         && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
-            let same = std::sync::Arc::ptr_eq(&x.media, &y.media);
+            let same = x.same_audio(y);
             same_params(&x.lane, &y.lane)
                 && audio::modulation::carried::fits(&x.lane, &y.lane)
                 && auto::note_ahead(&y.lane) <= auto::note_ahead(&x.lane)
                 && (same || x.continues(y) || y.continues(x) || x.takes_notes() && y.takes_notes())
+                && x.lane.skips() == y.lane.skips()
                 && rest(&x.lane) == rest(&y.lane)
         })
 }
@@ -698,7 +699,7 @@ impl Studio {
             .filter(|id| *id != 0)
             .collect();
         for (i, (old, new)) in pairs().enumerate() {
-            let same = std::sync::Arc::ptr_eq(&old.media, &new.media);
+            let same = old.same_audio(new);
             let hears = new.lane.lanes().into_iter().flat_map(|l| &l.sequence);
             let hears = hears.flat_map(|q| q.fx.all());
             let told = hears
@@ -937,10 +938,14 @@ impl Studio {
         ensure!(i < self.live.armed.len(), "Choose a track");
         let on = !self.live.armed[i];
         self.live.armed[i] = on;
-        let notes = self.now.session.tracks[i].takes_notes();
-        self.status = match (on, notes) {
+        let lane = &self.now.session.tracks[i].lane;
+        let kinds = session::mixed::Kind::ALL.map(|k| lane.records(k));
+        self.status = match (on, kinds) {
             (false, _) => "Track no longer armed",
-            (_, true) => "Armed for notes • press an empty slot to record into it",
+            (_, [true, true]) => {
+                "Armed for notes and audio • press an empty slot to record into it and the next"
+            }
+            (_, [true, _]) => "Armed for notes • press an empty slot to record into it",
             _ => "Armed for audio • press an empty slot to record into it",
         }
         .into();
@@ -990,12 +995,6 @@ impl Studio {
             Some(Clipboard::Slot(..)) if self.live.bus.is_some() => anyhow::bail!(sweeps::TRACK),
             Some(Clipboard::Slot(from, clip)) => {
                 ensure!(!self.live.head, "Choose a slot for this clip");
-                let lent = self.lend(&from, &clip, i, move |a, from, clip| {
-                    a.grid_change("Slot pasted", |s| s.paste_slot(&from, &clip, i, j))
-                })?;
-                if lent {
-                    return Ok(());
-                }
                 self.grid_change("Slot pasted", |s| s.paste_slot(&from, &clip, i, j))
             }
             Some(Clipboard::Scene(info, slots, sweeps)) => {
@@ -1004,10 +1003,10 @@ impl Studio {
                     s.insert_scene(j + 1)?;
                     s.scenes_mut()[j + 1] = info;
                     for (i, from, clip) in &slots {
-                        // In another project a track may be missing, or play
-                        // something else. The clip brings its own then.
+                        // In another project a track may be missing. The clip
+                        // brings its own then.
                         let mut i = *i;
-                        if !s.fits(i, from) {
+                        if i >= s.tracks.len() {
                             let bare = session::transfer::Clips {
                                 lanes: vec![(0, from.clone(), vec![])],
                                 len: 0,
@@ -1091,24 +1090,6 @@ impl Studio {
             (_, true, true) => "Slots exchanged",
             _ => "Slot moved",
         };
-        // On another track with audio, what the notes play is printed first.
-        let was = clip.clone();
-        let lent = self.lend(&t, &clip, to.0, move |a, t, clip| {
-            a.grid_change(status, |s| {
-                let same = s.tracks.get(from.0).and_then(|t| t.lane.slot(from.1));
-                ensure!(same == Some(&was), "The slot changed meanwhile");
-                s.paste_slot(&t, &clip, to.0, to.1)?;
-                match copy {
-                    true => Ok(()),
-                    false => s.put_slot(from.0, from.1, None),
-                }
-            })?;
-            a.grid_focus(to.0, to.1);
-            Ok(())
-        })?;
-        if lent {
-            return Ok(());
-        }
         self.grid_change(status, |s| {
             s.bring_slot(&t, &clip, to.0, to.1, !copy)?;
             if !copy {
@@ -2224,8 +2205,9 @@ impl Studio {
             }
             Key::Overdub if !self.live.overdubbing() => {
                 let ready = |i: usize| {
-                    let notes = s.tracks.get(i).is_some_and(session::Track::takes_notes);
-                    notes && self.live.sounding(i).is_some()
+                    let lane = s.tracks.get(i).map(|t| &t.lane);
+                    let slot = self.live.sounding(i).map(session::takes::Place::Slot);
+                    lane.zip(slot).is_some_and(|(l, p)| l.keys_at(p))
                 };
                 let mut all = (0..s.tracks.len()).filter(|&k| k == i || self.live.armed(k));
                 (!all.any(ready)).then_some("Launch a note clip on this track first")
@@ -2360,7 +2342,7 @@ impl Studio {
             for e in events.iter_mut().filter(|e| Rail::numbered(e.track).is_none()) {
                 let held = self.now.session.tracks.get(e.track);
                 let whole = |c: &Region| {
-                    let ends = |c: &Region, t: &session::Track| c.offset + c.len <= t.media.frames;
+                    let ends = |c: &Region, t: &session::Track| c.offset + c.len <= t.media_of(c).frames;
                     held.is_some_and(|t| c.reel.is_some() || ends(c, t))
                 };
                 if e.clip.as_ref().is_some_and(|c| !whole(c)) {

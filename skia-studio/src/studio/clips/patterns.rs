@@ -109,7 +109,7 @@ impl Studio {
         rows.sort_by_key(|(n, p)| (p.at.0 != first, *n));
         let line = |(n, p): (usize, &Pattern)| {
             let t = &s.tracks[p.at.0];
-            let parts = match t.takes_notes() {
+            let parts = match t.lane.keys_at(p.at.1) {
                 true => arrange::count(p.parts, "note"),
                 false => arrange::count(p.parts, "event"),
             };
@@ -244,9 +244,12 @@ impl Studio {
 pub(in crate::studio) fn name_fresh(s: &mut Session, old: &Session, clips: &[(usize, usize)]) {
     let fresh = |&(i, j): &(usize, usize)| {
         let c = s.clip_at(i, Place::Clip(j))?;
-        let before = old.tracks.get(i).map(|t| &t.lane.clips[..]);
-        let mut before = before.unwrap_or(&[]).iter().filter(|x| !x.is_blank());
-        let known = before.any(|x| x.start < c.end() && c.start < x.end());
+        // Notes and audio beside each other are never one clip.
+        let kind = s.tracks[i].kind(c);
+        let there = |x: &session::Clip| x.start < c.end() && c.start < x.end();
+        let same = |t: &session::Track, x: &session::Clip| !x.is_blank() && t.kind(x) == kind;
+        let before = |t: &session::Track| t.lane.clips.iter().any(|x| same(t, x) && there(x));
+        let known = old.tracks.get(i).is_some_and(before);
         (!known).then_some((i, Place::Clip(j)))
     };
     let new: Vec<Spot> = clips.iter().filter_map(fresh).collect();

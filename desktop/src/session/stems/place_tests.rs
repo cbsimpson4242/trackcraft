@@ -11,6 +11,7 @@ use crate::{
     audio::{
         automation::{Curve, Param, Point, Shape},
         routing::Send,
+        sound::{Kind, Module},
         tests::render,
     },
     session::{elastic::Edit, folders::Row, stretch::Progress, Clip, Session, Track, RATE},
@@ -477,4 +478,58 @@ fn unused_clips_and_clips_shorter_than_a_window_work() -> Result<()> {
     let new = run(&old, What::Clips(vec![(0, 0), (0, 1)]))?;
     near(&render(&new)?, &render(&old)?, 2e-6);
     Ok(())
+}
+/// A track with notes hands over its audio alone, and the notes stay.
+#[test]
+fn audio_beside_notes_is_split_and_the_notes_stay() -> Result<()> {
+    let notes = (0..4).map(|i| (i * 4, 48 + i * 3, 90)).collect();
+    let mut keys = crate::session::synth(120, notes, crate::session::Voice::Saw, 0)?;
+    keys.adopt()?;
+    for past in [false, true] {
+        let mut old = plain()?;
+        let mut t = crate::audio::mixed_tests::joined(keys.clone(), old.tracks[0].clone())?;
+        t.lane.name = "Loop".into();
+        (t.lane.volume, t.lane.pan) = (0.6, -0.4);
+        let mut quiet = Module::new(Kind::Gain);
+        (quiet.id, quiet.on, quiet.params[0]) = (1, true, -9.);
+        t.lane.sound.enabled = true;
+        t.lane.sound.modules.push(quiet);
+        let find = |t: &Track, keys| t.lane.clips.iter().position(|c| t.keys(c) == keys);
+        let audio = find(&t, false).unwrap();
+        t.lane.clips[audio].past = past;
+        old.tracks[0] = t;
+        let first = &old.tracks[0];
+        let played = find(first, true).unwrap();
+        let why = old.split_plan(&order(What::Clips(vec![(0, played)])));
+        assert!(why.err().unwrap().to_string().contains("Bounce it first"));
+        // The same for the clip and for the time that it lies in.
+        let c = &first.lane.clips[audio];
+        let time = What::Range(vec![0], (c.start, c.end()));
+        for what in [What::Clips(vec![(0, audio)]), time] {
+            let new = run(&old, what)?;
+            assert_eq!(names(&new), "Loop [Loop] Drums Bass Voice Rest Other");
+            near(&render(&new)?, &render(&old)?, 1e-5);
+            let source = &new.tracks[0];
+            for c in &source.lane.clips {
+                assert_eq!(c.silent, !source.keys(c));
+            }
+            assert_eq!(source.lane.sequence, first.lane.sequence);
+            // What they are made of is audio, and has no notes with it.
+            for t in &new.tracks[1..5] {
+                assert!(!t.takes_notes() && t.tape.is_none());
+                let c = &t.lane.clips[0];
+                assert!(!c.audio && c.past == past);
+            }
+            let file = saved(&new)?;
+            assert!(render(&Session::open(&file.1)?)? == render(&new)?);
+        }
+    }
+    Ok(())
+}
+/// The project as a file, which lasts as long as its folder.
+fn saved(s: &Session) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("new.tcs");
+    s.save(&path, false)?;
+    Ok((dir, path))
 }

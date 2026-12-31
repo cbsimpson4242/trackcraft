@@ -251,7 +251,7 @@ impl Studio {
             return Some(commands::TAKING);
         }
         let none = self.fx_chain().is_none();
-        none.then_some("Select a synth, drum or sampler track")
+        none.then_some(crate::studio::clips::NO_NOTES)
     }
     /// Why the pages of note effects have no such control now, for those that
     /// come and go with the effect that is shown.

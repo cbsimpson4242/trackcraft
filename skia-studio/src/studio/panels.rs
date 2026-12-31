@@ -337,6 +337,7 @@ impl Studio {
         let room = crate::workspace::lanes(height, self.panel.effective);
         self.arrange.room = (room - self.strand_head(room)).max(22.);
         self.arrange_refresh();
+        self.bounce_refresh();
         self.mixer_refresh();
         self.inspect_refresh();
         self.rows_refresh();
