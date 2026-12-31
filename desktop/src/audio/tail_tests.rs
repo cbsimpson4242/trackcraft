@@ -58,20 +58,33 @@ mod below {
     const NUMBER: i32 = 8;
     const STEPPED: i32 = 5;
 
-    /// How much of each kind is remembered. There are one or two as a rule.
-    const KEPT: usize = 32;
+    /// How much of each kind is remembered. There are one or two as a rule, but
+    /// eight voices have addresses of their own, and several each. A distortion
+    /// may well give hundreds of tiny numbers while it sounds, so that these are
+    /// kept apart from the addresses.
+    const KEPT: usize = 256;
 
     thread_local! {
         static FOUND: Cell<bool> = const { Cell::new(false) };
+        /// The first number that was found.
+        static WHICH: Cell<u32> = const { Cell::new(0) };
+        /// Whether there was more to remember than there is room for.
+        static FULL: Cell<bool> = const { Cell::new(false) };
         /// Whether to remember what is met instead, and what that was: numbers
         /// in registers, and places where the number stood in memory.
         static LEARNS: Cell<bool> = const { Cell::new(false) };
         static NUMBERS: Cell<[u32; KEPT]> = const { Cell::new([0; KEPT]) };
+        static HALVES: Cell<[u32; KEPT]> = const { Cell::new([0; KEPT]) };
         static PLACES: Cell<[u64; KEPT]> = const { Cell::new([0; KEPT]) };
         /// Where the program has memory at addresses whose lower half would be
-        /// below the normal range: the first of these halves and the last.
-        static ROOMS: Cell<[(u32, u32); KEPT]> = const { Cell::new([(0, 0); KEPT]) };
+        /// below the normal range: a bit for each page, first those of the
+        /// positive numbers and then those of the negative ones.
+        static ROOMS: Cell<Pages> = const { Cell::new([0; PAGES / 64]) };
     }
+    /// Pages of 4 KiB in the 8 MiB that numbers of one sign take.
+    const SIDE: usize = 1 << 11;
+    const PAGES: usize = 2 * SIDE;
+    type Pages = [u64; PAGES / 64];
 
     type Handler = unsafe extern "C" fn(i32, *mut c_void, *mut u8);
     /// As the plugins' own process has it, where a handler gets the number
@@ -122,8 +135,8 @@ mod below {
     /// a small one. This one is below the normal range only if the memory lies
     /// at certain places, which is by chance and differs with every run.
     fn half(x: u32) -> bool {
-        let rooms = ROOMS.get();
-        rooms.iter().any(|(a, b)| *b > 0 && (*a..=*b).contains(&x))
+        let page = (x as usize >> 31) * SIDE + (x as usize >> 12 & (SIDE - 1));
+        f32::from_bits(x).is_subnormal() && ROOMS.get()[page / 64] >> (page % 64) & 1 == 1
     }
     /// Compilers take registers for four numbers where they need two, and load
     /// what stands behind those along with them. They also begin to work with a
@@ -133,38 +146,29 @@ mod below {
     /// choice or an address is there from the start, before anything can have
     /// decayed, and stays the same to the bit.
     fn left_over(place: usize, x: u32) -> bool {
-        small(x) && place % 4 >= 2 || NUMBERS.get().contains(&x)
+        small(x) && place % 4 >= 2 || NUMBERS.get().contains(&x) || HALVES.get().contains(&x)
     }
     /// Looks up where the program has memory now.
     fn look_around() {
-        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-        let mut rooms = [(0, 0); KEPT];
-        let mut free = rooms.iter_mut();
+        let maps = std::fs::read_to_string("/proc/self/maps");
+        let maps = maps.expect("the system says where memory is");
+        let mut rooms = [0; PAGES / 64];
         for line in maps.lines() {
-            let mut words = line.split_whitespace();
-            let (Some(span), Some(rights)) = (words.next(), words.next()) else {
+            // From where to where, and whether it may be read.
+            let mut words = line.split([' ', '-']);
+            let mut read = || u64::from_str_radix(words.next()?, 16).ok();
+            let (Some(from), Some(to)) = (read(), read()) else {
                 continue;
             };
-            if !rights.starts_with("rw") {
+            if !words.next().is_some_and(|w| w.starts_with('r')) {
                 continue;
             }
-            let ends = span.split_once('-').map(|(a, b)| {
-                let read = |x| u64::from_str_radix(x, 16).unwrap_or(0);
-                (read(a), read(b))
-            });
-            let Some((from, to)) = ends.filter(|(a, b)| a < b) else {
-                continue;
-            };
-            // Both signs of the numbers below the normal range.
-            for sign in [0, 1 << 31] {
-                for high in [from >> 32, (to - 1) >> 32] {
-                    let (a, b) = (high << 32 | sign | 1, high << 32 | sign | 0x7f_ffff);
-                    let (a, b) = (a.max(from), b.min(to - 1));
-                    if a <= b {
-                        if let Some(room) = free.next() {
-                            *room = (a as u32, b as u32);
-                        }
-                    }
+            // No more than once around.
+            for page in (from >> 12..to >> 12).take(1 << 20) {
+                let low = (page as usize) << 12 & 0xffff_ffff;
+                if low & 0x7f80_0000 == 0 {
+                    let at = (low >> 31) * SIDE + (low >> 12 & (SIDE - 1));
+                    rooms[at / 64] |= 1 << (at % 64);
                 }
             }
         }
@@ -173,9 +177,12 @@ mod below {
     fn keep<T: Copy + Default + PartialEq>(list: &Cell<[T; KEPT]>, x: T) {
         let mut all = list.get();
         if !all.contains(&x) {
-            if let Some(free) = all.iter_mut().find(|y| **y == T::default()) {
-                *free = x;
-                list.set(all);
+            match all.iter_mut().find(|y| **y == T::default()) {
+                Some(free) => {
+                    *free = x;
+                    list.set(all);
+                }
+                None => FULL.set(true),
             }
         }
     }
@@ -200,10 +207,16 @@ mod below {
                 for (i, x) in floats.iter().enumerate().skip(r * 4).take(4) {
                     if f32::from_bits(*x).is_subnormal() {
                         any = true;
-                        if learns && (small(*x) || half(*x)) {
+                        if learns && half(*x) {
+                            HALVES.with(|n| keep(n, *x));
+                        } else if learns && small(*x) {
                             NUMBERS.with(|n| keep(n, *x));
                         }
-                        fine &= left_over(i, *x);
+                        let passed = left_over(i, *x);
+                        if !passed && !learns && !FOUND.get() {
+                            WHICH.set(*x);
+                        }
+                        fine &= passed;
                     }
                 }
             }
@@ -225,8 +238,20 @@ mod below {
     /// Remembers what is there from the start, in place of what was before.
     pub fn learn(work: impl FnOnce()) {
         NUMBERS.set([0; KEPT]);
+        HALVES.set([0; KEPT]);
         PLACES.set([0; KEPT]);
+        FULL.set(false);
         learn_more(work);
+    }
+    /// Whether something could not be remembered, so that it may be taken for a
+    /// fault later.
+    pub fn full() -> bool {
+        FULL.get()
+    }
+    /// The first number that was found by the last look, as it stands in memory.
+    /// Nothing if it is a longer one or came from memory.
+    pub fn which() -> u32 {
+        WHICH.get()
     }
     pub fn learn_more(work: impl FnOnce()) {
         look_around();
@@ -255,6 +280,7 @@ mod below {
             }
         });
         FOUND.set(false);
+        WHICH.set(0);
         let mut usual = 0u32;
         // SAFETY: this changes where the processor stops and no result, and it
         // is as before once the work is done.
@@ -305,6 +331,29 @@ mod below {
         learn(|| ());
         assert!(meets(square(6)));
     }
+    /// Eight voices bring dozens of addresses along, and those of a device that
+    /// is gone take no room.
+    #[test]
+    fn remembers_many_and_says_when_there_is_no_more_room() {
+        let squares = |to: u32| {
+            move || {
+                for bits in 1..=to {
+                    // SAFETY: a multiplication and nothing else.
+                    unsafe { asm!("mulss {0}, {0}", inout(xmm_reg) f32::from_bits(bits) => _) }
+                }
+            }
+        };
+        for _ in 0..3 {
+            learn(squares(200));
+            assert!(!full() && !meets(squares(200)));
+        }
+        assert!(meets(squares(201)));
+        assert_eq!(which(), 201);
+        learn_more(squares(300));
+        assert!(full());
+        learn(|| ());
+        assert!(!full());
+    }
     /// The lower half of an address counts as one only if there is memory, and
     /// only the very one that was there from the start is passed over.
     #[test]
@@ -321,13 +370,17 @@ mod below {
             }
         };
         const LEN: usize = 1 << 16;
+        // At a place that is free, or not at all.
+        const NEW: i32 = 0x10_0022;
+        // SAFETY: new memory where there is none, of which nothing is used.
+        let room = |at| unsafe { mmap(at, LEN, 3, NEW, -1, 0) };
+        // After hours of other work there is memory at many such places.
+        let many = (0x5000..0x5080usize).map(|high| (high << 32 | 0x10_0000) as *mut u8);
+        let many: Vec<_> = many.filter(|at| room(*at) == *at).collect();
+        assert!(many.len() > 100);
         for low in [0x0036_0000u32, 0x8036_0000] {
             let (own, other) = (low + 0xcf30, low + 0xcf40);
-            // At a place that is free, or not at all.
-            const NEW: i32 = 0x10_0022;
             let at = (0x5100..0x5200usize).map(|high| (high << 32 | low as usize) as *mut u8);
-            // SAFETY: new memory where there is none, of which nothing is used.
-            let room = |at| unsafe { mmap(at, LEN, 3, NEW, -1, 0) };
             let got = at.map(|a| (a, room(a))).find(|(a, b)| a == b);
             let (at, _) = got.expect("no free place");
             learn(square(own));
@@ -339,14 +392,28 @@ mod below {
             learn(square(own));
             assert!(meets(square(own)) != half(own));
         }
+        for at in many {
+            // SAFETY: as above.
+            assert_eq!(unsafe { munmap(at, LEN) }, 0);
+        }
         learn(|| ());
     }
 }
 /// Elsewhere only what comes out and how long it takes can be judged.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
 mod below {
-    pub fn learn(_: impl FnOnce()) {}
-    pub fn learn_more(_: impl FnOnce()) {}
+    pub fn learn(work: impl FnOnce()) {
+        work();
+    }
+    pub fn learn_more(work: impl FnOnce()) {
+        work();
+    }
+    pub fn full() -> bool {
+        false
+    }
+    pub fn which() -> u32 {
+        0
+    }
     pub fn meets(work: impl FnOnce()) -> bool {
         work();
         false
@@ -375,6 +442,16 @@ fn hiss(at: usize, y: &mut [f32]) {
     }
 }
 
+/// Threads get the stacks of others that are gone, with all that these left
+/// there. An option without a value keeps what lies in its place, and the
+/// compiler may begin to work with that before it asks whether there is a value.
+/// So whether the processor stops there would depend on the tests before.
+#[inline(never)]
+fn clean_stack() {
+    let mut below = [0u8; 1 << 20];
+    std::hint::black_box(&mut below);
+}
+
 /// What to do with a device: how many blocks there is something to hear, for
 /// how many seconds it rings out, and whether the first tells how long the
 /// second may take. Some settings may move shortly before the first is over.
@@ -385,33 +462,24 @@ struct Course {
     moved: bool,
 }
 impl Course {
-    /// Has a look at the first moments, and at those after settings have moved.
-    fn learn(&self, mut play: impl FnMut(usize, &mut [f32])) {
-        let mut y = [0f32; BLOCK * 2];
-        let mut one = |i| {
-            y.fill(0.);
-            play(i, &mut y);
-        };
-        below::learn(|| (0..FIRST).for_each(&mut one));
-        if self.moved {
-            (FIRST..self.loud - FIRST).for_each(&mut one);
-            below::learn_more(|| (self.loud - FIRST..self.loud).for_each(&mut one));
-        }
-    }
     /// What is wrong with the device that `make` gives, if anything.
     fn judge<P: FnMut(usize, &mut [f32])>(&self, make: impl Fn() -> P) -> Option<String> {
-        self.learn(make());
         let mut slow = f64::MAX;
         // What only this machine was slow with is not slow each time.
         for _ in 0..3 {
+            clean_stack();
             let mut play = make();
             let mut y = [0f32; BLOCK * 2];
-            // Addresses are its own, so it is looked at from the start as well.
-            // The time that this takes says nothing about the sound.
+            // What is there from the start is remembered, and once more after
+            // settings have moved. Addresses are its own, so what is known of
+            // the one before is forgotten. The time that this takes says nothing
+            // about the sound.
             let (mut loud, mut heard) = (0., 0);
             for i in 0..self.loud {
                 y.fill(0.);
-                if i < FIRST || self.moved && i >= self.loud - FIRST {
+                if i == 0 {
+                    below::learn(|| play(i, &mut y));
+                } else if i < FIRST || self.moved && i >= self.loud - FIRST {
                     below::learn_more(|| play(i, &mut y));
                 } else {
                     let begun = busy_seconds();
@@ -433,15 +501,23 @@ impl Course {
             let loud = loud / heard as f64;
             let worst = (1..self.tail).map(|_| run(SECOND)).fold(0., f64::max);
             let (mut met, mut given) = (0, 0);
+            let mut which = 0;
             for i in at..at + SECOND {
                 y.fill(0.);
                 met += usize::from(below::meets(|| play(i, &mut y)));
+                if which == 0 {
+                    which = below::which();
+                }
                 given += y.iter().filter(|x| x.is_subnormal()).count();
             }
             if met + given > 0 {
+                let more = match below::full() {
+                    true => ", but there was more from the start than can be remembered",
+                    false => "",
+                };
                 return Some(format!(
                     "works with numbers below the normal range in {met} of {SECOND} blocks, \
-                     and gives {given}"
+                     and gives {given}, for instance {which:#010x}{more}"
                 ));
             }
             slow = slow.min(worst / loud);
