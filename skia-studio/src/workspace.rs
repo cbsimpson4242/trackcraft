@@ -2586,7 +2586,7 @@ fn transfer(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     d.path(&curve, 5., mix(WELL, accent, 0.3));
     d.path(&curve, 2., accent);
     d.circle(cx, cy, 2., TEXT);
-    d.center(cx, b + 9., 10., "Input to output", DIM);
+    d.center(cx, b + 9., 10., "In to out", DIM);
 }
 /// Dry hit and its repeats, positioned in beats at their mixed levels.
 fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent: u32) {
