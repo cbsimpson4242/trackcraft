@@ -17,6 +17,16 @@ const DITHER: usize = 11;
 /// A gate this low is open for good.
 pub(in crate::audio::sound) const OPEN: f32 = -90.;
 
+/// The highest setting of the clock takes every frame, at every rate.
+pub(super) const EVERY: f32 = Rate::FILE.f32();
+/// Steps of the clock in a frame, for a setting in hertz. In a first form that
+/// ran slower than its clock, more than one of them are due at once.
+pub(super) fn step(rate: Rate, hz: f32) -> f32 {
+    match hz >= EVERY {
+        true => 1.,
+        false => hz / rate.f32(),
+    }
+}
 /// Whether the clock needs the notes of the track.
 pub(in crate::audio::sound) fn follows(p: &[f32]) -> bool {
     choice(p[CLOCK]) == 1
@@ -94,16 +104,16 @@ impl Form for Crush {
     fn run(&mut self, p: &Ramp, buf: &mut [f32], key: u8) {
         let keyed = follows(p.to) && key > 0;
         let hz = 440. * ((key as f32 - 69.) / 12.).xexp2();
-        let (fall, swift) = (pole(20.), pole(1.));
+        let (fall, swift) = (pole(p.rate, 20.), pole(p.rate, 1.));
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let x = [f[0], f[1]];
             let random = self.roll();
-            let rate = if keyed {
-                hz * p.get(CYCLE, i)
+            let own = if keyed {
+                hz * p.get(CYCLE, i) / p.rate.f32()
             } else {
-                p.get(2, i)
+                step(p.rate, p.get(2, i))
             };
-            let step = (rate / RATE).min(1.) * (1. + p.get(3, i) * random);
+            let step = own.min(1.) * (1. + p.get(3, i) * random);
             let mut y = self.held;
             if self.clock >= 1. {
                 self.clock -= self.clock.floor();

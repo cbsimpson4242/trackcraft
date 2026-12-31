@@ -112,7 +112,7 @@ fn smoke_takes_treble_and_moves_to_a_side() {
     let plain = heard(&open(Kind::DelayPlus, 0., 0., 10.), &x);
     let band = |y: &[f32], hz: f64| {
         let mut cell = kit::Cell::default();
-        cell.band(hz, 2.);
+        cell.band(Rate::FILE, hz, 2.);
         let part = y.iter().step_by(2);
         let part: Vec<f32> = part.map(|v| cell.run(0, *v as f64) as f32).collect();
         rms(&part[24_000..])

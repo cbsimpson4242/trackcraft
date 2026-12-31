@@ -29,22 +29,22 @@ fn sharp(octaves: f32) -> f64 {
     w.sqrt() / (w - 1.)
 }
 /// The filter of either device, and the gain beside it.
-pub(super) fn filter(kind: Kind, p: &[f32], cell: &mut Cell) -> f32 {
+pub(super) fn filter(rate: Rate, kind: Kind, p: &[f32], cell: &mut Cell) -> f32 {
     if kind == Kind::Tilt {
         // A shelf passes its pivot at half its height in decibels.
-        cell.shelf(true, p[2] as f64, 2. * p[1] as f64, p[3] as f64);
+        cell.shelf(rate, true, p[2] as f64, 2. * p[1] as f64, p[3] as f64);
         amp(-p[1])
     } else {
-        cell.bell(p[1] as f64, p[2] as f64, sharp(p[3]));
+        cell.bell(rate, p[1] as f64, p[2] as f64, sharp(p[3]));
         1.
     }
 }
 /// Gain in decibels at a frequency, without mix and output.
-pub(super) fn curve(kind: Kind, p: &[f32]) -> impl Fn(f64) -> f64 {
+pub(super) fn curve(kind: Kind, p: &[f32], rate: Rate) -> impl Fn(f64) -> f64 {
     let mut cell = Cell::default();
-    let gain = filter(kind, p, &mut cell) as f64;
+    let gain = filter(rate, kind, p, &mut cell) as f64;
     move |hz| {
-        let w = std::f64::consts::TAU * hz / RATE as f64;
+        let w = std::f64::consts::TAU * hz / rate.f64();
         10. * (cell.power(w) * gain * gain).max(1e-12).xlog10()
     }
 }
@@ -70,20 +70,20 @@ impl Shape {
     }
 }
 impl Device for Shape {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         let now = [p[1], p[2], p[3]];
         if self.tuned != now {
             self.tuned = now;
-            filter(self.kind, p, &mut self.cell);
+            filter(t.rate, self.kind, p, &mut self.cell);
             if self.kind == Kind::Emphasis {
-                self.alone.resonate(p[1] as f64, sharp(p[3]));
+                self.alone.resonate(t.rate, p[1] as f64, sharp(p[3]));
             }
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let tilt = self.kind == Kind::Tilt;
         let aim = f32::from(!tilt && on(p.to[4]));
-        let fade = if self.fresh { 1. } else { pole(8.) };
+        let fade = if self.fresh { 1. } else { pole(p.rate, 8.) };
         self.fresh = false;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let output = p.amp(if tilt { 4 } else { 5 }, i);

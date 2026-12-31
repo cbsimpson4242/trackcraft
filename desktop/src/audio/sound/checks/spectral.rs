@@ -291,7 +291,7 @@ fn pitch_shifter_states_its_latency_and_keeps_hits_short() {
 fn formants_can_stay_while_the_pitch_moves() {
     // A pulse train through one resonance at 1 kHz.
     let mut cell = kit::Cell::default();
-    cell.resonate(1000., 5.);
+    cell.resonate(Rate::FILE, 1000., 5.);
     let x: Vec<f32> = (0..96000)
         .flat_map(|i| [cell.run(0, if i % 400 == 0 { 4. } else { 0. }) as f32; 2])
         .collect();

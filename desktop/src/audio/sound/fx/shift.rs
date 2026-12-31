@@ -46,10 +46,10 @@ pub(super) struct Shift {
     fresh: bool,
 }
 impl Shift {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
-            nets: Box::new([Hilbert::new(); 2]),
-            line: Delay::new((LONGEST * RATE / 1000.) as usize + 8),
+            nets: Box::new([Hilbert::new(rate); 2]),
+            line: Delay::new((LONGEST * rate.f32() / 1000.) as usize + 8),
             phase: [0.; 2],
             step: [0.; 2],
             late: 0.,
@@ -71,7 +71,7 @@ impl Form for Shift {
         self.fresh = true;
     }
     fn tick(&mut self, p: &[f32], t: &Tick) {
-        let rate = RATE as f64;
+        let rate = t.rate.f64();
         let shift = hertz(p, t.bpm) / rate;
         self.step = [shift, shift * (1. - 2. * p[4] as f64)];
         if p[SYNC] >= 0.5 {
@@ -81,11 +81,11 @@ impl Form for Shift {
         } else if t.snap || self.fresh {
             self.phase = self.step.map(|s| (t.frame as f64 * s).rem_euclid(1.));
         }
-        self.target = around(p, t.bpm) * RATE / 1000.;
+        self.target = around(p, t.bpm) * t.rate.f32() / 1000.;
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: u8) {
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
-            let rate = if self.fresh { 1. } else { pole(80.) };
+            let rate = if self.fresh { 1. } else { pole(p.rate, 80.) };
             self.fresh = false;
             glide(&mut self.late, self.target, rate);
             let back = p.get(3, i);

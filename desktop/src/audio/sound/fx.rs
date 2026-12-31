@@ -16,7 +16,8 @@ pub(super) mod swirl;
 const ECHO_SECONDS: usize = 4;
 const STAGES: usize = 12;
 const VOICES: usize = 4;
-const POLES: usize = 5;
+/// Most stages in one chain of the network that turns by a quarter.
+const POLES: usize = 8;
 
 pub(super) const DIVISIONS: [f32; 17] = [
     0.125,
@@ -147,7 +148,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                 &[
                     MIX,
                     lin("Bits", 1., 16., 8., Number),
-                    log("Rate", 200., RATE, 12000., Hz),
+                    log("Rate", 200., crush::EVERY, 12000., Hz),
                     lin("Jitter", 0., 1., 0., Percent),
                     lin("Output", -24., 12., 0., Db),
                     pick("Clock by", crush::CLOCKS, 0).fixed().later(),
@@ -234,6 +235,7 @@ pub(super) struct Tick {
     pub bpm: f64,
     pub snap: bool,
     pub jumped: bool,
+    pub rate: Rate,
 }
 
 struct Delay {
@@ -291,37 +293,46 @@ impl Delay {
 struct Hilbert {
     coefs: [[f32; POLES]; 2],
     state: [[[[f32; 2]; 2]; POLES]; 2],
+    /// How many of them each chain has.
+    count: usize,
     late: f32,
 }
-impl Hilbert {
-    fn new() -> Self {
-        // Transition as a fraction of the sample rate: accurate above 48 Hz.
-        let transition = 0.001;
-        let k = ((1. - 2. * transition) * std::f64::consts::FRAC_PI_4)
-            .xtan()
-            .powi(2);
-        let root = (1. - k * k).xpowf(0.25);
-        let e = 0.5 * (1. - root) / (1. + root);
-        let nome = e * (1. + 2. * e.powi(4) + 15. * e.powi(8) + 150. * e.powi(12));
-        let order = (4 * POLES + 1) as f64;
-        let mut coefs = [[0.; POLES]; 2];
-        for i in 0..2 * POLES {
-            let angle = (i + 1) as f64 * std::f64::consts::PI / order;
-            let (mut top, mut bottom) = (0., 0.5);
-            for n in 0..12 {
-                let sign = if n % 2 == 0 { 1. } else { -1. };
-                top += sign * nome.powi(n * (n + 1)) * ((2 * n + 1) as f64 * angle).xsin();
-                if n > 0 {
-                    bottom += sign * nome.powi(n * n) * ((2 * n) as f64 * angle).xcos();
-                }
+/// The coefficients of both chains with so many stages each, for a transition as
+/// a share of the sample rate.
+pub(in crate::audio) fn quarters(transition: f64, count: usize) -> [[f32; POLES]; 2] {
+    let k = ((1. - 2. * transition) * std::f64::consts::FRAC_PI_4)
+        .xtan()
+        .powi(2);
+    let root = (1. - k * k).xpowf(0.25);
+    let e = 0.5 * (1. - root) / (1. + root);
+    let nome = e * (1. + 2. * e.powi(4) + 15. * e.powi(8) + 150. * e.powi(12));
+    let order = (4 * count + 1) as f64;
+    let mut coefs = [[0.; POLES]; 2];
+    for i in 0..2 * count {
+        let angle = (i + 1) as f64 * std::f64::consts::PI / order;
+        let (mut top, mut bottom) = (0., 0.5);
+        for n in 0..12 {
+            let sign = if n % 2 == 0 { 1. } else { -1. };
+            top += sign * nome.powi(n * (n + 1)) * ((2 * n + 1) as f64 * angle).xsin();
+            if n > 0 {
+                bottom += sign * nome.powi(n * n) * ((2 * n) as f64 * angle).xcos();
             }
-            let w = (top * nome.xpowf(0.25) / bottom).powi(2);
-            let x = ((1. - w * k) * (1. - w / k)).max(0.).sqrt() / (1. + w);
-            coefs[i % 2][i / 2] = ((1. - x) / (1. + x)) as f32;
         }
+        let w = (top * nome.xpowf(0.25) / bottom).powi(2);
+        let x = ((1. - w * k) * (1. - w / k)).max(0.).sqrt() / (1. + w);
+        coefs[i % 2][i / 2] = ((1. - x) / (1. + x)) as f32;
+    }
+    coefs
+}
+impl Hilbert {
+    fn new(rate: Rate) -> Self {
+        // Accurate above 48 Hz. A narrower transition needs more stages to be as
+        // exact.
+        let count = 4 + rate.fold();
         Self {
-            coefs,
+            coefs: quarters(48. / rate.f64(), count),
             state: [[[[0.; 2]; 2]; POLES]; 2],
+            count,
             late: 0.,
         }
     }
@@ -333,7 +344,8 @@ impl Hilbert {
         let mut out = [x, self.late];
         self.late = x;
         for (path, y) in out.iter_mut().enumerate() {
-            for (c, [xs, ys]) in self.coefs[path].iter().zip(&mut self.state[path]) {
+            let stages = self.coefs[path][..self.count].iter();
+            for (c, [xs, ys]) in stages.zip(&mut self.state[path]) {
                 let next = flush(c * (*y + ys[1]) - xs[1]);
                 *xs = [*y, xs[0]];
                 *ys = [next, ys[0]];
@@ -410,8 +422,8 @@ fn synced(p: &[f32]) -> Option<f32> {
 }
 
 impl Fx {
-    pub fn new(kind: Kind) -> Option<Self> {
-        let ms = |ms: usize| Delay::new(ms * RATE as usize / 1000 + 8);
+    pub fn new(kind: Kind, rate: Rate) -> Option<Self> {
+        let ms = |ms: usize| Delay::new(ms * rate.usize() / 1000 + 8);
         let svf = Svf::default();
         let state = match kind {
             Kind::Chorus => State::Chorus(ms(45)),
@@ -426,7 +438,7 @@ impl Fx {
                 seed: 0x9e37_79b9,
             },
             Kind::RingMod => State::RingMod,
-            Kind::FreqShift => State::FreqShift(Box::new([Hilbert::new(); 2]), [0.; 2]),
+            Kind::FreqShift => State::FreqShift(Box::new([Hilbert::new(rate); 2]), [0.; 2]),
             Kind::Pitch => State::Pitch(ms(120)),
             Kind::Gate => State::Gate {
                 envelope: 0.,
@@ -439,7 +451,7 @@ impl Fx {
         };
         Some(Self {
             state,
-            deep: deep::Deep::new(kind),
+            deep: deep::Deep::new(kind, rate),
             phase: [0.; 2],
             step: [0.; 2],
             lag: [0.; VOICES * 2],
@@ -463,7 +475,7 @@ impl Fx {
                 self.state.clear();
             }
         }
-        let rate = RATE as f64;
+        let rate = t.rate.f64();
         // Free-running oscillators are placed from the absolute frame after a
         // jump. Audio-rate carriers and pitch heads only on the first tick.
         let (step, beats, place) = match &mut self.state {
@@ -480,13 +492,13 @@ impl Fx {
                 ([step; 2], None, false)
             }
             State::Echo(_, low, high) => {
-                low.pass(Kind::Highpass, p[5], FRAC_1_SQRT_2);
-                high.pass(Kind::Lowpass, p[6], FRAC_1_SQRT_2);
+                low.pass(t.rate, Kind::Highpass, p[5], FRAC_1_SQRT_2);
+                high.pass(t.rate, Kind::Lowpass, p[6], FRAC_1_SQRT_2);
                 let mut frames = match synced(p) {
                     Some(beats) => beats as f64 * 60. * rate / t.bpm.max(1.),
                     None => p[1] as f64 * rate / 1000.,
                 };
-                while frames > (ECHO_SECONDS * RATE as usize) as f64 {
+                while frames > (ECHO_SECONDS * t.rate.usize()) as f64 {
                     frames /= 2.;
                 }
                 // Reused as the target delay in frames.
@@ -494,7 +506,7 @@ impl Fx {
                 return;
             }
             State::Stereo(_, low) => {
-                low.pass(Kind::Lowpass, p[4], FRAC_1_SQRT_2);
+                low.pass(t.rate, Kind::Lowpass, p[4], FRAC_1_SQRT_2);
                 return;
             }
             _ => return,
@@ -529,7 +541,7 @@ impl Fx {
     }
     /// The first form of every effect.
     fn first(&mut self, p: &Ramp, buf: &mut [f32], around: Option<super::nest::Around>) {
-        let Ramp { from, to, at } = *p;
+        let Ramp { from, to, at, rate } = *p;
         let mut back = [0f32; TICK * 2];
         let Self {
             deep: _,
@@ -539,7 +551,9 @@ impl Fx {
             lag,
             fresh,
         } = self;
-        let frame_ms = RATE / 1000.;
+        let frame_ms = rate.f32() / 1000.;
+        let pole = |ms: f32| pole(rate, ms);
+        let own = rate;
         let smooth = pole(3.);
         // Worked out once, as every frame needs them.
         let tape = pole(80.);
@@ -589,8 +603,8 @@ impl Fx {
                     for ch in 0..2 {
                         let offset = ch as f32 * p(8) * 0.5;
                         let sweep = glide(&mut lag[ch], sine(phase[0], offset), rate);
-                        let hz = (p(4) * (2. * p(5) * sweep).xexp2()).min(RATE * 0.45);
-                        let g = (PI * hz / RATE).xtan();
+                        let hz = (p(4) * (2. * p(5) * sweep).xexp2()).min(own.f32() * 0.45);
+                        let g = (PI * hz / own.f32()).xtan();
                         let c = (g - 1.) / (g + 1.);
                         let mut y = (x[ch] + last[ch] * feedback).clamp(-RAIL, RAIL);
                         for (n, z) in cells[ch].iter_mut().enumerate() {
@@ -673,7 +687,7 @@ impl Fx {
                     *seed ^= *seed >> 17;
                     *seed ^= *seed << 5;
                     let random = (*seed >> 8) as f32 / (1u32 << 23) as f32 - 1.;
-                    *clock += p(2) / RATE * (1. + p(3) * random);
+                    *clock += crush::step(own, p(2)) * (1. + p(3) * random);
                     let level = amp(p(4));
                     f.copy_from_slice(&held.map(|x| x * level));
                 }
@@ -696,7 +710,7 @@ impl Fx {
                     let window = p(3) * frame_ms;
                     if step[0].abs() < 1e-8 {
                         // Unison: settle on one head instead of a static comb.
-                        phase[0] += (0.5 - phase[0]) * 0.0005;
+                        phase[0] += (0.5 - phase[0]) * own.eased(0.0005);
                     }
                     let heads = [phase[0] as f32, (phase[0] as f32 + 0.5).fract()];
                     let mut feed = x;

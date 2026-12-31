@@ -36,8 +36,8 @@ fn a_track_moves_by_exactly_the_time_that_was_asked() {
     // Never earlier than the look-ahead reaches, and the page says so.
     let far = nudge(&[("Time", -400.)]);
     assert_eq!(offset(far.clone(), 120), -4800);
-    assert_eq!(place::wanted(&far.params, 120.), -19200);
-    assert_eq!(place::moved(&far.params, 120.), -4800);
+    assert_eq!(place::wanted(&far.params, 120., Rate::FILE), -19200);
+    assert_eq!(place::moved(&far.params, 120., Rate::FILE), -4800);
 }
 
 #[test]

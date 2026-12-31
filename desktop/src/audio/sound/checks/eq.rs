@@ -38,7 +38,7 @@ fn bands_follow_their_analogue_models_to_the_end_of_hearing() {
                     if kind > 3 && gain != 6. || (kind == 2 || kind == 3) && q > 2. {
                         continue;
                     }
-                    let c = Curve::new(&one(kind, f0 as f32, gain as f32, q as f32, 1).params);
+                    let c = Curve::new(&one(kind, f0 as f32, gain as f32, q as f32, 1).params, Rate::FILE);
                     for i in 0..=200 {
                         let hz = 20. * 1000f64.powf(i as f64 / 200.);
                         let want = analogue(kind, hz, f0, gain, q as f32 as f64);
@@ -80,7 +80,7 @@ fn cuts_have_the_slope_they_name() {
             for f0 in [40., 500., 5000., 15000.] {
                 let kind = if high { 4 } else { 5 };
                 let q = std::f32::consts::FRAC_1_SQRT_2;
-                let c = Curve::new(&one(kind, f0 as f32, 0., q, slope).params);
+                let c = Curve::new(&one(kind, f0 as f32, 0., q, slope).params, Rate::FILE);
                 for i in 0..=200 {
                     let hz = 20. * 1000f64.powf(i as f64 / 200.);
                     let x = if high { f0 / hz } else { hz / f0 };
@@ -112,7 +112,7 @@ fn processed_sound_matches_the_drawn_curve() {
     }
     m.params[1] = -3.;
     let heard = spectrum(&patch(vec![m.clone()]), 24000);
-    let c = Curve::new(&m.params);
+    let c = Curve::new(&m.params, Rate::FILE);
     let mut worst = 0f64;
     for i in 0..60 {
         let hz = 25. * 780f64.powf(i as f64 / 59.);
@@ -192,7 +192,7 @@ fn a_tilting_band_turns_around_its_frequency() {
     for f0 in [200., 1000., 5000.] {
         for gain in [-24., -6., 3., 12.] {
             let m = shaped(1, f0 as f32, gain as f32, 0.7, 1);
-            let c = Curve::new(&m.params);
+            let c = Curve::new(&m.params, Rate::FILE);
             let g = 10f64.powf(gain / 20.);
             for i in 0..=100 {
                 let hz = 20. * 900f64.powf(i as f64 / 100.);
@@ -226,7 +226,7 @@ fn an_all_pass_band_turns_the_phase_and_nothing_else() {
     // for one of the first order.
     for (slope, order) in [1, 2, 3, 4, 6, 8].into_iter().enumerate() {
         let m = shaped(2, 1000., 0., std::f32::consts::FRAC_1_SQRT_2, slope);
-        let c = Curve::new(&m.params);
+        let c = Curve::new(&m.params, Rate::FILE);
         for hz in [30., 400., 1000., 2500., 15_000.] {
             assert!(c.db(View::First, hz).abs() < 1e-6);
             let x = sine(hz as f32, 0.5, 48_000);

@@ -84,8 +84,8 @@ fn test_signals_have_the_level_pitch_and_colour_they_name() {
         let y = run(&[("Signal", signal), ("Level", 0.)], 48000 * 12);
         let octave = |hz: f64| {
             let mut c = [kit::Cell::default(); 2];
-            c[0].cut(true, hz / 2f64.sqrt(), 0.71);
-            c[1].cut(false, hz * 2f64.sqrt(), 0.71);
+            c[0].cut(Rate::FILE, true, hz / 2f64.sqrt(), 0.71);
+            c[1].cut(Rate::FILE, false, hz * 2f64.sqrt(), 0.71);
             let v: Vec<f32> = y
                 .iter()
                 .step_by(2)

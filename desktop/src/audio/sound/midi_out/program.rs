@@ -30,8 +30,11 @@ pub(in crate::audio::sound) const SONG: &[Spec] = &[
     pick("On change", OFF_ON, 1),
     pick("Transport", OFF_ON, 0),
 ];
-/// Least frames between two programs or songs, for gear that has to load them.
-const APART: i64 = RATE as i64 / 50;
+/// The least between two programs or songs, for gear that has to load them: a
+/// fiftieth of a second, in frames.
+fn apart(rate: Rate) -> (Rate, i64) {
+    (rate, i64::from(rate.hz()) / 50)
+}
 
 pub(in crate::audio::sound) fn idle(p: &[f32], n: usize) -> bool {
     (n == 2 || n == 3) && kit::choice(p[1]) < n - 1
@@ -87,11 +90,11 @@ impl Device for Program {
         if !cue.song(0).begun {
             return;
         }
-        let p = p.to;
+        let (p, apart) = (p.to, apart(p.rate));
         let when = (kit::on(p[START]), kit::on(p[CHANGE]));
         let place = (rank::PROGRAM, 0);
         self.told
-            .tell(&mut self.out, cue.due(0), place, message(p), when, APART);
+            .tell(&mut self.out, cue.due(0), place, message(p), when, apart);
     }
     fn letters(&mut self) -> Option<&mut Vec<Letter>> {
         Some(&mut self.out.0)
@@ -118,6 +121,7 @@ impl Setlist {
 impl Device for Setlist {
     fn tick(&mut self, _: &[f32], _: &Tick) {}
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
+        let apart = apart(p.rate);
         let (p, frames) = (p.to, buf.len() / 2);
         let when = (kit::on(p[SONG_START]), kit::on(p[SONG_CHANGE]));
         let at = cue.due(0);
@@ -128,7 +132,7 @@ impl Device for Setlist {
             self.scene = turn.map(|(_, scene)| scene).or(self.scene);
             let now = song(p, self.scene);
             let place = (rank::SONG, 0);
-            self.told.tell(&mut self.out, on, place, now, when, APART);
+            self.told.tell(&mut self.out, on, place, now, when, apart);
         }
         if !kit::on(p[TRANSPORT]) {
             return;

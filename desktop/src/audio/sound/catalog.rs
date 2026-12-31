@@ -142,28 +142,28 @@ pub(super) fn first_parts(kind: Kind) -> usize {
 }
 /// Frames of delay through the device alone. It must depend on nothing but
 /// fixed parameters, and be whole ticks.
-pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
+pub(super) fn latency(kind: Kind, p: &[f32], rate: Rate) -> usize {
     match kind {
         Kind::CompPlus
         | Kind::Multiband
         | Kind::DeEsser
         | Kind::UpDown
         | Kind::Expander
-        | Kind::TruePeak => dynamics::latency(kind, p),
+        | Kind::TruePeak => dynamics::latency(kind, p, rate),
         Kind::Saturator | Kind::Folder | Kind::Amp => colour::latency(kind, p),
         Kind::FreqSplit
         | Kind::HarmonicSplit
         | Kind::TransientSplit
         | Kind::LoudSplit
         | Kind::Freeze
-        | Kind::PitchPlus => spectral::latency(kind, p),
-        Kind::Isolator | Kind::BandSplit | Kind::TwoWay => bands::latency(kind, p),
-        Kind::Nudge => place::latency(p),
-        Kind::Contour => contour::latency(p),
-        Kind::Clipper => clipper::latency(p),
-        Kind::HardwareFx | Kind::HardwareSynth => outboard::latency(p),
-        Kind::VoltClock | Kind::VoltSynth => volts::latency(kind, p),
-        Kind::MidiClock => midi_out::latency(p),
+        | Kind::PitchPlus => spectral::latency(kind, p, rate),
+        Kind::Isolator | Kind::BandSplit | Kind::TwoWay => bands::latency(kind, p, rate),
+        Kind::Nudge => place::latency(p, rate),
+        Kind::Contour => contour::latency(p, rate),
+        Kind::Clipper => clipper::latency(p, rate),
+        Kind::HardwareFx | Kind::HardwareSynth => outboard::latency(p, rate),
+        Kind::VoltClock | Kind::VoltSynth => volts::latency(kind, p, rate),
+        Kind::MidiClock => midi_out::latency(p, rate),
         _ => 0,
     }
 }
@@ -202,53 +202,53 @@ pub(super) fn budget(kind: Kind) -> f64 {
         _ => 0.04,
     }
 }
-pub(super) fn build(m: &Module) -> Box<dyn Device> {
+pub(super) fn build(m: &Module, rate: Rate) -> Box<dyn Device> {
     match m.kind {
         Kind::EqPlus => Box::new(eq::Eq::new()),
         Kind::CompPlus | Kind::UpDown | Kind::Expander => {
-            Box::new(dynamics::Dynamics::new(m.kind, &m.params))
+            Box::new(dynamics::Dynamics::new(m.kind, &m.params, rate))
         }
-        Kind::Multiband => Box::new(dynamics::Multi::new(&m.params)),
-        Kind::DeEsser => Box::new(dynamics::Ess::new(&m.params)),
-        Kind::TruePeak => Box::new(dynamics::Limit::new(&m.params)),
-        Kind::ReverbPlus => Box::new(space::Space::new()),
-        Kind::Convolver => Box::new(impulse::Hall::new(m)),
+        Kind::Multiband => Box::new(dynamics::Multi::new(&m.params, rate)),
+        Kind::DeEsser => Box::new(dynamics::Ess::new(&m.params, rate)),
+        Kind::TruePeak => Box::new(dynamics::Limit::new(&m.params, rate)),
+        Kind::ReverbPlus => Box::new(space::Space::new(rate)),
+        Kind::Convolver => Box::new(impulse::Hall::new(m, rate)),
         Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
-            Box::new(echoes::Echoes::new(m.kind))
+            Box::new(echoes::Echoes::new(m.kind, rate))
         }
-        Kind::Resonator => Box::new(echoes::Bank::new()),
-        Kind::Saturator | Kind::Folder => Box::new(colour::Shaper::new(m.kind, &m.params)),
-        Kind::Amp => Box::new(colour::Amplifier::new(&m.params)),
+        Kind::Resonator => Box::new(echoes::Bank::new(rate)),
+        Kind::Saturator | Kind::Folder => Box::new(colour::Shaper::new(m.kind, &m.params, rate)),
+        Kind::Amp => Box::new(colour::Amplifier::new(&m.params, rate)),
         Kind::Rotary => Box::new(rotary::Rotary::new()),
         Kind::Vocoder => Box::new(vocoder::Vocoder::new(&m.params)),
-        Kind::Freeze => Box::new(spectral::Freeze::new(&m.params)),
-        Kind::PitchPlus => Box::new(spectral::Shifter::new(&m.params)),
+        Kind::Freeze => Box::new(spectral::Freeze::new(&m.params, rate)),
+        Kind::PitchPlus => Box::new(spectral::Shifter::new(&m.params, rate)),
         Kind::Tool => Box::new(tools::Tool::new()),
         Kind::Tone => Box::new(tools::Tone::new()),
         Kind::Scope | Kind::Spectrum | Kind::Vector => Box::new(tools::Window),
         Kind::Tuner => Box::new(pitch::Tuner::new()),
-        Kind::Isolator => Box::new(bands::Isolator::new(&m.params)),
+        Kind::Isolator => Box::new(bands::Isolator::new(&m.params, rate)),
         Kind::Tilt | Kind::Emphasis => Box::new(tones::Shape::new(m.kind)),
-        Kind::Nudge => Box::new(place::Nudge::new(&m.params)),
+        Kind::Nudge => Box::new(place::Nudge::new(&m.params, rate)),
         Kind::Places => Box::new(place::Places::new()),
-        Kind::PitchFollower => Box::new(tracker::Tracker::new()),
-        Kind::FilterPair => Box::new(filters::Pair::new()),
-        Kind::Ladder => Box::new(filters::Ladder::new()),
-        Kind::Comb => Box::new(filters::Comb::new()),
-        Kind::Contour => Box::new(contour::Contour::new(&m.params)),
-        Kind::HardwareFx | Kind::HardwareSynth => Box::new(outboard::Outboard::new(m)),
-        Kind::Blur => Box::new(blur::Blur::new()),
+        Kind::PitchFollower => Box::new(tracker::Tracker::new(rate)),
+        Kind::FilterPair => Box::new(filters::Pair::new(rate)),
+        Kind::Ladder => Box::new(filters::Ladder::new(rate)),
+        Kind::Comb => Box::new(filters::Comb::new(rate)),
+        Kind::Contour => Box::new(contour::Contour::new(&m.params, rate)),
+        Kind::HardwareFx | Kind::HardwareSynth => Box::new(outboard::Outboard::new(m, rate)),
+        Kind::Blur => Box::new(blur::Blur::new(rate)),
         Kind::Offset => Box::new(offset::Offset::new()),
-        Kind::Clipper => Box::new(clipper::Clipper::new(&m.params)),
+        Kind::Clipper => Box::new(clipper::Clipper::new(&m.params, rate)),
         Kind::Passive => Box::new(passive::Passive::new()),
         Kind::Mids => Box::new(mids::Mids::new()),
-        Kind::VoltClock => Box::new(volts::clock::Clock::new(m)),
-        Kind::VoltSynth => Box::new(volts::synth::Synth::new(m)),
+        Kind::VoltClock => Box::new(volts::clock::Clock::new(m, rate)),
+        Kind::VoltSynth => Box::new(volts::synth::Synth::new(m, rate)),
         Kind::VoltOut => Box::new(volts::out::Out::new()),
         Kind::MidiControl => Box::new(midi_out::control::Control::new()),
         Kind::MidiProgram => Box::new(midi_out::program::Program::new()),
         Kind::MidiSong => Box::new(midi_out::program::Setlist::new()),
-        Kind::MidiClock => Box::new(midi_out::clock::MidiClock::new(m)),
+        Kind::MidiClock => Box::new(midi_out::clock::MidiClock::new(m, rate)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }

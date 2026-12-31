@@ -31,7 +31,7 @@ impl Device for Offset {
     fn tick(&mut self, _: &[f32], _: &Tick) {}
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let aim = f32::from(!on(p.to[2]));
-        let fade = if self.fresh { 1. } else { pole(5.) };
+        let fade = if self.fresh { 1. } else { pole(p.rate, 5.) };
         self.fresh = false;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             self.own += (aim - self.own) * fade;

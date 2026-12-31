@@ -48,8 +48,8 @@ impl Rows {
             state: [[[0.; MOST]; 2]; 2],
         }
     }
-    fn tune(&mut self, i: usize, hz: f32, q: f32) {
-        let g = (std::f32::consts::PI * hz.min(RATE * 0.45) / RATE).xtan();
+    fn tune(&mut self, rate: f32, i: usize, hz: f32, q: f32) {
+        let g = (std::f32::consts::PI * hz.min(rate * 0.45) / rate).xtan();
         let k = 1. / q;
         let a = 1. / (1. + g * (g + k));
         self.a[0][i] = a;
@@ -126,7 +126,7 @@ fn corner(phase: f32, step: f32) -> f32 {
     }
 }
 impl Device for Vocoder {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         let now = [p[7], p[8], p[10], p[11]];
         if now == self.last {
             return;
@@ -136,17 +136,18 @@ impl Device for Vocoder {
         let ratio = (p[11] / p[10]).xpowf(1. / (self.bands - 1) as f32);
         let q = 1.1 / (ratio.sqrt() - 1. / ratio.sqrt()) / p[8];
         let shift = (p[7] / 12.).xexp2();
+        let rate = t.rate.f32();
         for i in 0..self.bands {
             let hz = centre(p, i);
-            self.listen.tune(i, hz, q);
-            self.speak.iter_mut().for_each(|s| s.tune(i, hz * shift, q));
+            self.listen.tune(rate, i, hz, q);
+            self.speak.iter_mut().for_each(|s| s.tune(rate, i, hz * shift, q));
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
         let q = p.to;
         let carrier = choice(q[2]);
         let keys = cue.keys();
-        let hz = |key: f32| 440. * ((key - 69.) / 12.).xexp2() / RATE;
+        let hz = |key: f32| 440. * ((key - 69.) / 12.).xexp2() / p.rate.f32();
         self.voices = match choice(q[4]) {
             1 if keys.last > 0 => {
                 self.step[0] = hz(keys.last as f32);
@@ -164,20 +165,21 @@ impl Device for Vocoder {
                 1
             }
         };
-        let (attack, release) = (pole(q[5]), pole(q[6]));
+        let (attack, release) = (pole(p.rate, q[5]), pole(p.rate, q[6]));
+        let (part, slow, loud) = (p.rate.ease(0.41), p.rate.ease(0.002), p.rate.noise());
         let n = self.bands;
         let scale = 1. / (self.voices as f32).sqrt();
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let x = (f[0] + f[1]) * 0.5;
             // More above four kilohertz than below: hiss, not voice.
-            self.parts[0] += (x - self.parts[0]) * 0.41;
+            self.parts[0] += (x - self.parts[0]) * part;
             let high = x - self.parts[0];
-            self.parts[1] += (high * high - self.parts[1]) * 0.002;
-            self.parts[2] += (x * x - self.parts[2]) * 0.002;
+            self.parts[1] += (high * high - self.parts[1]) * slow;
+            self.parts[2] += (x * x - self.parts[2]) * slow;
             let hiss = (2.5 * self.parts[1] / (self.parts[2] + 1e-9) - 0.6).clamp(0., 1.);
             let hiss = hiss * p.get(9, i);
 
-            let noise = self.dice.roll();
+            let noise = self.dice.roll() * loud;
             let mut own = 0.;
             for v in 0..self.voices {
                 let step = self.step[v];

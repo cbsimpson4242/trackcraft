@@ -24,7 +24,9 @@ const SHARES: [f64; LINES] = [
     0.113, 0.191, 0.071, 0.233, 0.149, 0.293, 0.431, 0.613, 0.787, 1.,
 ];
 /// The longest line in frames.
-const LONGEST: usize = (0.150 * 1.04 * RATE) as usize + 8;
+fn longest(rate: Rate) -> usize {
+    (0.150 * 1.04 * rate.f32()) as usize + 8
+}
 
 pub(super) struct Blur {
     lines: Vec<Tape>,
@@ -34,10 +36,13 @@ pub(super) struct Blur {
     dull: [[f32; 2]; COMBS],
     sized: f32,
     fresh: bool,
+    rate: Rate,
+    glide: f64,
+    kept: Kept,
 }
 impl Blur {
-    pub fn new() -> Self {
-        let line = |s: &f64| Tape::new((LONGEST as f64 * s) as usize + 16);
+    pub fn new(rate: Rate) -> Self {
+        let line = |s: &f64| Tape::new((longest(rate) as f64 * s) as usize + 16);
         Self {
             lines: SHARES.iter().map(line).collect(),
             aim: [[3.; 2]; LINES],
@@ -45,11 +50,14 @@ impl Blur {
             dull: [[0.; 2]; COMBS],
             sized: 0.,
             fresh: true,
+            rate,
+            glide: pole64(rate, 70.),
+            kept: Kept::new(),
         }
     }
     /// One frame through the network, as loud as it came in.
     fn pass(&mut self, mut x: [f32; 2], density: f32, back: f32, damping: f32) -> [f32; 2] {
-        let glide = pole64(70.);
+        let glide = self.glide;
         for (now, aim) in self.now.iter_mut().zip(&self.aim) {
             for (now, aim) in now.iter_mut().zip(aim) {
                 if now != aim {
@@ -69,7 +77,7 @@ impl Blur {
             line.write(put);
             x = [0, 1].map(|ch| old[ch] + g * put[ch]);
         }
-        let damp = 0.8 * damping;
+        let damp = self.kept.keep(self.rate, 0.8 * damping);
         let mut y = [[0f32; 2]; COMBS];
         for (i, line) in combs.iter().enumerate() {
             for ch in 0..2 {
@@ -102,7 +110,7 @@ impl Device for Blur {
     fn tick(&mut self, p: &[f32], _: &Tick) {
         if self.sized != p[1] {
             self.sized = p[1];
-            let frames = p[1] as f64 * RATE as f64 / 1000.;
+            let frames = p[1] as f64 * self.rate.f64() / 1000.;
             for (aim, share) in self.aim.iter_mut().zip(SHARES) {
                 *aim = [0.97, 1.03].map(|side| (frames * share * side).round().max(3.));
             }
@@ -124,8 +132,8 @@ impl Device for Blur {
 }
 /// Level of what comes back for a click, in decibels under its loudest part,
 /// and how many seconds that takes to pass.
-pub(super) fn trail(p: &[f32], points: usize) -> (Vec<f32>, f32) {
-    let mut b = Blur::new();
+pub(super) fn trail(p: &[f32], points: usize, rate: Rate) -> (Vec<f32>, f32) {
+    let mut b = Blur::new(rate);
     let tick = Tick {
         sources: [0.; 8],
         frame: 0,
@@ -133,13 +141,14 @@ pub(super) fn trail(p: &[f32], points: usize) -> (Vec<f32>, f32) {
         bpm: 120.,
         snap: true,
         jumped: true,
+        rate,
     };
     b.tick(p, &tick);
     // The time after which the combs are forty decibels down.
     let round = p[1] * 0.71 / 1000.;
     let rounds = 2. / -(p[3].max(0.05)).xlog10();
     let seconds = (p[1] / 1000. * 1.4 + round * rounds).min(2.);
-    let frames = ((seconds * RATE) as usize).max(points);
+    let frames = ((seconds * rate.f32()) as usize).max(points);
     let mut tops = vec![0f32; points];
     for i in 0..frames {
         let x = if i == 0 { [1.; 2] } else { [0.; 2] };

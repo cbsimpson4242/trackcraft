@@ -290,7 +290,7 @@ impl Space {
                 Some(s) => Self::Waves(waves::cut(s, 256 << node.params[4] as usize)),
                 None => Self::None,
             },
-            Kind::Tuner => Self::Tuner(Box::new(super::tuner::Tuner::new())),
+            Kind::Tuner => Self::Tuner(Box::new(super::tuner::Tuner::new(crate::session::Rate::FILE))),
             Kind::Delay => Self::Echo(Echo {
                 data: vec![[0.; 2]; DELAY * times + 2].into(),
                 at: 0,

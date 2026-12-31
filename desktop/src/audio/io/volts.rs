@@ -53,7 +53,7 @@ fn shift(m: &Module) -> i32 {
     match m.kind {
         Kind::VoltClock => frames(m.params[clock::OFFSET_AT]),
         // It writes everything that much behind the notes.
-        Kind::VoltSynth => -(synth::gap(&m.params) as i32),
+        Kind::VoltSynth => -(synth::gap(&m.params, crate::session::Rate::FILE) as i32),
         _ => 0,
     }
 }

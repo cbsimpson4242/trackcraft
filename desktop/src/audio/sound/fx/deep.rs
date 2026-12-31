@@ -5,7 +5,9 @@
 use super::*;
 
 /// How long one form takes over from another.
-const FADE: f32 = 0.02 * RATE;
+fn fade(rate: Rate) -> f32 {
+    0.02 * rate.f32()
+}
 
 pub(super) trait Form: Send {
     /// Zero for the first form. With another number the form starts afresh.
@@ -30,12 +32,12 @@ pub(super) struct Deep {
     fresh: bool,
 }
 impl Deep {
-    pub fn new(kind: Kind) -> Option<Self> {
+    pub fn new(kind: Kind, rate: Rate) -> Option<Self> {
         let unit = || -> Option<Box<dyn Form>> {
             Some(match kind {
-                Kind::Chorus | Kind::Flanger | Kind::Phaser => Box::new(swirl::Swirl::new(kind)),
+                Kind::Chorus | Kind::Flanger | Kind::Phaser => Box::new(swirl::Swirl::new(kind, rate)),
                 Kind::Crusher => Box::new(crush::Crush::new()),
-                Kind::FreqShift => Box::new(shift::Shift::new()),
+                Kind::FreqShift => Box::new(shift::Shift::new(rate)),
                 _ => return None,
             })
         };
@@ -71,8 +73,8 @@ impl Deep {
             back = form == 0;
             self.form = form;
             // What is set from the start has nothing to take over from.
-            let lead = self.units[0].lead() * RATE / 1000.;
-            self.fade = if self.fresh { 1. } else { -lead / FADE };
+            let lead = self.units[0].lead() * t.rate.f32() / 1000.;
+            self.fade = if self.fresh { 1. } else { -lead / fade(t.rate) };
         }
         self.fresh = false;
         let both = [self.now, self.old.filter(|_| self.fade < 1.)];
@@ -96,6 +98,7 @@ impl Deep {
         let mut old = [0.; TICK * 2];
         let old = &mut old[..first.len()];
         old.copy_from_slice(first);
+        let step = 1. / fade(p.rate);
         one(self.old, old);
         one(self.now, first);
         for (y, old) in first.chunks_exact_mut(2).zip(old.chunks_exact(2)) {
@@ -104,7 +107,7 @@ impl Deep {
             for (y, old) in y.iter_mut().zip(old) {
                 *y = old + (*y - old) * t;
             }
-            self.fade = (self.fade + 1. / FADE).min(1.);
+            self.fade = (self.fade + step).min(1.);
         }
     }
 }

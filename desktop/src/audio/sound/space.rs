@@ -10,7 +10,7 @@ use super::{
 };
 
 const LINES: usize = 16;
-/// Line lengths in frames at full size, primes spread evenly by ratio.
+/// Line lengths in frames at full size and at the rate of files, as all here, primes spread evenly by ratio.
 const LENGTHS: [f32; LINES] = [
     1433., 1559., 1693., 1831., 1987., 2153., 2333., 2531., 2741., 2971., 3221., 3491., 3779.,
     4099., 4441., 4813.,
@@ -42,7 +42,10 @@ const EARLY: [[(f32, f32); 9]; 2] = [
         (4211., 0.21),
     ],
 ];
+/// Room in a line, times the length of a window at the rate.
 const LINE: usize = 1 << 14;
+/// Longest time before the last of the early ones, in frames.
+const LATEST: usize = 32_500;
 
 pub(super) const SPECS: &[Spec] = &[
     lin("Mix", 0., 1., 0.25, Percent),
@@ -113,7 +116,7 @@ pub(super) struct Space {
     fresh: bool,
 }
 impl Space {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         let mut turn = [[0.; LINES]; 2];
         for i in 0..LINES {
             // Every line starts somewhere else in its movement.
@@ -121,10 +124,10 @@ impl Space {
             (turn[0][i], turn[1][i]) = (a.xcos(), a.xsin());
         }
         Self {
-            pre: kit::Tape::new(RATE as usize / 2 + 64),
+            pre: kit::Tape::new(rate.of(LATEST)),
             cuts: Default::default(),
-            diffusers: DIFFUSERS.map(|side| side.map(Diffuser::new)),
-            lines: vec![[0.; LINES]; LINE].into(),
+            diffusers: DIFFUSERS.map(|side| side.map(|n| Diffuser::new(rate.of(n)))),
+            lines: vec![[0.; LINES]; LINE * rate.fold()].into(),
             at: 0,
             treble: [0.; LINES],
             bass: [0.; LINES],
@@ -169,15 +172,16 @@ fn mix(x: &mut [f32; LINES]) {
     x.iter_mut().for_each(|v| *v *= 0.25);
 }
 impl Device for Space {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
+        let (rate, times) = (t.rate.f32(), t.rate.times() as f32);
         let now = [p[2], p[3], p[4], p[5], p[6], p[13], p[14]];
         if now[..] != self.last[..] || self.fresh {
             self.last = now;
-            self.cuts[0].plain(true, p[13] as f64, std::f64::consts::FRAC_1_SQRT_2);
-            self.cuts[1].cut(false, p[14] as f64, std::f64::consts::FRAC_1_SQRT_2);
+            self.cuts[0].plain(t.rate, true, p[13] as f64, std::f64::consts::FRAC_1_SQRT_2);
+            self.cuts[1].cut(t.rate, false, p[14] as f64, std::f64::consts::FRAC_1_SQRT_2);
             let pass = |i: usize, seconds: f32| {
                 // Sixty decibels over the decay time.
-                (-6.907_755 * LENGTHS[i] * p[2] / (seconds * RATE)).xexp()
+                (-6.907_755 * LENGTHS[i] * p[2] * times / (seconds * rate)).xexp()
             };
             let high = p[3] * (1. - 0.93 * p[4]);
             let mut lost = 0.;
@@ -191,14 +195,14 @@ impl Device for Space {
             // A long decay stores more, so feed it less.
             self.aim = (lost / LINES as f32).sqrt() * 0.55;
             self.tone = [
-                1. - (-std::f32::consts::TAU * p[5] / RATE).xexp(),
-                1. - (-std::f32::consts::TAU * 220. / RATE).xexp(),
+                1. - (-std::f32::consts::TAU * p[5] / rate).xexp(),
+                1. - (-std::f32::consts::TAU * 220. / rate).xexp(),
             ];
         }
         for i in 0..LINES {
             // Rates a little apart keep the movements from meeting.
             let hz = p[11] * (0.7 + 0.6 * ((i * 5 % LINES) as f32 / LINES as f32));
-            let a = std::f32::consts::TAU * hz / RATE;
+            let a = std::f32::consts::TAU * hz / rate;
             (self.step[0][i], self.step[1][i]) = (a.xcos(), a.xsin());
             // Keep the rotation at unit size.
             let r = 1.5 - 0.5 * (self.turn[0][i].powi(2) + self.turn[1][i].powi(2));
@@ -215,9 +219,11 @@ impl Device for Space {
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let q = p.to;
-        let (glide, slow) = (pole(20.), pole(120.));
+        let (glide, slow) = (pole(p.rate, 20.), pole(p.rate, 120.));
         let frozen = on(q[15]);
-        let mask = LINE - 1;
+        let (rate, times) = (p.rate.f32(), p.rate.times() as f32);
+        let mask = self.lines.len() - 1;
+        let longest = self.lines.len() as f32 - 8.;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             self.size += (q[2] - self.size) * slow;
             self.delay = flush(self.delay + (q[1] - self.delay) * slow);
@@ -232,12 +238,13 @@ impl Device for Space {
                 let v = self.cuts[0].run(ch, f[ch] as f64);
                 self.cuts[1].run(ch, v) as f32
             });
-            let delay = self.delay * RATE / 1000. + 3.;
+            let delay = self.delay * rate / 1000. + 3.;
+            let size = self.size * times;
             let mut fed = [0f32; 2];
             let mut early = [0f32; 2];
             let diffusion = p.get(7, i) * 0.72;
             for ch in 0..2 {
-                early[ch] = Self::early(&self.pre, ch, delay, self.size);
+                early[ch] = Self::early(&self.pre, ch, delay, size);
                 let mut v = self.pre.read(delay, ch) * self.input;
                 for d in &mut self.diffusers[ch] {
                     v = d.run(v, diffusion);
@@ -247,14 +254,14 @@ impl Device for Space {
             self.pre.write(x);
 
             // Read every line at its own, slowly moving distance.
-            let depth = p.get(10, i) * 26. * self.size.min(1.);
+            let depth = p.get(10, i) * 26. * self.size.min(1.) * times;
             let mut y = [0f32; LINES];
             for (n, y) in y.iter_mut().enumerate() {
-                let d = LENGTHS[n] * self.size + depth * self.turn[0][n];
-                let d = d.clamp(3., LINE as f32 - 8.);
+                let d = LENGTHS[n] * size + depth * self.turn[0][n];
+                let d = d.clamp(3., longest);
                 let whole = d as usize;
                 let t = d - whole as f32;
-                let at = |k: usize| self.lines[(self.at + LINE - whole - k + 2) & mask][n];
+                let at = |k: usize| self.lines[(self.at + mask + 1 - whole - k + 2) & mask][n];
                 *y = kit::lagrange([at(0), at(1), at(2), at(3), at(4), at(5)], t);
             }
             let [cos, sin] = &mut self.turn;

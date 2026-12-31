@@ -13,13 +13,18 @@ use super::{
 pub const OUTLET: u16 = u16::MAX;
 
 impl Module {
-    /// Frames between a signal entering and leaving this module.
+    #[cfg(test)]
     pub fn latency(&self) -> usize {
+        self.latency_at(Rate::FILE)
+    }
+    /// Frames between a signal entering and leaving this module, in an engine
+    /// at some rate.
+    pub fn latency_at(&self, rate: Rate) -> usize {
         let hosted = self
             .hosted
             .as_ref()
             .map_or(0, |p| whole(p.latency() as usize));
-        catalog::latency(self.kind, &self.params) + hosted + nest::slowest(self)
+        catalog::latency(self.kind, &self.params, rate) + hosted + nest::slowest(self, rate)
     }
     /// Whether a parameter only takes effect when the sound is prepared.
     pub fn settled(&self, param: usize) -> bool {
@@ -34,14 +39,19 @@ impl Module {
     }
 }
 /// Latency of modules one after another.
-pub fn latency(list: &[Module]) -> usize {
-    list.iter().filter(|m| m.on).map(Module::latency).sum()
+pub fn latency(list: &[Module], rate: Rate) -> usize {
+    list.iter().filter(|m| m.on).map(|m| m.latency_at(rate)).sum()
 }
 impl Patch {
-    /// Frames between a signal entering and leaving the whole sound.
+    #[cfg(test)]
     pub fn latency(&self) -> usize {
+        self.latency_at(Rate::FILE)
+    }
+    /// Frames between a signal entering and leaving the whole sound, in an
+    /// engine at some rate.
+    pub fn latency_at(&self, rate: Rate) -> usize {
         if self.enabled {
-            latency(&self.modules)
+            latency(&self.modules, rate)
         } else {
             0
         }

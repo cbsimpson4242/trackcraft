@@ -15,7 +15,8 @@ use crate::{
 
 /// Longest name of a MIDI port.
 pub const PORT: usize = 256;
-/// How many frames of the device's own delay are made up for.
+/// How many frames of the device's own delay are made up for, counted at the
+/// rate of files like all that a project holds.
 static FRAMES: Grid = Grid {
     coarse: 16.,
     fine: 1.,
@@ -54,7 +55,7 @@ pub fn delay(kind: Kind) -> Option<usize> {
     let specs = kind.specs().iter();
     bay::hardware(kind).then(|| specs.len() - 1)
 }
-pub(super) fn latency(p: &[f32]) -> usize {
+pub(super) fn latency(p: &[f32], _rate: Rate) -> usize {
     // Both kinds have it at the end.
     bay::latency(p[p.len() - 1].round().max(0.) as usize)
 }
@@ -69,13 +70,13 @@ pub(super) struct Outboard {
     layer: Wait,
 }
 impl Outboard {
-    pub fn new(m: &Module) -> Self {
+    pub fn new(m: &Module, rate: Rate) -> Self {
         match m.kind == Kind::HardwareFx {
             true => Self {
                 effect: true,
                 ..Self::laid(0)
             },
-            false => Self::laid(latency(&m.params)),
+            false => Self::laid(latency(&m.params, rate)),
         }
     }
     /// An instrument over what comes in, which waits for it so long.

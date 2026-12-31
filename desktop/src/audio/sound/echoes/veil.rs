@@ -20,7 +20,7 @@ pub const COIL: usize = 3;
 pub const SMOKE: usize = 4;
 pub const GLIMMER: usize = 5;
 
-/// Lengths of the lines in frames.
+/// Lengths of the lines in frames, at the rate of files like all that follow.
 const HAZES: [usize; 4] = [691, 1123, 1847, 2659];
 const DROPS: [usize; 4] = [2269, 3907, 6151, 9973];
 const SMOKES: [usize; 4] = [487, 907, 1571, 2311];
@@ -49,10 +49,26 @@ fn pass(y: &mut [f32; 2], old: [f32; 2], g: f32) -> [f32; 2] {
     })
 }
 
+/// Those lengths at the rate in use.
+struct Sizes {
+    haze: [usize; 4],
+    drops: [usize; 4],
+    smoke: [usize; 4],
+    aside: [usize; 4],
+    wander: f32,
+    step: usize,
+}
 pub(super) struct Veil {
     lines: [Box<[[f32; 2]]>; 4],
     at: usize,
-    coil: Box<[[[f32; 2]; STEP]; STAGES]>,
+    /// The stages of the coil, one after the other.
+    coil: Box<[[f32; 2]]>,
+    /// How open one of the pieces an octave higher is, on each of its frames.
+    piece: Box<[f32]>,
+    sizes: Sizes,
+    rate: Rate,
+    /// The step in which it comes and goes.
+    step: f32,
     dull: [f32; 2],
     /// How fast that follows, for a cut at 2600 Hz.
     part: f32,
@@ -65,13 +81,28 @@ pub(super) struct Veil {
     begun: bool,
 }
 impl Veil {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
+        let all = |n: [usize; 4]| n.map(|n| rate.of(n));
+        let sizes = Sizes {
+            haze: all(HAZES),
+            drops: all(DROPS),
+            smoke: all(SMOKES),
+            aside: all(ASIDE),
+            wander: WANDER * rate.times() as f32,
+            step: rate.of(STEP),
+        };
+        let piece = rate.of(PIECE);
+        let open = |place: usize| smooth(1. - (2. * place as f32 / piece as f32 - 1.).abs());
         Self {
-            lines: DROPS.map(|n| vec![[0.; 2]; n + 128].into()),
+            lines: DROPS.map(|n| vec![[0.; 2]; rate.of(n + 128)].into()),
             at: 0,
-            coil: Box::new([[[0.; 2]; STEP]; STAGES]),
+            coil: vec![[0.; 2]; sizes.step * STAGES].into(),
+            piece: (0..piece).map(open).collect(),
+            sizes,
+            rate,
+            step: 1. / (0.015 * rate.f32()),
             dull: [0.; 2],
-            part: 1. - (-TAU * 2600. / RATE).xexp(),
+            part: 1. - (-TAU * 2600. / rate.f32()).xexp(),
             frame: 0,
             kind: 0,
             share: 0.,
@@ -93,11 +124,11 @@ impl Veil {
         if kind == 0 && self.share == 0. {
             return x;
         }
-        let step = 1. / (0.015 * RATE);
+        let step = self.step;
         if self.share == 0. {
             self.kind = kind;
             self.lines.iter_mut().for_each(|l| l.fill([0.; 2]));
-            self.coil.fill([[0.; 2]; STEP]);
+            self.coil.fill([0.; 2]);
             self.dull = [0.; 2];
         }
         self.share = if kind == self.kind {
@@ -107,7 +138,7 @@ impl Veil {
         };
         let y = match self.kind {
             HAZE => self.haze(x),
-            DROPLETS => self.still(x, &DROPS, 4, 0.5),
+            DROPLETS => self.still(x, self.sizes.drops, 4, 0.5),
             COIL => self.coiled(x),
             SMOKE => self.smoke(x),
             _ => self.glimmer(x),
@@ -118,17 +149,18 @@ impl Veil {
     }
     /// A wave between -1 and 1, so many times a second.
     fn wave(&self, often: f64, from: f64) -> f32 {
-        let turn = (self.frame as f64 * (often / RATE as f64) + from).fract();
+        let turn = (self.frame as f64 * (often / self.rate.f64()) + from).fract();
         (TAU * turn as f32).xsin()
     }
     /// So many allpasses that stand still.
     #[inline]
-    fn still(&mut self, x: [f32; 2], sizes: &[usize; 4], count: usize, g: f32) -> [f32; 2] {
+    fn still(&mut self, x: [f32; 2], sizes: [usize; 4], count: usize, g: f32) -> [f32; 2] {
         let mut y = x;
+        let aside = self.sizes.aside;
         for (i, line) in self.lines.iter_mut().take(count).enumerate() {
             let len = line.len();
             let now = self.at % len;
-            let old = [0, 1].map(|ch| line[(now + len - sizes[i] - ch * ASIDE[i]) % len][ch]);
+            let old = [0, 1].map(|ch| line[(now + len - sizes[i] - ch * aside[i]) % len][ch]);
             line[now] = pass(&mut y, old, g);
         }
         y
@@ -137,14 +169,15 @@ impl Veil {
     fn haze(&mut self, x: [f32; 2]) -> [f32; 2] {
         let mut y = x;
         let moved = [0, 1, 2, 3]
-            .map(|i| [0., 0.25].map(|side| self.wave(WANDERS[i], side + i as f64 * 0.37) * WANDER));
+            .map(|i| [0., 0.25].map(|side| self.wave(WANDERS[i], side + i as f64 * 0.37) * self.sizes.wander));
+        let Sizes { haze, aside, .. } = self.sizes;
         for (i, line) in self.lines.iter_mut().enumerate() {
             let len = line.len();
             let now = self.at % len;
             let old = [0, 1].map(|ch| {
-                let late = HAZES[i] as f32 + moved[i][ch];
+                let late = haze[i] as f32 + moved[i][ch];
                 let whole = late as usize;
-                let read = |n: usize| line[(now + len - n - ch * ASIDE[i]) % len][ch];
+                let read = |n: usize| line[(now + len - n - ch * aside[i]) % len][ch];
                 // Through four frames, as two of them would take the treble.
                 let [a, b, c, d] = [whole - 1, whole, whole + 1, whole + 2].map(read);
                 let t = late - whole as f32;
@@ -159,9 +192,10 @@ impl Veil {
     }
     /// The bass takes longer through a coil than the middle.
     fn coiled(&mut self, x: [f32; 2]) -> [f32; 2] {
-        let now = self.at % STEP;
+        let step = self.sizes.step;
+        let now = self.at % step;
         let mut y = x;
-        for (i, stage) in self.coil.iter_mut().enumerate() {
+        for (i, stage) in self.coil.chunks_exact_mut(step).enumerate() {
             // The sides are wound a little differently.
             let a = [0.72, if i % 4 == 0 { 0.64 } else { 0.72 }];
             let old = stage[now];
@@ -175,7 +209,7 @@ impl Veil {
     }
     /// A cloud that gets duller and drifts from side to side.
     fn smoke(&mut self, x: [f32; 2]) -> [f32; 2] {
-        let y = self.still(x, &SMOKES, 4, 0.66);
+        let y = self.still(x, self.sizes.smoke, 4, 0.66);
         // Turning the pair of sides around gains nothing.
         let (sin, cos) = (0.6 * self.wave(DRIFT, 0.)).xsin_cos();
         let y = [y[0] * cos - y[1] * sin, y[0] * sin + y[1] * cos];
@@ -186,6 +220,7 @@ impl Veil {
     }
     /// Part of it is played an octave higher, behind three allpasses.
     fn glimmer(&mut self, x: [f32; 2]) -> [f32; 2] {
+        let piece = self.piece.len();
         let tape = &mut self.lines[3];
         let len = tape.len();
         let now = self.at % len;
@@ -194,14 +229,13 @@ impl Veil {
             // Two heads that go twice as fast as the tape, one of them at its
             // loudest where the other goes back.
             let head = |half: usize| {
-                let place = self.frame as usize + ch * PIECE / 4 + half * PIECE / 2;
-                let place = place % PIECE;
-                let open = 1. - (2. * place as f32 / PIECE as f32 - 1.).abs();
-                tape[(now + len - (PIECE - place)) % len][ch] * smooth(open)
+                let place = self.frame as usize + ch * piece / 4 + half * piece / 2;
+                let place = place % piece;
+                tape[(now + len - (piece - place)) % len][ch] * self.piece[place]
             };
             head(0) + head(1)
         });
         let mixed = [0, 1].map(|ch| 0.6 * x[ch] + 0.4 * up[ch]);
-        self.still(mixed, &HAZES, 3, 0.6)
+        self.still(mixed, self.sizes.haze, 3, 0.6)
     }
 }

@@ -157,7 +157,7 @@ impl Device for Control {
             return;
         }
         let at = cue.due(0);
-        let apart = (RATE / p.to[RATE_AT].max(1.)).round() as i64;
+        let apart = (p.rate.f32() / p.to[RATE_AT].max(1.)).round() as i64;
         let when = (kit::on(p.to[RESEND]), true);
         for (slot, told) in self.told.iter_mut().enumerate() {
             // Where it is at the end of the tick, so that a step is told whole.
@@ -165,7 +165,7 @@ impl Device for Control {
                 continue;
             };
             let place = (rank::CONTROL, slot as u8);
-            told.tell(&mut self.out, at, place, now, when, apart);
+            told.tell(&mut self.out, at, place, now, when, (p.rate, apart));
         }
     }
     fn letters(&mut self) -> Option<&mut Vec<Letter>> {

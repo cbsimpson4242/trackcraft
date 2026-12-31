@@ -18,8 +18,8 @@ const WINDOWS: &[&str] = &["1024", "2048", "4096", "8192"];
 const fn window(default: usize) -> Spec {
     pick("Window", WINDOWS, default).fixed()
 }
-fn size(p: f32) -> usize {
-    1024 << choice(p).min(3)
+fn size(p: f32, rate: Rate) -> usize {
+    (1024 << choice(p).min(3)) * rate.fold()
 }
 /// Parts of a split by frequency from the start, and the most it can have.
 pub const PARTS: usize = 4;
@@ -107,17 +107,18 @@ pub(super) const PITCH: &[Spec] = &[
     pick("Window", &["1024", "2048", "4096"], 1).fixed(),
 ];
 
-pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
+pub(super) fn latency(kind: Kind, p: &[f32], rate: Rate) -> usize {
     let last = p[kind.first() - 1];
+    let fold = rate.fold();
     match kind {
         // Half the median waits for frames to come.
         Kind::TransientSplit => {
-            let n = 512 << choice(last).min(2);
-            n + (WAIT + parted::ahead(p, n / 4)) * n / 4
+            let n = (512 << choice(last).min(2)) * fold;
+            n + (WAIT + parted::ahead(p, n / 4, rate)) * n / 4
         }
-        Kind::Freeze => 1024 << choice(last).min(4),
-        Kind::PitchPlus => 1024 << choice(last).min(2),
-        _ => size(last),
+        Kind::Freeze => (1024 << choice(last).min(4)) * fold,
+        Kind::PitchPlus => (1024 << choice(last).min(2)) * fold,
+        _ => size(last, rate),
     }
 }
 
@@ -214,6 +215,7 @@ const SPAN: usize = WAIT * 2 + 1;
 const NEAR: usize = 8;
 
 pub(super) struct Splitter {
+    rate: Rate,
     kind: Kind,
     frames: Frames,
     parts: usize,
@@ -246,11 +248,11 @@ pub(super) struct Splitter {
     pub pitch: [f32; 2],
 }
 impl Splitter {
-    pub fn new(kind: Kind, p: &[f32]) -> Self {
+    pub fn new(kind: Kind, p: &[f32], rate: Rate) -> Self {
         let n = if kind == Kind::TransientSplit {
-            512 << choice(p[3]).min(2)
+            (512 << choice(p[3]).min(2)) * rate.fold()
         } else {
-            size(p[kind.first() - 1])
+            size(p[kind.first() - 1], rate)
         };
         let parts = kind.parts().len();
         let bins = n / 2 + 1;
@@ -260,12 +262,13 @@ impl Splitter {
         let some = |on: bool| zeros(if on { bins } else { 0 });
         let mut octaves = some(kind == Kind::FreqSplit);
         for (k, v) in octaves.iter_mut().enumerate() {
-            *v = (k.max(1) as f32 * RATE / n as f32).xlog2();
+            *v = (k.max(1) as f32 * rate.f32() / n as f32).xlog2();
         }
-        let hits = (kind == Kind::TransientSplit).then(|| Box::new(parted::Hits::new(n, p)));
+        let hits = (kind == Kind::TransientSplit).then(|| Box::new(parted::Hits::new(n, p, rate)));
         // Those it judges by, and those that wait for hits after them.
         let past = hits.as_ref().map_or(0, |h| SPAN + h.waits());
         Self {
+            rate,
             kind,
             frames: Frames::new(n, 4, 1, parts - 1),
             parts,
@@ -280,7 +283,7 @@ impl Splitter {
             octaves,
             moved: 0.,
             speed: 0.,
-            dry: Wait::new(latency(kind, p)),
+            dry: Wait::new(latency(kind, p, rate)),
             past: (0..past)
                 .map(|_| [zeros(n), zeros(n), zeros(bins)])
                 .collect(),
@@ -296,7 +299,7 @@ impl Splitter {
         if self.kind != Kind::FreqSplit {
             return;
         }
-        let speed = p[DEALT + 2] as f64 * t.bpm / (60. * RATE as f64);
+        let speed = p[DEALT + 2] as f64 * t.bpm / (60. * self.rate.f64());
         if speed == 0. {
             self.moved = 0.;
         } else if t.jumped || self.speed == 0. {
@@ -394,7 +397,7 @@ impl Splitter {
         }
         let f = crossings(p);
         let f = &f[..count - 1];
-        let bin = RATE / self.frames.n as f32;
+        let bin = self.rate.f32() / self.frames.n as f32;
         for k in 0..self.bins {
             for (mask, i) in self.masks.iter_mut().zip(parts.clone()) {
                 mask[k] = share(k as f32 * bin, i, f, p[4]);
@@ -411,7 +414,7 @@ impl Splitter {
         self.level[k] + (self.level[k + 1] - self.level[k]) * t
     }
     fn by_pitch(&mut self, p: &[f32]) {
-        let bin = RATE / self.frames.n as f32;
+        let bin = self.rate.f32() / self.frames.n as f32;
         let (low, high) = (p[1] / bin, p[2].max(p[1] * 1.1) / bin);
         let steps = ((high / low).xlog2() * 72.).ceil().max(1.) as usize;
         let total: f32 = self.level.iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -474,7 +477,7 @@ impl Splitter {
         if !three(self.kind, p) {
             return;
         }
-        let f0 = (self.pitch[0] * self.frames.n as f32 / RATE).max(1e-3);
+        let f0 = (self.pitch[0] * self.frames.n as f32 / self.rate.f32()).max(1e-3);
         for (k, (all, even)) in all.iter().zip(even).enumerate() {
             let second = ((k as f32 / f0).round() as u32).is_multiple_of(2);
             *even = if second { *all } else { 0. };
@@ -485,13 +488,13 @@ impl Splitter {
         let [loud, middle] = &mut self.masks[..] else {
             return;
         };
-        let n = self.frames.n as f32;
+        let (n, rate) = (self.frames.n as f32, self.rate.f32());
         let scale = 2. / (n * 2. / PI);
-        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * RATE / 1000.)).xexp();
+        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * rate / 1000.)).xexp();
         let (rise, fall) = (per(p[4]), per(p[5]));
         let (from, soft) = (p[LOW_THRESHOLD].min(p[1]), p[2].max(0.1));
         for k in 0..self.bins {
-            let octaves = (k.max(1) as f32 * RATE / n / 1000.).xlog2();
+            let octaves = (k.max(1) as f32 * rate / n / 1000.).xlog2();
             let db = 20. * (self.level[k] * scale).max(1e-9).xlog10() + octaves * p[3];
             let aim = ((db - from) / soft + 0.5).clamp(0., 1.);
             let m = &mut self.over[k];
@@ -501,14 +504,14 @@ impl Splitter {
         }
     }
     fn by_level(&mut self, p: &[f32]) {
-        let n = self.frames.n as f32;
+        let (n, rate) = (self.frames.n as f32, self.rate.f32());
         // A sine at full scale reads zero: its window sum is 2n/pi.
         let scale = 2. / (n * 2. / PI);
-        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * RATE / 1000.)).xexp();
+        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * rate / 1000.)).xexp();
         let (rise, fall) = (per(p[4]), per(p[5]));
         let soft = p[2].max(0.1);
         for k in 0..self.bins {
-            let octaves = (k.max(1) as f32 * RATE / n / 1000.).xlog2();
+            let octaves = (k.max(1) as f32 * rate / n / 1000.).xlog2();
             let db = 20. * (self.level[k] * scale).max(1e-9).xlog10() + octaves * p[3];
             let aim = ((db - p[1]) / soft + 0.5).clamp(0., 1.);
             let m = &mut self.masks[0][k];
@@ -561,6 +564,8 @@ fn three(kind: Kind, p: &[f32]) -> bool {
     let at = kind.first();
     matches!(kind, Kind::HarmonicSplit | Kind::LoudSplit) && choice(p[at]) == 1
 }
+/// The last bands leave there, in hertz, far over all that is heard.
+const OVER: f32 = 96_000.;
 /// Many bands that take turns at the outputs. Borders are in octaves.
 pub struct Deal {
     borders: [f32; 34],
@@ -603,7 +608,7 @@ impl Deal {
             if v <= 1. {
                 line(10f32.xlog2(), edge(0), v)
             } else if v >= last {
-                line(edge(bands - 2), (RATE * 2.).xlog2(), v - last)
+                line(edge(bands - 2), OVER.xlog2(), v - last)
             } else {
                 line(edge(v as usize - 1), edge(v as usize), v.fract())
             }
@@ -756,8 +761,8 @@ pub(super) struct Freeze {
     held: bool,
 }
 impl Freeze {
-    pub fn new(p: &[f32]) -> Self {
-        let n = latency(Kind::Freeze, p);
+    pub fn new(p: &[f32], rate: Rate) -> Self {
+        let n = latency(Kind::Freeze, p, rate);
         let bins = n / 2 + 1;
         let pair = || [zeros(bins), zeros(bins)];
         let mut frames = Frames::new(n, 4, 1, 1);
@@ -777,7 +782,7 @@ impl Freeze {
             held: false,
         }
     }
-    fn frame(&mut self, p: &[f32]) {
+    fn frame(&mut self, p: &[f32], own: Rate) {
         self.frames.analyse(&mut self.re, &mut self.im);
         let freeze = on(p[1]);
         let hop = self.frames.hop as f32;
@@ -786,7 +791,7 @@ impl Freeze {
         let rate = if slow < 0.01 {
             1.
         } else {
-            1. - (-hop / (slow * RATE)).xexp()
+            1. - (-hop / (slow * own.f32())).xexp()
         };
         // Frames that no longer agree add up to less, by up to 4.3 dB.
         let agree = if p[4] > 1e-3 {
@@ -875,7 +880,7 @@ impl Device for Freeze {
             f[0] = y[0][0] * gain;
             f[1] = y[0][1] * gain;
             if full {
-                self.frame(p.to);
+                self.frame(p.to, p.rate);
             }
         }
     }
@@ -886,6 +891,7 @@ impl Device for Freeze {
 /// Moves every partial with the bins around it, so a note keeps its shape,
 /// and turns its phase as far as the new pitch asks.
 pub(super) struct Shifter {
+    rate: Rate,
     frames: Frames,
     bins: usize,
     re: Box<[f32]>,
@@ -902,10 +908,11 @@ pub(super) struct Shifter {
     calm: f32,
 }
 impl Shifter {
-    pub fn new(p: &[f32]) -> Self {
-        let n = latency(Kind::PitchPlus, p);
+    pub fn new(p: &[f32], rate: Rate) -> Self {
+        let n = latency(Kind::PitchPlus, p, rate);
         let bins = n + 1;
         Self {
+            rate,
             frames: Frames::new(n, 8, 2, 1),
             bins,
             re: zeros(n * 2),
@@ -1025,7 +1032,7 @@ impl Shifter {
     }
     /// The logarithm of the spectrum's outline, wide enough to hide partials.
     fn envelope(&mut self) {
-        let half = (260. / RATE * self.re.len() as f32) as usize;
+        let half = (260. / self.rate.f32() * self.re.len() as f32) as usize;
         let mut sum = 0.;
         for k in 0..self.bins {
             self.sums[k] = sum;

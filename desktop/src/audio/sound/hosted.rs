@@ -125,7 +125,7 @@ impl Desk {
     /// Start the plug-ins of a patch that are switched on. Returns the patch as
     /// they turned out, with the latency that they have now.
     #[allow(clippy::type_complexity)]
-    pub fn open(patch: &Patch) -> Result<(Option<Box<Self>>, Option<Patch>)> {
+    pub fn open(patch: &Patch, rate: Rate) -> Result<(Option<Box<Self>>, Option<Patch>)> {
         if !patch.enabled || !patch.modules.iter().any(Module::hosts) {
             return Ok((None, None));
         }
@@ -134,7 +134,7 @@ impl Desk {
         open(&mut patch.modules, &mut |id, plugin| {
             let host = Host::for_mix(plugin, 0)?;
             anyhow::ensure!(
-                host.latency() <= RATE as u32 * 2,
+                host.latency() <= rate.hz() * 2,
                 "Plugin latency exceeds two seconds"
             );
             let has = host.has().clone();
@@ -160,7 +160,7 @@ impl Desk {
             let place = |(at, e)| Some((at as u8, ears.iter().position(|x| *x == e)?));
             s.ears = heard.filter_map(place).collect();
         }
-        lags(&patch.modules, 0, &mut |id, lag| {
+        lags(&patch.modules, 0, rate, &mut |id, lag| {
             for s in slots.iter_mut().filter(|s| s.id == id) {
                 (s.lag, s.behind) = (lag, lag);
             }
@@ -225,18 +225,18 @@ fn open(list: &mut [Module], f: Opener) -> Result<()> {
     Ok(())
 }
 /// The latency ahead of every module, as `Proc::chain` has it.
-fn lags(list: &[Module], mut lag: usize, f: &mut dyn FnMut(u16, usize)) {
+fn lags(list: &[Module], mut lag: usize, rate: Rate, f: &mut dyn FnMut(u16, usize)) {
     for m in list.iter().filter(|m| m.on) {
         f(m.id, lag);
-        let own = catalog::latency(m.kind, &m.params);
+        let own = catalog::latency(m.kind, &m.params, rate);
         if m.kind.layered() {
             for l in m.chains.iter().flatten() {
-                lags(std::slice::from_ref(l), lag, f);
+                lags(std::slice::from_ref(l), lag, rate, f);
             }
         } else {
-            m.chains.iter().for_each(|c| lags(c, lag + own, f));
+            m.chains.iter().for_each(|c| lags(c, lag + own, rate, f));
         }
-        lag += m.latency();
+        lag += m.latency_at(rate);
     }
 }
 
@@ -476,7 +476,7 @@ impl Scene<'_> {
             }
             p.blend(&mut buf[part.clone()], &mut dry[part.clone()], Self::phase(&m));
             if let Some(over) = &mut p.over {
-                over.run(&mut buf[part], |k| [other[k * 2], other[k * 2 + 1]]);
+                over.run(self.rack.rate, &mut buf[part], |k| [other[k * 2], other[k * 2 + 1]]);
             }
         }
     }
@@ -544,7 +544,7 @@ impl Scene<'_> {
             if let Some(over) = over {
                 let at = slot.ears.iter().position(|e| usize::from(e.0) == over.side());
                 let key = at.and_then(|at| side.chunks_exact(n * 2).nth(at));
-                over.run(&mut buf[part], |i| {
+                over.run(self.rack.rate, &mut buf[part], |i| {
                     key.map_or([0.; 2], |k| [k[i * 2], k[i * 2 + 1]])
                 });
             }

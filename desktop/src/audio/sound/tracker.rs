@@ -26,7 +26,7 @@ pub(super) const SPECS: &[Spec] = &[
     lin("Gate", -80., -20., -55., Db),
     lin("Output", -36., 24., 0., Db),
 ];
-/// Frames the finders look at.
+/// Frames the finders look at, times the length of a window at the rate.
 const LOOKS: [usize; 3] = [1024, 2048, 4096];
 /// Level of the oscillator when it does not follow the voice.
 const OWN: f32 = 0.25;
@@ -68,10 +68,10 @@ pub(super) struct Tracker {
     fresh: bool,
 }
 impl Tracker {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
-            finders: LOOKS.map(Finder::new),
-            past: vec![0.; LOOKS[2]].into(),
+            finders: LOOKS.map(|n| Finder::new(n * rate.fold(), rate)),
+            past: vec![0.; LOOKS[2] * rate.fold()].into(),
             at: 0,
             wait: 0,
             heard: None,
@@ -87,12 +87,12 @@ impl Tracker {
             fresh: true,
         }
     }
-    fn listen(&mut self, p: &[f32]) {
+    fn listen(&mut self, p: &[f32], rate: Rate) {
         // The slowest pitch needs two periods in the window.
-        let need = (2.2 * RATE / p[7]) as usize;
-        let fit = LOOKS.iter().position(|n| *n >= need).unwrap_or(2);
+        let need = (2.2 * rate.f32() / p[7]) as usize;
+        let fit = self.finders.iter().position(|f| f.len() >= need).unwrap_or(2);
         let which = choice(p[6]).min(2).max(fit);
-        let n = LOOKS[which];
+        let n = self.finders[which].len();
         self.wait = n / 4;
         let (past, at) = (&self.past, self.at);
         let len = past.len();
@@ -138,18 +138,19 @@ impl Device for Tracker {
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let q = p.to;
-        let glide = pole(q[5]);
-        let (up, down) = (pole(q[11]), pole(q[12]));
+        let glide = pole(p.rate, q[5]);
+        let (up, down) = (pole(p.rate, q[11]), pole(p.rate, q[12]));
         let gate = amp(q[13]);
         let ringing = f32::from(choice(q[9]) == 1);
-        let swift = pole(5.);
+        let swift = pole(p.rate, 5.);
+        let own = p.rate.f32();
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let mono = (f[0] + f[1]) * 0.5;
             self.past[self.at] = mono;
             self.at = (self.at + 1) % self.past.len();
             self.wait = self.wait.saturating_sub(1);
             if self.wait == 0 {
-                self.listen(q);
+                self.listen(q, p.rate);
                 if self.now.is_nan() {
                     // Tuned with the next tick, from silence.
                     self.aim = self.heard.unwrap_or(0.) + q[2].round() - 3. + q[3] / 12.;
@@ -163,11 +164,11 @@ impl Device for Tracker {
             self.open = flush(self.open + (f32::from(heard) - self.open) * swift);
             self.now += (self.aim - self.now) * glide;
             let hz = self.now.xexp2().clamp(1., 15_000.) as f64;
-            let step = hz / RATE as f64;
+            let step = hz / p.rate.f64();
             self.phase = (self.phase + step).fract();
             let mut y = wave(self.shapes[0], self.phase, step);
             if self.turn < 1. {
-                self.turn = (self.turn + 1. / (0.006 * RATE)).min(1.);
+                self.turn = (self.turn + 1. / (0.006 * own)).min(1.);
                 let old = wave(self.shapes[1], self.phase, step);
                 y = old + (y - old) * self.turn;
             }

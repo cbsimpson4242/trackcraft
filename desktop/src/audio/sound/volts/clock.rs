@@ -50,8 +50,9 @@ pub(in crate::audio::sound) const SPECS: &[Spec] = &[
     outlet("Reset to"),
     OFFSET,
 ];
-/// Shortest time between two pulses that would run into each other.
-const GAP: i64 = 24;
+/// Shortest time between two pulses that would run into each other, in frames
+/// at the rate of files.
+const GAP: usize = 24;
 
 /// What the settings ask for.
 pub fn pace(p: &[f32]) -> Pace {
@@ -87,7 +88,8 @@ pub(in crate::audio::sound) fn drawn(p: &[f32], bpm: f64, points: usize) -> (Vec
     };
     let quarters = 2f64.max(pace.step.0 as f64 / pace.step.1 as f64 * 2.);
     let frames = section.frame_at(quarters);
-    let length = p[3] as f64 * RATE as f64 / 1000.;
+    let rate = section.rate.f64();
+    let length = p[3] as f64 * rate / 1000.;
     // A pulse that is thinner than a point still has to be seen.
     let thin = frames / points as f64 * 1.5;
     let curve = (0..points).map(|i| {
@@ -102,7 +104,7 @@ pub(in crate::audio::sound) fn drawn(p: &[f32], bpm: f64, points: usize) -> (Vec
             0.
         }
     });
-    (curve.collect(), (frames / RATE as f64) as f32)
+    (curve.collect(), (frames / rate) as f32)
 }
 
 /// One output that goes high for some frames.
@@ -113,9 +115,9 @@ struct Pulse {
     left: i64,
 }
 impl Pulse {
-    fn fire(&mut self, width: i64) {
+    fn fire(&mut self, width: i64, gap: i64) {
         // A new one has to be seen as one.
-        self.wait = if self.left > 0 { GAP.min(width) } else { 0 };
+        self.wait = if self.left > 0 { gap.min(width) } else { 0 };
         self.left = width;
     }
     fn next(&mut self) -> bool {
@@ -143,10 +145,10 @@ pub(in crate::audio::sound) struct Clock {
     high: bool,
 }
 impl Clock {
-    pub fn new(m: &Module) -> Self {
+    pub fn new(m: &Module, rate: Rate) -> Self {
         Self {
             line: Line::default(),
-            wait: Wait::new(latency(m.kind, &m.params)),
+            wait: Wait::new(latency(m.kind, &m.params, rate)),
             pace: pace(&m.params),
             section: Section::default(),
             number: 0,
@@ -186,7 +188,8 @@ impl Device for Clock {
             };
             (self.pulse, self.reset) = (half(0), half(1));
         }
-        let length = (p.to[3] as f64 * RATE as f64 / 1000.).round().max(1.) as i64;
+        let gap = p.rate.of(GAP) as i64;
+        let length = (p.to[3] as f64 * p.rate.f64() / 1000.).round().max(1.) as i64;
         let mut i = 0;
         while i < frames {
             let song = cue.song(i);
@@ -203,7 +206,7 @@ impl Device for Clock {
                 self.number = self.pace.next(song.section, song.frame);
                 let start = self.expect.is_none();
                 if !(start && self.line.takes_over) && (start || kit::on(p.to[7])) {
-                    self.reset.fire(length);
+                    self.reset.fire(length, gap);
                 }
             }
             if jumped || self.section != *song.section {
@@ -216,7 +219,7 @@ impl Device for Clock {
                     self.number += 1;
                     self.due = self.pace.frame(&self.section, self.number);
                     let apart = self.due - frame;
-                    self.pulse.fire(length.min(apart * 3 / 4).max(1));
+                    self.pulse.fire(length.min(apart * 3 / 4).max(1), gap);
                 }
                 let level = p.get(4, i + k);
                 self.high = self.pulse.next();

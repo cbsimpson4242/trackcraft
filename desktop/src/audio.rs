@@ -389,7 +389,7 @@ impl Source {
         synth.bind(automation::take(&mut lines, node));
         synth.keyed(s.tonal.line());
         synth.seek_sides(s);
-        let mut rack = sound::Rack::new(&lane.sound, s.bpm)?;
+        let mut rack = sound::Rack::at(&lane.sound, s.bpm, s.rate)?;
         rack.bind(lines);
         Ok(Box::new(Source {
             players,

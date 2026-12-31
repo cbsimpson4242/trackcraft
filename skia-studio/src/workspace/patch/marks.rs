@@ -2,6 +2,7 @@
 //! What modules show beyond traces and knobs, and what is written around them.
 use super::*;
 use crate::{
+    session::Rate,
     audio::modular::{key_name, rough, sixteen, spectrum, spoken, tuned, Picture, POINT},
     studio::patch::{frame_area, lines, text_area, Mark, BAR, CORNER, LINE_H},
 };
@@ -375,7 +376,7 @@ pub(super) fn response(
             let hz = 20. * 1000f32.powf(t);
             let gain = match (n.kind.rough(), &mouth) {
                 (Some(model), _) => {
-                    let [re, im] = rough::response(model, hz, [p[0], p[1], p[3]], RATE as f32);
+                    let [re, im] = rough::response(model, hz, [p[0], p[1], p[3]], Rate::FILE);
                     re.hypot(im)
                 }
                 (_, Some(mouth)) => mouth.gain(hz),

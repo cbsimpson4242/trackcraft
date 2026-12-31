@@ -124,8 +124,8 @@ fn spread(character: usize) -> Option<&'static [f32]> {
         _ => None,
     }
 }
-fn stages(hz: f32) -> f32 {
-    let g = (PI * hz.clamp(10., RATE * 0.45) / RATE).xtan();
+fn stages(rate: Rate, hz: f32) -> f32 {
+    let g = (PI * hz.clamp(10., rate.f32() * 0.45) / rate.f32()).xtan();
     (g - 1.) / (g + 1.)
 }
 
@@ -145,31 +145,33 @@ pub(super) struct Swirl {
     tone: [f32; 2],
     formants: [[[f32; 2]; 2]; 3],
     fresh: bool,
+    rate: Rate,
 }
 impl Swirl {
-    pub fn new(kind: Kind) -> Self {
+    pub fn new(kind: Kind, rate: Rate) -> Self {
         let line = if kind == Kind::Phaser { 1 } else { 100 };
         Self {
             kind,
             character: 0,
             sweep: 0,
-            line: Delay::new(line * RATE as usize / 1000 + 8),
+            line: Delay::new(line * rate.usize() / 1000 + 8),
             turns: [0.; 3],
             steps: [0.; 3],
             lag: [0.; LANES * 2],
             cells: [[0.; STAGES]; 2],
             last: [0.; 2],
-            nets: Box::new([Hilbert::new(); 2]),
+            nets: Box::new([Hilbert::new(rate); 2]),
             tone: [0.; 2],
             formants: [[[0.; 2]; 2]; 3],
             fresh: true,
+            rate,
         }
     }
     /// Place and level of copy `v` of `n`.
     #[inline]
     fn sweep(&mut self, v: usize, n: usize, ch: usize, side: f32, hold: f32) -> (f32, f32) {
         let slot = v * 2 + ch;
-        let rate = if self.fresh { 1. } else { pole(3.) };
+        let rate = if self.fresh { 1. } else { pole(self.rate, 3.) };
         match self.sweep {
             HELD => {
                 // Several voices stand a little apart from each other.
@@ -240,7 +242,7 @@ impl Swirl {
                     let side = if (v + ch) % 2 == 0 { 1. } else { -1. };
                     pan = 1. + 0.7 * stereo * side;
                 }
-                let read = self.line.read(ms.max(0.1) * RATE / 1000., ch);
+                let read = self.line.read(ms.max(0.1) * self.rate.f32() / 1000., ch);
                 *y += read * own * level * pan / count;
             }
         }
@@ -251,7 +253,7 @@ impl Swirl {
         if hz >= 20_000. {
             return y;
         }
-        let g = 1. - (-TAU * hz / RATE).xexp();
+        let g = 1. - (-TAU * hz / self.rate.f32()).xexp();
         [0, 1].map(|ch| {
             self.tone[ch] = flush(self.tone[ch] + (y[ch] - self.tone[ch]) * g);
             self.tone[ch]
@@ -279,7 +281,7 @@ impl Swirl {
                 3 => delay * 0.4 * (1.2 * depth * at).xexp2(),
                 _ => delay * (1. + 0.9 * depth * at),
             };
-            let d = ms.min(48.) * RATE / 1000. + if self.character == 1 { 2. } else { 0. };
+            let d = ms.min(48.) * self.rate.f32() / 1000. + if self.character == 1 { 2. } else { 0. };
             *y = self.line.read(d, ch);
             if self.character == 3 {
                 // The octave of the comb, turned over.
@@ -301,7 +303,7 @@ impl Swirl {
         }
         if self.character == 1 {
             // The still copy, which the moving one passes.
-            let d = delay * RATE / 1000. + 2.;
+            let d = delay * self.rate.f32() / 1000. + 2.;
             y = [0, 1].map(|ch| (y[ch] + self.line.read(d, ch)) * 0.5);
         }
         self.line.write([0, 1].map(|ch| x[ch] + round[ch] * back));
@@ -341,10 +343,10 @@ impl Swirl {
                 y = y.xtanh();
             }
             y = (x[ch] + y).clamp(-RAIL, RAIL);
-            let mut c = stages(hz);
+            let mut c = stages(self.rate, hz);
             for n in 0..count {
                 if let Some(r) = ratios {
-                    c = stages(hz * r[n]);
+                    c = stages(self.rate, hz * r[n]);
                 }
                 let z = &mut self.cells[ch][n];
                 let next = c * y + *z;
@@ -379,7 +381,7 @@ impl Swirl {
             for (k, state) in self.formants.iter_mut().enumerate() {
                 let (a, b) = (SPOKEN[n][k].xln(), SPOKEN[n + 1][k].xln());
                 let hz = (a + (b - a) * t).xexp() * centre / 800.;
-                let (sin, cos) = (TAU * hz.clamp(60., 18_000.) / RATE).xsin_cos();
+                let (sin, cos) = (TAU * hz.clamp(60., 18_000.) / self.rate.f32()).xsin_cos();
                 let wide = sin / (2. * (3. + 7. * back.abs()));
                 let top = 1. / (1. + wide);
                 let (b0, b1) = ((1. - wide) * top, -2. * cos * top);
@@ -418,7 +420,7 @@ impl Form for Swirl {
         self.fresh = true;
     }
     fn tick(&mut self, p: &[f32], t: &Tick) {
-        let rate = RATE as f64;
+        let rate = t.rate.f64();
         let beats = (self.kind == Kind::Phaser).then(|| synced(p)).flatten();
         let step = match beats {
             Some(beats) => t.bpm / (60. * rate * beats as f64),

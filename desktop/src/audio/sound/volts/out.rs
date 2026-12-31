@@ -47,7 +47,7 @@ impl Device for Out {
         }
         // The shortest time is none at all, also where it was rounded.
         let ms = p.to[5] as f64;
-        let rate = if ms < 0.105 { 1. } else { kit::pole64(ms) };
+        let rate = if ms < 0.105 { 1. } else { kit::pole64(p.rate, ms) };
         for i in 0..buf.len() / 2 {
             let x = level(p.get(0, i), p.get(1, i), p.to[2], p.get(3, i)) as f64;
             let now = self.now.get_or_insert(x);

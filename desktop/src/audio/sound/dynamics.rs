@@ -4,7 +4,7 @@
 use super::{
     colour::{bend, Block},
     conv::{dot, Bank},
-    kit::{choice, on, sinc, Cell},
+    kit::{choice, on, sinc, whole, Cell},
     over::Over,
     *,
 };
@@ -22,8 +22,12 @@ const WINDOW: Spec = log("RMS window", 1., 300., 30., Ms);
 const AHEAD: Spec = pick("Look-ahead", AHEADS, 0).fixed();
 const KEYS: &[&str] = &["Input", "Sidechain"];
 const AHEADS: &[&str] = &["Off", "1 ms", "2 ms", "5 ms", "10 ms"];
-/// Look-ahead in frames, all of them whole ticks.
+/// Look-ahead in frames at the rate of files, all of them whole ticks.
 pub(super) const FRAMES: [usize; 5] = [0, 48, 96, 240, 480];
+/// The same at another rate, rounded up to whole ticks there.
+fn ahead(rate: Rate, n: usize) -> usize {
+    whole(rate.of(FRAMES[n]))
+}
 /// How attack and release move, not where they lead.
 pub const CHARACTERS: &[&str] = &["Clean", "Punch", "Opto", "Glue", "Smooth"];
 
@@ -198,12 +202,12 @@ pub(super) fn listens(specs: &[Spec], p: &[f32]) -> bool {
 pub(super) fn outside(specs: &[Spec]) -> Option<usize> {
     specs.iter().position(|s| s.unit == Choice(KEYS))
 }
-pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
+pub(super) fn latency(kind: Kind, p: &[f32], rate: Rate) -> usize {
     match kind {
-        Kind::TruePeak => FRAMES[choice(p[5]).min(3) + 1] + HALF,
-        Kind::Multiband if choice(p[2]) == 1 => LINEAR,
+        Kind::TruePeak => ahead(rate, choice(p[5]).min(3) + 1) + HALF,
+        Kind::Multiband if choice(p[2]) == 1 => linear_late(rate),
         Kind::Multiband => 0,
-        _ => FRAMES[choice(p[kind.first() - 1]).min(4)],
+        _ => ahead(rate, choice(p[kind.first() - 1]).min(4)),
     }
 }
 
@@ -266,7 +270,8 @@ struct Rates {
     memory: f32,
 }
 impl Rates {
-    fn new(kind: usize, attack: f32, release: f32) -> Self {
+    fn new(rate: Rate, kind: usize, attack: f32, release: f32) -> Self {
+        let pole = |ms: f32| pole(rate, ms);
         // Two poles in a row reach 63 percent after 2.146 of their times.
         let two = if kind == 4 { 1. / 2.146 } else { 1. };
         Self {
@@ -343,11 +348,11 @@ struct Several {
     level: [[f32; 2]; 3],
 }
 impl Several {
-    fn new() -> Self {
+    fn new(rate: Rate) -> Self {
         let mut s = Self::default();
         let q = std::f64::consts::FRAC_1_SQRT_2;
         for (i, c) in s.cuts.iter_mut().enumerate() {
-            c.plain(i % 2 == 1, EDGES[i / 2], q);
+            c.plain(rate, i % 2 == 1, EDGES[i / 2], q);
         }
         s
     }
@@ -384,12 +389,13 @@ struct Colour {
     /// How much of it is heard, which follows the setting in twenty
     /// milliseconds at the fastest. None before the start.
     share: Option<f32>,
+    by: f32,
 }
 impl Colour {
     /// The smallest amounts lead over from the sound as it is.
     fn step(&mut self, amount: f32) -> f32 {
         let want = (amount * 10.).min(1.);
-        let by = 1. / (0.02 * RATE);
+        let by = self.by;
         let share = self.share.map_or(want, |s| s + (want - s).clamp(-by, by));
         self.share = Some(share);
         share
@@ -419,21 +425,22 @@ pub(super) struct Dynamics {
     fresh: bool,
 }
 impl Dynamics {
-    pub fn new(kind: Kind, p: &[f32]) -> Self {
+    pub fn new(kind: Kind, p: &[f32], rate: Rate) -> Self {
         let more = kind == Kind::CompPlus;
         Self {
             kind,
-            several: more.then(|| Box::new(Several::new())),
+            several: more.then(|| Box::new(Several::new(rate))),
             colour: more.then(|| {
                 Box::new(Colour {
                     over: Over::new(0, 1),
-                    block: Block::default(),
+                    block: Block::new(rate),
                     share: None,
+                    by: 1. / (0.02 * rate.f32()),
                 })
             }),
             way: 1.,
             gains: [0.; 2],
-            ahead: Wait::new(latency(kind, p)),
+            ahead: Wait::new(latency(kind, p, rate)),
             cuts: Default::default(),
             detect: Default::default(),
             ride: Default::default(),
@@ -456,7 +463,7 @@ impl Dynamics {
     }
 }
 impl Device for Dynamics {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         let (time, side) = self.places();
         let release = if self.kind == Kind::Expander {
             7
@@ -468,30 +475,30 @@ impl Device for Dynamics {
         } else {
             0
         };
-        self.rates = Rates::new(character, p[time], p[release]);
+        self.rates = Rates::new(t.rate, character, p[time], p[release]);
         if let Some(s) = &mut self.several {
             // The middle keeps the times as they are set.
             for (rates, by) in s.rates.iter_mut().zip([p[TIMING], 1., p[TIMING + 1]]) {
-                *rates = Rates::new(character, p[time] * by, p[release] * by);
+                *rates = Rates::new(t.rate, character, p[time] * by, p[release] * by);
             }
         }
         let cuts = [p[side + 3], p[side + 4]];
         if self.last[..2] != cuts {
             let q = std::f64::consts::FRAC_1_SQRT_2;
             self.last[..2].copy_from_slice(&cuts);
-            self.cuts[0].plain(true, cuts[0] as f64, q);
-            self.cuts[1].plain(false, cuts[1].min(20000.) as f64, q);
+            self.cuts[0].plain(t.rate, true, cuts[0] as f64, q);
+            self.cuts[1].plain(t.rate, false, cuts[1].min(20000.) as f64, q);
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
         let (_, side) = self.places();
         let q = p.to;
-        let window = (choice(q[side]) == 1).then(|| pole(q[side + 1]));
+        let window = (choice(q[side]) == 1).then(|| pole(p.rate, q[side + 1]));
         let link = q[side + 2];
         let (low, high) = (q[side + 3] > 20.5, q[side + 4] < 19_990.);
         let external = choice(q[side + 5]) == 1;
         let listen = f32::from(on(q[side + 6]));
-        let glide = if self.fresh { 1. } else { pole(8.) };
+        let glide = if self.fresh { 1. } else { pole(p.rate, 8.) };
         self.fresh = false;
         let level_at = |i: usize| match self.kind {
             Kind::CompPlus => p.get(6, i),
@@ -566,7 +573,7 @@ impl Device for Dynamics {
                     // Open quickly, stay a while, close slowly.
                     let open = target > self.ride[ch].now;
                     if open || target > -0.1 {
-                        self.hold[ch] = q[6] * RATE / 1000.;
+                        self.hold[ch] = q[6] * p.rate.f32() / 1000.;
                     } else if self.hold[ch] > 0. {
                         self.hold[ch] -= 1.;
                         target = self.ride[ch].now;
@@ -608,7 +615,7 @@ impl Device for Dynamics {
     fn show(&mut self, tap: &Tap) {
         tap.level(0, self.shown[0]);
         tap.level(1, self.shown[1]);
-        self.shown = [self.gains[0], self.shown[1] - 0.02];
+        self.shown = [self.gains[0], self.shown[1] - tap.rate().step(0.02)];
     }
 }
 
@@ -628,9 +635,9 @@ pub(super) struct Ess {
     listen: f32,
 }
 impl Ess {
-    pub fn new(p: &[f32]) -> Self {
+    pub fn new(p: &[f32], rate: Rate) -> Self {
         Self {
-            ahead: Wait::new(latency(Kind::DeEsser, p)),
+            ahead: Wait::new(latency(Kind::DeEsser, p, rate)),
             band: Default::default(),
             g: 0.,
             state: [[0.; 2]; 2],
@@ -643,17 +650,18 @@ impl Ess {
     }
 }
 impl Device for Ess {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         if self.last != p[1] {
             self.last = p[1];
             let hz = p[1] as f64;
-            self.band[0].plain(true, hz, 0.5412);
-            self.band[1].plain(true, hz, 1.3066);
-            self.g = (std::f64::consts::PI * hz * 0.8 / RATE as f64).xtan();
+            self.band[0].plain(t.rate, true, hz, 0.5412);
+            self.band[1].plain(t.rate, true, hz, 1.3066);
+            self.g = (std::f64::consts::PI * hz * 0.8 / t.rate.f64()).xtan();
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let q = p.to;
+        let pole = |ms: f32| pole(p.rate, ms);
         let (attack, release) = (pole(q[4]), pole(q[5]));
         let (wide, relative, listen) = (choice(q[6]) == 1, on(q[7]), on(q[9]));
         let slow = pole(80.);
@@ -720,8 +728,12 @@ impl Device for Ess {
 
 /// Taps of a linear-phase crossover. With the block of the filter bank its
 /// delay is a whole number of ticks.
-pub(super) const TAPS: usize = 3073;
-pub(super) const LINEAR: usize = (TAPS - 1) / 2 + Bank::BLOCK;
+pub(super) const fn linear_taps(rate: Rate) -> usize {
+    3072 * rate.fold() + 1
+}
+pub(super) const fn linear_late(rate: Rate) -> usize {
+    (linear_taps(rate) - 1) / 2 + Bank::BLOCK
+}
 
 /// Fourth order crossover whose halves add up to an allpass.
 #[derive(Clone, Copy, Default)]
@@ -730,10 +742,10 @@ struct Cross {
     high: [Cell; 2],
 }
 impl Cross {
-    fn tune(&mut self, hz: f64) {
+    fn tune(&mut self, rate: Rate, hz: f64) {
         let q = std::f64::consts::FRAC_1_SQRT_2;
-        self.low.iter_mut().for_each(|c| c.plain(false, hz, q));
-        self.high.iter_mut().for_each(|c| c.plain(true, hz, q));
+        self.low.iter_mut().for_each(|c| c.plain(rate, false, hz, q));
+        self.high.iter_mut().for_each(|c| c.plain(rate, true, hz, q));
     }
     fn run(&mut self, ch: usize, x: f64) -> (f64, f64) {
         let [a, b] = &mut self.low;
@@ -766,17 +778,17 @@ pub(super) struct Multi {
     fresh: bool,
 }
 impl Multi {
-    pub fn new(p: &[f32]) -> Self {
+    pub fn new(p: &[f32], rate: Rate) -> Self {
         let bands = 3 + choice(p[1]).min(1);
         let split = if choice(p[2]) == 1 {
             let filters: Vec<Vec<f32>> = crossings(p)[..bands - 1]
                 .iter()
                 .map(|hz| {
-                    let h = sinc(TAPS, *hz as f64 / RATE as f64, 70.);
+                    let h = sinc(linear_taps(rate), *hz as f64 / rate.f64(), 70.);
                     h.into_iter().map(|x| x as f32).collect()
                 })
                 .collect();
-            Crossover::Linear(Box::new(Bank::new(&filters)), Wait::new(LINEAR))
+            Crossover::Linear(Box::new(Bank::new(&filters)), Wait::new(linear_late(rate)))
         } else {
             Crossover::Minimum(Default::default(), Default::default())
         };
@@ -793,18 +805,18 @@ impl Multi {
     }
 }
 impl Device for Multi {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         for (b, r) in self.rates.iter_mut().enumerate() {
             let p = &p[FIRST + b * STEP..];
-            *r = Rates::new(0, p[2], p[3]);
+            *r = Rates::new(t.rate, 0, p[2], p[3]);
         }
         let f = crossings(p);
         if let (Crossover::Minimum(cross, turn), true) = (&mut self.split, f != self.tuned) {
             self.tuned = f;
             let q = std::f64::consts::FRAC_1_SQRT_2;
             for i in 0..3 {
-                cross[i].tune(f[i] as f64);
-                turn[i].turn(f[i] as f64, q);
+                cross[i].tune(t.rate, f[i] as f64);
+                turn[i].turn(t.rate, f[i] as f64, q);
             }
         }
     }
@@ -813,7 +825,7 @@ impl Device for Multi {
         let n = self.bands;
         let state = |b: usize| choice(q[FIRST + b * STEP + 5]);
         let solo = (0..n).any(|b| state(b) == 1);
-        let fade = if self.fresh { 1. } else { pole(5.) };
+        let fade = if self.fresh { 1. } else { pole(p.rate, 5.) };
         self.fresh = false;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let mut bands = [[0f32; 2]; SPLITS];
@@ -1060,8 +1072,8 @@ pub(super) struct Limit {
     shown: f32,
 }
 impl Limit {
-    pub fn new(p: &[f32]) -> Self {
-        let ahead = FRAMES[choice(p[5]).min(3) + 1];
+    pub fn new(p: &[f32], rate: Rate) -> Self {
+        let ahead = ahead(rate, choice(p[5]).min(3) + 1);
         let side = || Side {
             // The gain is all the way down a few samples before a peak and
             // stays there a few after, as its neighbours shape it too.
@@ -1072,7 +1084,7 @@ impl Limit {
         };
         Self {
             peaks: Peaks::new(),
-            wait: Wait::new(latency(Kind::TruePeak, p)),
+            wait: Wait::new(latency(Kind::TruePeak, p, rate)),
             sides: [side(), side()],
             shown: 1.,
         }
@@ -1085,6 +1097,7 @@ impl Device for Limit {
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let q = p.to;
         let shape = choice(q[3]);
+        let pole = |ms: f32| pole(p.rate, ms);
         let release = pole(q[2] * [1., 0.3, 0.5][shape.min(2)]);
         let (late, sink) = (pole(q[2] * 8.), pole(60.));
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {

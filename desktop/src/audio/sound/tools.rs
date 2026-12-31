@@ -81,17 +81,19 @@ impl Tool {
     }
 }
 impl Device for Tool {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         if self.tuned != p[5] {
             self.tuned = p[5];
             self.cut
-                .plain(true, p[5] as f64, std::f64::consts::FRAC_1_SQRT_2);
+                .plain(t.rate, true, p[5] as f64, std::f64::consts::FRAC_1_SQRT_2);
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let q = p.to;
         let aims = [q[5] > 20.5, on(q[6]), on(q[7]), on(q[1]), on(q[2])].map(f32::from);
-        let glide = if self.fresh { 1. } else { pole(10.) };
+        let glide = if self.fresh { 1. } else { pole(p.rate, 10.) };
+        // Five hertz.
+        let calm = p.rate.ease(6.5e-4);
         self.fresh = false;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             for (now, aim) in self.fades.iter_mut().zip(aims) {
@@ -106,8 +108,7 @@ impl Device for Tool {
             f[0] *= gain * (1. - 2. * left);
             f[1] *= gain * (1. - 2. * right);
             for (x, still) in f.iter_mut().zip(&mut self.still) {
-                // Five hertz.
-                *still = flush(*still + (*x - *still) * 6.5e-4);
+                *still = flush(*still + (*x - *still) * calm);
                 *x -= *still * block;
             }
             if swap > 0. {
@@ -151,7 +152,8 @@ impl Tone {
         }
     }
     /// White noise through poles spread over the band, which falls by three
-    /// decibels an octave.
+    /// decibels an octave. At another rate the whole slope moves, and what is
+    /// there at one frequency stays.
     fn pink(&mut self) -> f32 {
         const POLES: [(f32, f32); 6] = [
             (0.99886, 0.0555179),
@@ -186,19 +188,20 @@ pub(super) fn corner(phase: f64, step: f64) -> f64 {
 impl Device for Tone {
     fn tick(&mut self, _: &[f32], t: &Tick) {
         if t.jumped {
-            self.sweep = (t.frame as f64 / (SWEEP * RATE as f64)).fract();
+            self.sweep = (t.frame as f64 / (SWEEP * t.rate.f64())).fract();
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let kind = choice(p.to[1]);
         let side = choice(p.to[3]);
+        let (rate, loud) = (p.rate.f64(), p.rate.noise());
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let mut hz = p.get(2, i) as f64;
             if kind == 7 {
                 hz = 20. * 1000f64.xpowf(self.sweep);
-                self.sweep = (self.sweep + 1. / (SWEEP * RATE as f64)).fract();
+                self.sweep = (self.sweep + 1. / (SWEEP * rate)).fract();
             }
-            let step = hz / RATE as f64;
+            let step = hz / rate;
             self.phase += step;
             let turned = self.phase >= 1.;
             self.phase = self.phase.fract();
@@ -216,7 +219,7 @@ impl Device for Tone {
                 }
                 2 => square() as f32,
                 3 => (2. * t - 1. - corner(t, step)) as f32,
-                4 => self.dice.roll(),
+                4 => self.dice.roll() * loud,
                 5 => self.pink(),
                 6 => f32::from(turned),
                 _ => (std::f64::consts::TAU * t).xsin() as f32,

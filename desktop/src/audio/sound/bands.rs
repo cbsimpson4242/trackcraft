@@ -8,7 +8,7 @@
 //! it is late, and its bands add up to the input itself.
 use super::{
     conv::Bank,
-    dynamics::{LINEAR, TAPS},
+    dynamics::{linear_late, linear_taps},
     kit::{choice, on, sinc, Cell},
     *,
 };
@@ -73,9 +73,9 @@ fn last(kind: Kind) -> usize {
 pub(super) fn linear(kind: Kind, p: &[f32]) -> bool {
     choice(p[last(kind)]) == 1
 }
-pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
+pub(super) fn latency(kind: Kind, p: &[f32], rate: Rate) -> usize {
     if linear(kind, p) {
-        LINEAR
+        linear_late(rate)
     } else {
         0
     }
@@ -92,7 +92,7 @@ fn level(db: f32) -> f32 {
     }
 }
 /// Level of band `b` at a frequency, for the screen.
-pub(super) fn shape(kind: Kind, p: &[f32], b: usize, hz: f64) -> f64 {
+pub(super) fn shape(kind: Kind, p: &[f32], b: usize, hz: f64, rate: Rate) -> f64 {
     let f = crossings(kind, p).map(f64::from);
     // Of two bands, the upper one is all that is not in the lower.
     let two = kind == Kind::TwoWay;
@@ -107,7 +107,7 @@ pub(super) fn shape(kind: Kind, p: &[f32], b: usize, hz: f64) -> f64 {
         };
     }
     let order = [2, 4, 8][choice(p[slope(kind)]).min(2)];
-    let warp = |hz: f64| (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).xtan();
+    let warp = |hz: f64| (std::f64::consts::PI * hz.min(rate.top()) / rate.f64()).xtan();
     let under = |f: f64| 1. / (1. + (warp(hz) / warp(f)).powi(order));
     let over = |f: f64| 1. / (1. + (warp(f) / warp(hz)).powi(order));
     match b {
@@ -141,24 +141,24 @@ struct Set {
     two: bool,
 }
 impl Set {
-    fn tune(&mut self, f: [f32; 2]) {
+    fn tune(&mut self, rate: Rate, f: [f32; 2]) {
         if self.tuned == f {
             return;
         }
         self.tuned = f;
         for (edge, hz) in self.edges.iter_mut().zip(f) {
             for (i, q) in SHARP[self.slope].iter().enumerate() {
-                edge.low[i].plain(false, hz as f64, *q);
-                edge.high[i].plain(true, hz as f64, *q);
+                edge.low[i].plain(rate, false, hz as f64, *q);
+                edge.high[i].plain(rate, true, hz as f64, *q);
             }
         }
         let hz = f[1] as f64;
         match self.slope {
-            0 => self.turn[0].turn_once(hz),
-            1 => self.turn[0].turn(hz, SHARP[1][0]),
+            0 => self.turn[0].turn_once(rate, hz),
+            1 => self.turn[0].turn(rate, hz, SHARP[1][0]),
             _ => {
-                self.turn[0].turn(hz, SHARP[2][0]);
-                self.turn[1].turn(hz, SHARP[2][2]);
+                self.turn[0].turn(rate, hz, SHARP[2][0]);
+                self.turn[1].turn(rate, hz, SHARP[2][2]);
             }
         }
     }
@@ -203,19 +203,23 @@ pub(super) struct Bands {
     how: How,
     two: bool,
     begun: bool,
+    /// How much of a change of the slope is done with every frame.
+    step: f32,
 }
 impl Bands {
-    pub fn new(kind: Kind, p: &[f32]) -> Self {
+    pub fn new(kind: Kind, p: &[f32], rate: Rate) -> Self {
+        let step = 1. / (0.02 * rate.f32());
         if linear(kind, p) {
             let filter = |hz: f32| -> Vec<f32> {
-                let h = sinc(TAPS, hz as f64 / RATE as f64, 70.);
+                let h = sinc(linear_taps(rate), hz as f64 / rate.f64(), 70.);
                 h.into_iter().map(|x| x as f32).collect()
             };
             let bank = Bank::new(&crossings(kind, p).map(filter));
             return Self {
-                how: How::Linear(Box::new(bank), Wait::new(LINEAR)),
+                how: How::Linear(Box::new(bank), Wait::new(linear_late(rate))),
                 two: kind == Kind::TwoWay,
                 begun: false,
+                step,
             };
         }
         let set = Set {
@@ -227,9 +231,10 @@ impl Bands {
             how: How::Minimum(Box::new([set; 2]), 1.),
             two: kind == Kind::TwoWay,
             begun: false,
+            step,
         }
     }
-    pub fn tick(&mut self, kind: Kind, p: &[f32]) {
+    pub fn tick(&mut self, kind: Kind, p: &[f32], rate: Rate) {
         let How::Minimum(sets, fade) = &mut self.how else {
             return;
         };
@@ -255,7 +260,7 @@ impl Bands {
             *fade = 0.;
         }
         let f = crossings(kind, p);
-        sets.iter_mut().for_each(|s| s.tune(f));
+        sets.iter_mut().for_each(|s| s.tune(rate, f));
     }
     pub fn run(&mut self, x: [f32; 2]) -> [[f32; 2]; 3] {
         self.begun = true;
@@ -268,7 +273,7 @@ impl Bands {
                     for (y, old) in out.iter_mut().flatten().zip(old.iter().flatten()) {
                         *y = old + (*y - old) * t;
                     }
-                    *fade += 1. / (0.02 * RATE);
+                    *fade += self.step;
                 }
                 out
             }
@@ -304,9 +309,9 @@ pub(super) struct Isolator {
     shown: [f32; 3],
 }
 impl Isolator {
-    pub fn new(p: &[f32]) -> Self {
+    pub fn new(p: &[f32], rate: Rate) -> Self {
         Self {
-            bands: Bands::new(Kind::Isolator, p),
+            bands: Bands::new(Kind::Isolator, p, rate),
             open: [1.; 3],
             fresh: true,
             shown: [0.; 3],
@@ -314,11 +319,12 @@ impl Isolator {
     }
 }
 impl Device for Isolator {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
-        self.bands.tick(Kind::Isolator, p);
+    fn tick(&mut self, p: &[f32], t: &Tick) {
+        self.bands.tick(Kind::Isolator, p, t.rate);
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
-        let fade = if self.fresh { 1. } else { pole(4.) };
+        let fade = if self.fresh { 1. } else { pole(p.rate, 4.) };
+        let fall = p.rate.ease(kit::FALL);
         self.fresh = false;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let bands = self.bands.run([f[0], f[1]]);
@@ -335,7 +341,7 @@ impl Device for Isolator {
                 for ch in 0..2 {
                     sum[ch] += x[ch] * gain;
                 }
-                kit::hold(&mut self.shown[b], (x[0].abs().max(x[1].abs())) * gain);
+                kit::hold(&mut self.shown[b], fall, (x[0].abs().max(x[1].abs())) * gain);
             }
             (f[0], f[1]) = (sum[0] * output, sum[1] * output);
         }

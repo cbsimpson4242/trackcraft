@@ -47,8 +47,8 @@ pub(super) static SPECS: [Spec; HEAD + POINTS * 2] = {
     }
     out
 };
-pub(super) fn latency(p: &[f32]) -> usize {
-    1024 << choice(p[6]).min(3)
+pub(super) fn latency(p: &[f32], rate: Rate) -> usize {
+    (1024 << choice(p[6]).min(3)) * rate.fold()
 }
 /// Frequency of a point.
 pub fn place(i: usize) -> f32 {
@@ -125,16 +125,18 @@ pub(super) struct Contour {
     mask: Box<[f32]>,
     /// What the mask was made from.
     made: Box<[f32]>,
+    rate: Rate,
 }
 impl Contour {
-    pub fn new(p: &[f32]) -> Self {
-        let n = latency(p);
+    pub fn new(p: &[f32], rate: Rate) -> Self {
+        let n = latency(p, rate);
         Self {
             frames: Frames::new(n, 4, 1, 1),
             re: zeros(n),
             im: zeros(n),
             mask: zeros(n / 2 + 1),
             made: vec![f32::NAN; p.len()].into(),
+            rate,
         }
     }
     fn frame(&mut self, p: &[f32]) {
@@ -143,7 +145,7 @@ impl Contour {
         if *self.made != *p {
             self.made.copy_from_slice(p);
             let curve = Curve::new(p);
-            let bin = RATE / n as f32;
+            let bin = self.rate.f32() / n as f32;
             for (k, m) in self.mask.iter_mut().enumerate() {
                 let db = curve.at(k as f32 * bin);
                 // The bottom of the curve is silence.

@@ -2,9 +2,10 @@
 //! What the Tuner module knows: the last stretch of what it hears, and the
 //! pitch in it. The search is the one that the tuner among the effects does.
 use crate::audio::exact::Exact;
-use crate::audio::sound::pitch::Finder;
+use crate::{audio::sound::pitch::Finder, session::rate::Rate};
 
-/// Frames that are looked at together, and between two looks.
+/// Frames that are looked at together, and between two looks: more of them at
+/// higher rates.
 const LOOK: usize = 4096;
 const HOP: usize = 1024;
 /// Middle C, which is pitch zero.
@@ -15,6 +16,7 @@ const SURE: f32 = 0.8;
 pub(super) struct Tuner {
     finder: Finder,
     past: Box<[f32]>,
+    hop: usize,
     at: usize,
     wait: usize,
     /// Frames of a higher rate that wait to become one.
@@ -25,12 +27,14 @@ pub(super) struct Tuner {
     found: bool,
 }
 impl Tuner {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
+        let (look, hop) = (LOOK * rate.fold(), HOP * rate.fold());
         Self {
-            finder: Finder::new(LOOK),
-            past: vec![0.; LOOK].into(),
+            finder: Finder::new(look, rate),
+            past: vec![0.; look].into(),
+            hop,
             at: 0,
-            wait: HOP,
+            wait: hop,
             sum: 0.,
             part: 0,
             heard: None,
@@ -39,7 +43,7 @@ impl Tuner {
     }
     pub fn reset(&mut self) {
         self.past.fill(0.);
-        (self.at, self.wait, self.sum, self.part) = (0, HOP, 0., 0);
+        (self.at, self.wait, self.sum, self.part) = (0, self.hop, 0., 0);
         (self.heard, self.found) = (None, false);
     }
     pub fn copy(&mut self, old: &Self) {
@@ -57,16 +61,17 @@ impl Tuner {
         }
         self.past[self.at] = self.sum / times as f32;
         (self.sum, self.part) = (0., 0);
-        self.at = (self.at + 1) % LOOK;
+        let look = self.past.len();
+        self.at = (self.at + 1) % look;
         self.wait -= 1;
         if self.wait > 0 {
             return;
         }
-        self.wait = HOP;
+        self.wait = self.hop;
         let (past, at) = (&self.past, self.at);
         let found = self
             .finder
-            .find(|i| past[(at + i) % LOOK], lowest, 5000.)
+            .find(|i| past[(at + i) % look], lowest, 5000.)
             .filter(|f| f.sure > SURE);
         self.found = found.is_some();
         if let Some(f) = found {

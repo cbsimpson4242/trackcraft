@@ -1268,7 +1268,7 @@ impl Router {
                 let b = &s.routing.buses[i - tracks];
                 modulation = Engine::new(s, Owner::Bus(b.id), &mut lines[i]);
                 let modules = |p: &Param| matches!(p, Param::Module { .. } | Param::Macro(_));
-                let mut rack = sound::Rack::new(&b.effects, bpm)?;
+                let mut rack = sound::Rack::at(&b.effects, bpm, s.rate)?;
                 rack.bind(automation::take(&mut lines[i], modules));
                 (
                     Controls {

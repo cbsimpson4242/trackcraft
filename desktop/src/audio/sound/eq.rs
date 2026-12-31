@@ -232,7 +232,7 @@ struct Band {
     live: bool,
 }
 impl Band {
-    fn tune(&mut self, all: &[f32], band: usize, scale: f32) {
+    fn tune(&mut self, rate: Rate, all: &[f32], band: usize, scale: f32) {
         let p = &all[place(band, 0)..][..EACH];
         let kind = kind(all, band);
         let want = [kind as f32, p[1], p[2] * scale, p[3], p[4].round()];
@@ -252,27 +252,27 @@ impl Band {
         self.used = 1;
         let cell = &mut self.cells[0];
         match kind {
-            1 => cell.bell(hz, db, q),
-            2 | 3 => cell.shelf(want[0] == 3., hz, db, q),
+            1 => cell.bell(rate, hz, db, q),
+            2 | 3 => cell.shelf(rate, want[0] == 3., hz, db, q),
             4 | 5 => {
                 let order = ORDERS[choice(want[4]).min(5)];
-                self.used = steep(&mut self.cells, want[0] == 4., hz, order, q);
+                self.used = steep(rate, &mut self.cells, want[0] == 4., hz, order, q);
             }
-            6 => cell.notch(hz, q),
-            TILT => cell.tilt(hz, db),
+            6 => cell.notch(rate, hz, q),
+            TILT => cell.tilt(rate, hz, db),
             TURN => {
                 // As many turns as a cut of this slope has.
                 let order = ORDERS[choice(want[4]).min(5)];
                 self.used = order.div_ceil(2);
                 for (i, c) in self.cells.iter_mut().take(self.used).enumerate() {
                     if i < order / 2 {
-                        c.turn(hz, q);
+                        c.turn(rate, hz, q);
                     } else {
-                        c.turn_once(hz);
+                        c.turn_once(rate, hz);
                     }
                 }
             }
-            _ => cell.band(hz, q),
+            _ => cell.band(rate, hz, q),
         }
     }
     fn power(&self, w: f64) -> f64 {
@@ -318,6 +318,7 @@ impl Band {
 pub struct Curve {
     bands: [Band; ALL],
     gain: f64,
+    rate: Rate,
 }
 /// Which signal a curve is for: what stereo, left and mid bands do together,
 /// or stereo, right and side.
@@ -327,10 +328,11 @@ pub enum View {
     Second,
 }
 impl Curve {
-    pub fn new(params: &[f32]) -> Self {
+    pub fn new(params: &[f32], rate: Rate) -> Self {
         let mut c = Self {
             bands: [Band::default(); ALL],
             gain: 0.,
+            rate,
         };
         c.tune(params);
         c.gain = params[1] as f64;
@@ -341,7 +343,7 @@ impl Curve {
     }
     fn tune(&mut self, p: &[f32]) {
         for (i, b) in self.bands.iter_mut().enumerate() {
-            b.tune(p, i, 1.);
+            b.tune(self.rate, p, i, 1.);
         }
     }
     /// Whether the two views differ.
@@ -356,7 +358,7 @@ impl Curve {
     }
     /// Combined gain in decibels, without the mix.
     pub fn db(&self, view: View, hz: f64) -> f64 {
-        let w = std::f64::consts::TAU * hz / RATE as f64;
+        let w = std::f64::consts::TAU * hz / self.rate.f64();
         let shown = self.bands.iter().filter(|b| Self::shown(view, b.side));
         10. * shown
             .map(|b| b.power(w))
@@ -366,21 +368,21 @@ impl Curve {
             + self.gain
     }
     pub fn band(&self, i: usize, hz: f64) -> f64 {
-        let w = std::f64::consts::TAU * hz / RATE as f64;
+        let w = std::f64::consts::TAU * hz / self.rate.f64();
         10. * self.bands[i].power(w).max(1e-20).xlog10()
     }
     fn makeup(&self) -> f64 {
-        makeup(&self.bands)
+        makeup(self.rate, &self.bands)
     }
 }
 /// Gain that gives pink noise the loudness it had. Pink noise carries the
 /// same power in every octave.
-fn makeup(bands: &[Band; ALL]) -> f64 {
+fn makeup(rate: Rate, bands: &[Band; ALL]) -> f64 {
     const POINTS: usize = 32;
     let mut sum = 0.;
     for i in 0..POINTS {
         let hz = 25. * 800f64.xpowf((i as f64 + 0.5) / POINTS as f64);
-        let w = std::f64::consts::TAU * hz / RATE as f64;
+        let w = std::f64::consts::TAU * hz / rate.f64();
         for view in [View::First, View::Second] {
             let shown = bands.iter().filter(|b| Curve::shown(view, b.side));
             sum += shown.map(|b| b.power(w)).product::<f64>();
@@ -409,19 +411,19 @@ impl Eq {
     }
 }
 impl Device for Eq {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         if self.last == p {
             return;
         }
         self.last.copy_from_slice(p);
         for (i, b) in self.bands.iter_mut().enumerate() {
-            b.tune(p, i, p[3]);
+            b.tune(t.rate, p, i, p[3]);
             if self.fresh {
                 b.level = f32::from(b.live);
             }
         }
         self.aim = if on(p[2]) {
-            makeup(&self.bands) as f32
+            makeup(t.rate, &self.bands) as f32
         } else {
             0.
         };
@@ -431,7 +433,7 @@ impl Device for Eq {
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
-        let (fade, glide) = (pole(5.), pole(20.));
+        let (fade, glide) = (pole(p.rate, 5.), pole(p.rate, 20.));
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let mut x = [f[0] as f64, f[1] as f64];
             for b in self.bands.iter_mut() {

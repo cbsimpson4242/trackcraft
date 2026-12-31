@@ -58,10 +58,10 @@ pub(in crate::audio::sound) struct MidiClock {
     out: Outbox,
 }
 impl MidiClock {
-    pub fn new(m: &Module) -> Self {
+    pub fn new(m: &Module, own: Rate) -> Self {
         let rate = rate(&m.params);
         Self {
-            wait: Wait::new(latency(&m.params)),
+            wait: Wait::new(latency(&m.params, own)),
             shift: super::super::super::io::volts::frames(m.params[OFFSET_AT]) as i64,
             rate,
             pace: plain((1, rate)),

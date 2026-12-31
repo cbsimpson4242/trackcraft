@@ -199,8 +199,8 @@ struct Smear {
     at: [usize; 4],
 }
 impl Smear {
-    fn new(side: usize) -> Self {
-        let line = |n: usize| -> Box<[f32]> { vec![0.; n + side * 26].into() };
+    fn new(side: usize, rate: Rate) -> Self {
+        let line = |n: usize| -> Box<[f32]> { vec![0.; rate.of(n + side * 26)].into() };
         Self {
             lines: [line(149), line(389), line(251), line(607)],
             at: [0; 4],
@@ -273,17 +273,17 @@ fn sine(phase: f32) -> f32 {
     (TAU * phase).xsin()
 }
 impl Echoes {
-    pub fn new(kind: Kind) -> Self {
+    pub fn new(kind: Kind, rate: Rate) -> Self {
         Self {
             kind,
             common: kind.first() - COMMON,
             later: kind.first(),
             // Memory the delay never reaches is never touched either.
-            tape: Tape::new(SECONDS * RATE as usize + 1024),
-            heads: Heads::new(),
-            back: Back::new(),
-            side: Back::new(),
-            guard: Guard::default(),
+            tape: Tape::new(SECONDS * rate.usize() + 1024),
+            heads: Heads::new(rate),
+            back: Back::new(rate),
+            side: Back::new(rate),
+            guard: Guard::new(rate),
             taps: Default::default(),
             open: [0.; TAPS],
             tuned: [[f32::NAN; 2]; TAPS],
@@ -413,13 +413,13 @@ impl Device for Echoes {
             self.last = [c[0], c[1]];
             let q = std::f64::consts::FRAC_1_SQRT_2;
             for back in [&mut self.back, &mut self.side] {
-                back.cuts[0].plain(true, c[0] as f64, q);
-                back.cuts[1].cut(false, c[1] as f64, q);
+                back.cuts[0].plain(t.rate, true, c[0] as f64, q);
+                back.cuts[1].cut(t.rate, false, c[1] as f64, q);
             }
         }
         let mut exact = [0.; TAPS];
         let mut frames = |i: usize, sync: usize, ms: usize, beats: usize| {
-            let frames = delay_ms(p, sync, ms, beats, t.bpm) * RATE as f64 / 1000.;
+            let frames = delay_ms(p, sync, ms, beats, t.bpm) * t.rate.f64() / 1000.;
             exact[i] = frames;
             // Repeats that fall on a frame are exact, so round what is synced.
             if on(p[sync]) { frames.round() } else { frames }.max(3.)
@@ -439,14 +439,14 @@ impl Device for Echoes {
                         let (kind, q) = (choice(now[0]).min(3) - 1, 0.9);
                         self.taps
                             .iter_mut()
-                            .for_each(|c| c[i].pass(kind, now[1] as f64, q));
+                            .for_each(|c| c[i].pass(t.rate, kind, now[1] as f64, q));
                     }
                 }
             }
             _ => aim[0] = frames(0, 2, 1, 3),
         }
         self.heads.tick(exact, t);
-        self.step = c[4] as f64 / RATE as f64;
+        self.step = c[4] as f64 / t.rate.f64();
         if t.jumped {
             self.phase = (t.frame as f64 * self.step).rem_euclid(1.);
             self.back.veil.seek(t.frame);
@@ -488,11 +488,12 @@ impl Echoes {
             cloud: choice(p.to[self.later + CHARACTER]),
             veil: choice(p.to[blur(self.kind)]),
         };
-        let slowly = pole(3.);
-        let (up, down) = (pole(3.), pole(250.));
+        let own = p.rate.f32();
+        let slowly = pole(p.rate, 3.);
+        let (up, down) = (pole(p.rate, 3.), pole(p.rate, 250.));
         let cut = choice(p.to[self.later + CHANGE]) == 1;
         let toward = |now: &mut f32, v: f32, ms: f32| {
-            let step = 1000. / (ms * RATE);
+            let step = 1000. / (ms * own);
             *now = v.clamp(*now - step, *now + step);
         };
         let later = [FREEZE, REVERSE].map(|k| f32::from(on(p.to[self.later + k])));
@@ -507,7 +508,7 @@ impl Echoes {
             let depth = p.get(n + 3, i);
             for (ch, sway) in self.sway.iter_mut().enumerate() {
                 let wave = sine(self.phase as f32 + ch as f32 * 0.25);
-                *sway += (wave * depth * depth * 0.006 * RATE - *sway) * slowly;
+                *sway += (wave * depth * depth * 0.006 * own - *sway) * slowly;
                 *sway = flush(*sway);
             }
             self.phase = (self.phase + self.step).fract();
@@ -666,10 +667,12 @@ pub(super) struct Bank {
     last: Box<[f32]>,
     heard: (u8, usize, [u8; 8]),
 }
+/// The longest wave of a string or pipe, in frames at the rate of files.
+const LONGEST: usize = 8180;
 impl Bank {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         let voice = |_| Voice {
-            line: Tape::new(4096),
+            line: Tape::new(rate.of(LONGEST)),
             low: [0.; 2],
             bell: Cell::default(),
             now: [0.; 4],
@@ -677,7 +680,7 @@ impl Bank {
             tuned: [0.; 2],
         };
         let mut cut = Cell::default();
-        cut.plain(true, 25., std::f64::consts::FRAC_1_SQRT_2);
+        cut.plain(rate, true, 25., std::f64::consts::FRAC_1_SQRT_2);
         Self {
             voices: Box::new([0, 1, 2, 3, 4, 5].map(voice)),
             cut,
@@ -686,7 +689,7 @@ impl Bank {
             heard: (0, 0, [0; 8]),
         }
     }
-    fn tune(&mut self, p: &[f32], keys: &super::link::Keys) {
+    fn tune(&mut self, rate: Rate, p: &[f32], keys: &super::link::Keys) {
         let (track, model) = (choice(p[2]), choice(p[3]));
         for (i, v) in self.voices.iter_mut().enumerate() {
             let offset = p[8 + i * 2];
@@ -700,12 +703,12 @@ impl Bank {
                 _ => p[1] + offset,
             };
             let hz = hertz(key);
-            let w = std::f64::consts::TAU * hz as f64 / RATE as f64;
+            let w = std::f64::consts::TAU * hz as f64 / rate.f64();
             // A pipe closed at one end turns the wave over: half as long.
-            let period = RATE / hz * if model == 1 { 0.5 } else { 1. };
+            let period = rate.f32() / hz * if model == 1 { 0.5 } else { 1. };
             // What each pass loses, part of it in a filter that takes more
             // from the overtones. The pitch itself decays as stated.
-            let lost = 3. * period as f64 / (p[4] as f64 * RATE as f64);
+            let lost = 3. * period as f64 / (p[4] as f64 * rate.f64());
             let share = 0.9 * p[5] as f64;
             let s = 10f64.xpowf(-2. * lost * share);
             let (m, n) = (1. - s * w.xcos(), 1. - s);
@@ -722,7 +725,7 @@ impl Bank {
             if v.tuned != tuned {
                 v.tuned = tuned;
                 let q = PI * hz * p[4] / 6.907_755;
-                v.bell.resonate(hz as f64, q.max(0.5) as f64);
+                v.bell.resonate(rate, hz as f64, q.max(0.5) as f64);
             }
         }
     }
@@ -739,13 +742,13 @@ impl Device for Bank {
         let heard = (keys.last, keys.count, keys.held);
         if heard != self.heard {
             self.heard = heard;
-            self.tune(p.to, &keys);
+            self.tune(p.rate, p.to, &keys);
             if self.fresh {
                 self.voices.iter_mut().for_each(|v| v.now = v.aim);
                 self.fresh = false;
             }
         }
-        let glide = pole(12.);
+        let glide = pole(p.rate, 12.);
         let model = choice(p.to[3]);
         let turn = if model == 1 { -1. } else { 1. };
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {

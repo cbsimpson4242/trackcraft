@@ -218,7 +218,7 @@ pub(super) fn cutoffs(d: &mut Draw<'_>, s: &Shown, p: &Plot) {
         }
     };
     if !pair {
-        return mark(crate::audio::sound::filters::cutoff(s.levels[1]), HOT);
+        return mark(s.levels[1], HOT);
     }
     let on = |i: usize| s.handles.get(i).is_some_and(|h| h.on);
     for (i, c) in [(1, COOL), (0, HOT)] {

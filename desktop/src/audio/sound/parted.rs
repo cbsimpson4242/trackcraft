@@ -18,8 +18,8 @@ const BORDERS: [f32; 2] = [450., 2200.];
 pub const FLOOR: f32 = -60.;
 
 /// Whole frames of `hop` that it looks ahead.
-pub(super) fn ahead(p: &[f32], hop: usize) -> usize {
-    (p[AHEAD] * RATE / 1000. / hop as f32).ceil() as usize
+pub(super) fn ahead(p: &[f32], hop: usize, rate: Rate) -> usize {
+    (p[AHEAD] * rate.f32() / 1000. / hop as f32).ceil() as usize
 }
 /// How much each of the three has to say at a frequency. It adds up to one.
 pub fn weights(hz: f32) -> [f32; 3] {
@@ -37,6 +37,7 @@ fn reach(share: f32) -> f32 {
 }
 
 pub(super) struct Hits {
+    rate: Rate,
     bins: usize,
     hop: usize,
     /// What the frames that come next give to the hits, the newest at `head`.
@@ -55,12 +56,13 @@ pub(super) struct Hits {
     pub shown: [f32; 6],
 }
 impl Hits {
-    pub fn new(n: usize, p: &[f32]) -> Self {
+    pub fn new(n: usize, p: &[f32], rate: Rate) -> Self {
         let (bins, hop) = (n / 2 + 1, n / 4);
-        let hz = |k: usize| k as f32 * RATE / n as f32;
+        let hz = |k: usize| k as f32 * rate.f32() / n as f32;
         let band = |k| BORDERS.iter().filter(|b| hz(k) >= **b).count() as u8;
-        let ahead = ahead(p, hop);
+        let ahead = ahead(p, hop, rate);
         Self {
+            rate,
             bins,
             hop,
             coming: (0..if ahead > 0 { ahead + 1 } else { 0 })
@@ -86,7 +88,7 @@ impl Hits {
             self.tuned = now;
             let n = (self.bins - 1) * 2;
             for (k, bias) in self.bias.iter_mut().enumerate() {
-                let own = weights(k as f32 * RATE / n as f32);
+                let own = weights(k as f32 * self.rate.f32() / n as f32);
                 let own: f32 = own.iter().zip(&now[1..]).map(|(w, s)| w * s).sum();
                 *bias = amp((p[1] + own) * 18.);
             }
@@ -102,7 +104,7 @@ impl Hits {
             self.coming[self.head].copy_from_slice(mask);
             mask.copy_from_slice(&self.coming[(self.head + 1) % count]);
         }
-        let hold = (p[HOLD] * RATE / 1000. / self.hop as f32).round() as u32;
+        let hold = (p[HOLD] * self.rate.f32() / 1000. / self.hop as f32).round() as u32;
         if count == 0 && hold == 0 && self.left.iter().all(|l| *l == 0) {
             return;
         }

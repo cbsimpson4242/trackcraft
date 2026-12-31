@@ -2,6 +2,7 @@
 //! The key of a device on show: how loud it is, and the key itself in place of
 //! what the device plays for as long as somebody wants to hear it. It belongs
 //! to the running program, so it is never saved and never in an export.
+use crate::session::Rate;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     Arc,
@@ -11,8 +12,8 @@ use std::sync::{
 pub const INSTRUMENT: u16 = u16::MAX - 1;
 /// The first of its note effects. The others are below it.
 pub const PLAYER: u16 = u16::MAX - 2;
-/// Frames from the device to its key and back.
-const FADE: f32 = 512.;
+/// Frames from the device to its key and back, at the rate of files.
+const FADE: usize = 512;
 
 /// The end that the screen holds.
 #[derive(Default)]
@@ -75,14 +76,15 @@ impl Over {
         self.share
     }
     /// The next frames of a device, with its key for each of them.
-    pub fn run(&mut self, buf: &mut [f32], key: impl Fn(usize) -> [f32; 2]) {
+    pub fn run(&mut self, rate: Rate, buf: &mut [f32], key: impl Fn(usize) -> [f32; 2]) {
+        let most = 1. / rate.of(FADE) as f32;
         let to = if self.of.hears() && !self.gone { 1. } else { 0. };
         let mut peak = f32::from_bits(self.of.peak.load(Relaxed));
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let key = key(i).map(|x| if x.is_finite() { x } else { 0. });
             peak = peak.max(key[0].abs()).max(key[1].abs());
             if self.share != to {
-                let step = (to - self.share).clamp(-1. / FADE, 1. / FADE);
+                let step = (to - self.share).clamp(-most, most);
                 self.share = (self.share + step).clamp(0., 1.);
             }
             if self.share > 0. {
@@ -107,7 +109,7 @@ mod tests {
         Over::look(&mut now, Some(&of));
         let play = |now: &mut Option<Over>| {
             let mut buf = vec![0.25; 2048];
-            now.as_mut().unwrap().run(&mut buf, |_| [-0.5, 0.75]);
+            now.as_mut().unwrap().run(Rate::FILE, &mut buf, |_| [-0.5, 0.75]);
             buf
         };
         // Only looked at: nothing changes.

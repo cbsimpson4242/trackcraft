@@ -78,15 +78,15 @@ pub fn hears(p: &[f32]) -> bool {
     Jack::of_code(p[RETURN]).is_some()
 }
 /// Frames between two notes, which it is behind by.
-pub fn gap(p: &[f32]) -> usize {
-    kit::whole((p[RETRIGGER] * RATE / 1000.).round().max(0.) as usize)
+pub fn gap(p: &[f32], rate: Rate) -> usize {
+    kit::whole((p[RETRIGGER] * rate.f32() / 1000.).round().max(0.) as usize)
 }
-pub(in crate::audio::sound) fn latency(p: &[f32]) -> usize {
+pub(in crate::audio::sound) fn latency(p: &[f32], rate: Rate) -> usize {
     let back = match hears(p) {
         true => bay::latency(p[DELAY].round().max(0.) as usize),
         false => 0,
     };
-    gap(p) + back
+    gap(p, rate) + back
 }
 /// Settings that make no difference as the others stand.
 pub(in crate::audio::sound) fn idle(p: &[f32], n: usize) -> bool {
@@ -329,12 +329,12 @@ pub(in crate::audio::sound) struct Synth {
     seen: u64,
 }
 impl Synth {
-    pub fn new(m: &Module) -> Self {
+    pub fn new(m: &Module, rate: Rate) -> Self {
         Self {
             line: Line::default(),
-            back: Outboard::laid(latency(&m.params)),
+            back: Outboard::laid(latency(&m.params, rate)),
             tuning: m.tuning.clone().unwrap_or_default(),
-            player: Player::new(gap(&m.params)),
+            player: Player::new(gap(&m.params, rate)),
             seen: 0,
         }
     }
@@ -380,7 +380,7 @@ impl Device for Synth {
         let Some((hub, at, _)) = hub else { return };
         // The shortest glide is none.
         let ms = if p.to[GLIDE] < 1.01 { 0. } else { p.to[GLIDE] };
-        let glide = (ms * RATE / 1000.) as u32;
+        let glide = (ms * p.rate.f32() / 1000.) as u32;
         for i in 0..frames {
             let n = self.player.next(first + i as i64, glide);
             let full = p.get(FULL, i).max(1.);

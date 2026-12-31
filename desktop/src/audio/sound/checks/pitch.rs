@@ -44,7 +44,7 @@ fn pluck(hz: f64, i: usize) -> f32 {
 
 #[test]
 fn the_tuner_is_within_a_cent_from_the_lowest_string_to_four_kilohertz() {
-    let mut finder = Finder::new(16384);
+    let mut finder = Finder::new(16384, Rate::FILE);
     type Wave<'a> = &'a dyn Fn(f64, usize) -> f32;
     let sine = |hz: f64, i: usize| (TAU * (hz * i as f64 / 48000.).fract()).sin() as f32 * 0.3;
     let all: [(&str, Wave); 3] = [("sine", &sine), ("saw", &saw), ("pluck", &pluck)];
@@ -71,7 +71,7 @@ fn the_tuner_is_within_a_cent_from_the_lowest_string_to_four_kilohertz() {
 
 #[test]
 fn hard_signals_keep_their_octave_and_noise_has_no_pitch() {
-    let mut finder = Finder::new(8192);
+    let mut finder = Finder::new(8192, Rate::FILE);
     // The fundamental nearly missing beside its overtones.
     for hz in [55f64, 98., 196., 440.] {
         let x = |i: usize| {
@@ -118,7 +118,7 @@ fn the_page_hears_the_tap_even_when_the_tuner_is_mute() {
     rack.watch(all.iter().map(|(id, tap)| (*id, tap)));
     let hz = 110. * 2f64.powf(5. / 1200.);
     let wave = |i: usize| (TAU * (hz * i as f64 / 48000.).fract()).sin() as f32 * 0.3;
-    let mut reading = Reading::new();
+    let mut reading = Reading::new(Rate::FILE);
     let mut phases = vec![];
     for block in 0..200 {
         let mut b: Vec<f32> = (0..256).flat_map(|i| [wave(block * 256 + i); 2]).collect();

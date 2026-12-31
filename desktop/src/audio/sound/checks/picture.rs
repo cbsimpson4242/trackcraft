@@ -293,7 +293,7 @@ fn every_device_has_a_picture_and_sound_handles() {
             // A plain split says all there is to say in its graph.
             assert!(few.len() <= 3 && (!few.is_empty() || kind == Kind::Split));
             assert!(few.iter().all(|n| *n < specs.len()));
-            assert!(!picture::about(&m).is_empty());
+            assert!(!picture::about(&m, Rate::FILE).is_empty());
         }
     }
 }

@@ -89,6 +89,7 @@ impl Studio {
     pub(in crate::studio) fn pool_tick(&mut self, wanted: &[Which]) {
         let mut pool = std::mem::take(&mut self.mixer.pool);
         let bpm = self.now.session.bpm_at(self.cursor);
+        let rate = self.now.session.rate;
         let mut old = std::mem::take(&mut pool.all);
         let mut fresh = 0;
         pool.late = false;
@@ -116,7 +117,7 @@ impl Studio {
             let mut now = m.clone();
             self.device_moved(owner, way, &mut now);
             let which = (place, way, id);
-            let same = |x: &Seen| x.which == which && x.shown.module.kind == now.kind;
+            let same = |x: &Seen| x.which == which && x.shown.module.kind == now.kind && x.shown.runs_at(rate);
             let found = old.iter().position(same);
             if found.is_none() {
                 fresh += 1;
@@ -137,7 +138,7 @@ impl Studio {
                 }
                 None => Seen {
                     which,
-                    shown: Shown::new(0, now, bpm),
+                    shown: Shown::new(0, now, (bpm, rate)),
                     cuts: Default::default(),
                     deep: 0.,
                     since: 0.,

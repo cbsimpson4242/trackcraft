@@ -188,7 +188,7 @@ impl Asides {
         let n = dst.len();
         let at = self.all.iter().position(|a| a.at == over.side());
         let key = at.and_then(|at| self.pcm.get(at * n..(at + 1) * n));
-        over.run(dst, |i| key.map_or([0.; 2], |k| [k[i * 2], k[i * 2 + 1]]));
+        over.run(crate::session::Rate::FILE, dst, |i| key.map_or([0.; 2], |k| [k[i * 2], k[i * 2 + 1]]));
     }
 }
 /// The sources of everything in a chain of a track that hears the block before.

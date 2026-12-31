@@ -78,12 +78,12 @@ fn line(points: usize, from: f32, to: f32, f: impl Fn(f32) -> f32) -> Vec<f32> {
 }
 impl Svf {
     /// Gain in decibels, from the coefficients in use.
-    fn db(&self, hz: f64) -> f64 {
+    fn db(&self, hz: f64, rate: Rate) -> f64 {
         let [a, b, _] = self.a.map(f64::from);
         let g = b / a;
         // From a = 1 / (1 + g (g + k)).
         let k = (1. / a - 1.) / g - g;
-        let t = (std::f64::consts::PI * hz / RATE as f64).tan() / g;
+        let t = (std::f64::consts::PI * hz / rate.f64()).tan() / g;
         let [m0, m1, m2] = self.m.map(f64::from);
         // Band and low outputs over 1 + jkt - t^2.
         let (dr, di) = (1. - t * t, k * t);
@@ -92,8 +92,13 @@ impl Svf {
     }
 }
 
-/// Curves for one module at a tempo.
+/// Curves for one module at a tempo, at the rate of files.
+#[cfg(test)]
 pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
+    picture_at(m, bpm, points, Rate::FILE)
+}
+/// Curves for one module at a tempo, in an engine at a rate.
+pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
     let p = &m.params;
     let n = points.max(2);
     let levels = |low: f32, f: &dyn Fn(f32) -> f32| Picture::Levels {
@@ -137,7 +142,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
     };
     match m.kind {
         Kind::EqPlus => {
-            let c = eq::Curve::new(p);
+            let c = eq::Curve::new(p, rate);
             let mut views = vec![eq::View::First];
             if c.divided() {
                 views.push(eq::View::Second);
@@ -152,36 +157,36 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             }
         }
         Kind::Lowpass | Kind::Bandpass | Kind::Highpass => {
-            let svf = filter(&|f| f.pass(m.kind, p[1], p[2]));
+            let svf = filter(&|f| f.pass(rate, m.kind, p[1], p[2]));
             Picture::Response {
-                curves: vec![sweep(n, |hz| svf.db(hz))],
+                curves: vec![sweep(n, |hz| svf.db(hz, rate))],
                 range: (-36., 24.),
                 lines: vec![],
             }
         }
         Kind::Eq => {
             let bands = [
-                filter(&|f| f.shelf(false, p[1], p[2], p[3])),
-                filter(&|f| f.bell(p[4], p[5], p[6])),
-                filter(&|f| f.shelf(true, p[7], p[8], p[9])),
+                filter(&|f| f.shelf(rate, false, p[1], p[2], p[3])),
+                filter(&|f| f.bell(rate, p[4], p[5], p[6])),
+                filter(&|f| f.shelf(rate, true, p[7], p[8], p[9])),
             ];
             Picture::Response {
-                curves: vec![sweep(n, |hz| bands.iter().map(|b| b.db(hz)).sum())],
+                curves: vec![sweep(n, |hz| bands.iter().map(|b| b.db(hz, rate)).sum())],
                 range: (-24., 24.),
                 lines: vec![],
             }
         }
         Kind::Split if m.routing == Routing::Bands => {
-            let low = filter(&|f| f.pass(Kind::Lowpass, p[1], 0.5));
+            let low = filter(&|f| f.pass(rate, Kind::Lowpass, p[1], 0.5));
             // The high band is what the low one leaves: 1 - L.
-            let g = (std::f64::consts::PI * p[1] as f64 / RATE as f64).tan();
+            let g = (std::f64::consts::PI * p[1] as f64 / rate.f64()).tan();
             let high = |hz: f64| {
-                let t = (std::f64::consts::PI * hz / RATE as f64).tan() / g;
+                let t = (std::f64::consts::PI * hz / rate.f64()).tan() / g;
                 let (dr, di) = (1. - t * t, 2. * t);
                 20. * ((dr - 1.).hypot(di) / dr.hypot(di)).max(1e-10).log10()
             };
             Picture::Response {
-                curves: vec![sweep(n, |hz| low.db(hz)), sweep(n, high)],
+                curves: vec![sweep(n, |hz| low.db(hz, rate)), sweep(n, high)],
                 range: (-36., 6.),
                 lines: vec![p[1]],
             }
@@ -197,7 +202,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
                     let t = (hz - f as f64) / 18. * if over { -1. } else { 1. };
                     return 20. * (0.5 - 0.5 * t.tanh()).max(1e-4).log10();
                 }
-                let warp = |hz: f64| (std::f64::consts::PI * hz / RATE as f64).tan();
+                let warp = |hz: f64| (std::f64::consts::PI * hz / rate.f64()).tan();
                 let x = warp(hz) / warp(f as f64);
                 let x = if over { 1. / x } else { x };
                 -20. * (1. + x.powi(4)).log10()
@@ -267,7 +272,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         }
         Kind::Amp => {
             let which = choice(p[10]);
-            let tone = colour::tone(p);
+            let tone = colour::tone(p, rate);
             Picture::Response {
                 curves: vec![sweep(n, |hz| tone(hz) + colour::cabinet(which, hz))],
                 range: (-48., 24.),
@@ -342,7 +347,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         }
         Kind::Reverb => {
             // The longest comb and its feedback.
-            let seconds = 3. * 1700. / RATE / -(0.7 + 0.28 * p[1]).log10();
+            let seconds = 3. * rate.of(1700) as f32 / rate.f32() / -(0.7 + 0.28 * p[1]).log10();
             let late = p[3] / 1000.;
             decay(n, late, &[seconds, seconds * (1. - 0.6 * p[2])])
         }
@@ -353,7 +358,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         Kind::Convolver => {
             let h = impulse::shape(m);
             let frames = (h.len() / 2).max(1);
-            let seconds = frames as f32 / RATE;
+            let seconds = frames as f32 / impulse::OWN;
             let top = h.iter().fold(1e-9f32, |a, v| a.max(v.abs()));
             let curve = (0..n)
                 .map(|i| {
@@ -470,7 +475,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
                 [1.; 3]
             };
             let db = |b: usize, hz: f64| {
-                20. * (bands::shape(m.kind, p, b, hz) * levels[b])
+                20. * (bands::shape(m.kind, p, b, hz, rate) * levels[b])
                     .max(1e-4)
                     .log10()
             };
@@ -481,7 +486,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             }
         }
         Kind::Tilt | Kind::Emphasis => {
-            let db = tones::curve(m.kind, p);
+            let db = tones::curve(m.kind, p, rate);
             Picture::Response {
                 curves: vec![sweep(n, db)],
                 range: (-24., 24.),
@@ -490,19 +495,19 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         }
         Kind::Ladder => Picture::Response {
             curves: vec![sweep(n, |hz| {
-                let (re, im) = filters::ladder_at(hz, p[1], p[2], choice(p[4]));
+                let (re, im) = filters::ladder_at(hz, p[1], p[2], choice(p[4]), rate);
                 20. * re.hypot(im).max(1e-6).log10()
             })],
             range: (-36., 24.),
             lines: vec![],
         },
         Kind::FilterPair => Picture::Response {
-            curves: vec![sweep(n * 2, |hz| filters::pair_db(p, hz))],
+            curves: vec![sweep(n * 2, |hz| filters::pair_db(p, hz, rate))],
             range: (-36., 24.),
             lines: vec![],
         },
         Kind::Comb => Picture::Response {
-            curves: vec![sweep(n * 4, |hz| filters::comb_db(p, hz))],
+            curves: vec![sweep(n * 4, |hz| filters::comb_db(p, hz, rate))],
             range: (-36., 24.),
             lines: vec![],
         },
@@ -518,11 +523,11 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             }
         }
         Kind::Nudge => {
-            let ms = |frames: i64| frames as f32 * 1000. / RATE;
+            let ms = |frames: i64| frames as f32 * 1000. / rate.f32();
             Picture::Offset {
-                moved: ms(place::moved(p, bpm)),
-                wanted: ms(place::wanted(p, bpm)),
-                room: ms(m.latency() as i64),
+                moved: ms(place::moved(p, bpm, rate)),
+                wanted: ms(place::wanted(p, bpm, rate)),
+                room: ms(m.latency_at(rate) as i64),
             }
         }
         Kind::Places => Picture::Field(place::matrix(p)),
@@ -583,7 +588,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             top: 1.,
         },
         Kind::Blur => {
-            let (curve, seconds) = blur::trail(p, n);
+            let (curve, seconds) = blur::trail(p, n, rate);
             Picture::Decay {
                 curves: vec![curve],
                 seconds,
@@ -596,18 +601,18 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         }
         Kind::Clipper => Picture::Response {
             curves: (0..3)
-                .map(|b| sweep(n, |hz| clipper::most(p, b, hz)))
+                .map(|b| sweep(n, |hz| clipper::most(p, b, hz, rate)))
                 .collect(),
             range: (-48., 15.),
             lines: clipper::crossings(p).to_vec(),
         },
         Kind::Passive => Picture::Response {
-            curves: vec![sweep(n, passive::curve(p))],
+            curves: vec![sweep(n, passive::curve(p, rate))],
             range: (-24., 24.),
             lines: vec![],
         },
         Kind::Mids => Picture::Response {
-            curves: vec![sweep(n, mids::curve(p))],
+            curves: vec![sweep(n, mids::curve(p, rate))],
             range: (-24., 24.),
             lines: vec![],
         },
@@ -1157,13 +1162,13 @@ pub fn sets(m: &Module) -> Option<(&'static str, usize, usize, usize)> {
     })
 }
 /// One line about a device for the screen.
-pub fn about(m: &Module) -> String {
-    let late = m.latency();
+pub fn about(m: &Module, rate: Rate) -> String {
+    let late = m.latency_at(rate);
     let name = catalog::title(m.kind);
     if late > 0 {
         format!(
             "{name}, {:.1} ms latency, compensated",
-            late as f32 / RATE * 1000.
+            late as f32 / rate.f32() * 1000.
         )
     } else {
         name.into()

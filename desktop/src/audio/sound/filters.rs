@@ -176,10 +176,10 @@ impl Moves {
         let m = &p[self.at..];
         let place = |step: f64, from: f64| ((t.frame as f64 + from) * step).rem_euclid(1.);
         if on(m[4]) {
-            self.step = t.bpm / (60. * RATE as f64 * fx::division(m[5]) as f64);
+            self.step = t.bpm / (60. * t.rate.f64() * fx::division(m[5]) as f64);
             self.phase = place(self.step, t.origin);
         } else {
-            self.step = m[3] as f64 / RATE as f64;
+            self.step = m[3] as f64 / t.rate.f64();
             if t.jumped {
                 self.phase = place(self.step, 0.);
             }
@@ -192,9 +192,9 @@ impl Moves {
             + self.level.min(1.) * envelope
             + (std::f32::consts::TAU * turn).xsin() * lfo
     }
-    fn hear(&mut self, p: &[f32], buf: &[f32], cue: &Cue) {
-        let m = &p[self.at..];
-        let (up, down) = (pole(m[0]), pole(m[1]));
+    fn hear(&mut self, p: &Ramp, buf: &[f32], cue: &Cue) {
+        let m = &p.to[self.at..];
+        let (up, down) = (pole(p.rate, m[0]), pole(p.rate, m[1]));
         let outside = choice(m[2]) == 1;
         for (i, f) in buf.chunks_exact(2).enumerate() {
             let f = if outside { cue.key(i) } else { [f[0], f[1]] };
@@ -222,16 +222,19 @@ struct Press {
     place: usize,
     share: f32,
     fresh: bool,
+    /// The step in which it comes and goes.
+    by: f32,
 }
 impl Press {
-    fn new() -> Self {
+    fn new(rate: Rate) -> Self {
         Self {
             over: Over::new(0, 1),
-            block: Block::default(),
+            block: Block::new(rate),
             shape: 0,
             place: 0,
             share: 0.,
             fresh: true,
+            by: 1. / (0.006 * rate.f32()),
         }
     }
     /// Once for each frame, before the sound goes through. `p` begins with the
@@ -248,7 +251,7 @@ impl Press {
             (self.shape, self.place) = want;
         }
         let on = want.0 > 0 && want == (self.shape, self.place);
-        let by = 1. / (0.006 * RATE);
+        let by = self.by;
         self.share = (self.share + if on { by } else { -by }).clamp(0., 1.);
     }
     #[inline]
@@ -294,8 +297,8 @@ struct Core {
     ready: bool,
 }
 impl Core {
-    fn tune(&mut self, ch: usize, hz: f32, resonance: f32) {
-        let g = dsp::warp(hz / RATE);
+    fn tune(&mut self, rate: Rate, ch: usize, hz: f32, resonance: f32) {
+        let g = dsp::warp(hz / rate.f32());
         let k = dsp::LADDER_LOOP * resonance.clamp(0., 1.);
         self.from[ch] = self.to[ch];
         self.to[ch] = [g / (1. + g), k];
@@ -327,16 +330,19 @@ pub(super) struct Ladder {
     modes: [usize; 2],
     turn: f32,
     fresh: bool,
+    /// The cutoff of the left side in hertz.
+    shown: f32,
 }
 impl Ladder {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
             core: Core::default(),
             moves: Moves::new(Kind::Ladder),
-            press: Press::new(),
+            press: Press::new(rate),
             modes: [0; 2],
             turn: 1.,
             fresh: true,
+            shown: 0.,
         }
     }
 }
@@ -346,7 +352,11 @@ impl Device for Ladder {
         let stereo = p[self.moves.at + 6];
         for ch in 0..2 {
             let far = self.moves.octaves(stereo, ch, [p[5], p[6], p[7]]);
-            self.core.tune(ch, moved(p[1], far), p[2]);
+            let hz = moved(p[1], far);
+            self.core.tune(t.rate, ch, hz, p[2]);
+            if ch == 0 {
+                self.shown = hz;
+            }
         }
         let mode = choice(p[4]).min(3);
         if self.fresh {
@@ -357,13 +367,14 @@ impl Device for Ladder {
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
-        self.moves.hear(p.to, buf, cue);
+        self.moves.hear(p, buf, cue);
         let last = self.moves.at + 7;
+        let step = 1. / (0.01 * p.rate.f32());
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let t = (p.at + i + 1) as f32 / TICK as f32;
             let (drive, output) = (p.amp(3, i), p.amp(last, i));
             if self.turn < 1. {
-                self.turn = (self.turn + 1. / (0.01 * RATE)).min(1.);
+                self.turn = (self.turn + step).min(1.);
             }
             self.press.step(&p.to[last + 1..]);
             let push = p.get(last + 2, i);
@@ -385,17 +396,16 @@ impl Device for Ladder {
     }
     fn show(&mut self, tap: &Tap) {
         tap.level(0, self.moves.level);
-        tap.level(1, self.core.to[0][0]);
+        tap.level(1, self.shown);
     }
-}
-/// The cutoff in hertz behind a coefficient that a ladder has shown.
-pub fn cutoff(a: f32) -> f32 {
-    let g = a / (1. - a).max(1e-6);
-    g.xatan() / std::f32::consts::PI * RATE
 }
 
 /// Longest period of a comb, twenty hertz.
-const PERIOD: usize = 2400;
+fn period(rate: Rate) -> usize {
+    rate.usize() / 20
+}
+/// Highest pitch of a comb. Above it the filter in its loop is too late.
+const HIGHEST: f32 = 0.2 * Rate::FILE.f32();
 /// A tuned echo with a filter in its loop, for both sides.
 struct Loop {
     tape: Tape,
@@ -404,24 +414,32 @@ struct Loop {
     aim: [f32; 2],
     damp: f32,
     fresh: bool,
+    rate: Rate,
+    kept: Kept,
+    /// Share of the way to a new pitch with every frame.
+    glide: f32,
 }
 impl Loop {
-    fn new() -> Self {
+    fn new(rate: Rate) -> Self {
         Self {
-            tape: Tape::new(PERIOD + 64),
+            tape: Tape::new(period(rate) + 64),
             dull: [0.; 2],
             late: [0.; 2],
             aim: [0.; 2],
             damp: 1.,
             fresh: true,
+            rate,
+            kept: Kept::new(),
+            glide: rate.ease(0.004),
         }
     }
     fn tune(&mut self, hz: [f32; 2], damping: f32) {
-        self.damp = 1. - 0.95 * damping;
+        self.damp = self.kept.ease(self.rate, 1. - 0.95 * damping);
         // One frame passes between reading and writing.
+        let (own, most) = (self.rate.f32(), period(self.rate) as f32);
         self.aim = hz.map(|hz| {
-            let f = (hz / RATE).clamp(20. / RATE, 0.2);
-            dsp::comb_delay(f, self.damp).clamp(3., PERIOD as f32)
+            let f = (hz / own).clamp(20. / own, HIGHEST / own);
+            dsp::comb_delay(f, self.damp).clamp(3., most)
         });
         if self.fresh {
             (self.late, self.fresh) = (self.aim, false);
@@ -433,7 +451,7 @@ impl Loop {
         let mut out = [[0.; 2]; 2];
         let mut put = [0.; 2];
         for ch in 0..2 {
-            self.late[ch] += (self.aim[ch] - self.late[ch]) * 0.004;
+            self.late[ch] += (self.aim[ch] - self.late[ch]) * self.glide;
             if (self.aim[ch] - self.late[ch]).abs() < 1e-3 {
                 self.late[ch] = self.aim[ch];
             }
@@ -461,9 +479,9 @@ pub(super) struct Comb {
     played: u8,
 }
 impl Comb {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
-            echo: Loop::new(),
+            echo: Loop::new(rate),
             played: 0,
         }
     }
@@ -487,13 +505,17 @@ impl Device for Comb {
     }
 }
 /// Gain of the comb in decibels at a frequency.
-pub(super) fn comb_db(p: &[f32], hz: f64) -> f64 {
+pub(super) fn comb_db(p: &[f32], hz: f64, rate: Rate) -> f64 {
     let own = pitch(p, 0) as f64;
     let damp = 1. - 0.95 * p[7] as f64;
-    comb_gain(own, hz, p[5] as f64, p[6] as f64, damp)
+    comb_gain(own, hz, [p[5] as f64, p[6] as f64, damp], rate)
 }
-fn comb_gain(own: f64, hz: f64, back: f64, ahead: f64, damp: f64) -> f64 {
-    let (w, rate) = (std::f64::consts::TAU * hz / RATE as f64, RATE as f64);
+/// `back` and `ahead` are what goes back and forwards, `damp` the filter in the
+/// loop as it is at the rate of files.
+fn comb_gain(own: f64, hz: f64, [back, ahead, damp]: [f64; 3], rate: Rate) -> f64 {
+    let damp = rate.eased(damp);
+    let rate = rate.f64();
+    let w = std::f64::consts::TAU * hz / rate;
     let late = dsp::comb_delay((own / rate) as f32, damp as f32) as f64;
     let turn = |x: f64| ((w * x).xcos(), -(w * x).xsin());
     let (ec, es) = turn(late);
@@ -519,15 +541,20 @@ struct Single {
     ladder: Core,
     echo: Loop,
     rough: [(Side, Tune); 2],
+    rate: Rate,
+    leak: f32,
 }
 impl Single {
-    fn new() -> Self {
+    fn new(rate: Rate) -> Self {
+        let leak = rough::leak(rate);
         Self {
             kind: 0,
             cells: Default::default(),
             ladder: Core::default(),
-            echo: Loop::new(),
-            rough: [(); 2].map(|()| (Side::new(), Tune::new(MODELS[0], 0.1, 0., 0.))),
+            echo: Loop::new(rate),
+            rough: [(); 2].map(|()| (Side::new(), Tune::new(MODELS[0], 0.1, 0., 0., leak))),
+            rate,
+            leak,
         }
     }
     /// Start over in another shape, without a trace of the old one.
@@ -544,16 +571,17 @@ impl Single {
         match self.kind {
             0 => {}
             5 => self.echo.tune(hz.map(|hz| hz.min(5000.)), 0.1),
-            6 => (0..2).for_each(|ch| self.ladder.tune(ch, hz[ch], resonance)),
+            6 => (0..2).for_each(|ch| self.ladder.tune(self.rate, ch, hz[ch], resonance)),
             kind if kind >= TYPES.len() => {
                 let (model, edge) = (MODELS[kind - TYPES.len()], edged(kind, edge));
                 for ((_, tune), hz) in self.rough.iter_mut().zip(hz) {
-                    *tune = Tune::new(model, rough::place(hz, RATE), resonance, edge);
+                    let g = rough::place(hz, self.rate.f32());
+                    *tune = Tune::new(model, g, resonance, edge, self.leak);
                 }
             }
             kind => {
                 for (cell, hz) in self.cells.iter_mut().zip(hz) {
-                    cell.pass(kind - 1, hz as f64, sharp(resonance));
+                    cell.pass(self.rate, kind - 1, hz as f64, sharp(resonance));
                 }
             }
         }
@@ -584,12 +612,14 @@ impl Single {
 struct Slot {
     units: [Single; 2],
     fade: f32,
+    step: f32,
 }
 impl Slot {
-    fn new() -> Self {
+    fn new(rate: Rate) -> Self {
         Self {
-            units: [Single::new(), Single::new()],
+            units: [Single::new(rate), Single::new(rate)],
             fade: 1.,
+            step: 1. / (0.012 * rate.f32()),
         }
     }
     fn tick(&mut self, kind: usize, hz: [f32; 2], [resonance, edge]: [f32; 2], fresh: bool) {
@@ -621,7 +651,7 @@ impl Slot {
             for (y, old) in y.iter_mut().zip(old) {
                 *y = old + (*y - old) * self.fade;
             }
-            self.fade = (self.fade + 1. / (0.012 * RATE)).min(1.);
+            self.fade = (self.fade + self.step).min(1.);
         }
         y
     }
@@ -634,11 +664,11 @@ pub(super) struct Pair {
     fresh: bool,
 }
 impl Pair {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
-            slots: [Slot::new(), Slot::new()],
+            slots: [Slot::new(rate), Slot::new(rate)],
             moves: Moves::new(Kind::FilterPair),
-            press: Press::new(),
+            press: Press::new(rate),
             shown: [0.; 2],
             fresh: true,
         }
@@ -660,7 +690,7 @@ impl Device for Pair {
         self.fresh = false;
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
-        self.moves.hear(p.to, buf, cue);
+        self.moves.hear(p, buf, cue);
         let last = self.moves.at + 7;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let t = (p.at + i + 1) as f32 / TICK as f32;
@@ -699,9 +729,9 @@ impl Device for Pair {
 /// Response of one filter as a complex number, for the pictures.
 type Turned = (f64, f64);
 /// A ladder whose loop is not driven, from its stages in frequency.
-pub(super) fn ladder_at(hz: f64, cut: f32, resonance: f32, mode: usize) -> Turned {
-    let g = dsp::warp(cut / RATE) as f64;
-    let t = (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).xtan() / g;
+pub(super) fn ladder_at(hz: f64, cut: f32, resonance: f32, mode: usize, rate: Rate) -> Turned {
+    let g = dsp::warp(cut / rate.f32()) as f64;
+    let t = (std::f64::consts::PI * hz.min(rate.top()) / rate.f64()).xtan() / g;
     let k = (dsp::LADDER_LOOP * resonance.clamp(0., 1.)) as f64;
     // One stage is 1 / (1 + jt).
     let size = 1. + t * t;
@@ -726,8 +756,8 @@ pub(super) fn ladder_at(hz: f64, cut: f32, resonance: f32, mode: usize) -> Turne
     (top.0 * (1. + 0.4 * k), top.1 * (1. + 0.4 * k))
 }
 /// The second order shapes of the pair.
-fn cell_at(kind: usize, hz: f64, cut: f32, resonance: f32) -> Turned {
-    let warp = |hz: f64| (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).xtan();
+fn cell_at(kind: usize, hz: f64, cut: f32, resonance: f32, rate: Rate) -> Turned {
+    let warp = |hz: f64| (std::f64::consts::PI * hz.min(rate.top()) / rate.f64()).xtan();
     let t = warp(hz) / warp(cut.min(20_000.) as f64);
     let k = 1. / sharp(resonance);
     let (dr, di) = (1. - t * t, k * t);
@@ -742,7 +772,7 @@ fn cell_at(kind: usize, hz: f64, cut: f32, resonance: f32) -> Turned {
 }
 /// Gain of both filters together in decibels, where they rest. The combs and
 /// the three characters are a little late, which is left out side by side.
-pub(super) fn pair_db(p: &[f32], hz: f64) -> f64 {
+pub(super) fn pair_db(p: &[f32], hz: f64, rate: Rate) -> f64 {
     let one = |i: usize| -> Turned {
         let q = &p[HEAD + i * EACH..][..EACH];
         let cut = moved(q[1], p[2]);
@@ -751,16 +781,16 @@ pub(super) fn pair_db(p: &[f32], hz: f64) -> f64 {
             5 => {
                 let back = q[2] as f64 * 0.98;
                 let cut = cut.min(5000.) as f64;
-                let db = comb_gain(cut, hz, back, 0., 0.905);
+                let db = comb_gain(cut, hz, [back, 0., 0.905], rate);
                 (10f64.xpowf(db / 20.) * (1. - back * 0.8), 0.)
             }
-            6 => ladder_at(hz, cut, q[2], 0),
+            6 => ladder_at(hz, cut, q[2], 0, rate),
             kind if kind >= TYPES.len() => {
                 let set = [cut, q[2], edged(kind, p[character(i) + 1])];
                 let model = MODELS[kind - TYPES.len()];
-                rough::response(model, hz as f32, set, RATE).map(f64::from).into()
+                rough::response(model, hz as f32, set, rate).map(f64::from).into()
             }
-            kind => cell_at(kind, hz, cut, q[2]),
+            kind => cell_at(kind, hz, cut, q[2], rate),
         }
     };
     let (a, b, side) = (one(0), one(1), p[1] as f64);

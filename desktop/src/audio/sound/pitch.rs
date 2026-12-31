@@ -11,7 +11,6 @@
 use super::{
     fft::{hann, Fft},
     tap::Tap,
-    RATE,
 };
 
 /// What was heard: hertz, and how much of it repeats, up to one.
@@ -22,6 +21,7 @@ pub struct Pitch {
 }
 
 pub struct Finder {
+    rate: Rate,
     n: usize,
     fft: Fft,
     window: Box<[f32]>,
@@ -46,9 +46,10 @@ fn crest(a: f64, b: f64, c: f64) -> (f64, f64) {
 impl Finder {
     /// Looks at `n` frames at a time and hears pitches with two periods in
     /// them.
-    pub fn new(n: usize) -> Self {
+    pub fn new(n: usize, rate: Rate) -> Self {
         let zeros = |n: usize| vec![0f32; n].into_boxed_slice();
         Self {
+            rate,
             n,
             fft: Fft::new(n * 2),
             window: hann(n).into(),
@@ -72,7 +73,7 @@ impl Finder {
     /// The pitch of the frames `x(0)` to `x(n - 1)` between two limits in
     /// hertz. None in silence, and where nothing repeats. Allocates nothing.
     pub fn find(&mut self, x: impl Fn(usize) -> f32, low: f32, high: f32) -> Option<Pitch> {
-        let n = self.n;
+        let (n, rate) = (self.n, self.rate.f32());
         let (mut mean, mut weight) = (0f64, 0f64);
         for (i, w) in self.window.iter().enumerate() {
             let v = x(i);
@@ -101,9 +102,9 @@ impl Finder {
         let scale = overlap(0.) / self.re[0].max(1e-30) as f64;
         let value = |lag: usize| self.re[lag] as f64 * scale / overlap(lag as f64 / n as f64);
         // The first hill is the signal beside itself. It ends below zero.
-        let last = ((RATE / low.max(1.)).ceil() as usize + 1).min(n / 2);
+        let last = ((rate / low.max(1.)).ceil() as usize + 1).min(n / 2);
         let begin = (1..last).find(|&i| value(i) < 0.)?;
-        let from = begin.max((RATE / high.max(1.)).floor() as usize);
+        let from = begin.max((rate / high.max(1.)).floor() as usize);
         let hills = |from: usize| {
             (from.max(2)..last).filter_map(|i| {
                 let (a, b, c) = (value(i - 1), value(i), value(i + 1));
@@ -145,7 +146,7 @@ impl Finder {
             count = next;
         }
         Some(Pitch {
-            hz: (RATE as f64 / period) as f32,
+            hz: (self.rate.f64() / period) as f32,
             sure: best.min(1.) as f32,
         })
     }
@@ -182,17 +183,14 @@ pub struct Heard {
     /// stands still when the pitch is right, for the strobe.
     pub phase: f32,
 }
-impl Default for Reading {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 impl Reading {
-    pub fn new() -> Self {
+    /// For a tap that sees frames at this rate.
+    pub fn new(rate: Rate) -> Self {
+        let long = 16384 * rate.fold();
         Self {
-            fast: Finder::new(8192),
-            slow: Finder::new(16384),
-            frames: vec![[0.; 4]; 16384],
+            fast: Finder::new(long / 2, rate),
+            slow: Finder::new(long, rate),
+            frames: vec![[0.; 4]; long],
             seen: 0,
             recent: [0.; 3],
             count: 0,
@@ -204,7 +202,8 @@ impl Reading {
     pub fn update(&mut self, tap: &Tap, p: &[f32], seconds: f32) {
         self.since += seconds;
         let head = tap.count();
-        if head < self.seen + 1024 {
+        let long = self.slow.len();
+        if head < self.seen + long as u64 / 16 {
             if self.since > 0.6 {
                 (self.now, self.count) = (None, 0);
             }
@@ -212,14 +211,14 @@ impl Reading {
         }
         if !tap.read(&mut self.frames) {
             // Not enough yet for the long look. A short one may do.
-            let short = &mut self.frames[8192..];
+            let short = &mut self.frames[long / 2..];
             if !tap.read(short) {
                 return;
             }
         }
         self.seen = head;
         let steady = p[3] >= 0.5;
-        let known = head >= 16384;
+        let known = head >= long as u64;
         let finder = if steady && known {
             &mut self.slow
         } else {
@@ -251,12 +250,12 @@ impl Reading {
         // The part of the last few periods that beats with the right note.
         let right = p[0] as f64 * ((key - 69) as f64 / 12.).xexp2();
         let (mut re, mut im) = (0f64, 0f64);
-        const N: usize = 4096;
-        let from = frames.len() - N;
-        for i in 0..N {
-            let n = head as f64 - (N - i) as f64;
-            let a = std::f64::consts::TAU * (n * right / RATE as f64).fract();
-            let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / N as f64).xcos();
+        let all = long / 4;
+        let from = frames.len() - all;
+        for i in 0..all {
+            let n = head as f64 - (all - i) as f64;
+            let a = std::f64::consts::TAU * (n * right / self.slow.rate.f64()).fract();
+            let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / all as f64).xcos();
             let v = pick(from + i) as f64 * w;
             re += v * a.xcos();
             im += v * a.xsin();
@@ -306,7 +305,7 @@ impl Device for Tuner {
     fn tick(&mut self, _: &[f32], _: &Tick) {}
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let aim = f32::from(!on(p.to[1]));
-        let fade = if self.fresh { 1. } else { pole(5.) };
+        let fade = if self.fresh { 1. } else { pole(p.rate, 5.) };
         self.fresh = false;
         for f in buf.chunks_exact_mut(2) {
             self.open += (aim - self.open) * fade;

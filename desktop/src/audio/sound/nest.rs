@@ -435,26 +435,26 @@ impl Module {
     }
 }
 /// The longest way through the chains of a module.
-pub(super) fn slowest(m: &Module) -> usize {
+pub(super) fn slowest(m: &Module, rate: Rate) -> usize {
     if m.kind.layered() {
         let layers = m.chains.iter().flatten().filter(|l| l.on);
-        return layers.map(Module::latency).max().unwrap_or(0);
+        return layers.map(|l| l.latency_at(rate)).max().unwrap_or(0);
     }
     if !slots(m.kind).is_empty() {
         // Repeats that go through something slow come that much later, as the
         // echo itself does not know of it.
-        return m.chains.get(wet(m.kind)).map_or(0, |c| latency(c));
+        return m.chains.get(wet(m.kind)).map_or(0, |c| latency(c, rate));
     }
-    m.chains.iter().map(|c| latency(c)).max().unwrap_or(0)
+    m.chains.iter().map(|c| latency(c, rate)).max().unwrap_or(0)
 }
-pub(super) fn inner(m: &Module, routes: &[Route], lag: usize) -> Vec<Vec<Proc>> {
+pub(super) fn inner(m: &Module, routes: &[Route], lag: usize, rate: Rate) -> Vec<Vec<Proc>> {
     if m.kind.layered() {
         let layers = m.chains.iter().flatten().filter(|l| l.on);
-        return vec![layers.map(|l| Proc::new(l, routes, lag)).collect()];
+        return vec![layers.map(|l| Proc::new(l, routes, lag, rate)).collect()];
     }
-    let lag = lag + catalog::latency(m.kind, &m.params);
+    let lag = lag + catalog::latency(m.kind, &m.params, rate);
     let chains = m.chains.iter();
-    chains.map(|c| Proc::chain(c, routes, lag)).collect()
+    chains.map(|c| Proc::chain(c, routes, lag, rate)).collect()
 }
 
 /// A gain that goes from one place to another in a straight line, and begins
@@ -484,17 +484,19 @@ struct Aim {
     gate: f32,
     out: f32,
     step: f32,
-    /// Mute and solo.
+    /// Mute and solo, and how fast they take effect.
     heard: f32,
+    soft: f32,
 }
 const AIM: Aim = Aim {
     gate: 1.,
     out: 1.,
     step: 1.,
     heard: 1.,
+    soft: 1. / SOFT as f32,
 };
-/// Frames in which a mute or solo takes effect.
-const SOFT: f32 = 1. / 240.;
+/// Frames in which a mute or solo takes effect, at the rate of files.
+const SOFT: usize = 240;
 const HELD: usize = 5;
 /// The settings of a container in one tick, or the part of it that lies in a
 /// block.
@@ -538,6 +540,7 @@ pub(super) struct Nest {
     snaps: Vec<Snap>,
     /// Who has which note, for a selector that asks.
     turns: Turns,
+    rate: Rate,
 }
 impl Nest {
     pub fn knows(kind: Kind) -> bool {
@@ -547,18 +550,18 @@ impl Nest {
             Layer | Layers | Selector | Chain | MidSide | LeftRight | Corners
         )
     }
-    pub fn new(m: &Module) -> Self {
-        let slowest = slowest(m);
+    pub fn new(m: &Module, rate: Rate) -> Self {
+        let slowest = slowest(m, rate);
         let (mut waits, mut places) = (vec![], vec![]);
         if m.kind.layered() {
             let layers = m.chains.iter().flatten().enumerate();
             for (i, l) in layers.filter(|l| l.1.on) {
-                waits.push(Wait::new(slowest - l.latency()));
+                waits.push(Wait::new(slowest - l.latency_at(rate)));
                 places.push(i);
             }
         } else {
             let chains = m.chains.iter();
-            waits.extend(chains.map(|c| Wait::new(slowest - latency(c))));
+            waits.extend(chains.map(|c| Wait::new(slowest - latency(c, rate))));
         }
         let sides = m.kind == Kind::MidSide;
         Self {
@@ -576,6 +579,7 @@ impl Nest {
             heard: Fade::default(),
             snaps: Vec::with_capacity(crate::audio::BLOCK / TICK + 2),
             turns: Turns::new(),
+            rate,
         }
     }
     fn snap(&self, p: (&[f32], &[f32]), at: usize) -> Snap {
@@ -605,7 +609,7 @@ impl Nest {
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             if self.kind == Kind::Layer {
                 let open = self.out.next(s.aim.out, s.aim.step);
-                let gain = s.gain(0, i) * open * self.heard.next(s.aim.heard, SOFT);
+                let gain = s.gain(0, i) * open * self.heard.next(s.aim.heard, s.aim.soft);
                 let pan = s.get(1, i);
                 if pan != now {
                     now = pan;
@@ -676,6 +680,7 @@ fn arrange(nest: &Nest, p: &[f32], layers: &mut [Proc]) {
     let last = nest.places.last().copied().unwrap_or(0);
     let selects = nest.kind == Kind::Selector;
     let given = nest.turns.layer.filter(|_| selects && choice(p[FREE]) > 0);
+    let soft = 1. / nest.rate.of(SOFT) as f32;
     for (place, l) in nest.places.iter().zip(layers) {
         let picked = match given {
             Some(layer) => *place == layer,
@@ -687,10 +692,11 @@ fn arrange(nest: &Nest, p: &[f32], layers: &mut [Proc]) {
             gate: f32::from(picked),
             out: f32::from(picked || choice(p[4.min(p.len() - 1)]) == 1),
             step: match selects {
-                true => 1. / (p[3] * RATE / 1000.).max(1.),
-                false => SOFT,
+                true => 1. / (p[3] * nest.rate.f32() / 1000.).max(1.),
+                false => soft,
             },
             heard: f32::from(heard),
+            soft,
         };
     }
 }

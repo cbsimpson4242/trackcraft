@@ -64,6 +64,10 @@ pub const MAX_CURVES: usize = 4096;
 pub const TICK: u64 = 16;
 /// Frames over which a held step or a jump in time is crossed.
 pub const SOFT: u64 = 64;
+/// The same at the rate of an engine. It is a whole number of ticks.
+pub const fn crossing(rate: crate::session::Rate) -> u64 {
+    SOFT * rate.fold() as u64
+}
 /// Smaller steps than this between two curves are not crossed.
 const STEP: f32 = 1. / SOFT as f32 / 4.;
 /// Frames over which a control being moved reaches its new value.

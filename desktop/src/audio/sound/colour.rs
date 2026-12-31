@@ -155,12 +155,15 @@ fn fold_at(kind: usize, x: f32, bias: f32) -> f32 {
 }
 
 /// Removes the constant part an uneven curve leaves behind.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Block([f32; 2]);
+#[derive(Clone, Copy)]
+pub(super) struct Block([f32; 2], f32);
 impl Block {
-    pub fn run(&mut self, ch: usize, x: f32) -> f32 {
+    pub fn new(rate: Rate) -> Self {
         // Four hertz.
-        self.0[ch] = flush(self.0[ch] + (x - self.0[ch]) * 5.2e-4);
+        Self([0.; 2], rate.ease(5.2e-4))
+    }
+    pub fn run(&mut self, ch: usize, x: f32) -> f32 {
+        self.0[ch] = flush(self.0[ch] + (x - self.0[ch]) * self.1);
         x - self.0[ch]
     }
 }
@@ -175,11 +178,11 @@ pub(super) struct Shaper {
     two: Option<f32>,
 }
 impl Shaper {
-    pub fn new(kind: Kind, p: &[f32]) -> Self {
+    pub fn new(kind: Kind, p: &[f32], rate: Rate) -> Self {
         Self {
             folds: kind == Kind::Folder,
             over: Over::new(choice(p[6]), choice(p[7])),
-            block: Block::default(),
+            block: Block::new(rate),
             tone: Default::default(),
             last: f32::NAN,
             two: None,
@@ -187,7 +190,7 @@ impl Shaper {
     }
 }
 impl Device for Shaper {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         if self.two.is_none() {
             let two = !self.folds && choice(p[LEVELS]) == 1;
             self.two = Some(two as u8 as f32);
@@ -197,12 +200,12 @@ impl Device for Shaper {
         }
         self.last = p[4];
         if self.folds {
-            self.tone[0].cut(false, p[4] as f64, std::f64::consts::FRAC_1_SQRT_2);
+            self.tone[0].cut(t.rate, false, p[4] as f64, std::f64::consts::FRAC_1_SQRT_2);
         } else {
             // Tilts around the middle of the band.
             let db = p[4] as f64 * 6.;
-            self.tone[0].shelf(false, 400., -db, 0.5);
-            self.tone[1].shelf(true, 2000., db, 0.5);
+            self.tone[0].shelf(t.rate, false, 400., -db, 0.5);
+            self.tone[1].shelf(t.rate, true, 2000., db, 0.5);
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
@@ -214,9 +217,10 @@ impl Device for Shaper {
         };
         let goal = (!self.folds && choice(p.to[LEVELS]) == 1) as u8 as f32;
         let mut two = self.two.unwrap_or(goal);
+        let step = p.rate.step(0.004);
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             if two > 0. || goal > 0. {
-                two += (goal - two).clamp(-0.004, 0.004);
+                two += (goal - two).clamp(-step, step);
                 self.parts(p, i, f, two);
                 continue;
             }
@@ -354,7 +358,9 @@ const BUILT: [Cabinet; 5] = [
         high: 4200.,
     },
 ];
+/// Taps of a cabinet, and those over which it ends, at the rate of files.
 const CAB_TAPS: usize = 1024;
+const CAB_EDGE: usize = 128;
 /// Gain of a cabinet in decibels.
 pub fn cabinet(which: usize, hz: f64) -> f64 {
     let Some(c) = which.checked_sub(1).and_then(|i| BUILT.get(i)) else {
@@ -372,26 +378,26 @@ pub fn cabinet(which: usize, hz: f64) -> f64 {
     db.max(-90.)
 }
 /// The impulse with that gain which answers soonest, by way of the cepstrum.
-fn enclosure(which: usize) -> Vec<f32> {
-    const N: usize = 8192;
-    let fft = Fft::new(N);
-    let mut re: Vec<f32> = (0..N)
+fn enclosure(which: usize, rate: Rate) -> Vec<f32> {
+    let n = 8192 * rate.fold();
+    let fft = Fft::new(n);
+    let mut re: Vec<f32> = (0..n)
         .map(|k| {
-            let k = k.min(N - k) as f64;
-            (cabinet(which, k * RATE as f64 / N as f64) / 20. * std::f64::consts::LN_10) as f32
+            let k = k.min(n - k) as f64;
+            (cabinet(which, k * rate.f64() / n as f64) / 20. * std::f64::consts::LN_10) as f32
         })
         .collect();
-    let mut im = vec![0.; N];
+    let mut im = vec![0.; n];
     fft.back(&mut re, &mut im);
     for (i, x) in re.iter_mut().enumerate() {
         // Fold what comes before zero onto what comes after.
         let fold = match i {
             0 => 1.,
-            i if i < N / 2 => 2.,
-            i if i == N / 2 => 1.,
+            i if i < n / 2 => 2.,
+            i if i == n / 2 => 1.,
             _ => 0.,
         };
-        *x *= fold / N as f32;
+        *x *= fold / n as f32;
     }
     im.fill(0.);
     fft.run(&mut re, &mut im);
@@ -400,41 +406,43 @@ fn enclosure(which: usize) -> Vec<f32> {
         (*r, *i) = (size * cos, size * sin);
     }
     fft.back(&mut re, &mut im);
-    (0..CAB_TAPS)
+    let taps = rate.of(CAB_TAPS);
+    let last = rate.of(CAB_EDGE) as f32;
+    (0..taps)
         .flat_map(|i| {
-            let edge = (CAB_TAPS - i) as f32 / 128.;
-            [re[i] / N as f32 * edge.min(1.); 2]
+            let edge = (taps - i) as f32 / last;
+            [re[i] / n as f32 * edge.min(1.); 2]
         })
         .collect()
 }
 
-fn stack(p: &[f32]) -> [Cell; 7] {
+fn stack(p: &[f32], rate: Rate) -> [Cell; 7] {
     let mut c = [Cell::default(); 7];
     for (i, n) in [3, 4, 5, 6, 7, 8, 11].into_iter().enumerate() {
-        set(&mut c[i], i, p[n] as f64);
+        set(rate, &mut c[i], i, p[n] as f64);
     }
     c
 }
 /// Tune one of the amplifier's filters: tight, pre mid, bass, middle, treble,
 /// presence and microphone.
-fn set(c: &mut Cell, i: usize, v: f64) {
+fn set(rate: Rate, c: &mut Cell, i: usize, v: f64) {
     match i {
-        0 => c.plain(true, v, std::f64::consts::FRAC_1_SQRT_2),
-        1 => c.bell(720., v, 0.6),
-        2 => c.shelf(false, 130., v, 0.7),
-        3 => c.bell(550., v, 0.7),
-        4 => c.shelf(true, 2200., v, 0.7),
-        5 => c.bell(4200., v, 0.9),
+        0 => c.plain(rate, true, v, std::f64::consts::FRAC_1_SQRT_2),
+        1 => c.bell(rate, 720., v, 0.6),
+        2 => c.shelf(rate, false, 130., v, 0.7),
+        3 => c.bell(rate, 550., v, 0.7),
+        4 => c.shelf(rate, true, 2200., v, 0.7),
+        5 => c.bell(rate, 4200., v, 0.9),
         // Away from the middle of the cone the treble goes.
-        _ => c.shelf(true, 2800., 4. - 16. * v, 0.6),
+        _ => c.shelf(rate, true, 2800., 4. - 16. * v, 0.6),
     }
 }
 /// Gain in decibels of all filters around the tubes, without the cabinet.
-pub fn tone(p: &[f32]) -> impl Fn(f64) -> f64 {
-    let cells = stack(p);
+pub fn tone(p: &[f32], rate: Rate) -> impl Fn(f64) -> f64 {
+    let cells = stack(p, rate);
     let mic = usize::from(choice(p[10]) > 0);
     move |hz| {
-        let w = std::f64::consts::TAU * hz / RATE as f64;
+        let w = std::f64::consts::TAU * hz / rate.f64();
         let all = cells[..6 + mic].iter().map(|c| c.power(w)).product::<f64>();
         10. * all.max(1e-12).xlog10()
     }
@@ -451,24 +459,24 @@ pub(super) struct Amplifier {
     last: [f32; 7],
 }
 impl Amplifier {
-    pub fn new(p: &[f32]) -> Self {
+    pub fn new(p: &[f32], rate: Rate) -> Self {
         let which = choice(p[10]);
         Self {
             over: Over::new(choice(p[13]), choice(p[14])),
             pre: Default::default(),
             post: Default::default(),
             cabinet: (which > 0).then(|| {
-                let kernel = Kernel::new(&enclosure(which));
+                let kernel = Kernel::new(&enclosure(which, rate));
                 Box::new(Convolver::new(Arc::new(kernel)))
             }),
-            block: Block::default(),
+            block: Block::new(rate),
             supply: 0.,
             last: [f32::NAN; 7],
         }
     }
 }
 impl Device for Amplifier {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         let now = [p[3], p[4], p[5], p[6], p[7], p[8], p[11]];
         for (i, v) in now.into_iter().enumerate() {
             if self.last[i] == v {
@@ -479,7 +487,7 @@ impl Device for Amplifier {
                 0 | 1 => &mut self.pre[i],
                 _ => &mut self.post[i - 2],
             };
-            set(cell, i, v as f64);
+            set(t.rate, cell, i, v as f64);
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
@@ -491,7 +499,7 @@ impl Device for Amplifier {
             2 => (3.2, 0.35, 4., 2, 0.6),
             _ => (0.6, 0.15, 1.4, 2, 1.1),
         };
-        let (down, up) = (pole(12.), pole(180.));
+        let (down, up) = (pole(p.rate, 12.), pole(p.rate, 180.));
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let gain = p.amp(1, i) * g1;
             let output = p.amp(12, i) * trim;

@@ -2,11 +2,11 @@
 //! How loud every key is at one moment of a recording, for pictures of sound
 //! behind notes. Low keys are close together and need a long look, high ones
 //! change quickly and get a short one. Nothing of this runs with the audio.
-use super::{
-    fft::{hann, Fft},
-    RATE,
-};
-use crate::audio::exact::Exact;
+use super::fft::{hann, Fft};
+use crate::{audio::exact::Exact, session::Rate};
+
+/// It looks at files, not at what the engine plays.
+const RATE: f32 = Rate::FILE.f32();
 
 /// Frames that one look takes, half of them ahead of its moment.
 pub const REACH: usize = 1 << 14;

@@ -12,8 +12,14 @@ use std::sync::{Mutex, Weak};
 
 #[path = "impulse/spaces.rs"]
 mod spaces;
+#[path = "impulse/suit.rs"]
+mod suit;
 pub use spaces::SPACES;
 
+/// All impulses are made and kept at the rate of files, and only the finished
+/// one is converted for the engine.
+const RATE: f32 = Rate::FILE.f32();
+pub(super) const OWN: f32 = RATE;
 /// Longest impulse taken from a file, in frames, and after stretching.
 pub const LONGEST: usize = RATE as usize * 10;
 const STRETCHED: usize = RATE as usize * 20;
@@ -61,7 +67,7 @@ pub(super) const SPECS: &[Spec] = &[
     pick("Space", SPACES, 0).fixed().later(),
 ];
 
-/// A recording of a space: interleaved stereo at the engine's rate.
+/// A recording of a space: interleaved stereo at the rate of files.
 #[derive(Clone)]
 pub struct Impulse {
     pub name: String,
@@ -380,7 +386,7 @@ fn air(mut h: Vec<f32>) -> Vec<f32> {
     let mut cells = [Cell::default(); 2];
     cells
         .iter_mut()
-        .for_each(|c| c.plain(true, 30., std::f64::consts::FRAC_1_SQRT_2));
+        .for_each(|c| c.plain(Rate::FILE, true, 30., std::f64::consts::FRAC_1_SQRT_2));
     for f in h.chunks_exact_mut(2) {
         for (ch, x) in f.iter_mut().enumerate() {
             *x = cells.iter_mut().fold(*x as f64, |x, c| c.run(ch, x)) as f32;
@@ -544,12 +550,12 @@ struct Kernels {
     cross: Option<Arc<Kernel>>,
 }
 /// Kernels in use, so an edit elsewhere never works one out again.
-type Known = (Vec<u32>, Option<Arc<[f32]>>, Weak<Kernels>);
+type Known = ((Vec<u32>, Rate), Option<Arc<[f32]>>, Weak<Kernels>);
 static KNOWN: Mutex<Vec<Known>> = Mutex::new(vec![]);
 /// Called while a sound is prepared, never from the audio thread.
-fn kernel(m: &Module) -> Arc<Kernels> {
+fn kernel(m: &Module, rate: Rate) -> Arc<Kernels> {
     let used = m.params[1..7].iter().chain(&m.params[LATER..]);
-    let key: Vec<u32> = used.map(|v| v.to_bits()).collect();
+    let key = (used.map(|v| v.to_bits()).collect(), rate);
     let own = choice(m.params[1]) == FILE && choice(m.params[SPACE]) == 0;
     let file = m.impulse.as_ref().filter(|_| own);
     let file = file.map(|i| i.pcm.clone());
@@ -567,6 +573,8 @@ fn kernel(m: &Module) -> Arc<Kernels> {
         return found;
     }
     let (own, cross) = shapes(m);
+    let own = suit::suited(own, rate);
+    let cross = cross.map(|h| suit::suited(h, rate));
     let made = Arc::new(Kernels {
         own: Arc::new(Kernel::new(&own)),
         cross: cross.map(|h| Arc::new(Kernel::new(&h))),
@@ -588,14 +596,14 @@ pub(super) struct Hall {
     fresh: bool,
 }
 impl Hall {
-    pub fn new(m: &Module) -> Self {
-        let kernels = kernel(m);
+    pub fn new(m: &Module, rate: Rate) -> Self {
+        let kernels = kernel(m, rate);
         let make = |k: &Arc<Kernel>| Box::new(Convolver::new(k.clone()));
         Self {
             convolver: make(&kernels.own),
             cross: kernels.cross.as_ref().map(make),
             _kernels: kernels,
-            pre: Tape::new(RATE as usize / 2 + 64),
+            pre: Tape::new(rate.usize() / 2 + 64),
             delay: 0.,
             cuts: Default::default(),
             last: [0.; 2],
@@ -604,12 +612,12 @@ impl Hall {
     }
 }
 impl Device for Hall {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         if self.last != [p[9], p[10]] {
             self.last = [p[9], p[10]];
             let q = std::f64::consts::FRAC_1_SQRT_2;
-            self.cuts[0].plain(true, p[9] as f64, q);
-            self.cuts[1].cut(false, p[10] as f64, q);
+            self.cuts[0].plain(t.rate, true, p[9] as f64, q);
+            self.cuts[1].cut(t.rate, false, p[10] as f64, q);
         }
         if self.fresh {
             self.delay = p[7];
@@ -617,7 +625,8 @@ impl Device for Hall {
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
-        let slow = pole(80.);
+        let own = p.rate.f32();
+        let slow = pole(p.rate, 80.);
         let (low, high) = (p.to[9] > 20.5, p.to[10] < 19_990.);
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             self.delay = flush(self.delay + (p.to[7] - self.delay) * slow);
@@ -632,7 +641,7 @@ impl Device for Hall {
                 }
                 x[ch] = v as f32;
             }
-            let d = self.delay * RATE / 1000.;
+            let d = self.delay * own / 1000.;
             let fed = if d < 3. {
                 x
             } else {

@@ -15,7 +15,9 @@ use super::{
     modulation::{rush, Ear},
 };
 use crate::audio::exact::Exact;
-use crate::session::{Bpm, Section};
+#[cfg(test)]
+use crate::session::RATE;
+use crate::session::{Bpm, Kept, Rate, Section};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -34,7 +36,7 @@ pub mod eq;
 mod fft;
 pub mod filters;
 mod free;
-mod fx;
+pub(in crate::audio) mod fx;
 mod hosted;
 pub mod impulse;
 mod kit;
@@ -71,8 +73,8 @@ pub use link::{latency, OUTLET};
 use link::{Cue, KeyRing, NoteLog};
 use tap::Tap;
 
-const RATE: f32 = crate::session::RATE as f32;
-/// Modulation is evaluated on timeline multiples of this many frames.
+/// Modulation is evaluated on timeline multiples of this many frames, at every
+/// rate.
 const TICK: usize = 16;
 const _: () = assert!(TICK as u64 == GRID);
 type Buf = [f32; TICK * 2];
@@ -785,10 +787,10 @@ impl Clock {
             Clock::Beats(v) => (0.0625..=64.).contains(&v),
         }
     }
-    fn cycles_per_frame(self, bpm: Bpm) -> f64 {
+    fn cycles_per_frame(self, bpm: Bpm, rate: Rate) -> f64 {
         match self {
-            Clock::Hz(v) => v as f64 / RATE as f64,
-            Clock::Beats(v) => bpm.f64() / (60. * RATE as f64 * v as f64),
+            Clock::Hz(v) => v as f64 / rate.f64(),
+            Clock::Beats(v) => bpm.f64() / (60. * rate.f64() * v as f64),
         }
     }
 }
@@ -1318,8 +1320,8 @@ fn amp(db: f32) -> f32 {
     10f32.xpowf(db / 20.)
 }
 /// One-pole coefficient per sample.
-fn pole(ms: f32) -> f32 {
-    1. - (-1000. / (ms * RATE)).xexp()
+fn pole(rate: Rate, ms: f32) -> f32 {
+    1. - (-1000. / (ms * rate.f32())).xexp()
 }
 /// Remove denormals from recursive state.
 fn flush(x: f32) -> f32 {
@@ -1339,35 +1341,36 @@ struct Svf {
     state: [[f32; 2]; 2],
 }
 impl Svf {
-    fn tune(&mut self, hz: f32, shift: f32, k: f32, m: [f32; 3]) {
-        let g = (std::f32::consts::PI * hz.min(RATE * 0.45) / RATE).xtan() * shift;
+    fn tune(&mut self, rate: Rate, hz: f32, shift: f32, k: f32, m: [f32; 3]) {
+        let rate = rate.f32();
+        let g = (std::f32::consts::PI * hz.min(rate * 0.45) / rate).xtan() * shift;
         let a = 1. / (1. + g * (g + k));
         self.a = [a, g * a, g * g * a];
         self.m = m;
     }
-    fn pass(&mut self, kind: Kind, hz: f32, q: f32) {
+    fn pass(&mut self, rate: Rate, kind: Kind, hz: f32, q: f32) {
         let k = 1. / q;
         let m = match kind {
             Kind::Bandpass => [0., k, 0.],
             Kind::Highpass => [1., -k, -1.],
             _ => [0., 0., 1.],
         };
-        self.tune(hz, 1., k, m);
+        self.tune(rate, hz, 1., k, m);
     }
-    fn bell(&mut self, hz: f32, db: f32, q: f32) {
+    fn bell(&mut self, rate: Rate, hz: f32, db: f32, q: f32) {
         let a = 10f32.xpowf(db / 40.);
         let k = 1. / (q * a);
-        self.tune(hz, 1., k, [1., k * (a * a - 1.), 0.]);
+        self.tune(rate, hz, 1., k, [1., k * (a * a - 1.), 0.]);
     }
-    fn shelf(&mut self, high: bool, hz: f32, db: f32, q: f32) {
+    fn shelf(&mut self, rate: Rate, high: bool, hz: f32, db: f32, q: f32) {
         let a = 10f32.xpowf(db / 40.);
         let k = 1. / q;
         if high {
             let m = [a * a, k * (1. - a) * a, 1. - a * a];
-            self.tune(hz, a.sqrt(), k, m);
+            self.tune(rate, hz, a.sqrt(), k, m);
         } else {
             let m = [1., k * (a - 1.), a * a - 1.];
-            self.tune(hz, 1. / a.sqrt(), k, m);
+            self.tune(rate, hz, 1. / a.sqrt(), k, m);
         }
     }
     fn run(&mut self, ch: usize, x: f32) -> f32 {
@@ -1410,19 +1413,19 @@ impl Line {
     }
 }
 
-/// Schroeder-Moorer reverb with the Freeverb tunings scaled to 48 kHz.
+/// Schroeder-Moorer reverb with the Freeverb tunings scaled to the rate.
 struct Reverb {
     pre: Line,
     combs: [[Line; 8]; 2],
     alls: [[Line; 4]; 2],
 }
 impl Reverb {
-    fn new() -> Self {
-        let scale = |n: usize, ch: usize| Line::new((n + ch * 23) * 480 / 441);
+    fn new(rate: Rate) -> Self {
+        let scale = |n: usize, ch: usize| Line::new(rate.of((n + ch * 23) * 480 / 441));
         let combs = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
         let alls = [556, 441, 341, 225];
         Self {
-            pre: Line::new(RATE as usize / 5 + 2),
+            pre: Line::new(rate.usize() / 5 + 2),
             combs: [0, 1].map(|ch| combs.map(|n| scale(n, ch))),
             alls: [0, 1].map(|ch| alls.map(|n| scale(n, ch))),
         }
@@ -1554,17 +1557,18 @@ struct Proc {
     ear: Option<Arc<Ear>>,
     /// For the kinds that `rush` knows.
     swift: Option<Box<Swift>>,
+    rate: Rate,
 }
 impl Proc {
-    fn chain(list: &[Module], routes: &[Route], mut lag: usize) -> Vec<Self> {
+    fn chain(list: &[Module], routes: &[Route], mut lag: usize, rate: Rate) -> Vec<Self> {
         let mut out = vec![];
         for m in list.iter().filter(|m| m.on) {
-            out.push(Self::new(m, routes, lag));
-            lag += m.latency();
+            out.push(Self::new(m, routes, lag, rate));
+            lag += m.latency_at(rate);
         }
         out
     }
-    fn new(m: &Module, routes: &[Route], lag: usize) -> Self {
+    fn new(m: &Module, routes: &[Route], lag: usize, rate: Rate) -> Self {
         let svf = Svf::default();
         let dsp = match m.kind {
             Kind::Gain => Dsp::Gain,
@@ -1572,29 +1576,29 @@ impl Proc {
             Kind::Drive => Dsp::Drive,
             Kind::Eq => Dsp::Eq([svf; 3]),
             Kind::Compressor => Dsp::Compressor(0.),
-            Kind::Reverb => Dsp::Reverb(Box::new(Reverb::new())),
+            Kind::Reverb => Dsp::Reverb(Box::new(Reverb::new(rate))),
             Kind::Limiter => Dsp::Limiter(1.),
-            kind if nest::Nest::knows(kind) => Dsp::Nest(Box::new(nest::Nest::new(m))),
+            kind if nest::Nest::knows(kind) => Dsp::Nest(Box::new(nest::Nest::new(m, rate))),
             kind if kind.splits() => {
-                let own = catalog::latency(kind, &m.params);
-                let slowest = m.latency() - own;
-                let waits = m.chains.iter().map(|c| Wait::new(slowest - latency(c)));
+                let own = catalog::latency(kind, &m.params, rate);
+                let slowest = m.latency_at(rate) - own;
+                let waits = m.chains.iter().map(|c| Wait::new(slowest - latency(c, rate)));
                 Dsp::Split(
                     Box::new(Divider {
                         low: svf,
                         bands: matches!(kind, Kind::BandSplit | Kind::TwoWay)
-                            .then(|| Box::new(bands::Bands::new(kind, &m.params))),
+                            .then(|| Box::new(bands::Bands::new(kind, &m.params, rate))),
                         spectral: (!matches!(kind, Kind::Split | Kind::BandSplit | Kind::TwoWay))
-                            .then(|| Box::new(spectral::Splitter::new(kind, &m.params))),
+                            .then(|| Box::new(spectral::Splitter::new(kind, &m.params, rate))),
                         waits: waits.collect(),
                     }),
                     m.routing,
                 )
             }
             Kind::Plugin | Kind::Receiver => Dsp::Plugin,
-            kind => match Fx::new(kind) {
+            kind => match Fx::new(kind, rate) {
                 Some(fx) => Dsp::Fx(fx),
-                None => Dsp::Device(catalog::build(m)),
+                None => Dsp::Device(catalog::build(m, rate)),
             },
         };
         let base: Vec<_> = m
@@ -1616,7 +1620,7 @@ impl Proc {
             moving: false,
             lag,
             own: None,
-            wait: Wait::new(m.latency()),
+            wait: Wait::new(m.latency_at(rate)),
             tap: None,
             over: None,
             ear: None,
@@ -1640,7 +1644,8 @@ impl Proc {
                 })
                 .collect(),
             dsp,
-            inner: nest::inner(m, routes, lag),
+            inner: nest::inner(m, routes, lag, rate),
+            rate,
         };
         p.tune(true);
         p
@@ -1648,23 +1653,23 @@ impl Proc {
     /// Work the filters out from the settings, but only those whose settings
     /// have moved unless `all` is set.
     fn tune(&mut self, all: bool) {
-        let (from, p) = (&self.from, &self.to);
+        let (from, p, rate) = (&self.from, &self.to, self.rate);
         let moved = |r: std::ops::Range<usize>| all || from[r.clone()] != p[r];
         match &mut self.dsp {
-            Dsp::Filter(f) if moved(1..3) => f.pass(self.kind, p[1], p[2]),
+            Dsp::Filter(f) if moved(1..3) => f.pass(rate, self.kind, p[1], p[2]),
             Dsp::Eq([low, peak, high]) => {
                 if moved(1..4) {
-                    low.shelf(false, p[1], p[2], p[3]);
+                    low.shelf(rate, false, p[1], p[2], p[3]);
                 }
                 if moved(4..7) {
-                    peak.bell(p[4], p[5], p[6]);
+                    peak.bell(rate, p[4], p[5], p[6]);
                 }
                 if moved(7..10) {
-                    high.shelf(true, p[7], p[8], p[9]);
+                    high.shelf(rate, true, p[7], p[8], p[9]);
                 }
             }
             Dsp::Split(f, ..) if self.kind == Kind::Split && moved(1..2) => {
-                f.low.pass(Kind::Lowpass, p[1], 0.5)
+                f.low.pass(rate, Kind::Lowpass, p[1], 0.5)
             }
             _ => {}
         }
@@ -1718,6 +1723,7 @@ impl Proc {
             } else {
                 0.15
             };
+            let glide = self.rate.ease(glide);
             let specs = self.kind.specs();
             for (i, spec) in specs.iter().enumerate() {
                 let mut hit = false;
@@ -1771,7 +1777,7 @@ impl Proc {
                 // Knows by itself what it is tuned to, and ends a change of
                 // slope before it begins another.
                 if let Some(bands) = &mut f.bands {
-                    bands.tick(self.kind, &self.to);
+                    bands.tick(self.kind, &self.to, self.rate);
                 }
                 if let Some(s) = &mut f.spectral {
                     s.tick(&self.to, t);
@@ -1859,7 +1865,7 @@ impl Proc {
             }
         }
         if let Some(over) = &mut self.over {
-            over.run(buf, |i| cue.key(i));
+            over.run(self.rate, buf, |i| cue.key(i));
         }
     }
     /// What the device itself does, and all that is inside of it. `dry` is a
@@ -1882,7 +1888,7 @@ impl Proc {
         cue: &Cue,
         around: Option<nest::Around>,
     ) {
-        let (from, to) = (&self.from, &self.to);
+        let (from, to, rate) = (&self.from, &self.to, self.rate);
         let time = |i: usize| (at + i + 1) as f32 / TICK as f32;
         let ramp = |a: f32, b: f32, i: usize| a + (b - a) * time(i);
         let level = |p: usize| (amp(from[p]), amp(to[p]));
@@ -1926,7 +1932,7 @@ impl Proc {
             }
             Dsp::Compressor(reduction) => {
                 let slope = 1. - 1. / to[2];
-                let (attack, release) = (pole(to[3]), pole(to[4]));
+                let (attack, release) = (pole(rate, to[3]), pole(rate, to[4]));
                 let knee = to[5].max(1e-3);
                 for (i, f) in frames {
                     let peak = f[0].abs().max(f[1].abs()).max(1e-6);
@@ -1950,7 +1956,7 @@ impl Proc {
                 let feedback = 0.7 + 0.28 * to[1];
                 let damp = to[2] * 0.6;
                 for (i, f) in frames {
-                    let delay = ramp(from[3], to[3], i) * RATE / 1000.;
+                    let delay = ramp(from[3], to[3], i) * rate.f32() / 1000.;
                     let [l, r] = verb.run((f[0] + f[1]) * 0.5, delay, feedback, damp);
                     let side = (1. - ramp(from[4], to[4], i)) * 0.5;
                     f[0] = l + (r - l) * side;
@@ -1960,7 +1966,7 @@ impl Proc {
             Dsp::Limiter(gain) => {
                 let ceiling = amp(to[0]);
                 let input = level(1);
-                let release = pole(to[2]);
+                let release = pole(rate, to[2]);
                 for (i, f) in frames {
                     let input = ramp(input.0, input.1, i);
                     let peak = f[0].abs().max(f[1].abs()) * input;
@@ -1979,10 +1985,10 @@ impl Proc {
             Dsp::Plugin => {}
             Dsp::Fx(fx) => {
                 let key = cue.behind(self.lag).keys().last;
-                fx.run(&Ramp { from, to, at }, buf, key, around);
+                fx.run(&Ramp { from, to, at, rate }, buf, key, around);
             }
             Dsp::Device(device) => {
-                let (ramp, cue) = (Ramp { from, to, at }, cue.behind(self.lag));
+                let (ramp, cue) = (Ramp { from, to, at, rate }, cue.behind(self.lag));
                 match around {
                     Some(around) => device.run_around(&ramp, buf, &cue, around),
                     None => device.run(&ramp, buf, &cue),
@@ -2066,7 +2072,7 @@ impl Piece {
     /// that tempo.
     fn pace(&self, frame: u64) -> (f64, Bpm) {
         let s = self.section.here(frame);
-        let origin = s.beats * 60. * f64::from(RATE) / s.bpm.f64() - s.frame as f64;
+        let origin = s.beats * 60. * s.rate.f64() / s.bpm.f64() - s.frame as f64;
         (origin, s.bpm)
     }
 }
@@ -2085,11 +2091,11 @@ struct Past {
     scene: Option<(i64, u16)>,
 }
 impl Past {
-    fn new(bpm: Bpm) -> Self {
+    fn new(bpm: Bpm, rate: Rate) -> Self {
         let section = Section {
             bpm,
             to: bpm,
-            ..Section::default()
+            ..Section::begin(rate)
         };
         let piece = Piece {
             pos: 0,
@@ -2213,21 +2219,27 @@ pub struct Rack {
     /// place of another one.
     made: Option<Box<Patch>>,
     failed: Option<Box<anyhow::Error>>,
+    rate: Rate,
 }
 impl Rack {
+    #[cfg(test)]
     pub fn new(patch: &Patch, bpm: impl Into<Bpm>) -> Result<Self> {
+        Self::at(patch, bpm, Rate::FILE)
+    }
+    /// Everything in it is worked out for frames at this rate.
+    pub fn at(patch: &Patch, bpm: impl Into<Bpm>, rate: Rate) -> Result<Self> {
         let bpm = bpm.into();
         ensure!(patch.valid() && bpm.micros() > 0, "Invalid sound patch");
-        let (hosted, known) = hosted::Desk::open(patch)?;
+        let (hosted, known) = hosted::Desk::open(patch, rate)?;
         let patch = known.as_ref().unwrap_or(patch);
         let active = patch.enabled && !patch.is_empty();
-        let latency = patch.latency();
+        let latency = patch.latency_at(rate);
         let ears = match active {
             true => ear::Ring::all(patch, latency),
             false => vec![],
         };
         let mut modules = match active {
-            true => Proc::chain(&patch.modules, &patch.routes, 0),
+            true => Proc::chain(&patch.modules, &patch.routes, 0, rate),
             false => vec![],
         };
         for i in 0..patch.len() {
@@ -2260,19 +2272,20 @@ impl Rack {
             ears,
             notes: NoteLog::new(volts::score::of(patch)),
             active,
-            past: Past::new(bpm),
+            past: Past::new(bpm, rate),
             modules,
             macros: patch.macros,
             macro_lines: vec![],
             lfos: patch.lfos,
             random: patch.random,
             follow: [
-                pole(patch.follower.attack_ms),
-                pole(patch.follower.release_ms),
+                pole(rate, patch.follower.attack_ms),
+                pole(rate, patch.follower.release_ms),
                 amp(patch.follower.gain_db),
             ],
             envelope: 0.,
             next: None,
+            rate,
         })
     }
 
@@ -2364,6 +2377,7 @@ impl Rack {
             bpm: bpm.f64(),
             snap,
             jumped,
+            rate: self.rate,
         }
     }
     fn sources(&self, frame: u64, start: f64, bpm: Bpm) -> [f32; 8] {
@@ -2373,7 +2387,7 @@ impl Rack {
             } else {
                 0.
             };
-            (frame as f64 + origin) * c.cycles_per_frame(bpm)
+            (frame as f64 + origin) * c.cycles_per_frame(bpm, self.rate)
         };
         let lfo = |l: &Lfo| l.shape.at(cycles(l.clock) + l.phase as f64);
         let [a, b, c, d] = self.macros;
@@ -2477,6 +2491,7 @@ mod fx_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    const RATE: f32 = crate::session::RATE as f32;
 
     pub(super) fn patch(modules: Vec<Module>) -> Patch {
         let mut p = Patch {

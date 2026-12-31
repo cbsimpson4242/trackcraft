@@ -21,7 +21,7 @@ fn the_ladder_is_the_one_of_the_canvas_and_its_page_draws_it() {
             ];
             let p = patch(vec![ladder(&set)]);
             for hz in [100., 500., 1000., 2000., 6000.] {
-                let (re, im) = filters::ladder_at(hz, 1000., resonance, mode);
+                let (re, im) = filters::ladder_at(hz, 1000., resonance, mode, Rate::FILE);
                 let want = db(re.hypot(im));
                 let got = quiet(&p, hz as f32);
                 assert!(
@@ -103,7 +103,7 @@ fn keys_envelope_and_waves_move_the_cutoff() {
     };
     assert!((at(None) - at(Some(60))).abs() < 0.01);
     let want = |hz: f32| {
-        let (re, im) = filters::ladder_at(1000., hz, 0., 0);
+        let (re, im) = filters::ladder_at(1000., hz, 0., 0, Rate::FILE);
         db(re.hypot(im))
     };
     assert!((at(Some(72)) - want(1000.)).abs() < 0.1, "{}", at(Some(72)));
@@ -163,7 +163,7 @@ fn the_comb_is_in_tune_and_its_page_draws_it() {
         let p = m.params.clone();
         let h = spectrum(&patch(vec![m]), 48000);
         for hz in [120., 250., 500., 760., 1000., 2100.] {
-            let (got, want) = (db(h(hz)), filters::comb_db(&p, hz));
+            let (got, want) = (db(h(hz)), filters::comb_db(&p, hz, Rate::FILE));
             assert!(
                 (got - want).abs() < 0.4 || want < -30.,
                 "{set:?} {hz}: {got} {want}"
@@ -211,7 +211,7 @@ fn a_pair_runs_in_a_row_or_side_by_side() {
                 continue; // Drawn without the phase of the comb.
             }
             for hz in [100., 500., 1000., 2000., 6000.] {
-                let (got, want) = (quiet(&p, hz as f32), filters::pair_db(&q, hz));
+                let (got, want) = (quiet(&p, hz as f32), filters::pair_db(&q, hz, Rate::FILE));
                 assert!(
                     (got - want).abs() < 0.5 || want < -50.,
                     "{types:?} {side} {hz}: {got} {want}"
@@ -282,7 +282,7 @@ fn a_pair_has_three_characters() {
             let p = pair(&set(c as f32, edge));
             let q = p.modules[0].params.clone();
             for hz in [100., 400., 1000., 2000., 6000.] {
-                let (got, want) = (quiet(&p, hz as f32), filters::pair_db(&q, hz));
+                let (got, want) = (quiet(&p, hz as f32), filters::pair_db(&q, hz, Rate::FILE));
                 assert!((got - want).abs() < 0.5, "{c} {edge} {hz}: {got} {want}");
             }
         }

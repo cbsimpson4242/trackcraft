@@ -37,12 +37,12 @@ const LOWER: f32 = 6.6;
 pub(super) struct Slide(f32);
 impl Slide {
     /// `list` in hertz, `v` the position in it.
-    pub fn to(&mut self, list: &[f32], v: f32) -> f32 {
+    pub fn to(&mut self, rate: Rate, list: &[f32], v: f32) -> f32 {
         let aim = list[choice(v).min(list.len() - 1)];
         if self.0 == 0. || (self.0 / aim).xln().abs() < 1e-3 {
             self.0 = aim;
         } else {
-            self.0 *= (aim / self.0).xpowf(0.06);
+            self.0 *= (aim / self.0).xpowf(rate.ease(0.06));
         }
         self.0
     }
@@ -52,33 +52,33 @@ fn sharp(width: f32) -> f64 {
     2.6 * 0.16f64.xpowf(width as f64)
 }
 /// The four filters as they are set, with their frequencies in hertz.
-pub(super) fn tune(p: &[f32], hz: [f32; 3], cells: &mut [Cell; 4]) {
+pub(super) fn tune(rate: Rate, p: &[f32], hz: [f32; 3], cells: &mut [Cell; 4]) {
     let [low, peak, high] = hz;
-    cells[0].gentle(false, (low * RAISE) as f64, p[2] as f64);
-    cells[1].gentle(false, (low * LOWER) as f64, p[3] as f64);
-    cells[2].bell(peak as f64, p[5] as f64, sharp(p[6]));
-    cells[3].gentle(true, high as f64, p[8] as f64);
+    cells[0].gentle(rate, false, (low * RAISE) as f64, p[2] as f64);
+    cells[1].gentle(rate, false, (low * LOWER) as f64, p[3] as f64);
+    cells[2].bell(rate, peak as f64, p[5] as f64, sharp(p[6]));
+    cells[3].gentle(rate, true, high as f64, p[8] as f64);
 }
 /// The frequencies chosen: bass, peak and treble.
 pub(super) fn chosen(p: &[f32]) -> [f32; 3] {
     let mut s = [Slide::default(); 3];
-    slid(p, &mut s)
+    slid(Rate::FILE, p, &mut s)
 }
-fn slid(p: &[f32], s: &mut [Slide; 3]) -> [f32; 3] {
+fn slid(rate: Rate, p: &[f32], s: &mut [Slide; 3]) -> [f32; 3] {
     [
-        s[0].to(&LOWS_HZ, p[1]),
-        s[1].to(&PEAKS_HZ, p[4]),
-        s[2].to(&HIGHS_HZ, p[7]),
+        s[0].to(rate, &LOWS_HZ, p[1]),
+        s[1].to(rate, &PEAKS_HZ, p[4]),
+        s[2].to(rate, &HIGHS_HZ, p[7]),
     ]
 }
 /// Gain in decibels at a frequency, without mix and output.
-pub(super) fn curve(p: &[f32]) -> impl Fn(f64) -> f64 {
+pub(super) fn curve(p: &[f32], rate: Rate) -> impl Fn(f64) -> f64 {
     let mut cells = [Cell::default(); 4];
-    tune(p, chosen(p), &mut cells);
-    move |hz| total(&cells, hz)
+    tune(rate, p, chosen(p), &mut cells);
+    move |hz| total(rate, &cells, hz)
 }
-pub(super) fn total(cells: &[Cell], hz: f64) -> f64 {
-    let w = std::f64::consts::TAU * hz / RATE as f64;
+pub(super) fn total(rate: Rate, cells: &[Cell], hz: f64) -> f64 {
+    let w = std::f64::consts::TAU * hz / rate.f64();
     let power: f64 = cells.iter().map(|c| c.power(w)).product();
     10. * power.max(1e-12).xlog10()
 }
@@ -98,12 +98,12 @@ impl Passive {
     }
 }
 impl Device for Passive {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
-        let hz = slid(p, &mut self.slides);
+    fn tick(&mut self, p: &[f32], t: &Tick) {
+        let hz = slid(t.rate, p, &mut self.slides);
         let now = [hz[0], hz[1], hz[2], p[2], p[3], p[5], p[6], p[8]];
         if self.tuned != now {
             self.tuned = now;
-            tune(p, hz, &mut self.cells);
+            tune(t.rate, p, hz, &mut self.cells);
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {

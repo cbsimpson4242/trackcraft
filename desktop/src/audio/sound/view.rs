@@ -4,11 +4,12 @@
 use super::{
     fft::{hann, Fft},
     tap::Tap,
-    RATE,
 };
+use crate::session::Rate;
 
 /// Two spectra at once, such as before and after a device or left and right.
 pub struct Spectrum {
+    rate: Rate,
     fft: Fft,
     window: Vec<f32>,
     frames: Vec<[f32; 4]>,
@@ -20,9 +21,13 @@ pub struct Spectrum {
     seen: u64,
 }
 impl Spectrum {
-    pub fn new(size: usize) -> Self {
+    /// `size` is the number of frames at the rate of files. At a higher one it
+    /// looks at as much sound with more of them.
+    pub fn new(size: usize, rate: Rate) -> Self {
+        let size = size * rate.fold();
         let bins = || vec![0.; size / 2 + 1];
         Self {
+            rate,
             fft: Fft::new(size),
             window: hann(size),
             frames: vec![[0.; 4]; size],
@@ -33,8 +38,9 @@ impl Spectrum {
             seen: 0,
         }
     }
+    /// In frames at the rate of files, as it was made.
     pub fn size(&self) -> usize {
-        self.fft.len()
+        self.fft.len() / self.rate.fold()
     }
     /// Take what is new. `pick` chooses the two signals from the frames
     /// before and after the device. False when nothing has come.
@@ -56,7 +62,7 @@ impl Spectrum {
             self.im[i] = b * self.window[i];
         }
         self.fft.run(&mut self.re, &mut self.im);
-        let n = self.size();
+        let n = self.fft.len();
         // A sine at full scale reads zero decibels.
         let scale = (4. / n as f32).powi(2);
         let rate = 1. - (-seconds * 1000. / average_ms.max(1.)).exp();
@@ -88,7 +94,7 @@ impl Spectrum {
     pub fn level(&self, side: usize, from: f32, to: f32, peak: bool) -> f32 {
         let data = if peak { &self.peaks } else { &self.power };
         let data = &data[side];
-        let bin = RATE / self.size() as f32;
+        let bin = self.rate.f32() / self.fft.len() as f32;
         let (a, b) = (from / bin, to / bin);
         let last = data.len() - 1;
         let power = if b - a < 1. {
@@ -143,7 +149,8 @@ mod tests {
     #[test]
     fn spectra_read_levels_and_keep_the_pair_apart() {
         let tap = Tap::default();
-        let mut s = Spectrum::new(4096);
+        let mut s = Spectrum::new(4096, Rate::FILE);
+        const RATE: f32 = Rate::FILE.f32();
         assert!(!s.update(&tap, |f| [f[0], f[2]], 1., 0.02));
         let wave = |hz: f32, i: usize| (std::f32::consts::TAU * hz * i as f32 / RATE).sin();
         let before: Vec<f32> = (0..8192).flat_map(|i| [wave(1000., i); 2]).collect();

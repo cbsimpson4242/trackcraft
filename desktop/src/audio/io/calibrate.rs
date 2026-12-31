@@ -172,7 +172,7 @@ impl Calibration {
         let parts: Vec<_> = (0..self.row.len()).map(part).collect();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let mut finder = Finder::new(LOOK);
+            let mut finder = Finder::new(LOOK, crate::session::Rate::FILE);
             let scale = rate as f32 / RATE as f32;
             let one = |x: Option<Vec<f32>>| {
                 let x = x?;

@@ -2,35 +2,50 @@
 //! A window on a running module. The engine writes, the screen reads, and
 //! neither ever waits for the other: samples go through a ring that is far
 //! longer than what is read from it, and a reader that was overtaken notices.
+use crate::session::Rate;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
 
-/// Frames kept, a little over half a second.
+/// Frames kept, a little over half a second, and as many times more as a
+/// window at a higher rate is longer.
 const LEN: usize = 1 << 15;
-/// Most frames read at once.
-pub const VIEW: usize = LEN / 2;
 /// Values a device can show beside its signal.
 pub const LEVELS: usize = 8;
 
 pub struct Tap {
+    rate: Rate,
     /// Left and right before the module, then after it.
     data: Box<[[AtomicU32; 4]]>,
     head: AtomicU64,
     levels: [AtomicU32; LEVELS],
 }
+#[cfg(test)]
 impl Default for Tap {
     fn default() -> Self {
+        Self::new(Rate::FILE)
+    }
+}
+impl Tap {
+    pub fn new(rate: Rate) -> Self {
+        let len = LEN * rate.fold();
         Self {
-            data: (0..LEN).map(|_| Default::default()).collect(),
+            rate,
+            data: (0..len).map(|_| Default::default()).collect(),
             head: AtomicU64::new(0),
             levels: Default::default(),
         }
     }
-}
-impl Tap {
+    /// The rate of what goes through.
+    pub fn rate(&self) -> Rate {
+        self.rate
+    }
+    /// Most frames read at once.
+    pub fn view(&self) -> usize {
+        self.data.len() / 2
+    }
     pub(super) fn write(&self, before: &[f32], after: &[f32]) {
         let mut at = self.head.load(Relaxed);
         for (a, b) in before.chunks_exact(2).zip(after.chunks_exact(2)) {
-            let cell = &self.data[at as usize % LEN];
+            let cell = &self.data[at as usize % self.data.len()];
             for (slot, x) in cell.iter().zip([a[0], a[1], b[0], b[1]]) {
                 slot.store(x.to_bits(), Relaxed);
             }
@@ -52,19 +67,20 @@ impl Tap {
     /// Copy the latest frames, oldest first. False if there are not that many
     /// yet, or if the engine overtook the copy.
     pub fn read(&self, out: &mut [[f32; 4]]) -> bool {
-        let n = out.len().min(VIEW) as u64;
+        let len = self.data.len();
+        let n = out.len().min(len / 2) as u64;
         let head = self.head.load(Acquire);
         if head < n {
             return false;
         }
         for (i, frame) in out.iter_mut().take(n as usize).enumerate() {
-            let cell = &self.data[(head - n + i as u64) as usize % LEN];
+            let cell = &self.data[(head - n + i as u64) as usize % len];
             for (x, slot) in frame.iter_mut().zip(cell) {
                 *x = f32::from_bits(slot.load(Relaxed));
             }
         }
         std::sync::atomic::fence(Acquire);
-        self.head.load(Relaxed) - head < (LEN - VIEW - 64) as u64
+        self.head.load(Relaxed) - head < (len / 2 - 64) as u64
     }
 }
 

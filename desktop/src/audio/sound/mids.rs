@@ -29,27 +29,27 @@ pub(super) const SPECS: &[Spec] = &[
 /// Sharpness of the peaks and of the dip, which is wider.
 const SHARP: [f64; 3] = [0.9, 0.65, 0.9];
 
-fn slid(p: &[f32], s: &mut [Slide; 3]) -> [f32; 3] {
+fn slid(rate: Rate, p: &[f32], s: &mut [Slide; 3]) -> [f32; 3] {
     [
-        s[0].to(&LOWS_HZ, p[1]),
-        s[1].to(&DIPS_HZ, p[3]),
-        s[2].to(&HIGHS_HZ, p[5]),
+        s[0].to(rate, &LOWS_HZ, p[1]),
+        s[1].to(rate, &DIPS_HZ, p[3]),
+        s[2].to(rate, &HIGHS_HZ, p[5]),
     ]
 }
-fn tune(p: &[f32], hz: [f32; 3], cells: &mut [Cell; 3]) {
+fn tune(rate: Rate, p: &[f32], hz: [f32; 3], cells: &mut [Cell; 3]) {
     for (i, c) in cells.iter_mut().enumerate() {
-        c.bell(hz[i] as f64, p[2 + i * 2] as f64, SHARP[i]);
+        c.bell(rate, hz[i] as f64, p[2 + i * 2] as f64, SHARP[i]);
     }
 }
 /// The frequencies chosen: low peak, dip and high peak.
 pub(super) fn chosen(p: &[f32]) -> [f32; 3] {
-    slid(p, &mut [Slide::default(); 3])
+    slid(Rate::FILE, p, &mut [Slide::default(); 3])
 }
 /// Gain in decibels at a frequency, without mix and output.
-pub(super) fn curve(p: &[f32]) -> impl Fn(f64) -> f64 {
+pub(super) fn curve(p: &[f32], rate: Rate) -> impl Fn(f64) -> f64 {
     let mut cells = [Cell::default(); 3];
-    tune(p, chosen(p), &mut cells);
-    move |hz| total(&cells, hz)
+    tune(rate, p, chosen(p), &mut cells);
+    move |hz| total(rate, &cells, hz)
 }
 
 pub(super) struct Mids {
@@ -67,12 +67,12 @@ impl Mids {
     }
 }
 impl Device for Mids {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
-        let hz = slid(p, &mut self.slides);
+    fn tick(&mut self, p: &[f32], t: &Tick) {
+        let hz = slid(t.rate, p, &mut self.slides);
         let now = [hz[0], hz[1], hz[2], p[2], p[4], p[6]];
         if self.tuned != now {
             self.tuned = now;
-            tune(p, hz, &mut self.cells);
+            tune(t.rate, p, hz, &mut self.cells);
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {

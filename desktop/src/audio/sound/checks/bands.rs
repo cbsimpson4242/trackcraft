@@ -71,7 +71,7 @@ fn kills_leave_nothing_and_slopes_are_as_steep_as_named() {
     let m = named(Kind::Isolator, &[("Kill mid", 1.), ("Kill high", 1.)]);
     let h = spectrum(&patch(vec![m.clone()]), 48000);
     for hz in [100., 250., 500., 1000.] {
-        let drawn = db(bands::shape(Kind::Isolator, &m.params, 0, hz));
+        let drawn = db(bands::shape(Kind::Isolator, &m.params, 0, hz, Rate::FILE));
         assert!((db(h(hz)) - drawn).abs() < 0.05, "{hz}");
     }
 }

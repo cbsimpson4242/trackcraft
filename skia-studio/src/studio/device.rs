@@ -7,11 +7,12 @@ use crate::audio::sound::{
     catalog, contour, eq, impulse, midi_out,
     picture::{self, Handle, Picture},
     pitch, presets,
-    tap::{Tap, LEVELS, VIEW},
+    tap::{Tap, LEVELS},
     view, Spec, Unit, OUTLET,
 };
 use crate::audio::{automation as auto, routing::Key as Source};
 use envelope::Hold;
+use session::Rate;
 use session::listening::Who;
 use std::sync::Arc;
 
@@ -111,7 +112,7 @@ impl Viewer {
     }
 }
 impl Shown {
-    fn new(index: usize, module: Module, bpm: Bpm) -> Self {
+    fn new(index: usize, module: Module, (bpm, rate): (Bpm, Rate)) -> Self {
         let mut s = Self {
             index,
             picture: Picture::Live,
@@ -123,11 +124,12 @@ impl Shown {
             spectrum: None,
             frames: vec![],
             fresh: false,
-            tuning: (module.kind == Kind::Tuner).then(Default::default),
+            tuning: (module.kind == Kind::Tuner)
+                .then(|| Box::new(pitch::Reading::new(rate))),
             correlation: 0.,
             peaks: [0.; 2],
             bpm,
-            tap: Default::default(),
+            tap: Arc::new(Tap::new(rate)),
             seen: 0,
             module,
         };
@@ -136,9 +138,10 @@ impl Shown {
     }
     fn work_out(&mut self) {
         let m = &self.module;
-        self.picture = picture::picture(m, self.bpm.f64(), POINTS);
+        let rate = self.tap.rate();
+        self.picture = picture::picture_at(m, self.bpm.f64(), POINTS, rate);
         self.handles = picture::handles(m);
-        self.about = picture::about(m);
+        self.about = picture::about(m, rate);
         self.preset = presets::current(m);
         let p = &m.params;
         let size = match m.kind {
@@ -148,12 +151,13 @@ impl Shown {
             _ => None,
         };
         if size != self.spectrum.as_ref().map(view::Spectrum::size) {
-            self.spectrum = size.map(view::Spectrum::new);
+            self.spectrum = size.map(|n| view::Spectrum::new(n, rate));
         }
+        let (view, ms) = (self.tap.view(), rate.f32() / 1000.);
         let frames = match m.kind {
             // Twice the time, to find where the wave begins.
-            Kind::Scope => ((p[0] * 48.) as usize * 2 + 2048).min(VIEW),
-            Kind::Vector => ((p[1] * 48.) as usize).min(VIEW),
+            Kind::Scope => ((p[0] * ms) as usize * 2 + 2048 * rate.fold()).min(view),
+            Kind::Vector => ((p[1] * ms) as usize).min(view),
             _ => 0,
         };
         self.frames.resize(frames, [0.; 4]);
@@ -220,6 +224,10 @@ impl Shown {
                 self.correlation += (now - self.correlation) * rate;
             }
         }
+    }
+    /// Whether it listens to an engine at this rate.
+    fn runs_at(&self, rate: Rate) -> bool {
+        self.tap.rate() == rate
     }
     fn quiet(&mut self) {
         self.levels = [0.; LEVELS];
@@ -819,12 +827,13 @@ impl Studio {
             Some((.., name)) => format!("The line behind the curve is {name}"),
             None => "No other spectrum is shown".into(),
         };
+        let rate = self.now.session.rate;
         self.viewer.other = other.map(|(feed, place, name)| Other {
             name,
-            spectrum: view::Spectrum::new(4096),
+            spectrum: view::Spectrum::new(4096, rate),
             feed,
             place,
-            tap: Default::default(),
+            tap: Arc::new(Tap::new(rate)),
         });
         Ok(())
     }
@@ -870,6 +879,7 @@ impl Studio {
         let tab = self.tab == Tab::Devices;
         let (place, way) = (self.sound_place(), self.sound_way());
         let bpm = self.now.session.bpm_at(self.cursor);
+        let rate = self.now.session.rate;
         let mut wanted = vec![];
         if let Some(p) = self.sound_patch().filter(|_| open || tab) {
             if open {
@@ -903,6 +913,10 @@ impl Studio {
             let found = all.iter().find(|a| a.0 == o.feed && a.2 == o.name);
             if let Some(a) = found.or(all.iter().find(named)) {
                 (o.feed, o.place) = (a.0, a.1);
+                if o.tap.rate() != rate {
+                    o.tap = Arc::new(Tap::new(rate));
+                    o.spectrum = view::Spectrum::new(4096, rate);
+                }
                 self.viewer.other = Some(o);
             }
         }
@@ -919,7 +933,10 @@ impl Studio {
             };
             let found = old
                 .iter()
-                .position(|s| same_place && s.module.id == m.id && s.module.kind == m.kind);
+                .position(|s| {
+                    let same = s.module.id == m.id && s.module.kind == m.kind;
+                    same_place && same && s.runs_at(rate)
+                });
             let mut shown = match found {
                 Some(i) => {
                     let mut s = old.swap_remove(i);
@@ -931,7 +948,7 @@ impl Studio {
                     }
                     s
                 }
-                None => Shown::new(index, m.clone(), bpm),
+                None => Shown::new(index, m.clone(), (bpm, rate)),
             };
             shown.note = note;
             v.shown.push(shown);

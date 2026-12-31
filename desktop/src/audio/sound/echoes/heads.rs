@@ -4,9 +4,13 @@
 use super::*;
 
 /// How long one place of the tape gives way to another.
-const FADE: f32 = 0.04 * RATE;
+fn fading(rate: Rate) -> f32 {
+    0.04 * rate.f32()
+}
 /// Overlap of two reversed pieces.
-const JOIN: f64 = 0.012 * RATE as f64;
+fn joining(rate: Rate) -> f64 {
+    0.012 * rate.f64()
+}
 
 /// Reads a tape backwards, one piece after the other. A piece is as long as the
 /// delay, and pieces begin where the timeline has multiples of that.
@@ -38,14 +42,14 @@ impl Turn {
         }
         self.length = length;
     }
-    fn step(&mut self) {
+    fn step(&mut self, join: f64) {
         self.now += 1.;
         self.old += 1.;
         if self.now >= self.length {
             self.begin(self.now - self.length);
         }
         if self.fade < 1. {
-            let join = JOIN.min(self.length * 0.4) as f32;
+            let join = join.min(self.length * 0.4) as f32;
             self.fade = (self.fade + 1. / join.max(1.)).min(1.);
         }
     }
@@ -77,9 +81,14 @@ pub(super) struct Heads {
     /// Nothing is read closer to the end of the tape than this.
     pub nearest: f64,
     fresh: bool,
+    /// Share of the way with every frame, step of a crossfade, and the overlap
+    /// of reversed pieces.
+    glide: f64,
+    step: f32,
+    join: f64,
 }
 impl Heads {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
             aim: [0.; TAPS],
             now: [0.; TAPS],
@@ -88,13 +97,16 @@ impl Heads {
             turns: [Turn::default(); TAPS],
             nearest: 3.,
             fresh: true,
+            glide: pole64(rate, 90.),
+            step: 1. / fading(rate),
+            join: joining(rate),
         }
     }
     /// `exact` are the lengths before they were rounded to frames.
     pub fn tick(&mut self, exact: [f64; TAPS], t: &Tick) {
         for (turn, length) in self.turns.iter_mut().zip(exact) {
             // Pieces end where the tape does.
-            turn.tick(length.min((SECONDS * RATE as usize * 5 / 8) as f64), t);
+            turn.tick(length.min((SECONDS * t.rate.usize() * 5 / 8) as f64), t);
         }
         if self.fresh {
             self.now = self.aim;
@@ -113,7 +125,7 @@ impl Heads {
                 }
             }
         } else {
-            let glide = pole64(90.);
+            let glide = self.glide;
             for (now, aim) in self.now.iter_mut().zip(&self.aim) {
                 *now += (aim - *now) * glide;
                 if (aim - *now).abs() < 1e-3 {
@@ -122,10 +134,10 @@ impl Heads {
             }
         }
         for fade in self.fade.iter_mut().filter(|f| **f < 1.) {
-            *fade = (*fade + 1. / FADE).min(1.);
+            *fade = (*fade + self.step).min(1.);
         }
         if turned {
-            self.turns.iter_mut().for_each(Turn::step);
+            self.turns.iter_mut().for_each(|t| t.step(self.join));
         }
     }
     #[inline]
@@ -160,16 +172,24 @@ pub(super) struct Cloud {
     /// The size in use, and how much of it is heard.
     size: usize,
     share: f32,
+    /// Lengths of the lines, how much later the right side is, and the step in
+    /// which it comes and goes.
+    sizes: [[usize; 4]; 2],
+    aside: [usize; 4],
+    step: f32,
 }
 const SIZES: [[usize; 4]; 2] = [[367, 811, 1277, 1931], [1583, 2903, 4349, 6491]];
 impl Cloud {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
             // The right side is as much as 37 frames later.
-            lines: SIZES[1].map(|n| vec![[0.; 2]; n + 37].into()),
+            lines: SIZES[1].map(|n| vec![[0.; 2]; rate.of(n + 37) + 1].into()),
             at: [0; 4],
             size: 0,
             share: 0.,
+            sizes: SIZES.map(|s| s.map(|n| rate.of(n))),
+            aside: [0, 1, 2, 3].map(|i| rate.of(13 + i * 8)),
+            step: 1. / (0.015 * rate.f32()),
         }
     }
     /// `size` counts from one, zero is none.
@@ -178,7 +198,7 @@ impl Cloud {
         if size == 0 && self.share == 0. {
             return x;
         }
-        let step = 1. / (0.015 * RATE);
+        let step = self.step;
         if self.share == 0. {
             self.size = size.min(2) - 1;
             self.lines.iter_mut().for_each(|l| l.fill([0.; 2]));
@@ -191,10 +211,10 @@ impl Cloud {
         let mut y = x;
         for (i, (line, at)) in self.lines.iter_mut().zip(&mut self.at).enumerate() {
             let len = line.len();
-            let n = SIZES[self.size][i];
+            let n = self.sizes[self.size][i];
             let mut put = [0.; 2];
             for ch in 0..2 {
-                let old = line[(*at + len - n - ch * (13 + i * 8)) % len][ch];
+                let old = line[(*at + len - n - ch * self.aside[i]) % len][ch];
                 let g = 0.62;
                 put[ch] = flush(y[ch] - g * old);
                 y[ch] = old + g * put[ch];
@@ -225,12 +245,12 @@ pub(super) struct Way {
     pub veil: usize,
 }
 impl Back {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
             cuts: Default::default(),
-            smear: [Smear::new(0), Smear::new(1)],
-            cloud: Cloud::new(),
-            veil: Veil::new(),
+            smear: [Smear::new(0, rate), Smear::new(1, rate)],
+            cloud: Cloud::new(rate),
+            veil: Veil::new(rate),
         }
     }
     #[inline]
@@ -261,25 +281,35 @@ impl Back {
 }
 
 /// Keeps a loop that gains on every round at a level, without a constant part.
-#[derive(Default)]
 pub(super) struct Guard {
     level: f32,
     constant: [f32; 2],
+    /// How fast the constant part is found, and what the level keeps.
+    find: f32,
+    keep: f32,
 }
 /// The highest level that comes out of it.
 pub(super) const CEILING: f32 = 0.7;
 impl Guard {
+    pub fn new(rate: Rate) -> Self {
+        Self {
+            level: 0.,
+            constant: [0.; 2],
+            find: rate.ease(1.3e-3),
+            keep: 1. - rate.ease(1.4e-4),
+        }
+    }
     #[inline]
     pub fn run(&mut self, mut x: [f32; 2], boost: f32) -> [f32; 2] {
         // All of it is there before the loop can gain at all.
         let share = (boost / 0.15).min(1.);
         let y = [0, 1].map(|ch| {
             let c = &mut self.constant[ch];
-            *c = flush(*c + (x[ch] - *c) * 1.3e-3);
+            *c = flush(*c + (x[ch] - *c) * self.find);
             x[ch] - *c
         });
         let peak = y[0].abs().max(y[1].abs());
-        self.level = flush(peak.max(self.level * (1. - 1.4e-4)));
+        self.level = flush(peak.max(self.level * self.keep));
         let gain = (CEILING / self.level.max(CEILING)).min(1.);
         for ch in 0..2 {
             x[ch] += (y[ch] * gain - x[ch]) * share;

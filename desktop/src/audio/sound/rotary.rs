@@ -65,13 +65,14 @@ const AWAY: f32 = 1.2;
 const REACH: [f32; 2] = [0.45, 0.7];
 
 impl Device for Rotary {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         self.aim = speed(p);
         if self.tuned != p[7] {
             self.tuned = p[7];
             for (high, cells) in self.cross.iter_mut().enumerate() {
                 for c in cells {
-                    c.plain(high == 1, p[7] as f64, std::f64::consts::FRAC_1_SQRT_2);
+                    let q = std::f64::consts::FRAC_1_SQRT_2;
+                    c.plain(t.rate, high == 1, p[7] as f64, q);
                 }
             }
         }
@@ -84,7 +85,8 @@ impl Device for Rotary {
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let q = p.to;
-        let turn = [pole(q[4] * 1000. * 0.4), pole(q[4] * 1000. * 1.3)];
+        let turn = [0.4, 1.3].map(|k| pole(p.rate, q[4] * 1000. * k));
+        let rate = p.rate.f32();
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let mut x = (f[0] + f[1]) * 0.5;
             let drive = p.get(11, i);
@@ -99,7 +101,7 @@ impl Device for Rotary {
                 let aim = self.aim * [1., 0.88][n];
                 r.speed = flush(r.speed + (aim - r.speed) * turn[n]);
                 // They turn against each other.
-                let step = r.speed / RATE * [1., -1.][n];
+                let step = r.speed / rate * [1., -1.][n];
                 r.phase = (r.phase + step).rem_euclid(1.);
                 let cells = &mut self.cross[1 - n];
                 let part = cells.iter_mut().fold(x as f64, |x, c| c.run(0, x)) as f32;
@@ -112,11 +114,11 @@ impl Device for Rotary {
                     // One when the mouth points at the microphone.
                     let facing = (TAU * r.phase + side).xcos();
                     let far = AWAY - REACH[n] * p.get(8, i) * facing;
-                    let y = r.tape.read(far * RATE / 1000., 0);
+                    let y = r.tape.read(far * rate / 1000., 0);
                     let toward = 0.5 + 0.5 * facing;
                     // Treble leaves the mouth in a narrower beam.
                     let open = 1. - p.get(9, i) * (1. - toward) * [0.75, 0.35][n];
-                    r.tone[ch] = flush(r.tone[ch] + (y - r.tone[ch]) * open.max(0.05));
+                    r.tone[ch] = flush(r.tone[ch] + (y - r.tone[ch]) * p.rate.brisk(open.max(0.05)));
                     let loud = 1. - p.get(9, i) * (1. - toward) * [0.7, 0.45][n];
                     *out += r.tone[ch] * loud * level;
                 }

@@ -18,7 +18,7 @@ fn answer(p: &Patch, seconds: f64) -> [Vec<f32>; 2] {
 /// come, between 5 and 35 dB down.
 pub(super) fn decay(y: &[f32], hz: f64) -> f64 {
     let mut cells = [Cell::default(); 2];
-    cells.iter_mut().for_each(|c| c.band(hz, 2.));
+    cells.iter_mut().for_each(|c| c.band(Rate::FILE, hz, 2.));
     let band: Vec<f64> = y
         .iter()
         .map(|v| cells.iter_mut().fold(*v as f64, |x, c| c.run(0, x)))

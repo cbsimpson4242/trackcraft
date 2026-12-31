@@ -51,21 +51,23 @@ pub(super) const NUDGE: &[Spec] = &[
     .fixed(),
 ];
 /// Frames the device can move a signal ahead.
-pub(super) fn latency(p: &[f32]) -> usize {
-    whole(AHEAD[choice(p[5]).min(AHEAD.len() - 1)] * RATE as usize / 1000)
+pub(super) fn latency(p: &[f32], rate: Rate) -> usize {
+    whole(AHEAD[choice(p[5]).min(AHEAD.len() - 1)] * rate.usize() / 1000)
 }
-/// Frames the signal is asked to come late, or early below zero.
-pub fn wanted(p: &[f32], bpm: f64) -> i64 {
+/// Frames the signal is asked to come late, or early below zero. A number of
+/// samples is one at the rate of files, like all that a project holds.
+pub fn wanted(p: &[f32], bpm: f64, rate: Rate) -> i64 {
     let frames = match choice(p[0]) {
-        0 => p[1] as f64 * RATE as f64 / 1000.,
-        1 => p[2] as f64,
-        _ => p[3] as f64 * 60. * RATE as f64 / bpm.max(1.),
+        0 => p[1] as f64 * rate.f64() / 1000.,
+        1 => p[2] as f64 * rate.times(),
+        _ => p[3] as f64 * 60. * rate.f64() / bpm.max(1.),
     };
     frames.round() as i64
 }
 /// The same as far as it can be done.
-pub fn moved(p: &[f32], bpm: f64) -> i64 {
-    wanted(p, bpm).clamp(-(latency(p) as i64), (SECONDS * RATE as usize) as i64)
+pub fn moved(p: &[f32], bpm: f64, rate: Rate) -> i64 {
+    let most = SECONDS * rate.usize();
+    wanted(p, bpm, rate).clamp(-(latency(p, rate) as i64), most as i64)
 }
 
 pub(super) struct Nudge {
@@ -79,10 +81,10 @@ pub(super) struct Nudge {
     fresh: bool,
 }
 impl Nudge {
-    pub fn new(p: &[f32]) -> Self {
-        let room = latency(p);
+    pub fn new(p: &[f32], rate: Rate) -> Self {
+        let room = latency(p, rate);
         Self {
-            tape: Tape::new(room + SECONDS * RATE as usize + 8),
+            tape: Tape::new(room + SECONDS * rate.usize() + 8),
             room,
             want: [room; 2],
             now: [room; 2],
@@ -94,14 +96,14 @@ impl Nudge {
 }
 impl Device for Nudge {
     fn tick(&mut self, p: &[f32], t: &Tick) {
-        let late = (self.room as i64 + moved(p, t.bpm)) as usize;
+        let late = (self.room as i64 + moved(p, t.bpm, t.rate)) as usize;
         let side = choice(p[4]);
         self.want = [0, 1].map(|ch| if side == 2 - ch { self.room } else { late });
         if self.fresh {
             (self.now, self.old, self.fresh) = (self.want, self.want, false);
         }
     }
-    fn run(&mut self, _: &Ramp, buf: &mut [f32], _: &Cue) {
+    fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         for f in buf.chunks_exact_mut(2) {
             self.tape.write([f[0], f[1]]);
             if self.fade >= 1. && self.now != self.want {
@@ -109,7 +111,7 @@ impl Device for Nudge {
                 (self.old, self.now, self.fade) = (self.now, self.want, 0.);
             }
             if self.fade < 1. {
-                self.fade = (self.fade + 1. / (0.01 * RATE)).min(1.);
+                self.fade = (self.fade + 1. / (0.01 * p.rate.f32())).min(1.);
             }
             let t = self.fade * self.fade * (3. - 2. * self.fade);
             for (ch, x) in f.iter_mut().enumerate() {
@@ -188,11 +190,11 @@ impl Places {
     }
 }
 impl Device for Places {
-    fn tick(&mut self, p: &[f32], _: &Tick) {
+    fn tick(&mut self, p: &[f32], t: &Tick) {
         if self.tuned != p[4] {
             self.tuned = p[4];
             let q = std::f64::consts::FRAC_1_SQRT_2;
-            self.cut.plain(true, p[4] as f64, q);
+            self.cut.plain(t.rate, true, p[4] as f64, q);
         }
         self.from = self.to;
         let aim = matrix(p);
@@ -200,8 +202,9 @@ impl Device for Places {
             (self.from, self.to) = (aim, aim);
         }
         // A new law has other gains at once, so all of them take a while.
+        let ease = t.rate.ease(0.3);
         for (now, aim) in self.to.iter_mut().zip(aim) {
-            *now += (aim - *now) * 0.3;
+            *now += (aim - *now) * ease;
             if (aim - *now).abs() < 1e-6 {
                 *now = aim;
             }
@@ -209,7 +212,7 @@ impl Device for Places {
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
         let aim = f32::from(p.to[4] > 20.5);
-        let fade = if self.fresh { 1. } else { pole(10.) };
+        let fade = if self.fresh { 1. } else { pole(p.rate, 10.) };
         self.fresh = false;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             self.mono += (aim - self.mono) * fade;

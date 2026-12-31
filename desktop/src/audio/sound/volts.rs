@@ -30,9 +30,9 @@ const OFFSET: Spec = lin("Offset", -100., 100., 0., Unit::Steps(&OFFSETS)).fixed
 
 /// Frames that a device keeps the sound back, so that what it sends can leave
 /// ahead of it.
-pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
+pub(super) fn latency(kind: Kind, p: &[f32], rate: Rate) -> usize {
     match kind {
-        Kind::VoltSynth => synth::latency(p),
+        Kind::VoltSynth => synth::latency(p, rate),
         Kind::VoltClock => {
             let late = super::super::io::volts::frames(p[clock::OFFSET_AT]);
             kit::whole((-late).max(0) as usize)

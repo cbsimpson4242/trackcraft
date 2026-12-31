@@ -41,7 +41,7 @@ pub fn transport(kind: Kind) -> Option<usize> {
     let find = || kind.specs().iter().position(|s| s.name == "Transport");
     sends(kind).then(find).flatten()
 }
-pub(super) fn latency(p: &[f32]) -> usize {
+pub(super) fn latency(p: &[f32], _rate: Rate) -> usize {
     let late = super::super::io::volts::frames(p[clock::OFFSET_AT]);
     kit::whole((-late).max(0) as usize)
 }
@@ -103,7 +103,9 @@ impl Outbox {
     }
 }
 /// Frames after which a curve has crossed a step.
-const SETTLED: i64 = (crate::audio::automation::SOFT as usize - TICK) as i64;
+fn settled(rate: Rate) -> i64 {
+    crate::audio::automation::crossing(rate) as i64 - TICK as i64
+}
 /// A value that is told when it changes.
 #[derive(Default)]
 struct Told {
@@ -124,7 +126,7 @@ impl Told {
         (rank, slot): (u8, u8),
         now: Bytes,
         (start, change): (bool, bool),
-        apart: i64,
+        (rate, apart): (Rate, i64),
     ) {
         let first = self.last.is_none();
         if self.last == Some(now) {
@@ -137,7 +139,7 @@ impl Told {
                 return;
             }
             let since = *self.since.get_or_insert(at);
-            if at - since < SETTLED {
+            if at - since < settled(rate) {
                 return;
             }
             at = since;
