@@ -153,7 +153,7 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
         has(&first, b"\xf0\x00\x00\x66\x14\x12\x00Prism  \xf7"),
         "{first:x?}"
     );
-    let raw = (mcu::position(0.29) * 16383.).round() as u16;
+    let raw = (motors::position(0.29) * 16383.).round() as u16;
     assert!(has(&first, &[0xe0, (raw & 127) as u8, (raw >> 7) as u8]));
     assert_eq!(last(&first, 0x90, 24), Some(127));
     assert_eq!(last(&first, 0x90, 25), Some(0));
@@ -167,7 +167,7 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
 
     // A finger on fader 2 goes to the unity mark. Its motor is off meanwhile.
     r.send(&[0x90, 0x69, 127, 0xe1, 0x7f, 0x5f])?;
-    near(level(&r, 1), mcu::volume(12287. / 16383.));
+    near(level(&r, 1), motors::volume(12287. / 16383.));
     r.tick()?;
     let back = r.back();
     assert!(!back.contains(&0xe1), "the motor is off: {back:x?}");
@@ -177,7 +177,7 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
     r.back();
     r.action(Undo)?;
     r.tick()?;
-    let raw = (mcu::position(level(&r, 1)) * 16383.).round() as u16;
+    let raw = (motors::position(level(&r, 1)) * 16383.).round() as u16;
     let back = r.back();
     assert!(
         has(&back, &[0xe1, (raw & 127) as u8, (raw >> 7) as u8]),
@@ -290,7 +290,7 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
     ];
     r.back();
     r.send(&ask)?;
-    let answer = mcu::Surface::answer(&ask).unwrap();
+    let answer = motors::Surface::answer(&ask).unwrap();
     let back = r.back();
     assert!(has(&back, &answer), "{answer:x?} in {back:x?}");
     fine(&r);

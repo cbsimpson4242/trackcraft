@@ -711,7 +711,7 @@ fn displays_say_which_page_the_knobs_have_come_to() -> Result<()> {
         let mut r = Rig::new(song()?, &[("dev", "Device")])?;
         if built_in {
             let s = r.control.ports.setup_mut("dev");
-            (s.roles.surface, s.profile) = (true, Some("Mackie Control".into()));
+            (s.roles.surface, s.profile) = (true, Some(motors::NAME.into()));
         } else {
             r.station_add(":faders", Some("dev".into()), true)?;
         }

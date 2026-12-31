@@ -428,15 +428,18 @@ pub(super) fn wide() -> Result<Studio> {
 }
 
 #[test]
-fn a_mackie_surface_shows_and_moves_the_mixer() -> Result<()> {
-    let mut r = Rig::new(wide()?, &[("dev", "X-Touch")])?;
+fn a_surface_with_motors_shows_and_moves_the_mixer() -> Result<()> {
     // Its profile is suggested by the name of the port.
+    let (all, _) = profile::load(None);
+    let known = all.iter().find(|p| p.name == motors::NAME).unwrap();
+    let port = known.names[0].clone();
+    let mut r = Rig::new(wide()?, &[("dev", &port)])?;
     r.open_control(Kind::Ports)?;
     r.refresh_tools(740.);
     r.control_tool(5, 1)?;
     assert_eq!(
         r.control.ports.setups["dev"].profile.as_deref(),
-        Some("Mackie Control")
+        Some(motors::NAME)
     );
     r.tick()?;
     let first = r.back();
@@ -447,7 +450,7 @@ fn a_mackie_surface_shows_and_moves_the_mixer() -> Result<()> {
     // The first fader is where 0.58 is on the scale, the light of the
     // selected strip is on, and the first knob's ring stands left of the
     // middle.
-    let raw = (mcu::position(0.29) * 16383.).round() as u16;
+    let raw = (motors::position(0.29) * 16383.).round() as u16;
     assert!(has(&first, &[0xe0, (raw & 127) as u8, (raw >> 7) as u8]));
     assert!(has(&first, &[0x90, 24, 127]) && has(&first, &[0x90, 25, 0]));
     assert!(has(&first, &[0xb0, 0x30, 0x10 | 6]));
@@ -455,7 +458,7 @@ fn a_mackie_surface_shows_and_moves_the_mixer() -> Result<()> {
 
     // A finger on fader 2 goes to the unity mark.
     r.send(&[0x90, 0x69, 127, 0xe1, 0x7f, 0x5f])?;
-    near(at(&r, 1, &Param::Volume), mcu::volume(12287. / 16368.));
+    near(at(&r, 1, &Param::Volume), motors::volume(12287. / 16368.));
     assert!((r.now.session.tracks[1].lane.volume - 1.).abs() < 0.01);
     let back = r.back();
     assert!(!back.windows(1).any(|b| b[0] == 0xe1), "the motor is off");
@@ -528,8 +531,28 @@ fn a_mackie_surface_shows_and_moves_the_mixer() -> Result<()> {
     Ok(())
 }
 
+/// Settings of ports that were kept when the profile had another name.
 #[test]
-fn a_mackie_surface_turns_sends_and_devices() -> Result<()> {
+fn a_port_keeps_its_profile_under_the_name_of_today() -> Result<()> {
+    let mut r = Rig::new(wide()?, &[("dev", "Device")])?;
+    let s = r.control.ports.setup_mut("dev");
+    (s.roles.surface, s.profile) = (true, Some(motors::NAME.into()));
+    r.control_store();
+    let file = r.control_file().unwrap();
+    let text = std::fs::read_to_string(&file)?;
+    let older = text.replace(motors::NAME, "Mackie Control");
+    assert_ne!(older, text);
+    std::fs::write(&file, &older)?;
+    let folder = r.control.folder.clone();
+    r.load_control(folder);
+    assert_eq!(r.profile_of("dev").unwrap().name, motors::NAME);
+    // Reading rewrites nothing.
+    assert_eq!(std::fs::read_to_string(&file)?, older);
+    Ok(())
+}
+
+#[test]
+fn a_surface_with_motors_turns_sends_and_devices() -> Result<()> {
     let mut a = wide()?;
     let bus = audio::routing::Bus {
         id: 4,
@@ -545,7 +568,7 @@ fn a_mackie_surface_turns_sends_and_devices() -> Result<()> {
     a.now.session.tracks[1].lane.routing.sends.push(send);
     let mut r = Rig::new(a, &[("dev", "Device")])?;
     let s = r.control.ports.setup_mut("dev");
-    (s.roles.surface, s.profile) = (true, Some("Mackie Control".into()));
+    (s.roles.surface, s.profile) = (true, Some(motors::NAME.into()));
     r.tick()?;
     // Sends: only the second track has one there. The others have the room.
     r.send(&[0x90, 0x29, 127, 0xb0, 0x11, 40])?;
@@ -581,7 +604,7 @@ fn a_mackie_surface_turns_sends_and_devices() -> Result<()> {
     ];
     r.send(&ask)?;
     let back = r.back();
-    let answer = mcu::Surface::answer(&ask).unwrap();
+    let answer = motors::Surface::answer(&ask).unwrap();
     assert!(back.windows(answer.len()).any(|w| w == answer));
     // Without the role it goes dark.
     r.control.ports.setup_mut("dev").roles.surface = false;
