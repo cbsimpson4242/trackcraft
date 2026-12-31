@@ -120,7 +120,7 @@ impl Studio {
             return Some((text, true));
         }
         let text = match (open, marked) {
-            (true, _) => "Choose an output. It has to be DC-coupled, and never a loudspeaker",
+            (true, _) => "Choose a DC-coupled output, never a loudspeaker",
             (_, true) => {
                 "A voltage, to outputs that you marked as DC-coupled. Sent while the song plays"
             }

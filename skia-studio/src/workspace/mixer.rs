@@ -713,9 +713,11 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
         let ly = fy - 6. + k as f32 * each;
         let label = fit(d, label, 10., lw);
         d.text(lx, ly + 5., 10., &label, DIM);
-        d.bezel(lx, ly + 12., lw, 20., 3., mix(RULE, TEXT, hot * 0.4), WELL);
+        // As high as the next name leaves room for.
+        let box_h = (each - 13.).clamp(13., 20.);
+        d.bezel(lx, ly + 12., lw, box_h, 3., mix(RULE, TEXT, hot * 0.4), WELL);
         let ink = if bad { RED } else { TEXT };
-        d.center(lx + lw / 2., ly + 22., 12., &show(value), ink);
+        d.center(lx + lw / 2., ly + 12. + box_h / 2., 12., &show(value), ink);
     }
     d.hit(a, lx, fy - 8., lw, each * rows);
 }

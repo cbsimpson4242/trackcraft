@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const _: () = assert!(PROFILES.len() == 7);
 const SMALL: (u32, u32) = SIZES[1];
+/// The least height of a control with a text of eleven points.
+const TOOL: f32 = 13.5;
 /// Whole pixels, and a scale between.
 const SCALES: [f32; 2] = [1., 1.25];
 
@@ -191,11 +193,11 @@ fn faults(all: &[Mark], s: f32, given: &BTreeSet<String>) -> Vec<Fault> {
                     Mark::Fill(f) => Some(f),
                     _ => None,
                 });
-                // Lines and keys are no boxes for a text, and an overlay does
-                // not lie on what it covers.
+                // Lines are no boxes for a text, but a button too low for its
+                // name is one. An overlay does not lie on what it covers.
                 let layer = all[..n].iter().rev().take_while(|m| **m != Mark::Over);
                 let fills = fills.take(layer.filter(|m| matches!(m, Mark::Fill(_))).count());
-                let fills = fills.filter(|f| f.width() > 8. * s && f.height() > 8. * s);
+                let fills = fills.filter(|f| f.width() > 8. * s && f.height() > 4. * s);
                 if let Some(f) = fills.clone().find(|f| has(f)) {
                     let mut row = *f;
                     for g in fills.take(400) {
@@ -204,7 +206,10 @@ fn faults(all: &[Mark], s: f32, given: &BTreeSet<String>) -> Vec<Fault> {
                             row.join(*g);
                         }
                     }
-                    if !holds(&row, &on, slack) {
+                    // Letters may be drawn a little wider than they count, but
+                    // no higher.
+                    let high = on.top >= row.top - 0.25 * s && on.bottom <= row.bottom + 0.25 * s;
+                    if !high || !holds(&row, &on, slack) {
                         let [l, t, r, b] = [f.left, f.top, f.right, f.bottom].map(|x| (x / s) as i32);
                         say(text, format!("leaves what it is on, {l} {t} to {r} {b}"), from, *ink);
                     }
@@ -249,6 +254,14 @@ impl Found {
             let all = texts.entry(format!("“{}” {}", f.text, f.what)).or_default();
             all.insert(format!("{what}, at {at:.0?}"));
         }
+        // A control of a page is higher than what it says, with air around it.
+        for h in &a.hits {
+            if let (Action::Tool(i), true) = (h.action, h.h < TOOL) {
+                let texts = self.0.entry("a control of a page".into()).or_default();
+                let all = texts.entry(format!("is {:.1} high", h.h)).or_default();
+                all.insert(format!("{what}, control {i}"));
+            }
+        }
     }
     fn none(self) -> Result<()> {
         let mut lines = vec![];
@@ -273,11 +286,25 @@ fn arrange(a: &mut Studio, profile: &str) -> Result<()> {
     Ok(())
 }
 
+/// The page as it is, and with the bar of pinned commands, which takes some of
+/// its height.
+fn both(found: &mut Found, a: &mut Studio, what: &str) -> Result<()> {
+    found.look(a, what);
+    let pin = commands::index("track.solo-only");
+    a.pins_toggle(pin)?;
+    a.windows_settle();
+    found.look(a, &format!("{what} with a pinned command"));
+    a.pins_toggle(pin)?;
+    a.windows_settle();
+    Ok(())
+}
 fn pages_in(profile: &str) -> Result<()> {
     let mut found = Found::default();
     let mut wrong = None;
+    let mut known = vec![];
     every_page(&mut |a| {
         let sheet = a.sheet();
+        known.push(sheet);
         if a.windows.screens.is_empty() {
             if let Err(e) = arrange(a, profile) {
                 wrong = Some(e);
@@ -287,12 +314,31 @@ fn pages_in(profile: &str) -> Result<()> {
         if let Some(Err(e)) = sheet.map(|s| a.open_sheet(s)) {
             wrong = Some(e);
         }
-        found.look(a, &format!("{sheet:?} {profile:?}"));
+        let done = both(&mut found, a, &format!("{sheet:?} {profile:?}"));
+        wrong = wrong.take().or(done.err());
         a.desk.height = 740.;
         a.refresh_tools(740.);
         assert_eq!(a.sheet(), sheet, "{profile:?}");
     })?;
     wrong.map_or(Ok(()), Err)?;
+    // The rest of the places to go. Some are tabs without a sheet of their own.
+    let mut more = vec![];
+    let all = commands::registry().list.iter().enumerate();
+    for (i, c) in all.filter(|(_, c)| c.id.starts_with("go.")) {
+        let mut a = in_layout(profile, Theme::Dark)?;
+        if a.blocked_in(i, &a.layers()).is_some() {
+            continue;
+        }
+        a.perform(i).context(&c.id)?;
+        a.windows_settle();
+        if a.sheet().is_none_or(|s| !known.contains(&Some(s))) {
+            both(&mut found, &mut a, &format!("{} {profile:?}", c.id))?;
+            more.push(c.id.clone());
+        }
+    }
+    for id in ["go.devices", "go.mixer", "go.notes", "go.automation", "go.help"] {
+        ensure!(more.iter().any(|m| *m == id), "{id} is not among {more:?}");
+    }
     found.none()
 }
 fn shown_in(profile: &str) -> Result<()> {

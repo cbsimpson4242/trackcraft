@@ -277,8 +277,8 @@ pub fn dock(h: f32, want: f32, least: f32) -> f32 {
     if want == f32::NEG_INFINITY {
         return 0.;
     }
-    // The settings are not worked with for long, and get a row of it.
-    let least = if want == -SETTINGS { least - LENT } else { least };
+    // Pages that ask for more get a row of it.
+    let least = if want < 0. { least - LENT } else { least };
     let most = (h - FOOT - TOP - least).max(DOCK_MIN);
     let want = if want > 0. {
         want
@@ -1718,7 +1718,8 @@ fn clip(
             Some(Instrument::Patch) => collected(t).unwrap_or(""),
             None => "",
         };
-        let mid = y + 1. + bar / 2.;
+        // A low bar has no room below the tail of a letter.
+        let mid = y + bar / 2. + if bar >= 14. { 1. } else { 0. };
         let sign = match c.linked() && max > 40. {
             true => clips::link(d, vl + 8., mid, size, ink_on(cap), cap),
             false => 0.,
@@ -1741,7 +1742,7 @@ fn clip(
         d.text(vl + 8. + sign, mid, size, &name, ink_on(cap));
         let mut used = d.measure(&name, size) + sign + 12.;
         if !tag.is_empty() && used + d.measure(tag, 10.) + 4. < max {
-            d.right(vr - 8., y + 1. + bar / 2., 10., tag, ink_on(cap));
+            d.right(vr - 8., mid, 10., tag, ink_on(cap));
             used += d.measure(tag, 10.) + 8.;
         }
         // Behind the name, or in a line of its own over the wave.
@@ -2049,10 +2050,17 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
 }
 /// Height of a control and of the cards that hold them.
 fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
-    let count = |t: &Tool| v.tools.iter().filter(|o| o.group == t.group).count();
-    let rows = v.tools.iter().map(count).max().unwrap_or(4).max(4) as f32;
+    let cards = v.tools.chunk_by(|a, b| a.group == b.group);
+    let rows = cards.map(|c| folded(c.len(), h).1).max().unwrap_or(4).max(4) as f32;
     let row = ((h - 48.) / rows).min(48.);
     (row, rows * row + 32.)
+}
+/// How many columns a card with so many controls needs so that none gets too
+/// low, and how many rows it has then.
+fn folded(count: usize, h: f32) -> (usize, usize) {
+    let fit = (((h - 48.) / FLAT) as usize).max(4);
+    let columns = count.div_ceil(fit).max(1);
+    (columns, count.div_ceil(columns))
 }
 /// The controls of a page over a width that starts at the left edge.
 fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
@@ -2071,15 +2079,22 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
     }
     // Short neighbours share it. The order of the controls stays.
     let mut columns: Vec<Vec<_>> = groups.into_iter().map(|g| vec![g]).collect();
+    // A long card may have two columns of its own.
+    let parts = |c: &[Vec<(usize, &Tool)>]| folded(c[0].len(), h).0;
+    let units = |all: &[Vec<Vec<(usize, &Tool)>>]| all.iter().map(|c| parts(c)).sum::<usize>();
     let wide = |n: usize| ((w - 24. - 10. * (n as f32 - 1.)) / n as f32).min(360.);
-    let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(Vec::len).sum::<usize>();
+    let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(|g| folded(g.len(), h).1).sum::<usize>();
     let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
     // What is left for a row below so many headings.
     let share = |cards: usize, rows: usize| (h - 6. - 42. * cards as f32) / rows as f32;
-    while columns.len() > many && wide(columns.len()) < least {
+    while columns.len() > many && wide(units(&columns)) < least {
         let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
         let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
-        let fits = |i: &usize| both(i) <= most || share(cards(i), both(i)) >= LOW;
+        let fits = |i: &usize| {
+            let row = share(cards(i), both(i));
+            let short = parts(&columns[*i]) + parts(&columns[*i + 1]) == 2;
+            short && (row >= LOW || both(i) <= most && row >= FLAT)
+        };
         let pairs = (0..columns.len() - 1).filter(fits);
         let Some(i) = pairs.min_by_key(both) else {
             break;
@@ -2087,14 +2102,16 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
         let next = columns.remove(i + 1);
         columns[i].extend(next);
     }
-    let mut widths = vec![wide(columns.len()); columns.len()];
+    let unit = wide(units(&columns));
+    let across = |c: &Vec<_>| (unit + 10.) * parts(c) as f32 - 10.;
+    let mut widths: Vec<f32> = columns.iter().map(across).collect();
     let mut gap = 10.;
-    if widths[0] < least {
+    if unit < least {
         // No room for equal ones: each is as wide as what it says.
         let need = |t: &Tool| d.measure(&t.label, 11.) + d.measure(&t.value, 11.) + 48.;
         let most = |c: &Vec<Vec<(usize, &Tool)>>| {
             let all = c.iter().flatten().map(|(_, t)| need(t));
-            all.fold(SLIM, f32::max).ceil()
+            all.fold(SLIM, f32::max).ceil() * parts(c) as f32
         };
         let needs: Vec<f32> = columns.iter().map(most).collect();
         gap = 8.;
@@ -2116,14 +2133,16 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
     for (column, cw) in columns.iter().zip(widths) {
         let mut top = y;
         for (k, group) in column.iter().enumerate() {
+            let (parts, deep) = folded(group.len(), h);
             let h = match k + 1 == column.len() {
                 true => y + tall - top,
                 false => d.py(group.len() as f32 * row + 32.),
             };
             card(d, x, top, cw, h, group[0].1.group);
-            for (r, (i, t)) in group.iter().enumerate() {
-                let ry = top + 26. + r as f32 * row;
-                tool(d, v, *i, t, x + 8., ry, cw - 16., row - 5.);
+            let own = (cw - 8.) / parts as f32;
+            for (n, (i, t)) in group.iter().enumerate() {
+                let (c, r) = ((n / deep) as f32, (n % deep) as f32);
+                tool(d, v, *i, t, x + 8. + c * own, top + 26. + r * row, own - 8., row - 5.);
             }
             top += h + 10.;
         }
@@ -2158,10 +2177,13 @@ const SLIM: f32 = 168.;
 const MANY: usize = 6;
 /// The lowest row that can still be read and hit, with the gap below it.
 const LOW: f32 = 23.;
+/// The least height of a row whose text stays on its control.
+const FLAT: f32 = 18.5;
 /// What the settings need above the usual height, so that short cards can
 /// share a column.
 pub const SETTINGS: f32 = 61.;
-/// What they may take from the least height of the arrangement for that.
+/// What pages may take from the least height of the arrangement for more than
+/// the usual one.
 const LENT: f32 = 22.;
 #[allow(clippy::too_many_arguments)]
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {

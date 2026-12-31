@@ -2370,12 +2370,12 @@ fn writable(a: &Studio) -> Option<&'static str> {
 pub(super) const QUICK: [&str; 44] = [
     "help.palette",
     "help.shortcuts",
-    "pins.show",
     "help.explain",
     "help.focus",
     "help.manual",
     "help.keys",
     "help.tour",
+    "pins.show",
     "help.write-keys",
     "help.notes",
     "help.launcher",
@@ -3254,6 +3254,10 @@ impl Studio {
             let card = match *id {
                 // Beside the keys that move the focus. The card of the help is full.
                 "help.speak" => "Transport",
+                "pins.show" => "Help",
+                "view.mix" | "view.edit" => "Pages",
+                "help.write-keys" | "help.notes" | "help.launcher" | "help.audio" => "Key lists",
+                "help.automation" | "help.patch" => "Key lists",
                 _ => quick_card(c.category),
             };
             tool(card, &name, self.key_text(id), on)
@@ -3276,7 +3280,7 @@ fn quick_card(category: &'static str) -> &'static str {
         "Tool pages" => "Transport",
         "Go to" => "Pages",
         "Projects" => "Files",
-        "Layout" => "View",
+        "Edit" | "View" => "Edit and view",
         other => other,
     }
 }
