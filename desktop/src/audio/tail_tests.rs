@@ -182,6 +182,26 @@ mod below {
         PLACES.set([0; KEPT]);
         learn_more(work);
     }
+    /// Fills the stack below here. The four numbers that a compiler loads for two
+    /// may take along bytes between the fields of something on the stack, which
+    /// nobody has written. The stack of a thread was that of another one before,
+    /// so what lies there would depend on the tests that ran earlier.
+    #[inline(never)]
+    fn lay(what: u32) {
+        std::hint::black_box(&mut [what; 1 << 16]);
+    }
+    /// In a frame of its own, so that all of it lies below.
+    #[inline(never)]
+    fn below_here<T>(work: impl FnOnce() -> T) -> T {
+        work()
+    }
+    /// Does something as on a stack that nobody has used. What is made there and
+    /// then moved elsewhere takes along what nobody has written in it.
+    #[inline(never)]
+    pub fn afresh<T>(work: impl FnOnce() -> T) -> T {
+        lay(0);
+        below_here(work)
+    }
     pub fn learn_more(work: impl FnOnce()) {
         LEARNS.set(true);
         meets(work);
@@ -208,6 +228,7 @@ mod below {
             }
         });
         FOUND.set(false);
+        lay(0);
         let mut usual = 0u32;
         // SAFETY: this changes where the processor stops and no result, and it
         // is as before once the work is done.
@@ -215,7 +236,7 @@ mod below {
             asm!("stmxcsr [{}]", in(reg) &raw mut usual, options(nostack));
             let watch = usual & !(PASS | MET);
             asm!("ldmxcsr [{}]", in(reg) &raw const watch, options(nostack));
-            work();
+            below_here(work);
             asm!("ldmxcsr [{}]", in(reg) &raw const usual, options(nostack));
         }
         FOUND.get()
@@ -236,6 +257,28 @@ mod below {
             }
         };
         assert!(meets(long(1e-310)) && !meets(long(1e-300)));
+    }
+    #[test]
+    fn what_other_work_left_on_the_stack_is_no_number_of_this_one() {
+        let load = || {
+            // SAFETY: takes room on the stack, looks at it and gives it back.
+            unsafe {
+                asm!(
+                    "sub rsp, 4096",
+                    "movups {0}, [rsp]",
+                    "addps {0}, {0}",
+                    "add rsp, 4096",
+                    out(xmm_reg) _,
+                )
+            }
+        };
+        lay(0x12_3456);
+        assert!(!meets(load));
+        // It would be found, were it part of the work.
+        assert!(meets(|| {
+            lay(0x12_3456);
+            load();
+        }));
     }
     #[test]
     fn gets_over_what_was_there_from_the_start() {
@@ -262,6 +305,9 @@ mod below {
 mod below {
     pub fn learn(_: impl FnOnce()) {}
     pub fn learn_more(_: impl FnOnce()) {}
+    pub fn afresh<T>(work: impl FnOnce() -> T) -> T {
+        work()
+    }
     pub fn meets(work: impl FnOnce()) -> bool {
         work();
         false
@@ -307,6 +353,7 @@ impl Course {
     }
     /// What is wrong with the device that `make` gives, if anything.
     fn judge<P: FnMut(usize, &mut [f32])>(&self, make: impl Fn() -> P) -> Option<String> {
+        let make = || below::afresh(&make);
         self.learn(make());
         let mut slow = f64::MAX;
         // What only this machine was slow with is not slow each time.
