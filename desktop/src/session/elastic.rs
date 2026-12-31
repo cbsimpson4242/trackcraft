@@ -402,7 +402,7 @@ impl Warp {
         }
     }
     /// The map changes nothing, so the clip plays its original samples.
-    fn untouched(&self) -> bool {
+    pub(super) fn untouched(&self) -> bool {
         let first = self.anchors[0].0;
         self.cents == 0
             && self.mirror.is_none()

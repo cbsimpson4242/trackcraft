@@ -590,6 +590,7 @@ impl Studio {
             Done::Written(path, report) => {
                 self.status = format!("Exported • ~/Music/TrackCraft/Skia/{}", short(&path));
                 self.exchange_note(short(&path), report, false);
+                self.out_made([path]);
                 Ok(())
             }
         }

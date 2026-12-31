@@ -427,6 +427,7 @@ fn build(r: &mut Rows) {
     sync::sync(r);
     drawn::all(r);
     bounces(r);
+    leaving::files(r);
     stem_types(r);
     views(r);
     windows(r);
@@ -2487,6 +2488,7 @@ impl Studio {
             0 if self.prefs.page => Sheet::Settings,
             0 if self.touch.page => Sheet::Touch,
             0 if self.phones.open => Sheet::Cue,
+            0 if self.out.page => Sheet::Outgoing,
             0 if self.sync.open && self.sync.midi => Sheet::SyncMidi,
             0 if self.sync.open => Sheet::Sync,
             0 => Sheet::Session,
@@ -3143,6 +3145,7 @@ impl Studio {
             Sheet::Display => self.open_display()?,
             Sheet::Touch => self.open_touch()?,
             Sheet::Cue => self.open_cue()?,
+            Sheet::Outgoing => self.open_outgoing()?,
             Sheet::Sync => self.open_sync()?,
             Sheet::SyncMidi => self.open_sync_midi()?,
             Sheet::Recording => self.open_recording()?,
@@ -3441,6 +3444,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 mod ahead;
 #[path = "command_curves.rs"]
 mod drawn;
+#[path = "outgoing/keys.rs"]
+mod leaving;
 #[path = "nest/keys.rs"]
 mod nested;
 #[path = "commands/blocks.rs"]

@@ -25,7 +25,12 @@ fn file_name(i: usize, name: &str) -> String {
 /// with its own level, fades and curves, and its instrument.
 fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     let t = s.tracks.get(track).context("Select a clip")?;
-    let mut c = s.turned(&t.lane.clips).get(clip).context("Select a clip")?.clone();
+    let c = s.turned(&t.lane.clips).get(clip).context("Select a clip")?.clone();
+    only(s, track, c)
+}
+/// The same with any clip of the track.
+pub(super) fn only(s: &Session, track: usize, mut c: Clip) -> Result<Session> {
+    let t = s.tracks.get(track).context("Select a clip")?;
     // Without the other kind of clips, and without whatever plays only those.
     let mut t = match t.keys(&c) {
         true => t.clone(),

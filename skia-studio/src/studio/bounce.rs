@@ -810,6 +810,7 @@ impl Studio {
             Made::Files(mut files) => {
                 // They stay from here on.
                 let files = std::mem::take(&mut files.0);
+                self.out_made(files.iter().cloned());
                 let folder = files.first().and_then(|f| f.parent());
                 let folder = folder.map_or(String::new(), |f| f.display().to_string());
                 self.status = match &files[..] {

@@ -343,7 +343,10 @@ impl Studio {
         let (content, name) = self.device_content(here)?;
         self.save_form(content, name)
     }
-    fn device_content(&self, (site, which): (Site, Which)) -> Result<(Content, String)> {
+    pub(in crate::studio) fn device_content(
+        &self,
+        (site, which): (Site, Which),
+    ) -> Result<(Content, String)> {
         let rack = self.now.session.rack(site, which)?;
         ensure!(
             rack.count() > 0 || !rack.modulation.list.is_empty(),
