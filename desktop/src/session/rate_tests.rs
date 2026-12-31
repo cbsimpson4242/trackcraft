@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The rate of the engine stands in one place. This reads the sources of both
-//! editors and fails where the number is written out again, so that the rate can
-//! be told to everything from one place one day.
+//! The rate of project files stands in one place. This reads the sources of both
+//! editors and fails where the number is written out again, and where code that
+//! makes sound reads the constant: that has to work at the rate it is given when
+//! it is prepared (`Rate`, `session/rate.rs`).
 //!
 //! Tests may write it, and so may lists of the rates that files and devices
 //! have. Comments and texts are not looked at.
@@ -22,6 +23,55 @@ const KNOWN: [(&str, usize, &str); 7] = [
     ("desktop/src/audio/mastering/flac.rs", 1, "the code of a rate in a file"),
     ("desktop/src/session/decode/flac.rs", 1, "the codes of rates in a file"),
     ("skia-studio/src/studio/events.rs", 1, "lengths of fades to choose from"),
+];
+
+/// Where everything that sounds is.
+const SOUNDS: [&str; 3] = ["desktop/src/audio", "desktop/src/session/stretch", "desktop/src/session/notefx"];
+/// The code there that names the rate of files all the same, how often, and why
+/// that is right. Whoever adds a line says why its frames are not the engine's.
+const READS: [(&str, usize, &str); 42] = [
+    ("desktop/src/audio.rs", 1, "until the queue is told"),
+    ("desktop/src/audio/audition.rs", 2, "keys played live belong to the device, their note effects count ticks"),
+    ("desktop/src/audio/bounce.rs", 1, "a limit of the song, which counts as files do"),
+    ("desktop/src/audio/handover.rs", 1, "a length of the device, only told to the editor"),
+    ("desktop/src/audio/instruments.rs", 1, "what a copied rush may hold in a file"),
+    ("desktop/src/audio/instruments/before_drums.rs", 1, "the drums as they were, for a test"),
+    ("desktop/src/audio/instruments/drums.rs", 1, "until it is read"),
+    ("desktop/src/audio/instruments/motion.rs", 1, "samples keep their own rate"),
+    ("desktop/src/audio/instruments/parts/canvas.rs", 7, "a patch that is written, not played"),
+    ("desktop/src/audio/instruments/parts/draw.rs", 7, "pictures"),
+    ("desktop/src/audio/instruments/pictures.rs", 10, "pictures"),
+    ("desktop/src/audio/instruments/sampler.rs", 1, "samples keep their own rate"),
+    ("desktop/src/audio/io/bay.rs", 2, "what a project says of hardware"),
+    ("desktop/src/audio/io/calibrate.rs", 3, "its own signals, without the engine"),
+    ("desktop/src/audio/io/loopback.rs", 2, "what a project says of hardware"),
+    ("desktop/src/audio/io/server.rs", 2, "places in the song, for others"),
+    ("desktop/src/audio/mastering/delivery.rs", 1, "the first choice for a file"),
+    ("desktop/src/audio/modular/kinds.rs", 6, "where a setting does nothing, and the name or number of a setting"),
+    ("desktop/src/audio/modular/many.rs", 1, "what a file may hold"),
+    ("desktop/src/audio/modular/part.rs", 1, "an empty place"),
+    ("desktop/src/audio/modular/sample.rs", 1, "what a file may hold"),
+    ("desktop/src/audio/modulation.rs", 2, "the name or number of a setting"),
+    ("desktop/src/audio/modulation/kernel.rs", 1, "pictures"),
+    ("desktop/src/audio/modulation/kinds.rs", 3, "the name or number of a setting"),
+    ("desktop/src/audio/plugins.rs", 1, "what a file may hold"),
+    ("desktop/src/audio/plugins/helper.rs", 1, "until the first place is told"),
+    ("desktop/src/audio/sound/filters.rs", 1, "where a circuit ends, in hertz"),
+    ("desktop/src/audio/sound/fx/crush.rs", 1, "where a setting does nothing"),
+    ("desktop/src/audio/sound/impulse.rs", 16, "rooms are made as files are and then converted"),
+    ("desktop/src/audio/sound/impulse/spaces.rs", 11, "rooms are made as files are and then converted"),
+    ("desktop/src/audio/sound/impulse/suit.rs", 4, "converts them"),
+    ("desktop/src/audio/sound/mids.rs", 1, "pictures"),
+    ("desktop/src/audio/sound/passive.rs", 1, "pictures"),
+    ("desktop/src/audio/sound/still.rs", 3, "works on files"),
+    ("desktop/src/audio/wavetable/cut.rs", 3, "works on files"),
+    ("desktop/src/session/notefx.rs", 6, "plans of the editor, and the name or number of a setting"),
+    ("desktop/src/session/notefx/again.rs", 4, "the name or number of a setting"),
+    ("desktop/src/session/notefx/grid.rs", 3, "the name or number of a setting"),
+    ("desktop/src/session/notefx/keep.rs", 4, "the name or number of a setting"),
+    ("desktop/src/session/notefx/rows.rs", 2, "the name or number of a setting"),
+    ("desktop/src/session/notefx/strokes.rs", 5, "the name or number of a setting"),
+    ("desktop/src/session/notefx/written.rs", 2, "notes that are written into a project"),
 ];
 
 /// The code alone: comments go, and texts and letters are empty.
@@ -169,6 +219,13 @@ fn written(code: &str, number: f64) -> usize {
     }
     found
 }
+/// How often the constant is read, by its own name or as a `Rate`.
+fn read(code: &str) -> usize {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let words: Vec<&str> = code.split(|c| !word(c)).filter(|w| !w.is_empty()).collect();
+    let pairs = words.windows(2).filter(|w| w[0] == "Rate" && matches!(w[1], "FILE" | "default"));
+    words.iter().filter(|w| **w == "RATE").count() + pairs.count()
+}
 fn sources(dir: &Path, all: &mut Vec<PathBuf>) {
     for e in fs::read_dir(dir).unwrap().flatten() {
         let path = e.path();
@@ -180,8 +237,8 @@ fn sources(dir: &Path, all: &mut Vec<PathBuf>) {
     }
 }
 
-#[test]
-fn the_rate_of_the_engine_is_written_once() {
+/// The code of both editors without its tests, by the paths of the files.
+fn programs() -> Vec<(String, String)> {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = here.parent().unwrap();
     let mut all = vec![];
@@ -210,20 +267,51 @@ fn the_rate_of_the_engine_is_written_once() {
     let tested = |p: &Path| {
         named(p) || p.ancestors().any(|a| tests.contains(&a.with_extension("")))
     };
+    let left = codes.into_iter().filter(|c| !tested(c.0));
+    let name = |p: &Path| p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+    left.map(|(path, code)| (name(path), code)).collect()
+}
+/// What is not as a list says.
+fn differs(
+    all: &[(String, String)],
+    known: &[(&str, usize, &str)],
+    count: impl Fn(&str) -> usize,
+) -> Vec<String> {
     let mut wrong = vec![];
-    for (path, code) in codes.iter().filter(|c| !tested(c.0)) {
-        let name = path.strip_prefix(root).unwrap().to_string_lossy();
-        let known = KNOWN.iter().find(|k| k.0 == name).map_or(0, |k| k.1);
-        let found = written(code, f64::from(RATE));
+    for (name, code) in all {
+        let known = known.iter().find(|k| k.0 == name).map_or(0, |k| k.1);
+        let found = count(code);
         if found != known {
             wrong.push(format!("{name}: {found} instead of {known}"));
         }
     }
-    let none = KNOWN.iter().filter(|k| !root.join(k.0).is_file());
+    let none = known.iter().filter(|k| all.iter().all(|a| a.0 != k.0));
     wrong.extend(none.map(|k| format!("{} is gone ({})", k.0, k.2)));
+    wrong
+}
+
+#[test]
+fn the_rate_of_the_engine_is_written_once() {
+    let wrong = differs(&programs(), &KNOWN, |code| written(code, f64::from(RATE)));
     assert!(
         wrong.is_empty(),
-        "The rate of the engine is `session::RATE`. Define others by it:\n  {}",
+        "The rate of files is `session::RATE`. Define others by it:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+/// Whoever makes sound is told the rate and never looks it up.
+#[test]
+fn nothing_that_sounds_reads_the_rate_of_files() {
+    let mut all = programs();
+    all.retain(|a| SOUNDS.iter().any(|s| a.0.starts_with(s)));
+    assert!(all.len() > 250, "only {} files", all.len());
+    let wrong = differs(&all, &READS, read);
+    assert!(
+        wrong.is_empty(),
+        "Take the rate that the engine hands down when it prepares something \
+         (`Rate`), not the constant. If these frames really are those of files, \
+         say so in `READS`:\n  {}",
         wrong.join("\n  ")
     );
 }
@@ -243,4 +331,14 @@ fn the_number_is_found_in_every_shape_and_nowhere_else() {
                   #[cfg(not(test))] const C: u32 = 48000;";
     let (left, files) = without_tests(&code(source));
     assert_eq!((written(&left, n), files), (3, vec!["far".to_string()]), "{left}");
+}
+
+#[test]
+fn reading_the_constant_is_found_under_every_name() {
+    for text in ["RATE as f32", "session::RATE", "Rate::FILE.f32()", "Rate::default()", "use super::{BLOCK, RATE};"] {
+        assert_eq!(read(&code(text)), 1, "{text}");
+    }
+    for text in ["rate.f32()", "RATES", "self.RATE_OF", "Rate::ALL", "Style::default()", "// RATE", "\"RATE\""] {
+        assert_eq!(read(&code(text)), 0, "{text}");
+    }
 }
