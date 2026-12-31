@@ -858,7 +858,7 @@ fn fader(
         d.rect(x - 16., ty, 32., 1., 0., c);
         // A low fader has no room for every number of its scale.
         let near = |g: f32| (gain - g).abs() * h / max < 10.;
-        if (room::on() || max > 2.) && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
+        if ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
             continue;
         }
         d.right(

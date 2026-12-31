@@ -840,6 +840,8 @@ fn desk(d: &mut Draw<'_>, v: &View<'_>, (x, foot, w): (f32, f32, f32), h: f32, k
     }
     tall + 4.
 }
+/// The least height of a line with one loudness.
+const LOUD_LINE: f32 = 15.;
 fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let m = v.mixer;
     let n = m.strips.len();
@@ -908,22 +910,34 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let hot = heat(v, a);
     // Larger rows leave less height, which not all of them have room in.
     let fits = ((fh + 12.) / room::LEAST).floor().clamp(1., 3.);
-    let rows = if room::on() { fits } else { 3. };
+    let lines = ((fh + 12.) / LOUD_LINE).floor().clamp(1., 3.);
+    let rows = if room::on() { fits } else { lines };
     let each = (fh / rows).min(46.);
-    for (k, (label, value, bad)) in [
-        ("Short LUFS", l.short, false),
-        ("Integrated", l.integrated, false),
-        ("True peak", l.peak, l.peak > 0.),
+    // In a low strip a name and its number share a line.
+    let low = each < 31.;
+    let each = if low { ((fh + 12.) / rows).floor().min(20.) } else { each };
+    for (k, (label, short, value, bad)) in [
+        ("Short LUFS", "Short", l.short, false),
+        ("Integrated", "Int.", l.integrated, false),
+        ("True peak", "Peak", l.peak, l.peak > 0.),
     ]
     .into_iter()
     .take(rows as usize)
     .enumerate()
     {
         let ly = fy - 6. + k as f32 * each;
+        let ink = if bad { RED } else { TEXT };
+        if low {
+            let ly = d.py(ly);
+            let (lh, cy) = (each - 1., ly + (each - 1.) / 2.);
+            d.bezel(lx, ly, lw, lh, 3., mix(RULE, TEXT, hot * 0.4), WELL);
+            d.text(lx + 4., cy, 10., short, DIM);
+            d.right(lx + lw - 4., cy, 10., &show(value), ink);
+            continue;
+        }
         let label = fit(d, label, 10., lw);
         d.text(lx, ly + 5., 10., &label, DIM);
         d.bezel(lx, ly + 12., lw, 20., 3., mix(RULE, TEXT, hot * 0.4), WELL);
-        let ink = if bad { RED } else { TEXT };
         d.center(lx + lw / 2., ly + 22., 12., &show(value), ink);
     }
     d.hit(a, lx, fy - 8., lw, each * rows);
