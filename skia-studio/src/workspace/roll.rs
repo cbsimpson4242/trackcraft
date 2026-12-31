@@ -18,7 +18,7 @@ const THUMB: f32 = 9.;
 const CLOSE: f64 = 6.;
 
 /// Key list, shown over the notes. Keys come from the registry.
-const KEYS: [Line; 58] = [
+const KEYS: [Line; 59] = [
     (&["notes.tools"], "Note tools"),
     (
         &["notes.left", "notes.right", "notes.up", "notes.down"],
@@ -95,6 +95,7 @@ const KEYS: [Line; 58] = [
         "Clip before or after",
     ),
     (&["notes.all-clips"], "All clips, or one"),
+    (&["notes.pattern", "notes.same"], "Pattern, equal clips"),
     (&["layers.show"], "Selected clips together"),
     (
         &["layers.next", "layers.previous"],
