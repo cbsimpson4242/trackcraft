@@ -69,6 +69,11 @@ pub fn contents(path: &Path) -> Result<Contents> {
         frame.tracks.push(t);
         sizes.push(bytes);
     }
+    for (i, bytes) in m.tapes {
+        if let Some(size) = sizes.get_mut(i) {
+            *size += bytes;
+        }
+    }
     let mut out = Contents {
         glance,
         stamp,
@@ -91,10 +96,7 @@ fn told(all: impl IntoIterator<Item = Option<String>>) -> String {
 }
 impl Session {
     fn sort_of(lane: &Lane) -> Sort {
-        let notes = !lane.has_appended_audio
-            && lane.effect_print.is_none()
-            && (lane.sequence.is_some() || !lane.notes.is_empty());
-        if notes {
+        if lane.takes_notes() {
             Sort::Notes
         } else {
             Sort::Audio

@@ -20,7 +20,8 @@ use audio::{
 };
 use session::{
     launcher::{Motion, Quantum},
-    notefx::{Song, Spot, Timing},
+    mixed::Kind as Holds,
+    notefx::{Song, Spot as Moment, Timing},
     takes::{Input, Pass as Shot, Place},
     Clip as Region, Track,
 };
@@ -33,6 +34,9 @@ const LEAD: u64 = RATE as u64 * 35 / 100;
 const AHEAD: u64 = RATE as u64 / 10;
 /// How long after the end the last input may still arrive.
 const TRAIL: u64 = RATE as u64 / 8;
+
+/// A track, a slot and what is recorded into it.
+type Spot = (usize, usize, Holds);
 
 /// One slot that is recorded into.
 struct Item {
@@ -86,14 +90,18 @@ impl Take {
     }
 }
 /// When the notes of a launched clip sound.
-fn timing(s: &Session, t: &Track, clip: &Region, (from, spot): (u64, Spot)) -> Result<Timing> {
+fn timing(s: &Session, t: &Track, clip: &Region, (from, spot): (u64, Moment)) -> Result<Timing> {
     let bpm = t.sequence()?.bpm;
     let lean = s.lean(t, clip).map(|g| g.on(from, spot));
     Ok(Timing::new(bpm, t.lane.swing, lean))
 }
 /// Swing and groove delay offbeats when notes are played. Move recorded ones
 /// the other way first, so they sound where they were played.
-fn unswing(notes: &mut [Note], t: &Track, s: &Session, spot: Spot) -> Result<()> {
+fn unswing(notes: &mut [Note], t: &Track, s: &Session, spot: Moment) -> Result<()> {
+    if t.sequence().is_err() {
+        // It has no notes yet, so there is nothing that they would swing with.
+        return Ok(());
+    }
     let per = 60. * RATE as f64 / (t.sequence()?.bpm.f64() * PPQ as f64);
     let clip = Region::default();
     if t.lane.swing > 0 || s.lean(t, &clip).is_some() {
@@ -141,6 +149,9 @@ impl Studio {
     /// The same for notes that begin somewhere on the timeline. Pairs of
     /// sixteenths are counted from the bar.
     pub(super) fn unswing(&self, notes: &mut [Note], t: &Track, start: u64) -> Result<()> {
+        if t.sequence().is_err() {
+            return Ok(());
+        }
         let map = self.now.session.sections();
         let line = tempo::last_line(&map, start, Section::measure);
         let count = self.now.session.counter(t.sequence()?.bpm, line);
@@ -149,7 +160,7 @@ impl Studio {
         // Where tick zero lies now, for a groove that moves along curves.
         let before = -f64::from(phase) / f64::from(PPQ);
         let zero = self.now.session.ahead(start, before) as i64;
-        unswing(notes, t, &self.now.session, Spot::at(zero))?;
+        unswing(notes, t, &self.now.session, Moment::at(zero))?;
         notes
             .iter_mut()
             .for_each(|n| n.tick = n.tick.saturating_sub(phase));
@@ -163,7 +174,31 @@ impl Studio {
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
         ensure!(t.lane.slot(j).is_none(), "Choose an empty slot");
         ensure!(self.live.armed(i), "Arm this track first with A");
-        self.take_start(vec![(i, j)])
+        let all = self.take_slots(i, j, false)?;
+        ensure!(!all.is_empty(), "Choose an input for this track first");
+        self.take_start(all)
+    }
+    /// Which slots a recording on a track goes into that begins at one: a slot
+    /// holds one clip, so the audio goes into the next free one if notes are
+    /// recorded at the same time. A track without an input has none for audio.
+    /// `over` puts another take on what is there, whatever kind that is.
+    fn take_slots(&self, i: usize, j: usize, over: bool) -> Result<Vec<Spot>> {
+        let s = &self.now.session;
+        let lane = &s.tracks.get(i).context("Choose a track")?.lane;
+        let mut kinds: Vec<Holds> = Holds::ALL.into();
+        kinds.retain(|k| lane.records(*k));
+        if let Some(c) = lane.slot(j).filter(|_| over) {
+            kinds = vec![lane.kind(c)];
+        }
+        kinds.retain(|k| *k == Holds::Notes || lane.record.input != Input::None);
+        let mut free = (j..session::launcher::MAX_SCENES).filter(|&k| lane.slot(k).is_none());
+        let mut out = vec![];
+        for kind in kinds {
+            let slot = if over && out.is_empty() { Some(j) } else { free.next() };
+            let full = || format!("{} has no free slot after scene {j}", lane.name);
+            out.push((i, slot.with_context(full)?, kind));
+        }
+        Ok(out)
     }
     /// Record into every armed track at once: the focused scene, or the next
     /// one that is free on that track. `over` puts another take on what is in
@@ -183,24 +218,22 @@ impl Studio {
         let mut all = vec![];
         for i in armed {
             let lane = &s.tracks[i].lane;
-            let free = (j..count).find(|&k| lane.slot(k).is_none());
-            let slot = if over { Some(j) } else { free };
-            let full = || format!("{} has no free slot after scene {j}", lane.name);
-            all.push((i, slot.with_context(full)?));
+            let free = (j..count).any(|k| lane.slot(k).is_none());
+            ensure!(
+                over || free,
+                "{} has no free slot after scene {j}",
+                lane.name
+            );
+            all.extend(self.take_slots(i, j, over)?);
         }
         // Without an input there is nothing to put in a slot.
-        let none = |x: &(usize, usize)| {
-            let t = &s.tracks[x.0];
-            !t.takes_notes() && t.lane.record.input == Input::None
-        };
-        all.retain(|x| !none(x));
         ensure!(
             !all.is_empty(),
             "Choose an input for the armed tracks first"
         );
         self.take_start(all)
     }
-    fn take_start(&mut self, slots: Vec<(usize, usize)>) -> Result<()> {
+    fn take_start(&mut self, slots: Vec<Spot>) -> Result<()> {
         ensure!(
             self.live.take.is_none(),
             "Slots are being recorded. Finish them first"
@@ -208,11 +241,11 @@ impl Studio {
         let mut tracks = slots.iter().map(|x| x.0);
         tracks.try_for_each(|i| self.recordable(i))?;
         let s = &self.now.session;
-        let input = |i: usize| {
-            let t = &s.tracks[i];
-            (!t.takes_notes()).then_some(t.lane.record.input)
+        let input = |x: &Spot| {
+            let input = s.tracks[x.0].lane.record.input;
+            (x.2 == Holds::Audio).then_some(input)
         };
-        let inputs: Vec<_> = slots.iter().map(|x| input(x.0)).collect();
+        let inputs: Vec<_> = slots.iter().map(input).collect();
         ensure!(
             !inputs.contains(&Some(Input::None)),
             "Choose an input for this track first"
@@ -235,7 +268,7 @@ impl Studio {
             self.line_ready(channels)?;
             let line = self.tape.line_mut()?;
             let mut lanes = vec![];
-            for (&(i, _), input) in slots.iter().zip(&inputs) {
+            for (&(i, ..), input) in slots.iter().zip(&inputs) {
                 if let Some(input) = input.filter(|i| !i.inside()) {
                     lanes.push(Lane {
                         name: self.now.session.tracks[i].lane.name.clone(),
@@ -246,7 +279,7 @@ impl Studio {
             reels.push(line.record(&keep, &lanes)?);
         }
         let mut outside = 0;
-        for (&(i, _), input) in slots.iter().zip(&inputs) {
+        for (&(i, ..), input) in slots.iter().zip(&inputs) {
             files.push(match input {
                 None => None,
                 Some(x) if x.inside() => {
@@ -275,7 +308,7 @@ impl Studio {
         }
         let start = p.next_boundary(q, AHEAD);
         let mut items = vec![];
-        for (&(track, slot), file) in slots.iter().zip(files) {
+        for (&(track, slot, _), file) in slots.iter().zip(files) {
             // Whatever plays on this track makes room.
             p.plan(track, None, true, start)?;
             let over = self.now.session.tracks[track].lane.slot(slot).is_some();
@@ -410,7 +443,7 @@ impl Studio {
             made.file = name.unwrap_or_default().to_string_lossy().into_owned();
             made.rate = take.reels[reel].rate;
         } else {
-            let seq = t.sequence()?;
+            let (bpm, bend) = self.keys_like(t);
             let frame = |at| clock.count_at(at).unwrap_or(take.start as f64) - take.output;
             let mine: Vec<_> = match self.notes_from(item.track) {
                 Some(from) => self.sent_notes(item.track, from, &take.notes),
@@ -423,16 +456,15 @@ impl Studio {
                     })
                 }
             };
-            let bend = seq.patch.as_ref().and_then(|p| p.bend_range());
             made.notes = struck(
                 mine.into_iter(),
                 (take.start, end),
-                &self.now.session.counter(seq.bpm, take.start),
-                bend.unwrap_or(2.),
+                &self.now.session.counter(bpm, take.start),
+                bend,
                 true,
             )?;
             let lap = self.play.as_ref().and_then(|p| p.lap());
-            let spot = Spot {
+            let spot = Moment {
                 song: Song::new(take.start as i64, lap),
                 ahead: 0,
             };
@@ -446,14 +478,25 @@ impl Studio {
         })
     }
     /// Its slot, or the next free one if another clip was put there since.
-    fn take_place(&self, item: &Item) -> usize {
+    fn take_place(&self, take: &Take, k: usize) -> usize {
+        let item = &take.items[k];
         let lane = &self.now.session.tracks[item.track].lane;
         if item.over {
             return item.slot;
         }
+        // The other kind that is recorded with it has one, too.
+        let others = take.items[..k].iter().enumerate();
+        let others = others.filter(|x| x.1.track == item.track);
+        let theirs: Vec<usize> = others.map(|x| self.take_place(take, x.0)).collect();
         (item.slot..session::launcher::MAX_SCENES)
-            .find(|&j| lane.slot(j).is_none())
+            .find(|j| lane.slot(*j).is_none() && !theirs.contains(j))
             .unwrap_or(item.slot)
+    }
+    /// Whether this is what goes on playing on its track once it is recorded.
+    /// A track plays one slot at a time, so audio beside notes waits.
+    fn take_first(take: &Take, k: usize) -> bool {
+        let track = take.items[k].track;
+        take.items[..k].iter().all(|i| i.track != track)
     }
     /// Where in its file each take begins.
     fn take_skips(&self, take: &Take) -> Option<Vec<i64>> {
@@ -598,10 +641,15 @@ impl Studio {
         take.skips = Some(skips.clone());
         let p = self.play.as_ref().context("Start the transport first")?;
         for (k, item) in take.items.iter().enumerate() {
+            if !Self::take_first(take, k) {
+                continue;
+            }
             let old = &self.now.session.tracks[item.track];
             let shot = self.take_shot(take, k, end, clock)?;
-            let slot = self.take_place(item);
+            let slot = self.take_place(take, k);
             match item.file {
+                // Nothing plays them yet.
+                None if !old.takes_notes() => continue,
                 None => {
                     let mut s = self.now.session.phrased()?;
                     s.lay_in_slot(item.track, slot, &[shot], false)?;
@@ -615,8 +663,9 @@ impl Studio {
                     let mut t = old.clone();
                     let count = self.now.session.scene_count().max(slot + 1);
                     let clip = Region {
-                        offset: old.media.frames,
+                        offset: old.media_for(Holds::Audio).frames,
                         len: end - take.start,
+                        audio: old.takes_notes(),
                         launch: old.lane.slot(slot).and_then(|c| c.launch.clone()),
                         ..Region::default()
                     };
@@ -655,9 +704,9 @@ impl Studio {
                 .file
                 .map(|(r, f)| (take.reels[r].files[f].tape.clone(), skips[r]));
             if item.file.is_none() && !shot.take.notes.is_empty() {
-                keys.push((item.track, self.take_place(item)));
+                keys.push((item.track, self.take_place(take, k)));
             }
-            jobs.push((item.track, self.take_place(item), shot, tape));
+            jobs.push((item.track, self.take_place(take, k), shot, tape));
         }
         let status = match take.items.len() {
             1 => "Take kept in its slot",
@@ -743,14 +792,11 @@ impl Studio {
             return Ok(());
         }
         ensure!(self.live.take.is_none(), "Finish the take first");
+        // The clip that plays has to be one of notes.
         let fits = |i: usize| {
-            self.live.sounding(i).is_some()
-                && self
-                    .now
-                    .session
-                    .tracks
-                    .get(i)
-                    .is_some_and(Track::takes_notes)
+            let t = self.now.session.tracks.get(i);
+            let slot = self.live.sounding(i);
+            slot.is_some_and(|j| t.is_some_and(|t| t.lane.keys_at(Place::Slot(j))))
         };
         let selected = self.now.track;
         let i = std::iter::once(selected)
@@ -820,7 +866,7 @@ impl Studio {
             let len = (n.len as f64 / Dub::RATE * RATE as f64).round() as u64;
             // Effects are not in the way: they play what is written.
             let round = motion.turn((e.from, e.from, 0), from - e.frame);
-            let spot = Spot {
+            let spot = Moment {
                 song: Song::new(from as i64 - round.since as i64, lap),
                 ahead: 0,
             };

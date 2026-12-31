@@ -205,6 +205,45 @@ fn every_row_of_the_page_goes_out_as_what_it_says() -> Result<()> {
     assert_eq!(steps(&a), n);
     Ok(())
 }
+/// What a clip holds says what its file is, and a track with both kinds gives
+/// one of each, which are as long as each other.
+#[test]
+fn a_track_with_notes_and_audio_gives_a_file_of_each() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path());
+    let voice = a.now.session.tracks[0].clone();
+    let bpm = a.now.session.pace();
+    a.now.session.tracks[2].join_kinds(voice, bpm)?;
+    a.pick_tracks(vec![2]);
+    a.now.track = 2;
+    let endings = |all: &[PathBuf]| -> Vec<String> {
+        let one = |p: &PathBuf| p.extension().unwrap().to_string_lossy().into_owned();
+        all.iter().map(one).collect()
+    };
+    let t = a.now.session.tracks[2].clone();
+    a.arrange.clips = (0..t.lane.clips.len()).map(|j| (2, j)).collect();
+    let all = copied(&mut a, Line::Clips)?;
+    let want = |c| match t.keys(c) {
+        true => "mid",
+        false => "wav",
+    };
+    let want: Vec<&str> = t.lane.clips.iter().map(want).collect();
+    assert_eq!(endings(&all), want);
+    assert!(want.contains(&"mid") && want.contains(&"wav"));
+    let all = copied(&mut a, Line::Tracks)?;
+    assert_eq!(endings(&all), ["mid", "wav"]);
+    assert!(names(&all).iter().all(|n| n.starts_with("Song - Keys")));
+    let from = t.lane.clips.iter().map(|c| c.start).min().unwrap();
+    let to = t.lane.clips.iter().map(session::Clip::end).max().unwrap();
+    assert_eq!(heard(&all[1]).len() as u64, to - from);
+    // Of a loop with one kind in it there is one file.
+    let own = &mut a.now.session.tracks[2].lane.clips;
+    own.iter_mut().filter(|c| t.keys(c)).for_each(|c| c.len = 24_000);
+    a.arrange.cycle = Some((24_000, 60_000));
+    assert_eq!(endings(&copied(&mut a, Line::Loop)?), ["wav"]);
+    a.window_release()?;
+    Ok(())
+}
 #[test]
 fn a_take_and_a_file_of_the_browser() -> Result<()> {
     let dir = tempfile::tempdir()?;

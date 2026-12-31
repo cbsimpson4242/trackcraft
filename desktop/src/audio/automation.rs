@@ -4067,7 +4067,9 @@ impl Inserts {
         let map: Option<Arc<[Section]>> = (!steady).then(|| map.into());
         let delays = lane.chain.iter().any(|d| d.enabled && d.fx == Fx::Delay);
         let delays = delays || lane.fx == Fx::Delay;
-        if mine.is_empty() && !(delays && map.is_some()) {
+        // The mixer has no place behind them for clips that skip them.
+        let skipped = lane.skips();
+        if mine.is_empty() && !(delays && map.is_some()) && !skipped {
             return None;
         }
         let list = effects().into_iter().map(|(id, fx, mut effect)| {

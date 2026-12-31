@@ -180,7 +180,7 @@ impl Studio {
         self.sheet_ready();
         let t = self
             .sheet_track()
-            .context("Select a synth, drum or sampler track")?;
+            .context(crate::studio::clips::NO_NOTES)?;
         match self.sheet_place() {
             Some(p) => t.content(p),
             None => {
@@ -603,7 +603,7 @@ impl Studio {
         let place = self.sheet_place();
         let t = self
             .sheet_track()
-            .context("Select a synth, drum or sampler track")?;
+            .context(crate::studio::clips::NO_NOTES)?;
         let (voice, swing) = (t.lane.voice, t.lane.swing);
         let start = self
             .midi
@@ -714,7 +714,7 @@ impl Studio {
     /// Why there is no such clip to go to.
     pub(in crate::studio) fn roll_clip_refusal(&self, by: i32) -> Option<&'static str> {
         match self.sheet_track() {
-            None => Some("Select a synth, drum or sampler track"),
+            None => Some(crate::studio::clips::NO_NOTES),
             Some(_) => self
                 .roll_clip_next(by)
                 .is_none()
@@ -753,7 +753,7 @@ impl Studio {
         self.roll_sync();
         ensure!(
             self.midi.roll.ready(),
-            "Select a synth, drum or sampler track"
+            crate::studio::clips::NO_NOTES
         );
         let place = self.roll_clip_next(by);
         let place = place.context(Self::no_further(by))?;
@@ -776,7 +776,7 @@ impl Studio {
         self.roll_sync();
         ensure!(
             self.midi.roll.ready(),
-            "Select a synth, drum or sampler track"
+            crate::studio::clips::NO_NOTES
         );
         let clip = self.midi.sheet.clip.as_ref().map(|c| c.start);
         self.midi.sheet.all ^= true;

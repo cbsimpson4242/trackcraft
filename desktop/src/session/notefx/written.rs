@@ -3,7 +3,10 @@
 //! or keep it: the notes themselves for a clip, and the steps that a generator
 //! is at. Both come out of the very engine that plays.
 use super::*;
-use crate::audio::automation::Foreseen;
+use crate::{
+    audio::automation::Foreseen,
+    session::{mixed::Kind as Holds, takes::Place},
+};
 
 /// Clips may begin ahead of the song. The clock of the passes begins this much
 /// sooner.
@@ -148,8 +151,15 @@ impl Session {
         let notes = self.made_notes(track, at, (from, to))?;
         ensure!(!notes.is_empty(), "No step plays there");
         let count = notes.len();
-        self.clear_range((from, to), Some(&[track]))?;
-        let clip = self.lay_notes(track, from, to, notes)?;
+        // Clips of audio that lie there stay.
+        let clip = self.on_half(track, Holds::Notes, |s| {
+            s.clear_range((from, to), Some(&[track]))?;
+            s.lay_notes(track, from, to, notes)
+        })?;
+        let place = self.whole_place(track, (Holds::Notes, Place::Clip(clip)))?;
+        let Place::Clip(clip) = place else {
+            bail!("Missing clip");
+        };
         let seq = self.tracks[track].lane.sequence.as_mut();
         let seq = seq.context("This track plays no notes")?;
         let last = outer(&seq.fx, at).context("This effect is gone")?;

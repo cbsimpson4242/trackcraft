@@ -2389,6 +2389,9 @@ impl Session {
     pub fn played(&self, t: &Track) -> Option<&'static str> {
         let l = &t.lane;
         let notes = t.sequence().is_ok();
+        if !notes {
+            return None;
+        }
         let plugin = l.plugin.as_ref().filter(|_| !l.bypass);
         if plugin.is_some_and(|p| p.instrument()) {
             Some("A plug-in plays its notes")

@@ -732,7 +732,7 @@ impl Studio {
             }
             F::Sound => Place::topic("page.devices"),
             F::Range | F::Dice => Place::topic("page.random-ranges"),
-            F::Input | F::Output | F::Source | F::Heard | F::Monitor => {
+            F::Input | F::Output | F::Source | F::Kind | F::Heard | F::Monitor => {
                 Place::topic("panel.track-ports")
             }
             _ => panel,

@@ -382,8 +382,9 @@ impl Studio {
         })
     }
     pub(super) fn lanes_fade(&mut self, d: i32) -> Result<()> {
+        let place = Place::Clip(self.comp()?.0 .1);
         ensure!(
-            !self.now.session.tracks[self.now.track].takes_notes(),
+            !self.now.session.tracks[self.now.track].lane.keys_at(place),
             "Notes are joined without a crossfade"
         );
         const STEPS: [u32; 10] = [0, 48, 96, 240, FADE, 960, 2_400, 4_800, 9_600, MAX_FADE];

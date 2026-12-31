@@ -42,6 +42,8 @@ pub enum Field {
     Source,
     Channel,
     Heard,
+    /// Which kinds of clips a recording makes there.
+    Kind,
     Output,
     Monitor,
     Arm,
@@ -60,6 +62,8 @@ pub enum Field {
     Active,
     ClipActive,
     SlotActive,
+    /// Whether a clip of audio goes through the devices of its track.
+    Through,
     /// The comment of whatever the section is about.
     Comment,
     /// What follows a slot or a scene.
@@ -662,7 +666,7 @@ impl Studio {
                 true,
             );
             // Chosen events have a section of their own for it.
-            if !shaped && clips.iter().any(|c| s.tracks[c.0].sequence().is_err()) {
+            if !shaped && clips.iter().any(|c| s.tracks[c.0].sound_at(c.1)) {
                 let mode = |c: &Region| stretch::mode_of(c).unwrap_or(Ok(s.usual_mode()));
                 // The events of a clip each have their own.
                 let show = |m: &Result<session::stretch::Mode, ()>| {
@@ -685,6 +689,12 @@ impl Studio {
             );
             let active = agree(all().map(|c| !c.off), |on| on_off(*on));
             row(C, Field::ClipActive, "Active", active, true);
+            if clips.iter().any(|c| s.tracks[c.0].sound_at(c.1)) {
+                let sounds = clips.iter().filter(|c| s.tracks[c.0].sound_at(c.1));
+                let past = sounds.map(|(i, j)| s.tracks[*i].lane.clips[*j].past);
+                let through = agree(past, |past| on_off(!*past));
+                row(C, Field::Through, "Through devices", through, true);
+            }
             let text = agree(all().map(|c| &c.comment), |c| note(c));
             row(C, Field::Comment, "Comment", text, true);
             if let [(i, j)] = clips[..] {
@@ -853,9 +863,14 @@ impl Studio {
             );
             let from = all().map(|l| l.midi.input.channel);
             let text = |c: &Option<u8>| c.map_or("All".into(), |c| (c + 1).to_string());
-            if s.tracks[tracks[0]].takes_notes() {
+            let kinds = tracks.iter().map(|i| self.kinds_name(*i));
+            let kinds = agree(kinds, |k| k.to_string());
+            row(T, Field::Kind, "Kind", kinds, false);
+            let records = |k| s.tracks[tracks[0]].lane.records(k);
+            if records(session::mixed::Kind::Notes) {
                 row(T, Field::Channel, "Channel", agree(from, text), false);
-            } else {
+            }
+            if records(session::mixed::Kind::Audio) {
                 let heard = all().map(|l| l.record.monitor);
                 let heard = agree(heard, |m| m.name().to_string());
                 row(T, Field::Heard, "Heard", heard, false);
@@ -880,6 +895,7 @@ impl Studio {
             let patch = t.lane.sequence.as_ref().map(|q| (q, q.patch.as_deref()));
             if let Some((q, patch)) = patch {
                 let name = match patch {
+                    _ if t.lane.mute_keys() => "No instrument".into(),
                     _ if t.lane.rigged().is_some() => nest::tree::plays(&t.lane),
                     Some(p) => p.kind.name().to_string(),
                     None => format!("{:?}", q.instrument),
@@ -888,7 +904,7 @@ impl Studio {
                     Some(r) => r.off,
                     None => t.lane.rest.instrument,
                 };
-                let name = resting(off, name);
+                let name = resting(off && !t.lane.mute_keys(), name);
                 row(D, Field::Instrument, "Plays", (name, false), false);
                 if let Some(p) = patch.filter(|_| t.lane.rigged().is_none()) {
                     let name = if p.name.is_empty() { "Own" } else { &p.name };
@@ -1332,6 +1348,7 @@ impl Studio {
                 | Field::Source
                 | Field::Channel
                 | Field::Heard
+                | Field::Kind
                 | Field::Output
                 | Field::Monitor
                 | Field::Arm
@@ -1351,6 +1368,7 @@ impl Studio {
                 | Field::Stem
                 | Field::Active
                 | Field::ClipActive
+                | Field::Through
                 | Field::SlotActive
                 | Field::ClipCurve(_)
                 | Field::SlotCurve(_)
@@ -1438,6 +1456,22 @@ impl Studio {
         let last = i.rows.len().saturating_sub(1) as i64;
         i.top = (i.top as i64 - up.round() as i64).clamp(0, last) as usize;
     }
+    /// Let the selected clip of audio go through the devices of its track, or
+    /// come in behind them.
+    pub(super) fn clip_through(&mut self, on: bool) -> Result<()> {
+        let (i, j) = (self.now.track, self.now.clip);
+        let t = self.now.session.tracks.get(i).context("Choose a track")?;
+        ensure!(t.sound_at(j), "Select a clip of audio");
+        if t.lane.clips[j].past != on {
+            return Ok(());
+        }
+        let label = self.inspect_label(Field::Through);
+        self.arrange_change(&label, |s| {
+            s.tracks[i].lane.clips[j].past = !on;
+            Ok(())
+        })?;
+        Ok(())
+    }
     fn inspect_label(&self, f: Field) -> String {
         let r = self.inspector.rows.iter().find(|r| r.field == f);
         r.map_or("Change".into(), |r| match r.section {
@@ -1460,11 +1494,12 @@ impl Studio {
         // These belong to the program, or have an editor that does the work.
         match (f, step) {
             (Field::Input, Some(d)) => return self.device_step(true, d),
-            (Field::Source | Field::Channel | Field::Heard, Some(d)) => {
+            (Field::Source | Field::Kind | Field::Channel | Field::Heard, Some(d)) => {
                 for i in self.chosen().0 {
                     match f {
                         Field::Source => self.source_step(i, d)?,
                         Field::Channel => self.channel_step(i, d)?,
+                        Field::Kind => self.kinds_step(i, d)?,
                         _ => self.monitor_step(i, d)?,
                     }
                 }
@@ -1834,6 +1869,7 @@ impl Studio {
                 | Field::LaunchAt
                 | Field::LaunchMode
                 | Field::ClipActive
+                | Field::Through
         );
         if is_clip {
             return self.inspect_clips(s, &clips, f, change, &level, &flip, &hue);
@@ -2018,6 +2054,7 @@ impl Studio {
             let beats = |n: f64| tempo::place(&map, zero + n) - from as f64;
             let t = &mut s.tracks[i];
             let whole = t.room(&t.lane.clips[j]);
+            let sound = t.sound_at(j);
             let c = &mut t.lane.clips[j];
             let (low, high) = c.elastic_bounds().unwrap_or((0, whole));
             match f {
@@ -2097,6 +2134,7 @@ impl Studio {
                 }
                 Field::Silent => c.silent = flip(c.silent)?,
                 Field::ClipActive => c.off = !flip(!c.off)?,
+                Field::Through if sound => c.past = !flip(!c.past)?,
                 Field::LoopOn => {
                     let on = flip(c.cue().looped)?;
                     c.set_cue(|c| c.looped = on);

@@ -208,10 +208,8 @@ impl Studio {
         let tracks = &self.now.session.tracks;
         for notes in [false, true] {
             for (i, t) in tracks.iter().enumerate() {
-                if t.lane.sequence.is_some() != notes {
-                    continue;
-                }
-                let heard = t.lane.clips.iter().enumerate().filter(|(_, c)| !c.silent);
+                let heard = t.lane.clips.iter().enumerate();
+                let heard = heard.filter(|(_, c)| !c.silent && t.keys(c) == notes);
                 out.extend(heard.map(|(k, _)| (i, k, format!("{} {}", t.lane.name, k + 1))));
             }
         }

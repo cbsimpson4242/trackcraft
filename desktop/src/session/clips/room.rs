@@ -331,7 +331,7 @@ impl Track {
             return true;
         };
         let mut ends: BTreeMap<u32, BTreeMap<u32, usize>> = BTreeMap::new();
-        for c in self.lane.all_clips().filter(|c| !c.is_blank()) {
+        for c in self.lane.all_clips().filter(|c| !c.is_blank() && !c.audio) {
             let Some((p, v)) = placed(seq, c, self.lane.swing) else {
                 return false;
             };
@@ -347,6 +347,7 @@ impl Track {
     /// that holds what it plays, those that nobody plays are gone, and a link
     /// has more than one end.
     pub fn tidy_phrases(&mut self) -> Result<()> {
+        self.settle_kinds();
         if self.lane.phrased() && !self.takes_notes() {
             // It has become audio, whose clips have no notes.
             self.lane.all_clips_mut().for_each(|c| c.notes = None);
@@ -363,7 +364,7 @@ impl Track {
         let mut slots = self.lane.slots.take();
         let mut done = Ok(());
         for c in lane.iter_mut().chain(slots.iter_mut().flatten().flatten()) {
-            if !c.is_blank() && done.is_ok() {
+            if !c.is_blank() && !c.audio && done.is_ok() {
                 done = settle(&mut seq, c, swing);
             }
         }

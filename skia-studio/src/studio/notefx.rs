@@ -1003,7 +1003,7 @@ impl Studio {
     }
     fn fx_notes(&self) -> Result<Chain> {
         self.fx_chain()
-            .context("Select a synth, drum or sampler track")
+            .context(crate::studio::clips::NO_NOTES)
     }
     fn fx_device(&mut self, i: usize, d: i32) -> Result<()> {
         let mut chain = self.fx_notes()?;

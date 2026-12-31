@@ -289,7 +289,8 @@ impl Session {
         for i in self.scoped(scope) {
             let t = &mut self.tracks[i];
             if t.takes_notes() {
-                let late = t.lane.clips.iter_mut().filter(|c| c.start >= from);
+                let late = t.lane.clips.iter_mut();
+                let late = late.filter(|c| c.start >= from && !c.audio);
                 late.for_each(|c| c.start = to(c.start));
             }
         }
@@ -1031,12 +1032,26 @@ impl Session {
             first as i64 + dt >= 0 && last as i64 + dt <= MAX_FRAMES as i64,
             "Timeline limit reached"
         );
+        // They stay as far apart as they are, whatever they hold.
+        let place = self.places(first, dt);
+        if self.apart(&picked, &to) {
+            let one = |s: &mut Self, own: clips::Picks| Ok((s.shift(own, &place, &to, copy)?, ()));
+            return Ok(self.by_kind(&picked, &to, one)?.0);
+        }
+        self.shift(&picked, &place, &to, copy)
+    }
+    fn shift(
+        &mut self,
+        picked: clips::Picks,
+        place: &dyn Fn(u64) -> u64,
+        to: &dyn Fn(usize) -> Option<usize>,
+        copy: bool,
+    ) -> Result<Vec<(usize, usize)>> {
         let mut out = vec![];
         let mut gone = vec![];
         let mut carry = clips::Carry::default();
         let mut source: Option<(usize, Track)> = None;
-        let place = self.places(first, dt);
-        for &(i, j) in &picked {
+        for &(i, j) in picked {
             let target = to(i).filter(|k| *k < self.tracks.len());
             let target = target.context("There is no track to move this clip to")?;
             let start = place(self.tracks[i].lane.clips[j].start);
@@ -1151,22 +1166,9 @@ impl Session {
         c: &Clip,
         carry: &mut clips::Carry,
     ) -> Result<Clip> {
-        let live = self.played(from);
+        let bpm = self.pace();
         let t = self.tracks.get_mut(track).context("Choose a track")?;
-        let same = Arc::ptr_eq(&t.media, &from.media);
-        if let Some(why) = live.filter(|_| !t.takes_notes() && !same) {
-            bail!(notefx::Unplayed(from.lane.name.clone(), why));
-        }
-        t.graft_with(from, c, (track, carry))
-    }
-    /// Whether `graft` can put clips of one track on another.
-    pub fn fits(&self, track: usize, from: &Track) -> bool {
-        let Some(t) = self.tracks.get(track) else {
-            return false;
-        };
-        Arc::ptr_eq(&t.media, &from.media)
-            // Notes would turn into the audio they make.
-            || from.takes_notes() == t.takes_notes()
+        t.graft_any(from, c, bpm, (track, carry))
     }
     /// Reject anything a project file could not hold.
     pub fn check_whole(&self) -> Result<()> {

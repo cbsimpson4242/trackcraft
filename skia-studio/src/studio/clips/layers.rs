@@ -148,7 +148,7 @@ impl Studio {
         let mut list = vec![];
         for (i, j) in chosen {
             let t = &s.tracks[i];
-            let sound = !t.takes_notes();
+            let sound = t.sound_at(j);
             if !sound && !t.lane.phrased() && !layers.own.iter().any(|o| o.0 .1 == i) {
                 let mut own = t.clone();
                 if own.adopt().is_err() {
@@ -343,7 +343,7 @@ impl Studio {
         let on = self.midi.sheet.layers.on;
         let s = &self.now.session;
         let clips = self.picked();
-        let notes = clips.iter().any(|c| s.tracks[c.0].takes_notes());
+        let notes = clips.iter().any(|c| !s.tracks[c.0].sound_at(c.1));
         (!on && (clips.len() < 2 || !notes)).then_some("Select two or more clips first")
     }
     /// Show the selected clips together, or only the one with the focus.

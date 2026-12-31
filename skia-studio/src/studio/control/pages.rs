@@ -701,7 +701,17 @@ impl Studio {
             "Select a track first"
         );
         let base = self.now.clone();
-        if let Err(e) = edit(&mut self.now.session.tracks[track].lane.midi) {
+        let bpm = base.session.pace();
+        let t = &mut self.now.session.tracks[track];
+        // What sends notes needs a place for them, also beside audio.
+        let done = edit(&mut t.lane.midi).and_then(|_| {
+            if t.lane.midi.output.is_some() && !t.takes_notes() {
+                t.make_room(session::mixed::Kind::Notes, bpm)?;
+                t.lane.rest.instrument = false;
+            }
+            Ok(())
+        });
+        if let Err(e) = done {
             self.now = base;
             return Err(e);
         }
@@ -757,7 +767,6 @@ impl Studio {
             4 => {
                 let t = self.now.session.tracks.get(self.now.track);
                 let t = t.context("Select a track first")?;
-                ensure!(t.sequence().is_ok(), "Only tracks with notes can send them");
                 ensure!(!ports.is_empty(), "No MIDI port found in /dev/snd");
                 let now = t.lane.midi.output.as_ref().map(|o| o.port.clone());
                 let port = next(&ports, now.as_ref(), d);

@@ -45,6 +45,46 @@ pub(super) fn types(d: &mut Dice, s: &mut Session) -> Result<()> {
     Ok(())
 }
 
+/// Clips of audio on tracks with notes and clips of notes among audio, in the
+/// arrangement and in slots. Some have been through the devices already, and
+/// some tracks have nothing to play their notes with.
+pub(super) fn kinds(d: &mut Dice, s: &mut Session) -> Result<()> {
+    let keys = |t: &session::Track| t.takes_notes() && t.lane.midi.output.is_none();
+    let from = s.tracks.iter().find(|t| keys(t)).cloned();
+    for i in 0..s.tracks.len() {
+        if d.one(3) || s.tracks[i].lane.midi.output.is_some() {
+            continue;
+        }
+        let (other, c) = match (keys(&s.tracks[i]), &from) {
+            (false, None) => continue,
+            (false, Some(t)) => (t.clone(), t.lane.clips[0].clone()),
+            (true, _) => {
+                let t = noise(20_000 + d.of(30_000) as u64, d.next())?;
+                let c = t.lane.clips[0].clone();
+                (t, c)
+            }
+        };
+        let old = s.tracks[i].takes_notes();
+        for _ in 0..1 + d.of(2) {
+            let mut c = Clip {
+                start: d.of(40_000) as u64,
+                ..s.graft(i, &other, &c)?
+            };
+            c.past = c.audio && d.one(3);
+            s.tracks[i].lane.clips.push(c);
+        }
+        let slot = d.of(4).min(s.scene_count().max(1) - 1);
+        s.paste_slot(&other, &c, i, slot)?;
+        if !old && d.one(2) {
+            s.tracks[i].lane.rest.instrument = false;
+        }
+        for c in s.tracks[i].lane.clips.iter_mut() {
+            c.past |= c.audio && d.one(5);
+        }
+    }
+    Ok(())
+}
+
 /// Lead a route around the ends of some setting on every track and bus that has
 /// one whose ends meet, and draw what the drawn modulators repeat.
 pub(super) fn circles(d: &mut Dice, s: &mut Session) -> Result<()> {

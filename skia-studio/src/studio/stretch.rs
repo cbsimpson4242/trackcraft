@@ -15,7 +15,6 @@ use crate::session::{
     stretch::{After, Cutting, Knob, Loop, Mode, Style},
     Clip as Audio,
 };
-use std::sync::Arc;
 
 /// Why no curve that travels with an event moves the mode or its settings.
 pub const AHEAD: &str = "Stretching is worked out before it plays, so no curve can move it. The event's own pitch and formant curves can";
@@ -412,7 +411,7 @@ impl Studio {
         let mut all = self.picked();
         all.retain(|(i, k)| {
             let t = self.now.session.tracks.get(*i);
-            t.is_some_and(|t| t.sequence().is_err() && t.lane.clips.get(*k).is_some())
+            t.is_some_and(|t| t.sound_at(*k))
         });
         let events = self.events_shown() && !self.event_desk().picks.is_empty();
         match all.len() > 1 && !events {
@@ -636,15 +635,12 @@ impl Studio {
                 for (i, old, _) in &all {
                     let now = r.session.tracks.get(*i);
                     let same = now.is_some_and(|t| {
-                        t.lane.clips == old.lane.clips && Arc::ptr_eq(&t.media, &old.media)
+                        t.lane.clips == old.lane.clips && t.same_audio(old)
                     });
                     ensure!(same, "The clips changed meanwhile. Repeat the edit");
                 }
                 for (i, _, new) in all {
-                    let t = &mut r.session.tracks[i];
-                    t.media = new.media;
-                    t.lane.clips = new.lane.clips;
-                    t.lane.has_appended_audio = new.lane.has_appended_audio;
+                    r.session.tracks[i].take_sound(new);
                 }
                 Ok(())
             };

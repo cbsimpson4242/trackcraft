@@ -237,7 +237,7 @@ impl Track {
     /// The same. `named` keeps on every stretch what its clip is called.
     pub(in crate::session) fn laid_out(&self, named: bool) -> Cow<'_, [Clip]> {
         let clips = &self.lane.clips;
-        let plain = |c: &Clip| c.repeat().is_none();
+        let plain = |c: &Clip| c.repeat().is_none() && c.reel.is_none();
         let Some(seq) = self
             .lane
             .sequence
@@ -256,6 +256,14 @@ impl Track {
         }
         let mut out = Vec::with_capacity(clips.len());
         for (c, end) in clips.iter().zip(&ends) {
+            if c.audio && !plain(c) {
+                let first = out.len();
+                out.extend(c.stretches((c.start, c.end()), usize::MAX).into_iter().flatten());
+                if named {
+                    out[first..].iter_mut().for_each(|x| x.called_like(c));
+                }
+                continue;
+            }
             let cut;
             let c = match c.end() == *end {
                 true => c,
@@ -390,7 +398,7 @@ impl Track {
     /// One clip of it, as if nothing lay on it.
     pub(super) fn laid_clip(&self, c: &Clip) -> Vec<Clip> {
         let mut out = vec![];
-        match &self.lane.sequence {
+        match self.lane.sequence.as_ref().filter(|_| !c.audio) {
             Some(seq) => Path::of(seq, self.lane.swing, c).lay(c, &mut out),
             None => out.extend(c.stretches((c.start, c.end()), usize::MAX).into_iter().flatten()),
         }
@@ -446,6 +454,9 @@ impl Track {
         out
     }
     pub fn each_note(&self, c: &Clip, end: u64, mut f: impl FnMut(Struck)) {
+        if c.audio {
+            return;
+        }
         let own;
         let seq = match (&self.lane.sequence, self.sequence()) {
             (Some(s), Ok(_)) => s,
@@ -549,10 +560,15 @@ impl Session {
     /// Edits that take the stored audio of one clip need it as it lies in the
     /// file. Notes that repeat in their clips, or lie under other clips, have
     /// to be bounced first, like notes that are only played live.
+    /// Its clips of audio always are.
     pub fn flat(&self, track: usize) -> Result<()> {
         self.written(track)?;
         let t = &self.tracks[track];
-        if t.takes_notes() && matches!(t.laid(), Cow::Owned(_)) {
+        let heard = match t.tape {
+            Some(_) if t.takes_notes() => Cow::Owned(t.half(mixed::Kind::Notes, self.pace())?),
+            _ => Cow::Borrowed(t),
+        };
+        if t.takes_notes() && matches!(heard.laid(), Cow::Owned(_)) {
             bail!(notefx::Unplayed(
                 "this track".into(),
                 "Its clips repeat or cover each other"
@@ -609,7 +625,8 @@ fn ends(clips: &[Clip]) -> Vec<u64> {
     for i in order.into_iter().rev() {
         let c = &clips[i];
         out[i] = c.end().min(next.max(c.start));
-        if c.trails() {
+        // Audio sounds beside the notes, whatever lies on it.
+        if c.trails() || c.audio {
             out[i] = c.end();
             continue;
         }

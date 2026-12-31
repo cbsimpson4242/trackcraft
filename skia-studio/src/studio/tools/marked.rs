@@ -120,7 +120,7 @@ impl Studio {
         let on = |i: usize| lanes.as_ref().is_none_or(|l| l.contains(&i));
         let tracks = &self.now.session.tracks;
         let over = self.clips_within(range, on).into_iter();
-        let over = over.filter(|(i, _)| tracks[*i].sequence().is_err());
+        let over = over.filter(|(i, j)| tracks[*i].sound_at(*j));
         let over = over.map(|(i, j)| (i, tracks[i].lane.clips[j].clone())).collect();
         self.stretch_about(over);
         self.wave_submit(clip::Task {
