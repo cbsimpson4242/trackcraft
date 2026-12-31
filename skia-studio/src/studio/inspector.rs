@@ -858,8 +858,7 @@ impl Studio {
                 let heard = agree(heard, |m| m.name().to_string());
                 row(T, Field::Heard, "Heard", heard, false);
             }
-            let io = &self.panel.io;
-            let input = io.input.clone().unwrap_or("Default".into());
+            let input = self.device_title(true).to_string();
             row(T, Field::Input, "Input, all", (input, false), false);
             row(
                 T,

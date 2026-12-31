@@ -820,6 +820,7 @@ pub struct Roll {
     /// Whether the metronome is on from the first frame, and where it is heard.
     pub click: bool,
     pub beat: phones::Beat,
+    pub style: click::Style,
     /// Keep what hardware devices give back, for exports.
     pub print: Option<Arc<io::bay::Print>>,
     /// When the first frame has to be heard. Without it that is as soon as the

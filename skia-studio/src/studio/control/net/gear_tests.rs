@@ -284,7 +284,7 @@ fn commands_for_gear_are_refused_or_only_show_a_page() -> Result<()> {
             .iter()
             .any(|w| says.contains(w))
     };
-    for id in ["go.audio", "go.audio-used", "go.audio-hardware", "audio.measure", "go.sync-midi"] {
+    for id in ["go.audio", "go.audio-set", "go.audio-check", "go.audio-used", "go.audio-hardware", "audio.measure", "go.sync-midi"] {
         assert!(!allowed(id), "{id}");
     }
     let free: Vec<&str> = list.iter().filter(of_gear).filter(|x| allowed(&x.id)).map(|x| &*x.id).collect();

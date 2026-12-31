@@ -91,6 +91,8 @@ pub mod stems;
 pub mod stemtypes;
 #[allow(dead_code)] // Classic has no histograms.
 pub mod spread;
+#[cfg(test)]
+mod rate_tests;
 pub mod stretch;
 pub mod takes;
 #[allow(dead_code)] // Classic plays tempo curves but does not draw them.
@@ -122,6 +124,9 @@ pub use sequence::{
 };
 pub use studio::{synth, Device, Voice};
 
+/// Frames in a second of the timeline and of everything that is worked out for
+/// it, whatever the audio device and files run at. All other constants for it are
+/// defined by this one, which `rate_tests` looks after.
 pub const RATE: u32 = 48000;
 pub const PEAK: usize = 1024;
 pub const MAX_TRACKS: usize = 4096;

@@ -446,12 +446,11 @@ impl Studio {
         }
         all
     }
-    /// Inputs of the device by their names, single ones and pairs, and the one
-    /// that is used even if it is not there.
-    fn source_jacks(&self, used: Option<Jack>) -> Vec<Jack> {
-        let count = self.channels(true).unwrap_or(2);
-        let mut all: Vec<Jack> = self.ports(true).iter().map(|p| p.jack).collect();
-        all.extend((0..count.min(255) as u8).map(Jack::Mono));
+    /// Inputs of the device, favourites first, whole and channel by channel, and
+    /// the one that is used even if it is hidden or not there.
+    pub(super) fn source_jacks(&self, used: Option<Jack>) -> Vec<Jack> {
+        let mut all = self.port_choice(true);
+        all.extend(self.port_singles(true));
         all.extend(used);
         let mut out = vec![];
         for jack in all {

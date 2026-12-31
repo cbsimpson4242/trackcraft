@@ -80,7 +80,7 @@ pub const WINDOW: u8 = 31;
 /// The number of the other connection, for `LIVE`.
 pub const SECOND: &str = "TRACKCRAFT_PLUGIN_SOCKET";
 /// The engine's rate, whatever the audio device runs at.
-pub const RATE: f64 = 48000.;
+pub const RATE: f64 = crate::session::RATE as f64;
 
 extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;

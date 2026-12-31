@@ -45,6 +45,13 @@ impl Jack {
     pub fn there(self, channels: usize) -> bool {
         self.last() < channels
     }
+    /// The same from another channel on.
+    pub fn to(self, first: usize) -> Self {
+        match self {
+            Jack::Mono(_) => Jack::Mono(first as u8),
+            Jack::Pair(_) => Jack::Pair(first as u8),
+        }
+    }
     pub fn covers(self, channel: usize) -> bool {
         (self.first()..=self.last()).contains(&channel)
     }
@@ -86,6 +93,45 @@ pub struct Port {
     /// The user says that it passes voltages that stand still.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dc: bool,
+    /// It is never used, so it is in no list to choose from.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// It comes first in every list to choose from.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favourite: bool,
+}
+impl Port {
+    pub fn new(jack: Jack) -> Self {
+        Self {
+            jack,
+            name: String::new(),
+            dc: false,
+            hidden: false,
+            favourite: false,
+        }
+    }
+    fn flag(&self, mark: Mark) -> bool {
+        match mark {
+            Mark::Dc => self.dc,
+            Mark::Hidden => self.hidden,
+            Mark::Favourite => self.favourite,
+        }
+    }
+    fn flag_mut(&mut self, mark: Mark) -> &mut bool {
+        match mark {
+            Mark::Dc => &mut self.dc,
+            Mark::Hidden => &mut self.hidden,
+            Mark::Favourite => &mut self.favourite,
+        }
+    }
+}
+/// What the user can say about a port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// It passes voltages that stand still.
+    Dc,
+    Hidden,
+    Favourite,
 }
 /// One side of a device. Channels that nobody has touched are pairs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +152,21 @@ impl Side {
         self.0.sort_by_key(|p| p.jack.first());
         self
     }
+    /// The ports of several devices whose channels lie side by side, each with
+    /// so many. No pair goes from one to the next.
+    pub fn beside(all: impl Iterator<Item = (Self, usize)>) -> Self {
+        let mut ports = vec![];
+        let mut first = 0;
+        for (side, count) in all {
+            let own = side.all(count.min(MOST - first));
+            ports.extend(own.into_iter().map(|p| Port {
+                jack: p.jack.to(first + p.jack.first()),
+                ..p
+            }));
+            first = (first + count).min(MOST);
+        }
+        Self(ports)
+    }
     /// Every port of a device with so many channels, in order.
     pub fn all(&self, channels: usize) -> Vec<Port> {
         let mut all = vec![];
@@ -115,20 +176,31 @@ impl Side {
             let taken = |c: usize| self.0.iter().any(|p| p.jack.covers(c));
             let port = match own.filter(|p| p.jack.there(channels)) {
                 Some(p) => p.clone(),
-                None => Port {
-                    // An odd one is left over between others and at the end.
-                    jack: match at + 1 < channels && !taken(at + 1) && at.is_multiple_of(2) {
+                // An odd one is left over between others and at the end.
+                None => Port::new(
+                    match at + 1 < channels && !taken(at + 1) && at.is_multiple_of(2) {
                         true => Jack::Pair(at as u8),
                         false => Jack::Mono(at as u8),
                     },
-                    name: String::new(),
-                    dc: false,
-                },
+                ),
             };
             at = port.jack.last() + 1;
             all.push(port);
         }
         all
+    }
+    /// The ports to choose from: favourites first, and none that is hidden.
+    pub fn choice(&self, channels: usize) -> Vec<Port> {
+        let mut all = self.all(channels);
+        all.retain(|p| !p.hidden);
+        all.sort_by_key(|p| !p.favourite);
+        all
+    }
+    /// The same channel by channel, where only one of them is wanted.
+    pub fn singles(&self, channels: usize) -> Vec<Jack> {
+        let all = self.choice(channels);
+        let single = |p: &Port| (p.jack.first()..=p.jack.last()).map(|c| Jack::Mono(c as u8));
+        all.iter().flat_map(single).collect()
     }
     /// The name that the user gave a port, if any.
     pub fn named(&self, jack: Jack) -> Option<String> {
@@ -172,29 +244,45 @@ impl Side {
     }
     pub fn rename(&mut self, jack: Jack, name: &str) {
         if jack.valid() {
-            let dc = self.dc(jack);
+            let port = self.marked(jack);
             self.put(Port {
-                jack,
                 name: clean(name),
-                dc,
+                ..port
             });
         }
     }
     /// Whether all of its channels are DC-coupled, as the user says.
     pub fn dc(&self, jack: Jack) -> bool {
-        let marked = |c| self.0.iter().any(|p| p.dc && p.jack.covers(c));
+        self.has(jack, Mark::Dc)
+    }
+    /// Whether all of its channels have a mark.
+    pub fn has(&self, jack: Jack, mark: Mark) -> bool {
+        let marked = |c| self.0.iter().any(|p| p.flag(mark) && p.jack.covers(c));
         (jack.first()..=jack.last()).all(marked)
     }
-    /// Note whether a port is DC-coupled.
-    pub fn mark(&mut self, jack: Jack, dc: bool) {
-        match self.0.iter_mut().find(|p| p.jack == jack) {
-            Some(p) => p.dc = dc,
-            None if dc && jack.valid() => self.put(Port {
-                jack,
-                name: String::new(),
-                dc,
-            }),
-            None => {}
+    /// A port without a name that has the marks of its channels.
+    fn marked(&self, jack: Jack) -> Port {
+        Port {
+            dc: self.has(jack, Mark::Dc),
+            hidden: self.has(jack, Mark::Hidden),
+            favourite: self.has(jack, Mark::Favourite),
+            ..Port::new(jack)
+        }
+    }
+    /// Give a port a mark, or take it away. A favourite is not hidden.
+    pub fn mark(&mut self, jack: Jack, mark: Mark, on: bool) {
+        if on && jack.valid() && !self.0.iter().any(|p| p.jack == jack) {
+            let port = self.marked(jack);
+            self.put(port);
+        }
+        let Some(p) = self.0.iter_mut().find(|p| p.jack == jack) else {
+            return;
+        };
+        *p.flag_mut(mark) = on;
+        match mark {
+            Mark::Hidden if on => p.favourite = false,
+            Mark::Favourite if on => p.hidden = false,
+            _ => {}
         }
     }
     /// Make two single ports out of a pair.
@@ -202,7 +290,7 @@ impl Side {
         let Jack::Pair(n) = jack else { return };
         let name = self.0.iter().find(|p| p.jack == jack);
         let name = name.map(|p| p.name.clone()).unwrap_or_default();
-        let dc = self.dc(jack);
+        let port = self.marked(jack);
         for (c, side) in [(n, "L"), (n + 1, "R")] {
             let name = match name.is_empty() {
                 true => String::new(),
@@ -211,7 +299,7 @@ impl Side {
             self.put(Port {
                 jack: Jack::Mono(c),
                 name,
-                dc,
+                ..port.clone()
             });
         }
     }
@@ -221,7 +309,7 @@ impl Side {
         if jack.width() == 2 || !pair.there(channels) || !pair.valid() {
             return false;
         }
-        let (was, dc) = (self.0.clone(), self.dc(pair));
+        let (was, port) = (self.0.clone(), self.marked(pair));
         let find = |c: usize| was.iter().find(|p| p.jack == Jack::Mono(c as u8));
         let name = find(jack.first()).map(|p| p.name.clone());
         let name = name.unwrap_or_default();
@@ -238,11 +326,7 @@ impl Side {
         if let Some(p) = cut.cloned() {
             self.split(p.jack);
         }
-        self.put(Port {
-            jack: pair,
-            name,
-            dc,
-        });
+        self.put(Port { name, ..port });
         true
     }
     pub fn is_empty(&self) -> bool {
@@ -300,21 +384,61 @@ mod tests {
     fn a_port_that_passes_voltages_stays_marked() {
         use Jack::{Mono, Pair};
         let mut side = Side::default();
-        side.mark(Pair(2), true);
+        side.mark(Pair(2), Mark::Dc, true);
         assert!(side.dc(Pair(2)) && side.dc(Mono(3)) && !side.dc(Pair(3)));
         side.rename(Pair(2), "Gear");
         side.split(Pair(2));
         assert!(side.dc(Mono(2)) && side.dc(Mono(3)));
         assert_eq!(side.name(Mono(2)), "Gear L");
-        side.mark(Mono(3), false);
+        side.mark(Mono(3), Mark::Dc, false);
         assert!(side.join(Mono(2), 8));
         assert!(!side.dc(Pair(2)) && !side.dc(Mono(2)));
         // It is kept, and one without a mark is written as it always was.
         assert!(!serde_json::to_string(&side).unwrap().contains("dc"));
-        side.mark(Pair(2), true);
+        side.mark(Pair(2), Mark::Dc, true);
         let text = serde_json::to_string(&side).unwrap();
         let back: Side = serde_json::from_str(&text).unwrap();
         assert_eq!(back.sane(), side);
+    }
+
+    #[test]
+    fn hidden_ports_are_left_out_and_favourites_come_first() {
+        use Jack::{Mono, Pair};
+        let mut side = Side::default();
+        let jacks = |s: &Side, n| s.choice(n).iter().map(|p| p.jack).collect::<Vec<_>>();
+        assert_eq!(jacks(&side, 6), [Pair(0), Pair(2), Pair(4)]);
+        side.mark(Pair(4), Mark::Favourite, true);
+        side.mark(Pair(0), Mark::Hidden, true);
+        assert_eq!(jacks(&side, 6), [Pair(4), Pair(2)]);
+        assert_eq!(side.singles(6), [Mono(4), Mono(5), Mono(2), Mono(3)]);
+        assert_eq!(side.all(6).len(), 3, "they are still there");
+        // Both marks go along when channels are put together otherwise.
+        side.split(Pair(4));
+        side.rename(Mono(5), "Mic");
+        assert_eq!(jacks(&side, 6), [Mono(4), Mono(5), Pair(2)]);
+        side.mark(Mono(4), Mark::Favourite, false);
+        assert_eq!(jacks(&side, 6), [Mono(5), Pair(2), Mono(4)]);
+        side.split(Pair(0));
+        assert!(side.has(Mono(1), Mark::Hidden));
+        side.mark(Mono(1), Mark::Hidden, false);
+        assert!(side.join(Mono(0), 6));
+        assert!(!side.has(Pair(0), Mark::Hidden));
+        // One of them rules out the other.
+        side.mark(Pair(2), Mark::Hidden, true);
+        side.mark(Pair(2), Mark::Favourite, true);
+        assert!(!side.has(Pair(2), Mark::Hidden));
+        let text = serde_json::to_string(&side).unwrap();
+        let back: Side = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.sane(), side);
+        // Who has set none of it has a file as before.
+        let mut plain = Side::default();
+        plain.rename(Pair(0), "Desk");
+        let text = serde_json::to_string(&plain).unwrap();
+        assert_eq!(text, r#"[{"jack":{"pair":0},"name":"Desk"}]"#);
+        // A set of devices has the marks of each of them.
+        let set = Side::beside([(side, 6), (plain, 2)].into_iter());
+        assert_eq!(jacks(&set, 8), [Pair(2), Mono(5), Pair(0), Mono(4), Pair(6)]);
+        assert_eq!(set.name(Pair(6)), "Desk");
     }
 
     #[test]

@@ -83,22 +83,51 @@ A mix on more than one core asks the system for real-time priority, so that it g
 
 # page.audio
 title: Audio page
-see: page.audio-device, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-used, page.audio-missing, guide.audio-hardware, page.settings
-Everything about the audio device and its connectors, in six parts. “Page” goes through them: the device, the monitors, the connectors, hardware outside of the computer, what is in use, and the routes that are missing.
+see: page.audio-device, page.audio-set, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-used, page.audio-missing, page.audio-check, guide.audio-hardware, page.settings
+Everything about the audio device and its connectors, in eight parts. “Page” goes through them: the device, several devices as one, the monitors, the connectors, hardware outside of the computer, what is in use, the routes that are missing, and a check of the system.
 The settings here belong to the program and not to a project. Names of ports and the settings of the monitors are kept for each device, so that a device has its own again when you come back to it. If the open project asks for a connector that this device does not have, the page opens with the missing routes.
 If the device goes away, for example because its cable is pulled out, playback stops where it was, and a recording keeps what it has so far. The program keeps looking for the device and says when it is back.
 ! go.audio
 
 # page.audio-device
 title: Audio device
-see: page.audio, page.audio-monitors, page.engine, page.session, guide.audio-hardware
+see: page.audio, page.audio-set, page.audio-monitors, page.engine, page.session, guide.audio-hardware
 Which device the program plays on and listens to, how it is opened, and how late the sound is on its way.
-“Sound system” chooses between two ways: straight to the sound card, or through a sound server with the JACK interface. A server decides about the device, the rate and the buffer itself, and other programs can be connected to this one there. The names of your ports are shown to it as well.
+“Sound system” chooses between three ways: straight to the sound card, to [page.audio-set|several sound cards] as if they were one, or through a sound server with the JACK interface. A server decides about the device, the rate and the buffer itself, and other programs can be connected to this one there. The names of your ports are shown to it as well.
 A small buffer reacts faster to the notes that you play and to an input that you listen to. If “Dropouts” counts up, choose a larger one. The device can only be changed while nothing plays or records.
 - “Outputs open” and “Inputs open” say how many channels to use. All is right for most devices; fewer save some work on a device that has many.
 - The latencies are what the device tells about itself. A [page.audio-hardware|measurement] finds out what it does not tell.
 - “Follow it” starts and stops the song together with the transport of the server. “Control it” starts and stops that transport from here. Without a server neither does anything.
 ! go.audio-device
+
+# page.audio-set
+title: Several devices as one
+see: page.audio, page.audio-device, page.audio-connectors, page.audio-hardware, page.settings
+Play on one sound card and record from another, or use up to six of them together as one device with all of their inputs and outputs side by side.
+Press “Add a device” for each, then “Use it”. If the set is still empty, it begins with the devices that you use now. Choose a device in the list to say how many of its outputs and inputs belong to the set. The channels are numbered in the order of the list, and [page.audio-connectors|names of ports] stay with each device.
+## The clock
+Every sound card has a clock of its own, and no two run equally fast. One device gives the clock, and its sound is passed on as it is. The program finds out how the clocks of the others drift against it, and plays and records there a very little faster or slower. Ten seconds after the start each of them stays within 0.1 milliseconds, as far as the devices tell the truth about where they are. “Off the clock” shows how far it is now.
+Choose the best device for the clock. What a device that follows plays and records is resampled, so it is not the same to the last bit.
+## Latency
+Each device tells how long sound takes through it. The set waits for the slowest, so that all outputs are heard together and all inputs are recorded where they were played. What a device does not tell shows up in a [page.audio-hardware|measurement]: connect an output to one of its inputs, measure, and press “Use for its device”. “Added delay” is what was found, and you can change it by hand.
+## When something goes wrong
+A device that is pulled out leaves the others playing, and the line at the bottom says so. Its channels are silent until it is back, which the program notices by itself. If it was the one with the clock, another one takes over after a short gap.
+A device that runs dry has a gap of its own with a soft end and a soft start, and the others do not hear of it. When it is more than two milliseconds off, it jumps to the right place at once. “Its gaps” counts both, and so do the dropouts of the [page.audio-device|device].
+! go.audio-set
+
+# page.audio-check
+title: System check
+see: page.audio, page.audio-device, page.engine, guide.audio-hardware, page.sync
+Looks at what the computer has for sound without gaps, and says in plain words what to do where something is missing. Nothing is changed from here: every line only reads, and what it advises you do yourself in the settings of the system.
+A line that is marked is worth a look. Click it, or press <focus.raise>, to read all of it in the line at the bottom. “Look again” reads everything anew and names what is marked.
+- “Real-time priority” is the right to go ahead of everything else that the computer does. Most systems give it to the members of a group for audio. The page tells whether the threads that mix and the processes of plug-ins got it, which is only known after something has played.
+- “Limits of the user” are what the system allows you to have: memory that is kept from the disk, open files, and processes. Every plug-in needs some.
+- “Processor and timer” says whether the processor slows down to save power, and how exactly the system can wake a thread.
+- “The device as asked” compares the rate and the block of the [page.audio-device|device] with what you chose, and names other programs that have a sound card open.
+- “MIDI ports” lists the ports that are used for something and could not be opened.
+## The silent test
+“Silent test” sends a tone through the device for five seconds, at no level at all, and counts the times that it ran dry. Stop playback first. If there are gaps, choose a larger buffer, then look at the lines that are marked. No gap in a silent test does not promise one for a large song: look at “Dropouts” and at the [page.engine|load] while it plays.
+! go.audio-check
 
 # page.audio-monitors
 title: Monitors
@@ -116,6 +145,8 @@ see: page.audio, panel.track-ports, page.audio-monitors, page.audio-missing
 The inputs and outputs of the device as you want to see them everywhere in the program. “Side” goes from the inputs to the outputs.
 Choose a port in the list, then give it a name such as Singer or Synth. A right click on the port, or <focus.lower>, asks for the name at once, and an empty text takes the name away. Names are up to 24 letters long.
 Two channels that follow each other make a stereo port, until “Width” splits them into two single ones. The same control puts them together again. Tracks that use a port keep its channel, so renaming it breaks nothing.
+Hide what you never use with “Hidden”, and mark what you use most with “Favourite”. Wherever the program lets you choose an input or an output, hidden ports are left out and favourites come first. This page always shows all of them, and a track that already uses a hidden port keeps it.
+Names and marks belong to the device itself. A device that tells its serial number has them again on another socket, after another device was connected first, or under another name that the system gives it, and it is also found again when it was the chosen one. Two alike without a serial number are told apart by the socket that they are in.
 While the inputs are on show, their rows show the level that arrives. This is the easiest way to find out which socket a cable is in.
 “DC-coupled” is a note of yours: the port passes a voltage that stands still, as a [device.VoltSynth|control voltage] needs. Look it up in the manual of the audio device, because the program cannot find out. The note is kept for the device. It changes no sound, but it is shown wherever an output or an input for a voltage is chosen.
 ! go.audio-connectors
@@ -125,7 +156,7 @@ title: Hardware and round trip
 see: guide.audio-hardware, device.HardwareFx, device.HardwareSynth, page.takes, page.export
 Measures how long sound takes from an output of the device back to an input, and plays songs that use hardware in real time.
 Connect the two ports with a cable, choose them under “Plays on” and “Comes back on”, stop playback and start with “Measure”. A short burst of noise is played, so turn the speakers down if they are on that output. The result is exact to the sample. If nothing is found, check the cable, the ports and the levels.
-“Use as offset” moves later recordings by the part of the delay that the device does not know of. “Use as delay” gives the whole round trip to the hardware device that is chosen above it.
+“Use as offset” moves later recordings by the part of the delay that the device does not know of. “Use as delay” gives the whole round trip to the hardware device that is chosen above it. With [page.audio-set|several devices] “Use for its device” makes up for that part in the device whose input was measured, and leaves the others alone.
 ## Songs with hardware
 An effect or an instrument outside of the computer cannot play faster than it does. That is why the song is played once from start to end, and what comes back is kept until the project changes. <file.export-live> then exports the master, and the other two write stems or turn the selected track into audio. A [page.bounce|bounce] asks for the pass by itself if it needs one. Do not change the project during the pass; <transport.play> ends it early.
 ! go.audio-hardware audio.measure file.export-live file.stems-live track.bounce-live
@@ -311,6 +342,11 @@ The cue never gets into an export, a stem, a bounce or a recording of the master
 ## The crossfader
 Give each track or bus side A, side B or neither with <track.side>. “Position” then fades from one side to the other. What is on neither side is always heard. “Curve” chooses constant power, linear, or a sharp cut that keeps both sides at full level over most of the way.
 Unlike the cue, the crossfader is part of the mix. It gets into exports, and it can have a curve on the [page.automation|automation page].
+## How the metronome sounds
+<transport.click> turns the metronome on. “Sound” chooses between five sounds that the program makes itself, and “Volume” sets how loud it is. The first beat of a bar has the same sound on a higher pitch, until “First beat” gives it another one.
+“Accents” says which beats of a bar stand out, for each number of beats on its own. It begins with the meter at the cursor. Choose a “Beat” and then “Its accent”, or click “Whole bar” and type a sign for every beat: 1 for the first sound, + for a strong beat, a point for a plain one and - for silence. In a bar of six, 1.+.+. makes three pairs. A right click brings the usual accents back. The count-in before a recording has the accents as well, but leaves no beat out.
+All of this belongs to the program and not to a project. The metronome is in no export. <file.export-click> writes the beats to a file of their own, exactly as they are heard, for somebody who plays along elsewhere.
+! click.* file.export-click
 ! go.cue cue.*
 ! fade.*
 ! track.side track.side-back
