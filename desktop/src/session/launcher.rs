@@ -720,6 +720,7 @@ pub(super) fn splice(
     let path = temp.path().to_owned();
     Ok(Media {
         path,
+        rate: Rate::FILE,
         frames,
         bytes,
         peaks,

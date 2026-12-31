@@ -422,6 +422,7 @@ impl Exact {
             folders: _,
             // Belongs to the running program.
             cycle: _,
+            rate: _,
             play,
             launcher,
             quantum,

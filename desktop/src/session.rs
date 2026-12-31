@@ -94,6 +94,7 @@ pub mod stems;
 pub mod stemtypes;
 #[allow(dead_code)] // Classic has no histograms.
 pub mod spread;
+pub mod rate;
 #[cfg(test)]
 mod rate_tests;
 pub mod stretch;
@@ -111,6 +112,7 @@ pub(crate) mod wave;
 #[cfg(test)]
 pub use edits::pattern;
 pub use media::{Frames, Reader};
+pub use rate::{Kept, Rate};
 pub use tempo::{Bpm, Section};
 pub use timing::Marker;
 mod studio;
@@ -375,6 +377,8 @@ pub struct Lane {
 
 pub struct Media {
     pub path: PathBuf,
+    /// The rate of its frames.
+    pub rate: Rate,
     pub frames: u64,
     bytes: u64,
     pub peaks: Vec<f32>,
@@ -417,6 +421,9 @@ pub struct Session {
     /// Named places, in order of time.
     pub cues: Vec<range::Flag>,
     pub info: Box<range::Info>,
+    /// What its frames are counted at. Belongs to the running program: files and
+    /// the editor count at the rate of files, the engine at its own.
+    pub rate: Rate,
     /// Part of the arrangement that looped playback repeats, instead of all of
     /// it. Belongs to the running program and is not saved.
     pub cycle: Option<(u64, u64)>,
@@ -640,6 +647,7 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
     }
     Ok(Media {
         path: path.into(),
+        rate: Rate::FILE,
         frames,
         bytes: path.metadata()?.len(),
         peaks,
@@ -735,6 +743,7 @@ impl Default for Session {
             folders: vec![],
             cues: vec![],
             info: Default::default(),
+            rate: Rate::FILE,
             cycle: None,
             mappings: vec![],
             globals: Default::default(),
@@ -824,6 +833,8 @@ impl Session {
     /// files and project folders by mistake.
     fn manifest(&self) -> (Manifest, Vec<Arc<Media>>, crate::audio::plugins::Store) {
         let Self {
+            // What is edited and saved counts at the rate of files.
+            rate: _,
             play,
             launcher,
             routing,
@@ -994,6 +1005,7 @@ impl Session {
             folders: m.folders,
             cues: m.cues,
             info: m.info,
+            rate: Rate::FILE,
             cycle: None,
             mappings: m.mappings,
             globals: m.globals,

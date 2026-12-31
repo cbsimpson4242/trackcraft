@@ -18,8 +18,6 @@ pub const QUARTER: u64 = 960_000_000;
 const LAST: u64 = 500_000 * QUARTER;
 pub const MAX_POINTS: usize = 4096;
 pub const MAX_METERS: usize = 512;
-/// Frames a quarter note takes, times the tempo.
-const MINUTE: f64 = RATE as f64 * 60.;
 
 // ---------------------------------------------------------------------- tempo
 
@@ -66,9 +64,13 @@ impl Bpm {
     pub fn playable(self) -> bool {
         (Self::whole(5)..=Self::whole(2664)).contains(&self)
     }
-    /// Frames of a quarter note.
+    /// Frames of a quarter note at the rate of files.
     pub fn beat(self) -> f64 {
-        MINUTE / self.f64()
+        self.beat_at(Rate::FILE)
+    }
+    /// The same at another rate.
+    pub fn beat_at(self, rate: Rate) -> f64 {
+        rate.f64() * 60. / self.f64()
     }
     /// This many times the tempo, for notes that keep their beats.
     pub fn scaled(self, by: f64) -> Self {
@@ -271,6 +273,8 @@ pub struct Section {
     /// Quarter notes from the last meter change to its start. Bars are counted
     /// from there.
     pub lead: f64,
+    /// What its frames are counted at.
+    pub rate: Rate,
 }
 impl Default for Section {
     fn default() -> Self {
@@ -291,7 +295,24 @@ impl Section {
         exact: 0.,
         span: f64::INFINITY,
         lead: 0.,
+        rate: Rate::FILE,
     };
+    /// Such a one for frames at another rate.
+    pub const fn begin(rate: Rate) -> Self {
+        Self {
+            end: rate.most() + 1,
+            rate,
+            ..Self::START
+        }
+    }
+    /// Frames a quarter note takes, times the tempo.
+    fn minute(&self) -> f64 {
+        self.rate.f64() * 60.
+    }
+    /// Quarter notes in a frame at its first tempo.
+    pub fn step(&self) -> f64 {
+        self.bpm.f64() / (60. * self.rate.f64())
+    }
     /// One tempo from start to end.
     pub fn steady(&self) -> bool {
         self.bpm == self.to
@@ -308,17 +329,17 @@ impl Section {
     pub fn bend(&self) -> f64 {
         match self.steady() {
             true => 0.,
-            false => self.slope() / MINUTE,
+            false => self.slope() / self.minute(),
         }
     }
     /// Quarter notes from its start to a frame.
     pub fn gone(&self, frame: f64) -> f64 {
         let (t, b) = (frame - self.exact, self.bpm.f64());
         if self.steady() {
-            return t * b / MINUTE;
+            return t * b / self.minute();
         }
         let k = self.slope();
-        b / k * (t * k / MINUTE).xexp_m1()
+        b / k * (t * k / self.minute()).xexp_m1()
     }
     /// This section as a device sees it at a frame: a plain one, in one tempo
     /// and with a beat known exactly at a whole frame. On a ramp it is the line
@@ -350,12 +371,12 @@ impl Section {
     pub fn after(&self, quarters: f64) -> f64 {
         let b = self.bpm.f64();
         if self.steady() {
-            return self.exact + quarters * MINUTE / b;
+            return self.exact + quarters * self.minute() / b;
         }
         let k = self.slope();
         // Far before a ramp that speeds up there is no such place.
         let x = (k * quarters / b).max(-0.999);
-        self.exact + MINUTE / k * x.xln_1p()
+        self.exact + self.minute() / k * x.xln_1p()
     }
     /// The place of a quarter note of the project, between frames.
     pub fn frame_at(&self, beat: f64) -> f64 {
@@ -434,7 +455,7 @@ pub fn beat(map: &[Section], frame: f64) -> f64 {
     let i = map.partition_point(|s| s.exact <= frame).max(1) - 1;
     let s = &map[i];
     match frame < s.exact && !s.steady() {
-        true => s.beats + (frame - s.exact) / s.bpm.beat(),
+        true => s.beats + (frame - s.exact) / s.bpm.beat_at(s.rate),
         false => s.beat_at(frame),
     }
 }
@@ -443,13 +464,13 @@ pub fn place(map: &[Section], beat: f64) -> f64 {
     let i = map.partition_point(|s| s.beats <= beat).max(1) - 1;
     let s = &map[i];
     match beat < s.beats && !s.steady() {
-        true => s.exact + (beat - s.beats) * s.bpm.beat(),
+        true => s.exact + (beat - s.beats) * s.bpm.beat_at(s.rate),
         false => s.frame_at(beat),
     }
 }
 /// The frame something on a beat falls on.
 pub fn frame(map: &[Section], beat: f64) -> u64 {
-    place(map, beat).round().clamp(0., MAX_FRAMES as f64) as u64
+    place(map, beat).round().clamp(0., most(map) as f64) as u64
 }
 /// The frame a length in quarter notes from some frame ends on.
 pub fn ahead(map: &[Section], from: u64, quarters: f64) -> u64 {
@@ -458,7 +479,11 @@ pub fn ahead(map: &[Section], from: u64, quarters: f64) -> u64 {
 /// Where the meter in force at section `i` ends.
 fn meter_end(map: &[Section], i: usize) -> u64 {
     let next = map[i + 1..].iter().find(|s| s.lead == 0.);
-    next.map_or(MAX_FRAMES + 1, |s| s.frame)
+    next.map_or(most(map) + 1, |s| s.frame)
+}
+/// The last frame that there can be at the rate of a map.
+fn most(map: &[Section]) -> u64 {
+    map[0].rate.most()
 }
 /// The place of a line of the grid that section `i` belongs to.
 fn ruled(map: &[Section], i: usize, quarters: f64) -> f64 {
@@ -520,7 +545,7 @@ pub fn bars(map: &[Section], from: u64, to: u64) -> Vec<(u64, u64)> {
             out.push((at, self::at(map, at).count(at).0));
         }
         at = next_line(map, at, Section::measure);
-        if at >= MAX_FRAMES {
+        if at >= most(map) {
             break;
         }
     }
@@ -530,7 +555,7 @@ pub fn bars(map: &[Section], from: u64, to: u64) -> Vec<(u64, u64)> {
 /// every second, fourth and so on. Gives frame, bar and beat from zero.
 pub fn ruler(map: &[Section], from: u64, to: u64, gap: f64) -> Vec<(u64, u64, u64)> {
     let step = |s: &Section| {
-        let width = s.bpm.max(s.to).beat();
+        let width = s.bpm.max(s.to).beat_at(s.rate);
         let mut step = s.unit();
         if step * width < gap {
             step = s.measure();
@@ -542,7 +567,7 @@ pub fn ruler(map: &[Section], from: u64, to: u64, gap: f64) -> Vec<(u64, u64, u6
     };
     let mut out = vec![];
     let mut at = last_line(map, from, step);
-    while at < to.min(MAX_FRAMES) {
+    while at < to.min(most(map)) {
         let (bar, beat, _) = self::at(map, at).count(at);
         out.push((at, bar, beat));
         at = next_line(map, at, step);
@@ -556,7 +581,7 @@ pub fn bar(map: &[Section], number: u64) -> u64 {
     let i = map.iter().position(|s| s.bar == map[i].bar).unwrap_or(i);
     let n = number.saturating_sub(map[i].bar) as f64;
     let at = ruled(map, i, n * map[i].measure()).round() as u64;
-    at.min(meter_end(map, i)).min(MAX_FRAMES)
+    at.min(meter_end(map, i)).min(most(map))
 }
 
 const PPQ: f64 = sequence::PPQ as f64;
@@ -610,7 +635,7 @@ impl Session {
     pub fn sections(&self) -> Vec<Section> {
         match self.tempo.is_default() {
             true => self.classic_sections(),
-            false => compile(&self.points(), &self.meters()),
+            false => compile(&self.points(), &self.meters(), self.rate),
         }
     }
     /// The section at a frame, with the number of the bar that it starts in.
@@ -645,7 +670,7 @@ impl Session {
         Counter {
             zero: map.as_ref().map_or(0., |m| beat(m, from as f64)),
             from: from as f64,
-            per: PPQ / seq.beat(),
+            per: PPQ / seq.beat_at(self.rate),
             map,
         }
     }
@@ -800,13 +825,14 @@ fn tidy(points: &[Point]) -> Vec<Point> {
 }
 
 /// Sections from points and meters. Both start at zero.
-fn compile(points: &[Point], meters: &[Meter]) -> Vec<Section> {
+fn compile(points: &[Point], meters: &[Meter], rate: Rate) -> Vec<Section> {
     let mut out: Vec<Section> = Vec::with_capacity(points.len() + meters.len());
     let mut turns: Vec<u64> = points.iter().map(|p| p.at).collect();
     turns.extend(meters.iter().map(|m| m.at));
     turns.sort_unstable();
     turns.dedup();
     let (mut p, mut m) = (0, 0);
+    let last = rate.most();
     let mut bar = 1;
     let mut exact = 0f64;
     for (i, &at) in turns.iter().enumerate() {
@@ -834,7 +860,7 @@ fn compile(points: &[Point], meters: &[Meter]) -> Vec<Section> {
         let s = Section {
             beats: beat_of(at),
             frame: exact.round() as u64,
-            end: MAX_FRAMES + 1,
+            end: last + 1,
             bpm: Bpm::from(speed(at)),
             meter: meter.over,
             bar,
@@ -843,13 +869,14 @@ fn compile(points: &[Point], meters: &[Meter]) -> Vec<Section> {
             exact,
             span,
             lead: beat_of(at - meter.at),
+            rate,
         };
-        if let Some(last) = out.last_mut() {
-            last.end = s.frame;
+        if let Some(old) = out.last_mut() {
+            old.end = s.frame;
         }
-        if s.frame > MAX_FRAMES {
-            if let Some(last) = out.last_mut() {
-                last.end = MAX_FRAMES + 1;
+        if s.frame > last {
+            if let Some(old) = out.last_mut() {
+                old.end = last + 1;
             }
             break;
         }

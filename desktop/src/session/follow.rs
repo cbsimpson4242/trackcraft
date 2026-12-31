@@ -100,7 +100,7 @@ pub fn after(map: &[Section], lap: Option<Lap>, at: u64, bars: u16, beats: u8) -
         let here = lap.map_or(now, |lap| lap.timeline(now));
         let s = tempo::at(map, here);
         // One frame is as close to a line as rounding leaves anything.
-        let frame = |at: u64| s.speed(at as f64) / (60. * RATE as f64);
+        let frame = |at: u64| s.speed(at as f64) / (60. * s.rate.f64());
         // Count from a sixteenth, so that rounding never adds up.
         let from = s.lead + s.gone(here as f64);
         let near = (from * 4.).round() / 4.;

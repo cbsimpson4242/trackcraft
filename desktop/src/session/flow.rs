@@ -79,6 +79,10 @@ impl Flow {
     pub(super) fn whole(map: &Arc<[Section]>) -> Option<Self> {
         (!even_map(map)).then(|| Self::new(0., EVEN, map.clone()))
     }
+    /// Of the frames of its map.
+    pub(super) fn rate(&self) -> Rate {
+        self.map.first().map_or(Rate::FILE, |s| s.rate)
+    }
     fn settle(&mut self) {
         self.origin = place(&self.map, self.zero()).round() as i64;
     }
@@ -141,6 +145,7 @@ impl Flow {
                 bar: 1,
                 meter: 4,
                 under: 4,
+                rate: s.rate,
             }
         };
         let mut out: Vec<_> = self.map[first..].iter().map(cut).collect();

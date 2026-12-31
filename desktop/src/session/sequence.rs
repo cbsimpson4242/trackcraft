@@ -1299,6 +1299,7 @@ fn patch(
     drop(out);
     let path = temp.path().to_owned();
     Ok(Some(Media {
+        rate: old.rate,
         bytes: path.metadata()?.len(),
         path,
         frames: old.frames,

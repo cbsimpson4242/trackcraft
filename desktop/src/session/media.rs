@@ -168,6 +168,7 @@ impl Media {
         let bytes = self.store(file.as_file_mut())?;
         Ok(Arc::new(Media {
             path: file.path().into(),
+            rate: self.rate,
             frames: self.frames,
             bytes,
             peaks: self.peaks.clone(),
@@ -427,6 +428,7 @@ impl Build {
         {
             return Ok(Media {
                 path: base.path.clone(),
+                rate: base.rate,
                 frames: base.frames,
                 bytes: base.bytes,
                 peaks: base.peaks.clone(),
@@ -440,6 +442,7 @@ impl Build {
         }
         let mut out = Media {
             path: base.path.clone(),
+            rate: base.rate,
             frames: self.frames,
             bytes: header(self.frames)?.len() as u64 + self.frames * 8,
             peaks: vec![],
