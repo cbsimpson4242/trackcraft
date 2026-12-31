@@ -17,12 +17,12 @@ const FOLDS: f32 = 1.6;
 /// rounder than one.
 const REST: f32 = 0.14;
 
-pub(super) fn falls(s: &Strike, long: f32) -> [f32; 4] {
+pub(super) fn falls(s: &Strike, long: f32, rate: Rate) -> [f32; 4] {
     [
         long,
-        frames(70.),
-        frames(between(15., 600., s.knobs[2])),
-        frames(14.),
+        rate.ms(70.),
+        rate.ms(between(15., 600., s.knobs[2])),
+        rate.ms(14.),
     ]
 }
 
@@ -40,7 +40,7 @@ impl Hit {
         out: &mut [[f32; 2]],
         side: &mut [[f32; 2]],
     ) {
-        let (k, at) = (s.knobs, self.at);
+        let (k, at, rate) = (s.knobs, self.at, self.rate);
         let sine = &tables().sine;
         let amount = (k[0] * 5.5).xexp2() - 1.;
         // `out` holds the slow noise until it is written over.
@@ -63,7 +63,7 @@ impl Hit {
             let x = lerp(x, bent, (k[1] * 4.).min(1.));
             // The tone goes on underneath after the stroke, pushed about by
             // slow noise, and swells while the stroke fades.
-            let t = (at + i as u64) as f32 / FS;
+            let t = (at + i as u64) as f32 / rate.f32();
             let swell = 1. - (-t / 0.09).xexp();
             let low = read(sine, self.phase[1].wrapping_add(turns(slow * k[4] * 2.5)));
             self.phase[0] = self.phase[0].wrapping_add(step(add));

@@ -4,15 +4,16 @@
 //! voices in `percussion.rs`.
 use super::{
     dsp::{
-        hash, lerp, level, read, soften, step, tables, Decay, Filter, Noise, FS, REACH, SIZE, TICK,
+        hash, lerp, level, read, soften, step, tables, Decay, Filter, Noise, REACH, SIZE, TICK,
     },
     params::*,
     percussion::{self, Hit, Strike},
-    sampler::{Reel, Tape},
+    sampler::{pace, Reel, Tape},
     single::{punch, stress},
     voices::{Layer, Mods, Sound as Voice, Start, LAYERS},
     Group, Layout, Pad, Program, Wave,
 };
+use crate::session::rate::Rate;
 use crate::audio::exact::Exact;
 use crate::{
     audio::modulation::rush::{runs, Rushes},
@@ -154,6 +155,7 @@ impl Settings {
 }
 #[derive(Clone)]
 pub struct Set {
+    rate: Rate,
     base: u8,
     pub soft: bool,
     samples: [Option<u16>; PADS],
@@ -172,6 +174,7 @@ impl Set {
     }
     pub fn new(pads: &[Pad]) -> Self {
         Self {
+            rate: Rate::default(),
             base: 36,
             soft: false,
             samples: from_fn(|i| pads.get(i).and_then(|p| p.sample)),
@@ -185,6 +188,7 @@ impl Set {
         }
     }
     pub fn read(&mut self, r: &mut Reader) {
+        self.rate = r.rate();
         self.base = r.raw() as u8;
         self.soft = r.index() == 1;
         let level = r.gain();
@@ -250,25 +254,26 @@ impl Set {
     }
     /// Frames until a pad is silent.
     fn length(&self, waves: &[Wave], pad: usize, take: usize, lowest: f32) -> u64 {
-        let s = &self.pads[pad];
+        let (s, rate) = (&self.pads[pad], self.rate);
         if s.strike.model > 0 {
-            return s.strike.length();
+            return s.strike.length(rate);
         }
-        let decay = s.decay.max(5.) * FS / 1000.;
+        let decay = rate.ms(s.decay.max(5.));
         let frames = match s.engine {
             0 => 0.,
             SAMPLE => {
                 let all = self.wave(waves, pad, take).map_or(0, |w| w.len() / 2);
                 let speed = ((s.tune + lowest.min(0.) - 2.) / 12.).xexp2();
-                let all = all as f32 * (1. - s.start) / speed + REACH as f32;
+                let speed = speed * pace(rate) as f32;
+                let all = all as f32 * (1. - s.start) / speed + rate.of(REACH) as f32;
                 if s.decay >= WHOLE {
                     all
                 } else {
                     all.min(decay * 1.2)
                 }
             }
-            5 => decay * 1.2 + 0.08 * FS,
-            CLASSIC => return (FS * 7. / classic_decay(s.key) * s.stretch()) as u64,
+            5 => decay * 1.2 + 0.08 * rate.f32(),
+            CLASSIC => return (rate.f32() * 7. / classic_decay(s.key) * s.stretch()) as u64,
             _ => decay * 1.2,
         };
         frames as u64
@@ -352,9 +357,6 @@ pub struct Sound {
     frame: usize,
 }
 impl Sound {
-    fn frames(ms: f32) -> f32 {
-        ms * FS / 1000.
-    }
     /// A pulse without its harmonics above hearing.
     #[inline(always)]
     fn pulse(table: &[f32; SIZE + 1], phase: u32) -> f32 {
@@ -367,17 +369,17 @@ impl Voice for Sound {
         let pad = s.layer as usize % PADS;
         let x = &set.pads[pad];
         let accent = punch(s.velocity, x.accent);
-        let c = x.knobs[2];
-        let long = Self::frames(x.decay.max(5.));
+        let (c, rate) = (x.knobs[2], p.rate);
+        let long = rate.ms(x.decay.max(5.));
         // How fast each part of the sound falls.
         let decay = match x.engine {
-            2 => [long, Self::frames(8.), 1.],
-            3 => [long * lerp(0.2, 1., c), long, Self::frames(4.)],
-            4 | 8 => [long, Self::frames(6.), long * 0.5],
-            5 => [long, Self::frames(9.), 1.],
-            6 => [long, Self::frames(18.), 1.],
-            7 => [long, Self::frames(20.), 1.],
-            9 => [long, long * 0.5, Self::frames(6.)],
+            2 => [long, rate.ms(8.), 1.],
+            3 => [long * lerp(0.2, 1., c), long, rate.ms(4.)],
+            4 | 8 => [long, rate.ms(6.), long * 0.5],
+            5 => [long, rate.ms(9.), 1.],
+            6 => [long, rate.ms(18.), 1.],
+            7 => [long, rate.ms(20.), 1.],
+            9 => [long, long * 0.5, rate.ms(6.)],
             _ => [long; 3],
         };
         let mut tape = Tape::default();
@@ -400,23 +402,23 @@ impl Voice for Sound {
                     0
                 }
             }),
-            noise: Noise::new(s.seed),
+            noise: Noise::at(s.seed, rate),
             decay: decay.map(Decay::new),
             sweep: 1.,
-            filter: Filter::default(),
+            filter: Filter::new(rate),
             tape,
             level: match set.chained >> pad & 1 {
                 0 => lerp(1., s.velocity, x.velocity) * stress(accent).0,
                 _ => 0.,
             },
             pressure: 1.,
-            hit: (x.strike.model > 0).then(|| Hit::new(&x.strike, s.seed)),
+            hit: (x.strike.model > 0).then(|| Hit::new(&x.strike, s.seed, rate)),
             punch: accent,
             open: [1.; 2],
             frame: 0,
         }
     }
-    fn look(&mut self, set: &Set, _: &Program, m: &Mods) {
+    fn look(&mut self, set: &Set, p: &Program, m: &Mods) {
         let x = &set.pads[self.pad];
         let [a, b, ..] = x.knobs;
         self.pitch = m.pitch - m.key as f32 + x.tune;
@@ -455,7 +457,7 @@ impl Voice for Sound {
             9 => 10.,
             _ => 1.,
         };
-        self.sweep *= (-(TICK as f32) / Self::frames(time)).xexp();
+        self.sweep *= (-(TICK as f32) / p.rate.ms(time)).xexp();
     }
     fn rush(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let x = &set.pads[self.pad];
@@ -479,7 +481,8 @@ impl Sound {
         let x = &set.pads[self.pad];
         let [a, b, c, d] = x.knobs;
         let t = tables();
-        let hertz = |f: f32| f / FS * (self.pitch / 12.).xexp2();
+        let rate = p.rate;
+        let hertz = |f: f32| f / rate.f32() * (self.pitch / 12.).xexp2();
         let drive = |x: f32, d: f32| {
             if d > 0. {
                 soften(x * (1. + d * 8.)) / (1. + d * 8.).sqrt()
@@ -496,7 +499,7 @@ impl Sound {
                         repeat: None,
                         fade: 0,
                     };
-                    let speed = (self.pitch as f64 / 12.).xexp2();
+                    let speed = (self.pitch as f64 / 12.).xexp2() * pace(rate);
                     self.tape.play(wave, &reel, speed, out);
                 }
                 self.filter.run(out);
@@ -579,12 +582,12 @@ impl Sound {
             }
             5 => {
                 // A few hands, then the room.
-                let gap = Self::frames(lerp(4., 18., a));
+                let gap = rate.ms(lerp(4., 18., a));
                 for (i, y) in out.iter_mut().enumerate() {
                     let at = (self.at + i as u64) as f32;
                     let hand = (at / gap).floor();
                     let burst = if hand < 3. {
-                        (-(at - hand * gap) / Self::frames(2.5)).xexp()
+                        (-(at - hand * gap) / rate.ms(2.5)).xexp()
                     } else {
                         0.
                     };
@@ -635,8 +638,8 @@ impl Sound {
                 let fall = classic_decay(x.key) / x.stretch();
                 for (i, y) in out.iter_mut().enumerate() {
                     let i = self.at + i as u64;
-                    let level = (-fall * (i as f32 / FS)).xexp() * 0.7;
-                    let z = classic(x.key, i) * level;
+                    let level = (-fall * (i as f32 / rate.f32())).xexp() * 0.7;
+                    let z = classic(x.key, i, rate) * level;
                     *y = [y[0] + z, y[1] + z];
                 }
             }

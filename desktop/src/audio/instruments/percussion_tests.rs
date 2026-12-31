@@ -105,7 +105,7 @@ fn every_drum_voice_is_one_of_its_own_and_starts_and_ends_in_silence() {
             decay: MODELS[model].decay,
             knobs: [0.; 6],
         }
-        .length() as usize;
+        .length(Rate::FILE) as usize;
         assert_eq!(peak(&x[end..]), 0., "{name}");
         assert!(x.iter().flatten().all(|v| !v.is_subnormal()), "{name}");
         // The same hit is the same, whatever the blocks.
@@ -319,7 +319,7 @@ fn a_tail_takes_no_longer_than_a_start() {
             decay: 60.,
             knobs,
         };
-        let mut hit = Hit::new(&s, 5);
+        let mut hit = Hit::new(&s, 5, Rate::FILE);
         let mut out = [[0f32; 2]; TICK];
         for tick in 0..30_000 {
             hit.look(&s, 0., 0.);

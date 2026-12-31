@@ -2,14 +2,18 @@
 //! What pages draw, computed by the code that plays it.
 use super::{
     analog,
-    dsp::{hash, spread, Adsr, FS, TICK},
+    dsp::{hash, spread, Adsr, TICK},
     motion::{self, MOST},
     operators,
     params::Reader,
     percussion::{Hit, Strike},
-    Kind, Patch, RATE,
+    Kind, Patch,
 };
+use crate::session::rate::Rate;
 use crate::audio::modular::dsp::{table, Blend};
+
+/// Pictures are made for this one, wherever they count frames.
+const RATE: Rate = Rate::FILE;
 
 /// One cycle of oscillator or operator `i` from 1, at `t` from 0 to 1.
 pub fn cycle(p: &Patch, i: usize, t: f32) -> f32 {
@@ -64,8 +68,8 @@ pub fn envelope(p: &Patch, prefix: &str) -> Adsr {
         _ => 0.,
     };
     Adsr {
-        hold: hold * FS / 1000.,
-        ..Reader::new(&values, 120.).envelope().0
+        hold: RATE.ms(hold),
+        ..Reader::new(&values, 120., RATE).envelope().0
     }
 }
 /// The highest level in each of `n` parts of a hit on the drum voice, from its
@@ -78,12 +82,12 @@ pub fn hit(p: &Patch, n: usize) -> Vec<f32> {
         decay: get("hit.decay"),
         knobs,
     };
-    let len = strike.length().max(1) as usize;
+    let len = strike.length(RATE).max(1) as usize;
     let mut out = vec![0f32; n];
-    let mut hit = Hit::new(&strike, 1);
+    let mut hit = Hit::new(&strike, 1, RATE);
     let mut block = [[0f32; 2]; TICK];
     // Long tails are looked at in part, as nobody sees more of them.
-    let most = len.min(RATE as usize * 3);
+    let most = len.min(RATE.usize() * 3);
     for at in (0..most).step_by(TICK) {
         hit.look(&strike, get("hit.tune") + get("hit.fine") / 100., 0.);
         hit.render(&strike, &mut block);
@@ -107,13 +111,13 @@ pub struct Speck {
 /// settings as those that are heard.
 pub fn cloud(p: &Patch, frames: u64, place: f32) -> Vec<Speck> {
     let get = |id: &str| p.get(id).unwrap_or(0.);
-    let (size, density) = (get("grains.size") * FS / 1000., get("grains.density"));
-    let count = (size * density / FS).ceil().clamp(1., MOST as f32) as u32;
+    let (size, density) = (RATE.ms(get("grains.size")), get("grains.density"));
+    let count = (size * density / RATE.f32()).ceil().clamp(1., MOST as f32) as u32;
     let whole = frames.max(1) as f32;
     (0..count)
         .map(|i| {
             let draw = |k: u32| spread(hash(77 + k, i));
-            let off = get("spray.position") * FS / 1000. * draw(1);
+            let off = RATE.ms(get("spray.position")) * draw(1);
             let ratio = (get("spray.pitch") * draw(2) / 12.).exp2();
             Speck {
                 at: (place + off / whole).clamp(0., 1.),

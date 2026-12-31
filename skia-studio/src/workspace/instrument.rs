@@ -3,6 +3,7 @@
 //! made from the same settings that the engine plays.
 use super::*;
 use crate::{
+    session::Rate,
     audio::instruments::{
         dsp::{response, Adsr, Slow},
         parts_picture, pictures, Kind, Patch, PADS,
@@ -334,7 +335,7 @@ fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
         if open {
             1.
         } else {
-            response(mode, cutoff, resonance, f)
+            response(mode, cutoff, resonance, f, Rate::FILE)
         }
     };
     curve(d, area, accent, cutoff, gain);

@@ -11,7 +11,8 @@
 //! * [`Score`] knows all events beforehand. It renders voices on several
 //!   threads, and only those that an edit has changed.
 //!
-//! Everything runs at 48 kHz. A voice looks at slow changes every
+//! A [`Program`] knows the rate that it plays at. A voice looks at slow changes
+//! every
 //! [`dsp::TICK`] frames of its own life, and starts and ends on any frame, so
 //! the size of a block changes nothing.
 use super::{
@@ -20,7 +21,11 @@ use super::{
     wavetable::Own as Waves,
 };
 use crate::audio::exact::Exact;
-use crate::session::{self, control::Book, sequence::Sequence, tempo, Bpm, Section, RATE};
+#[cfg(test)]
+use crate::session::RATE;
+use crate::session::{
+    self, control::Book, rate::Rate, sequence::Sequence, tempo, Bpm, Section,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -70,7 +75,7 @@ pub use worth::VALUES;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::{PadLine, Score};
 pub use voices::{
-    still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_STACK, MAX_VOICES,
+    last, still, Act, Curve, Curves, Event, Host, Lane, Shape, MAX_STACK, MAX_VOICES,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,6 +518,7 @@ enum Set {
 /// A patch made ready to play.
 #[derive(Clone)]
 pub struct Program {
+    pub rate: Rate,
     kind: Option<Kind>,
     values: Vec<f32>,
     /// Sets this track's random choices apart from other tracks.
@@ -539,7 +545,18 @@ impl Program {
             _ => [0.; worth::VALUES],
         }
     }
+    #[cfg(test)]
     pub fn new(patch: &Patch, waves: Vec<Wave>, seed: u32, bpm: impl Into<Bpm>) -> Result<Self> {
+        Self::at_rate(patch, waves, seed, bpm, Rate::FILE)
+    }
+    /// Everything that voices need at this rate.
+    pub fn at_rate(
+        patch: &Patch,
+        waves: Vec<Wave>,
+        seed: u32,
+        bpm: impl Into<Bpm>,
+        rate: Rate,
+    ) -> Result<Self> {
         let frames: Vec<_> = waves.iter().map(|w| w.len() as u64 / 2).collect();
         ensure!(patch.fits(&frames), "Missing sample for this instrument");
         dsp::tables();
@@ -559,6 +576,7 @@ impl Program {
             }
         };
         let mut out = Self {
+            rate,
             kind: Some(patch.kind),
             values,
             seed,
@@ -576,8 +594,14 @@ impl Program {
         Ok(out)
     }
     /// One of the three instruments that came before the collection.
-    pub(crate) fn classic(seq: &Sequence, voice: session::Voice, source: Wave) -> Self {
+    pub(crate) fn classic(
+        seq: &Sequence,
+        voice: session::Voice,
+        source: Wave,
+        rate: Rate,
+    ) -> Self {
         Self {
+            rate,
             kind: None,
             values: vec![],
             seed: 0,
@@ -585,7 +609,7 @@ impl Program {
             pulse: None,
             waves: vec![source],
             tables: [None, None],
-            set: Set::Classic(Box::new(classic::Set::new(seq, voice))),
+            set: Set::Classic(Box::new(classic::Set::new(seq, voice, rate))),
         }
     }
     /// Follow a changing tempo. The clock of the voices begins at `place` on
@@ -622,7 +646,7 @@ impl Program {
         let one = tempo::at(&p.map, from.max(0) as u64);
         let bpm = match one.steady() && (from + TICK) as u64 <= one.end {
             true => one.bpm.f64(),
-            false => (beat(from + TICK) - beat(from)) * dsp::FS as f64 * 60. / TICK as f64,
+            false => (beat(from + TICK) - beat(from)) * self.rate.f64() * 60. / TICK as f64,
         };
         self.paced(bpm as f32);
         Some(clock + (from + TICK - frame) as u64)
@@ -633,7 +657,7 @@ impl Program {
             return;
         };
         let beat = |clock: u64| tempo::beat(&p.map, (clock as i64 + p.place) as f64);
-        let minutes = (to - from) as f64 / (dsp::FS as f64 * 60.);
+        let minutes = (to - from) as f64 / (self.rate.f64() * 60.);
         let bpm = (beat(to) - beat(from)) / minutes;
         self.paced(bpm as f32);
     }
@@ -889,7 +913,7 @@ impl Program {
         each.fold(self.tail(), u64::max)
     }
     fn refresh(&mut self) {
-        let mut r = params::Reader::new(&self.values, self.bpm).winding(self.pulse.is_some());
+        let mut r = params::Reader::new(&self.values, self.bpm, self.rate).winding(self.pulse.is_some());
         match &mut self.set {
             Set::Analog(s) => s.read(&mut r),
             Set::Operators(s) => s.read(&mut r),
@@ -974,7 +998,7 @@ pub(super) fn warm() {
 /// Whether a source file can be used from where it is. Longer ones are read
 /// through the page cache instead of a copy in memory.
 pub fn copied(frames: u64) -> bool {
-    frames <= RATE as u64 * 60
+    frames <= Rate::FILE.u64() * 60
 }
 
 /// Whether what a lane's instrument plays depends on the project's key, now or

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Where the partials of a spectrum go: apart from each other or together
 //! around a centre, and to the notes of the project's key.
-use super::{dsp::FS, params::*};
+use super::params::*;
 use crate::audio::exact::Exact;
-use crate::session::key::Key;
+use crate::session::{key::Key, rate::Rate};
 
 pub const PARTIALS: &[Param] = &[
     amount("spread", "Spread", 0.),
@@ -39,12 +39,12 @@ impl Partials {
     }
     /// For windows of `n` frames that are read at `speed`, of a recording
     /// whose partials lie `apart`, as a share of the sample rate.
-    pub fn warp(&self, n: usize, speed: f64, apart: f32) -> Option<Warp> {
+    pub fn warp(&self, n: usize, speed: f64, apart: f32, rate: Rate) -> Option<Warp> {
         if self.still() {
             return None;
         }
         // Hertz that are heard of each bin.
-        let wide = FS as f64 * speed / n as f64;
+        let wide = rate.f64() * speed / n as f64;
         let center = match self.center {
             Some(hertz) => hertz as f64 / wide,
             None => apart as f64 * n as f64,

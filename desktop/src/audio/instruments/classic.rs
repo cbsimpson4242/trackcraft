@@ -6,6 +6,7 @@ use super::{
     voices::{Layer, Mods, Sound as Voice, Start},
     Program, Wave,
 };
+use crate::session::rate::Rate;
 use crate::session::{
     self,
     notefx::Cue,
@@ -16,17 +17,18 @@ use crate::session::{
 pub struct Set {
     seq: Sequence,
     voice: session::Voice,
+    rate: Rate,
 }
 impl Set {
-    pub fn new(seq: &Sequence, voice: session::Voice) -> Self {
+    pub fn new(seq: &Sequence, voice: session::Voice, rate: Rate) -> Self {
         let mut seq = seq.clone();
         seq.notes.clear();
         // Fades need to know where a note ends. A live one does not.
         seq.inside = false;
-        Self { seq, voice }
+        Self { seq, voice, rate }
     }
     fn tone<'a>(&'a self, wave: &'a [f32]) -> Tone<'a> {
-        Tone::new(&self.seq, self.voice, wave)
+        Tone::new(&self.seq, self.voice, wave, self.rate)
     }
     pub fn tail(&self, wave: &Wave) -> u64 {
         self.tone(wave).ring()

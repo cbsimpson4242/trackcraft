@@ -57,7 +57,14 @@ impl Track {
         if drums.is_none_or(|p| p.kind != instruments::Kind::Drums) {
             return Ok(None);
         }
-        let work = Work::new(&seq, self.lane.voice, self.lane.swing, &[], &self.bank)?;
+        let work = Work::new(
+            &seq,
+            self.lane.voice,
+            self.lane.swing,
+            &[],
+            &self.bank,
+            Rate::FILE,
+        )?;
         let Part::Score(p, score) = &work.part else {
             return Ok(None);
         };

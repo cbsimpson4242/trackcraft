@@ -675,7 +675,7 @@ impl Voicing {
         let program = match seq.patch.as_deref() {
             Some(patch) => {
                 let waves = t.bank.iter().map(|m| m.live()).collect::<Result<_>>()?;
-                Program::new(patch, waves, seq.seed, seq.bpm)?
+                Program::at_rate(patch, waves, seq.seed, seq.bpm, crate::session::Rate::FILE)?
             }
             None => {
                 let source = match seq.sample {
@@ -684,7 +684,7 @@ impl Voicing {
                     }
                     _ => vec![],
                 };
-                Program::classic(seq, self.voice, Wave::Memory(source.into()))
+                Program::classic(seq, self.voice, Wave::Memory(source.into()), crate::session::Rate::FILE)
             }
         };
         let mut program = program;

@@ -6,9 +6,10 @@
 use super::{
     dsp::{hash, lerp, TICK},
     params::*,
-    voices::{Mods, Rules, Sound as Voice, Start, LAST},
+    voices::{Mods, Rules, last, Sound as Voice, Start},
     Program,
 };
+use crate::session::rate::Rate;
 use crate::audio::{
     modular::{
         part::{self, Buf, Cell, Ins, Rates, Recipe, Span, State, FRAMES, LINES},
@@ -277,18 +278,19 @@ struct Form {
 }
 impl Form {
     fn read(r: &mut Reader) -> Self {
+        let rate = r.rate();
         let kind = ENVELOPES[r.index().min(ENVELOPES.len() - 1)];
         let (rise, fall, repeat) = (r.share(), r.share(), r.raw());
         let [attack, hold, decay] = [r.raw(), r.raw(), r.raw()];
         let (sustain, release) = (r.share(), r.raw());
         let recipe = match kind {
-            Module::Adsr => Recipe::new(kind, &[attack, decay, sustain, release, fall], crate::session::Rate::FILE),
+            Module::Adsr => Recipe::new(kind, &[attack, decay, sustain, release, fall], rate),
             Module::Ahdsr => {
                 let all = [attack, hold, decay, sustain, release, rise, fall];
-                Recipe::new(kind, &all, crate::session::Rate::FILE)
+                Recipe::new(kind, &all, rate)
             }
-            Module::Ad => Recipe::new(kind, &[attack, decay, fall, repeat], crate::session::Rate::FILE),
-            _ => Recipe::new(kind, &[decay, release], crate::session::Rate::FILE),
+            Module::Ad => Recipe::new(kind, &[attack, decay, fall, repeat], rate),
+            _ => Recipe::new(kind, &[decay, release], rate),
         };
         Self {
             recipe,
@@ -329,6 +331,7 @@ pub struct Set {
 }
 impl Set {
     pub fn read(&mut self, r: &mut Reader) {
+        let rate = r.rate();
         let kind = OSCILLATORS[r.index().min(OSCILLATORS.len() - 1)];
         let (tune, fine, level) = (r.raw(), r.raw(), r.share());
         let width = r.share();
@@ -349,9 +352,9 @@ impl Set {
         all[4 + own.len()..][..3].copy_from_slice(&unison);
         // Behind the unison, as it came later.
         all[7 + own.len()] = how;
-        self.osc = Recipe::new(kind, &all[..8 + own.len()], crate::session::Rate::FILE);
-        self.sub = Recipe::new(Module::Sub, &[r.raw(), r.raw() + 1., r.share()], crate::session::Rate::FILE);
-        self.noise = Recipe::new(Module::Colour, &[r.raw(), r.share(), 1.], crate::session::Rate::FILE);
+        self.osc = Recipe::new(kind, &all[..8 + own.len()], rate);
+        self.sub = Recipe::new(Module::Sub, &[r.raw(), r.raw() + 1., r.share()], rate);
+        self.noise = Recipe::new(Module::Colour, &[r.raw(), r.share(), 1.], rate);
         let kind = FILTERS[r.index().min(FILTERS.len() - 1)];
         let (cutoff, resonance, drive) = (r.raw(), r.share(), r.raw());
         (self.track, self.envelope) = (r.share(), r.raw());
@@ -360,13 +363,13 @@ impl Set {
         let (peaks, bright, moves) = (r.raw(), r.share(), r.raw());
         let first = [cutoff, resonance, drive];
         self.filter = match kind {
-            Module::Svf => Recipe::new(kind, &[cutoff, resonance, slope], crate::session::Rate::FILE),
-            Module::DriveSvf => Recipe::new(kind, &first, crate::session::Rate::FILE),
-            Module::Ladder => Recipe::new(kind, &[cutoff, resonance, drive, ladder], crate::session::Rate::FILE),
-            Module::PoleMix => Recipe::new(kind, &[cutoff, resonance, drive, poles], crate::session::Rate::FILE),
-            Module::WarmLadder => Recipe::new(kind, &[cutoff, resonance, drive, warmth], crate::session::Rate::FILE),
-            Module::SallenKey => Recipe::new(kind, &[cutoff, resonance, drive, model, clips], crate::session::Rate::FILE),
-            _ => Recipe::new(kind, &[cutoff, resonance, drive, peaks, bright, moves], crate::session::Rate::FILE),
+            Module::Svf => Recipe::new(kind, &[cutoff, resonance, slope], rate),
+            Module::DriveSvf => Recipe::new(kind, &first, rate),
+            Module::Ladder => Recipe::new(kind, &[cutoff, resonance, drive, ladder], rate),
+            Module::PoleMix => Recipe::new(kind, &[cutoff, resonance, drive, poles], rate),
+            Module::WarmLadder => Recipe::new(kind, &[cutoff, resonance, drive, warmth], rate),
+            Module::SallenKey => Recipe::new(kind, &[cutoff, resonance, drive, model, clips], rate),
+            _ => Recipe::new(kind, &[cutoff, resonance, drive, peaks, bright, moves], rate),
         };
         self.pass = if matches!(kind, Module::Svf | Module::DriveSvf) {
             pass
@@ -376,7 +379,7 @@ impl Set {
         self.shaper = Form::read(r);
         self.amp = Form::read(r);
         self.rules = r.rules();
-        self.slide = part::slide(self.rules.glide * 1000. / super::dsp::FS, crate::session::Rate::FILE);
+        self.slide = part::slide(self.rules.glide * 1000. / rate.f32(), rate);
         (self.pressure, self.timbre) = (r.raw(), r.raw());
         self.timbre_shape = r.share();
         self.level = part::amp(r.raw());
@@ -384,7 +387,7 @@ impl Set {
     /// Frames a note rings after its key. The last ones are faded, so there
     /// have to be some behind the end of the envelope.
     pub fn tail(&self) -> u64 {
-        self.amp.tail() + LAST + 2
+        self.amp.tail() + last(self.amp.recipe.rate) + 2
     }
     fn lines(&self) -> usize {
         let at = self.osc.kind.choir().unwrap_or(0);

@@ -5,6 +5,7 @@ use super::{
     dsp::{hash, lerp, TICK},
     operators, organ, parts, sampler, single, Program, Set,
 };
+use crate::session::rate::Rate;
 pub use crate::session::expression::Lane;
 use crate::{
     audio::{
@@ -33,8 +34,16 @@ const STEAL: u32 = 96;
 const CHOKE: u32 = 240;
 /// A voice that goes from one pass to the next takes on its level this slowly.
 const TURN: u32 = 128;
+/// What does not go on with another key without a step does so this slowly.
+const NEAR: u32 = 64;
+/// These are frames at the rate of files.
+fn long(rate: Rate, n: u32) -> u32 {
+    rate.of(n as usize) as u32
+}
 /// Every voice is brought to zero over the last frames before its end.
-pub const LAST: u64 = 48;
+pub const fn last(rate: Rate) -> u64 {
+    rate.long(48)
+}
 
 /// Lanes in their order. Pitch is in semitones, pressure from 0 to 1, timbre
 /// and pan from -1 to 1, and gain a factor.
@@ -300,6 +309,7 @@ pub struct Layer {
 }
 
 pub struct Allocator {
+    rate: Rate,
     list: Vec<Held>,
     stack: Vec<Key>,
     /// Keys that something waits for.
@@ -313,8 +323,9 @@ pub struct Allocator {
     picks: Vec<u32>,
 }
 impl Allocator {
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
+            rate,
             list: Vec::with_capacity(POOL),
             stack: Vec::with_capacity(STACK),
             down: Vec::with_capacity(POOL),
@@ -386,7 +397,7 @@ impl Allocator {
                 self.stack.clear();
                 self.down.clear();
                 for h in &mut self.list {
-                    h.fade(e.at, STEAL, sink);
+                    h.fade(e.at, long(self.rate, STEAL), sink);
                 }
             }
             Act::Drop(frames) => {
@@ -511,7 +522,7 @@ impl Allocator {
         for h in &mut self.list {
             let choked = |l: &Layer| l.choke > 0 && l.choke == h.choke;
             if layers.iter().any(choked) {
-                h.fade(e.at, CHOKE, sink);
+                h.fade(e.at, long(self.rate, CHOKE), sink);
             }
         }
         // As many of a stack as fit when several samples share it.
@@ -582,7 +593,7 @@ impl Allocator {
                 break;
             };
             for h in self.list.iter_mut().filter(|h| h.strike == strike) {
-                h.fade(at, STEAL, sink);
+                h.fade(at, long(self.rate, STEAL), sink);
             }
         }
     }
@@ -829,6 +840,7 @@ impl Program {
         };
         self.kind.is_some()
             && self.kind == o.kind
+            && self.rate == o.rate
             && self.waves.len() == o.waves.len()
             && self
                 .waves
@@ -978,7 +990,7 @@ impl Voice {
                 ..
             } => {
                 if tag != self.tag {
-                    self.was = Some((self.tag, TURN));
+                    self.was = Some((self.tag, long(p.rate, TURN)));
                     self.tag = tag;
                 }
                 if p.slides() {
@@ -989,14 +1001,15 @@ impl Voice {
                 }
                 self.note = key;
                 self.left = u64::MAX;
+                let soon = long(p.rate, NEAR) as f32;
                 for (lane, c) in self.lanes.iter_mut().zip(curves) {
                     // Pitch jumps with the key. Anything else must not click.
                     let near = (lane.now - c.from).abs() < 1e-6;
                     *lane = Ramp {
                         now: if near { c.from } else { lane.now },
                         to: c.to,
-                        left: (c.frames as f32).max(if near { 0. } else { 64. }),
-                        lead: (lane.now - c.from, 64.),
+                        left: (c.frames as f32).max(if near { 0. } else { soon }),
+                        lead: (lane.now - c.from, soon),
                         ..Ramp::new(c)
                     };
                 }
@@ -1019,7 +1032,7 @@ impl Voice {
                 let ramp = &mut self.lanes[lane as usize];
                 ramp.head(c.to, (c.frames as f32).max(TICK as f32));
             }
-            Order::Wheel(lane, x) => self.wheels[lane as usize].head(x, 2. * TICK as f32),
+            Order::Wheel(lane, x) => self.wheels[lane as usize].head(x, long(p.rate, 2 * TICK as u32) as f32),
         }
     }
     fn look(&mut self, p: &Program) {
@@ -1056,6 +1069,7 @@ impl Voice {
         rush: Option<&[Rush]>,
     ) {
         let exact = matches!(self.core, Core::Classic(_));
+        let (last, turn) = (last(p.rate), long(p.rate, TURN));
         let mut i = 0;
         while i < out.len() && self.left > 0 {
             let phase = (self.age % TICK as u64) as usize;
@@ -1092,8 +1106,8 @@ impl Voice {
                 let t = (phase + j) as f32 / TICK as f32;
                 let own = fast.map_or((1., 0.), |r| (r[j].level, r[j].pan));
                 let mut gain = lerp(a, b, t) * own.0;
-                if !exact && self.left - (j as u64) < LAST {
-                    gain *= (self.left - j as u64) as f32 / LAST as f32;
+                if !exact && self.left - (j as u64) < last {
+                    gain *= (self.left - j as u64) as f32 / last as f32;
                 }
                 if let Some((left, all)) = &mut self.fade {
                     gain *= *left as f32 / *all as f32;
@@ -1103,7 +1117,7 @@ impl Voice {
                 if let Some(shape) = shape {
                     sides = shape(self.tag, i + j);
                     if let Some((tag, left)) = self.was {
-                        let (t, was) = (left as f32 / TURN as f32, shape(tag, i + j));
+                        let (t, was) = (left as f32 / turn as f32, shape(tag, i + j));
                         sides = [0, 1].map(|c| lerp(sides[c], was[c], t));
                     }
                 }
@@ -1127,9 +1141,10 @@ impl Voice {
     /// envelopes are where they should be.
     pub fn pass(&mut self, p: &Program, mut frames: u64) {
         let mut waste = [[0f32; 2]; 256];
+        let played = played(p.rate);
         while frames > 0 && !self.done() {
-            if frames > PLAYED * 5 && self.age.is_multiple_of(TICK as u64) {
-                let n = ((frames - PLAYED).min(self.left) / TICK as u64) * TICK as u64;
+            if frames > played * 5 && self.age.is_multiple_of(TICK as u64) {
+                let n = ((frames - played).min(self.left) / TICK as u64) * TICK as u64;
                 if n > 0 {
                     self.key.skip(n as f32);
                     for lane in self.lanes.iter_mut().chain(&mut self.wheels) {
@@ -1251,6 +1266,7 @@ fn follow(
     let (mut at, Order::Start(start)) = (orders[0].1, &orders[0].2) else {
         unreachable!("voices begin with their start");
     };
+    let played = played(p.rate);
     g.place(at, p);
     begin(&mut g.crew, slot, at, start, p);
     let mut v = Voice::new(g.crew.program(), start);
@@ -1263,14 +1279,14 @@ fn follow(
             }
             g.place(at, p);
         };
-        if to.saturating_sub(at) > PLAYED * 6 {
+        if to.saturating_sub(at) > played * 6 {
             // What nobody hears of a long wait is estimated in one go.
             pose(g, p, at);
-            p.keep_over(at, to - PLAYED);
+            p.keep_over(at, to - played);
             let next = v.age.is_multiple_of(STEP);
             g.crew.turn(slot, v.age, 0, next, p);
-            v.pass(g.crew.program(), to - PLAYED - at);
-            at = to - PLAYED;
+            v.pass(g.crew.program(), to - played - at);
+            at = to - played;
         }
         while at < to && !v.done() {
             let next = (at / STEP * STEP + STEP).min(to);
@@ -1313,7 +1329,9 @@ fn struck(s: &Start, slice: [f32; 3]) -> Struck {
 }
 
 /// Frames of a wait that are always played out.
-const PLAYED: u64 = crate::session::RATE as u64 * 4;
+fn played(rate: Rate) -> u64 {
+    rate.u64() * 4
+}
 /// Puts moving settings where they are at a frame.
 pub type Turn<'a> = Option<&'a dyn Fn(&mut Program, u64)>;
 /// Plays an instrument from events as they come.
@@ -1331,9 +1349,10 @@ pub struct Host {
 }
 impl Host {
     pub fn new(program: Program) -> Self {
+        let rate = program.rate;
         Self {
             program: Box::new(program),
-            allocator: Allocator::new(),
+            allocator: Allocator::new(rate),
             slots: vec![None; POOL],
             order: Vec::with_capacity(POOL),
             guide: None,
@@ -1465,6 +1484,7 @@ impl Host {
     pub fn catch_up(&mut self, events: &[Event], now: u64, turn: Turn) {
         // As often as while they are heard, so nothing ends up elsewhere.
         const STEP: u64 = TICK as u64;
+        let played = played(self.program.rate);
         let p = &mut self.program;
         let mut told: Vec<(u64, u64, Order)> = vec![];
         for e in events {
@@ -1507,10 +1527,10 @@ impl Host {
                     return v.pass(p, to.saturating_sub(at));
                 };
                 // What nobody hears of a long wait is estimated in one go.
-                if to.saturating_sub(at) > PLAYED * 6 {
-                    p.keep_over(at, to - PLAYED);
-                    v.pass(p, to - PLAYED - at);
-                    at = to - PLAYED;
+                if to.saturating_sub(at) > played * 6 {
+                    p.keep_over(at, to - played);
+                    v.pass(p, to - played - at);
+                    at = to - played;
                 }
                 while at < to && !v.done() {
                     let next = (at / STEP * STEP + STEP).min(to);

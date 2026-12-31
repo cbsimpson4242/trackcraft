@@ -68,39 +68,39 @@ pub(super) fn more(model: usize) -> f32 {
         _ => 0.,
     }
 }
-pub(super) fn falls(s: &Strike, long: f32) -> [f32; 4] {
+pub(super) fn falls(s: &Strike, long: f32, rate: Rate) -> [f32; 4] {
     let k = s.knobs;
     match s.model {
         TWO_BAND_CLAP => [long, 1., 1., 1.],
         FM_CLAP => [long, 1., 1., 1.],
-        RING_RIM => [long, frames(3.), 1., 1.],
-        FM_RIM => [long, frames(between(3., 80., k[2])), frames(3.), long * 0.8],
-        STRUCK_BELL => [frames(4.), 1., 1., 1.],
-        FM_BELL => [long, long * 0.45, frames(5.), 1.],
-        BRIDGE_TOM => [long * 0.6, frames(4.), 1., 1.],
+        RING_RIM => [long, rate.ms(3.), 1., 1.],
+        FM_RIM => [long, rate.ms(between(3., 80., k[2])), rate.ms(3.), long * 0.8],
+        STRUCK_BELL => [rate.ms(4.), 1., 1., 1.],
+        FM_BELL => [long, long * 0.45, rate.ms(5.), 1.],
+        BRIDGE_TOM => [long * 0.6, rate.ms(4.), 1., 1.],
         FM_TOM => [
             long,
-            frames(between(20., 300., k[0])),
-            frames(between(10., 500., k[4])),
-            frames(20.),
+            rate.ms(between(20., 300., k[0])),
+            rate.ms(between(10., 500., k[4])),
+            rate.ms(20.),
         ],
-        RINGING_CLOSED | RINGING_OPEN => [long, frames(7.), 1., 1.],
-        FM_CLOSED | FM_OPEN => [long, long * 0.7, frames(6.), 1.],
-        SPLIT_CYMBAL => [long, long * lerp(0.12, 0.9, k[2]), frames(9.), 1.],
-        _ => [long, long * 0.6, frames(7.), long * 0.8],
+        RINGING_CLOSED | RINGING_OPEN => [long, rate.ms(7.), 1., 1.],
+        FM_CLOSED | FM_OPEN => [long, long * 0.7, rate.ms(6.), 1.],
+        SPLIT_CYMBAL => [long, long * lerp(0.12, 0.9, k[2]), rate.ms(9.), 1.],
+        _ => [long, long * 0.6, rate.ms(7.), long * 0.8],
     }
 }
 
 impl Hit {
     pub(super) fn look_new(&mut self, s: &Strike, hz: f32, long: f32, lift: f32) {
-        let k = s.knobs;
+        let (k, rate) = (s.knobs, self.rate);
         let up = |low: f32, high: f32, t: f32| (between(low, high, t) * lift).clamp(20., 19_000.);
         // What is below stays behind when a hit gets brighter, and where that is
         // most of the sound it may not go as far.
         let less = |low: f32, high: f32, t: f32| {
             (between(low, high, t) * lift.xpowf(0.25)).clamp(20., 15_000.)
         };
-        let t = self.at as f32 / FS;
+        let t = self.at as f32 / rate.f32();
         let [one, two] = &mut self.filter;
         let m = &mut self.modes;
         match self.model {
@@ -134,7 +134,7 @@ impl Hit {
             FM_TOM => one.tune(0, up(2_000., 9_000., 0.5), 0.),
             RINGING_CLOSED | RINGING_OPEN => {
                 let apart = lerp(0.35, 1.35, k[2]);
-                let ring = frames(between(1.5, 45., k[0]));
+                let ring = rate.ms(between(1.5, 45., k[0]));
                 for (m, r) in m.iter_mut().zip(RODS) {
                     m.tune(hz * r.xpowf(apart), ring);
                 }
@@ -166,6 +166,7 @@ impl Hit {
         side: &mut [[f32; 2]],
     ) {
         let (k, at, wide) = (s.knobs, self.at, self.push);
+        let rate = self.rate;
         let push = |i: usize| pushed(at + i as u64, wide);
         let ends = |out: &mut [[f32; 2]], d: f32| {
             out.iter_mut().for_each(|y| *y = y.map(|x| drive(x, d)));
@@ -174,12 +175,12 @@ impl Hit {
             TWO_BAND_CLAP => {
                 // One capacitor is charged three times and runs down in between.
                 // What is left after the last time is the room.
-                let gap = frames(lerp(5., 16., k[0]));
+                let gap = rate.ms(lerp(5., 16., k[0]));
                 for (i, y) in out.iter_mut().enumerate() {
                     let t = (at + i as u64) as f32;
                     let spike = match t < gap * 3. {
                         true => 1. - (t % gap) / gap * 0.92,
-                        false => 0.08 * (1. - (t - gap * 3.) / frames(6.)).max(0.),
+                        false => 0.08 * (1. - (t - gap * 3.) / rate.ms(6.)).max(0.),
                     };
                     let room = match t < gap * 2. {
                         true => 0.,
@@ -200,19 +201,21 @@ impl Hit {
             }
             FM_CLAP => {
                 let hands = 2. + (k[0] * 4.).round();
-                let gap = frames(lerp(4., 20., k[1]));
+                let gap = rate.ms(lerp(4., 20., k[1]));
+                let open = rate.of(12) as f32;
                 for (i, y) in out.iter_mut().enumerate() {
                     let t = (at + i as u64) as f32;
                     let hand = (t / gap).floor().min(hands - 1.);
                     let since = t - hand * gap;
-                    let burst = (since / 12.).min(1.) * (-since / frames(3.)).xexp();
+                    let burst = (since / open).min(1.) * (-since / rate.ms(3.)).xexp();
                     let tail = match hand >= hands - 1. {
                         true => self.fall[0].next() * lerp(0.1, 0.9, k[5]),
                         false => 0.,
                     };
                     // Noise moves the sine that bends the other one, so that no
                     // two hands are alike.
-                    let grain = self.noise.white() * k[4] * 0.5;
+                    let drawn = self.noise.draw();
+                    let grain = self.held.next(drawn) * k[4] * 0.5;
                     let index = k[2] * lerp(0.25, 0.7, burst.max(tail));
                     let by = self.bent(1, grain) * index;
                     let x = self.bent(0, by);
@@ -262,7 +265,7 @@ impl Hit {
             STRUCK_BELL => {
                 for (i, y) in out.iter_mut().enumerate() {
                     let hit = self.noise.white() * self.fall[0].next() * k[2];
-                    let p = push(i) + hit * 0.03;
+                    let p = push(i) + hit * rate.step(0.03);
                     let [a, b, c, d, e] = from_fn(|i| self.modes[i].next(p));
                     let over = (c * 0.7 + d * 0.5 + e * 0.4) * k[1];
                     *y = [drive((a * 0.7 + b * 0.8 + over + hit * 0.25) * 0.7, k[3]); 2];
@@ -326,12 +329,14 @@ impl Hit {
             }
             RINGING_CLOSED | RINGING_OPEN => {
                 // As loud however long the rods ring.
-                let ring = frames(between(1.5, 45., k[0]));
-                let even = (13.8 / ring).sqrt() * 0.29;
+                let ring = rate.ms(between(1.5, 45., k[0]));
+                let even = (13.8f32 / ring).sqrt() * 0.29;
                 for y in out.iter_mut() {
-                    let (hiss, other) = (self.noise.white(), self.noise.white());
+                    // `even` goes by how many frames they ring.
+                    let (drawn, other) = (self.noise.draw(), self.noise.white());
+                    let hiss = drawn * self.noise.level();
                     let hit = self.fall[0].next() + self.fall[1].next() * k[4] * 1.2;
-                    let x = hiss * hit;
+                    let x = drawn * hit;
                     let mut sides = [0f32; 2];
                     for (i, m) in self.modes.iter_mut().enumerate() {
                         let z = m.next(x) * even;

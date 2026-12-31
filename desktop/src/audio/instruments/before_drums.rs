@@ -2,6 +2,7 @@
 //! Pads as earlier builds played them, line by line. Whatever a project of
 //! theirs can hold has to sound the same to the last bit.
 use super::*;
+use crate::audio::instruments::dsp::FS;
 use crate::audio::instruments::voices::still;
 use crate::audio::instruments::{Kind, Patch};
 
@@ -271,7 +272,7 @@ impl Voice for Old {
                 for (i, y) in out.iter_mut().enumerate() {
                     let i = self.at + i as u64;
                     let level = (-fall * (i as f32 / FS)).xexp() * 0.7;
-                    let z = classic(x.key, i) * level;
+                    let z = classic(x.key, i, Rate::FILE) * level;
                     *y = [y[0] + z, y[1] + z];
                 }
             }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What can be set on an instrument.
 use super::{
-    dsp::{Adsr, Slow, FILTERS, FS, WAVES},
+    dsp::{Adsr, Slow, FILTERS, WAVES},
     voices::{Rules, MAX_STACK},
     Index,
 };
+use crate::session::rate::Rate;
 use crate::audio::exact::Exact;
 use std::borrow::Cow;
 
@@ -365,6 +366,7 @@ pub const TOUCH: &[Param] = &[
 
 /// Hands out values in the order of the layout.
 pub struct Reader<'a> {
+    rate: Rate,
     values: std::slice::Iter<'a, f32>,
     bpm: f32,
     winds: bool,
@@ -395,8 +397,9 @@ pub struct Touch {
     pub timbre_shape: f32,
 }
 impl<'a> Reader<'a> {
-    pub fn new(values: &'a [f32], bpm: f32) -> Self {
+    pub fn new(values: &'a [f32], bpm: f32, rate: Rate) -> Self {
         Self {
+            rate,
             values: values.iter(),
             bpm,
             winds: false,
@@ -405,6 +408,10 @@ impl<'a> Reader<'a> {
     /// The tempo changes while voices sound.
     pub fn winding(self, winds: bool) -> Self {
         Self { winds, ..self }
+    }
+    /// The one that the voices run at.
+    pub fn rate(&self) -> Rate {
+        self.rate
     }
     pub fn winds(&self) -> bool {
         self.winds
@@ -422,7 +429,7 @@ impl<'a> Reader<'a> {
         self.raw() as usize
     }
     pub fn frames(&mut self) -> f32 {
-        self.raw() * FS / 1000.
+        self.rate.ms(self.raw())
     }
     pub fn gain(&mut self) -> f32 {
         match self.raw() {
@@ -433,7 +440,7 @@ impl<'a> Reader<'a> {
     /// Envelope and how much velocity matters to it.
     pub fn envelope(&mut self) -> (Adsr, f32) {
         let (a, d, s, r) = (self.raw(), self.raw(), self.share(), self.raw());
-        (Adsr::ms(a, d, s, r), self.share())
+        (Adsr::ms(a, d, s, r, self.rate), self.share())
     }
     pub fn tone(&mut self) -> Tone {
         Tone {
@@ -456,7 +463,7 @@ impl<'a> Reader<'a> {
         };
         Slow {
             shape,
-            rate: rate / FS,
+            rate: rate / self.rate.f32(),
             restart: self.index() == 1,
             fade: self.frames(),
             beats,

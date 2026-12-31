@@ -3,9 +3,12 @@
 use super::*;
 use crate::audio::{instruments::Patch, modular::dsp::fft};
 
+/// Pictures are made for this one.
+const RATE: Rate = Rate::FILE;
+
 fn set(p: &Patch) -> Set {
     let mut set = Set::default();
-    set.read(&mut Reader::new(p.values(), 120.));
+    set.read(&mut Reader::new(p.values(), 120., RATE));
     set
 }
 fn span(at: usize, on: u32, used: u32) -> Span {
@@ -30,10 +33,10 @@ pub fn cycle(p: &Patch) -> Vec<f32> {
     if osc.kind == Module::Trio {
         values[8] = 0.;
     }
-    let osc = Recipe::new(osc.kind, &values, crate::session::Rate::FILE);
+    let osc = Recipe::new(osc.kind, &values, RATE);
     let own = p.waves[0].as_ref().and_then(|w| w.table());
     let mut x: Ins = part::SILENT;
-    x[0] = [[(super::super::dsp::FS / SIZE as f32 / part::MIDDLE_C).log2(); FRAMES]; 2];
+    x[0] = [[(RATE.f32() / SIZE as f32 / part::MIDDLE_C).log2(); FRAMES]; 2];
     x[4] = [[1.; FRAMES]; 2];
     let mut cell = Cell::NEW;
     let mut fast = [part::rates(), part::rates()];
@@ -82,7 +85,7 @@ pub fn response(p: &Patch) -> Vec<f32> {
     all.map(|(a, b)| (a * a + b * b).sqrt() as f32).collect()
 }
 /// Distance between the frequencies of `response`.
-pub const HERTZ: f32 = crate::session::RATE as f32 / 4096.;
+pub const HERTZ: f32 = RATE.f32() / 4096.;
 
 /// An envelope over its whole length.
 pub struct Outline {
@@ -126,6 +129,6 @@ pub fn outline(p: &Patch, filter: bool) -> Outline {
     Outline {
         levels,
         up: (!once).then_some(up),
-        seconds: (on + off) / super::super::dsp::FS,
+        seconds: (on + off) / RATE.f32(),
     }
 }

@@ -10,6 +10,7 @@ use super::{
     dsp::{lerp, Adsr, Env, Filter, FILTERS, TICK, WIDE},
     params::*,
 };
+use crate::session::rate::Rate;
 use crate::audio::exact::Exact;
 use crate::audio::modular::part::{line, rates, Rates};
 use std::sync::OnceLock;
@@ -305,6 +306,7 @@ pub struct Voice {
     down: [[Rates; 2]; 2],
     /// What went in and came out last, for `CALM`.
     calm: [[[f32; 2]; 2]; 2],
+    keep: f32,
     pub filter: Filter,
     env: Env,
     pub balance: f32,
@@ -315,13 +317,19 @@ pub struct Voice {
     pub shaper: Adsr,
 }
 impl Voice {
-    pub fn new(set: &Set, amp: &Adsr, shaper: &Adsr, key: u8, velocity: f32) -> Self {
+    pub fn new(
+        set: &Set,
+        (amp, shaper): (&Adsr, &Adsr),
+        (key, velocity): (u8, f32),
+        rate: Rate,
+    ) -> Self {
         let fresh = || filters().clone();
         Self {
             bent: [0; WIDE],
             down: [[fresh(), fresh()], [fresh(), fresh()]],
             calm: Default::default(),
-            filter: Filter::default(),
+            keep: rate.keep(CALM),
+            filter: Filter::new(rate),
             env: Env::default(),
             balance: set.balance,
             pitch2: 0.,
@@ -413,7 +421,7 @@ impl Voice {
             for c in 0..2 {
                 let x = self.down[side][c].down(&[part[0][c], part[1][c], part[2][c], part[3][c]]);
                 let [was, come] = &mut self.calm[side][c];
-                *come = x - *was + CALM * *come;
+                *come = x - *was + self.keep * *come;
                 *was = x;
                 y[c] += *come * gain;
             }

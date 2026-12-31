@@ -3,7 +3,7 @@
 //! phrase, key click, a scanner that bends and doubles, and a turning speaker.
 use super::{
     dsp::{
-        increment, lerp, read, soften, step, tables, Adsr, Decay, Env, Lfo, Noise, Slow, FS, TICK,
+        increment, lerp, read, soften, step, tables, Adsr, Decay, Env, Lfo, Noise, Slow, TICK,
     },
     params::*,
     voices::{Mods, Rules, Sound as Voice, Start},
@@ -131,20 +131,20 @@ impl Set {
         });
         self.percussion = r.index();
         self.percussion_level = r.share();
-        self.percussion_decay = r.frames().max(480.);
+        self.percussion_decay = r.frames().max(r.rate().of(480) as f32);
         self.click = r.share();
         self.click_off = r.share();
         let turns = [0., 0.8, 6.7][r.index().min(2)];
-        self.turning.rate = turns / FS;
+        self.turning.rate = turns / r.rate().f32();
         self.depth = if turns > 0. {
             r.share()
         } else {
             r.share() * 0.
         };
         self.vibrato = r.share();
-        self.scanner.rate = r.raw() / FS;
+        self.scanner.rate = r.raw() / r.rate().f32();
         self.chorus = r.share();
-        self.env = Adsr::ms(r.raw(), 1., 1., r.raw());
+        self.env = Adsr::ms(r.raw(), 1., 1., r.raw(), r.rate());
         self.release = self.env.release;
         self.velocity = r.share();
         self.voices = r.index();
@@ -190,7 +190,7 @@ pub struct Sound {
 }
 impl Voice for Sound {
     type Set = Set;
-    fn new(set: &Set, _: &Program, s: &Start) -> Self {
+    fn new(set: &Set, p: &Program, s: &Start) -> Self {
         Self {
             phase: [0; BARS],
             second: [0; BARS],
@@ -201,8 +201,8 @@ impl Voice for Sound {
             base: ([[0; BARS]; 2], 0),
             ping: Decay::new(set.percussion_decay),
             struck: s.alone && set.percussion > 0,
-            noise: Noise::new(s.seed),
-            click: Decay::new(400.),
+            noise: Noise::at(s.seed, p.rate),
+            click: Decay::new(p.rate.of(400) as f32),
             click_level: set.click,
             env: Env::default(),
             // One speaker for all keys, so both follow the material.
@@ -213,9 +213,9 @@ impl Voice for Sound {
             frame: 0,
         }
     }
-    fn release(&mut self, set: &Set, _: &Program) {
+    fn release(&mut self, set: &Set, p: &Program) {
         self.env.release();
-        self.click = Decay::new(300.);
+        self.click = Decay::new(p.rate.of(300) as f32);
         self.click_level = set.click_off;
     }
     fn skip(&mut self, set: &Set, _: &Program, frames: u64) {
@@ -224,13 +224,13 @@ impl Voice for Sound {
         self.turning.next(&set.turning, n);
         self.scanner.next(&set.scanner, n);
     }
-    fn look(&mut self, set: &Set, _: &Program, m: &Mods) {
+    fn look(&mut self, set: &Set, p: &Program, m: &Mods) {
         let turn = self.turning.next(&set.turning, TICK as f32) * set.depth;
         let scan = self.scanner.next(&set.scanner, TICK as f32);
         let pitch = m.pitch - 12. + turn * 0.12;
         let bent = scan * (set.vibrato.max(set.chorus)) * 0.35;
         for (steps, side) in self.steps.iter_mut().zip([1., -1.]) {
-            let root = increment(pitch + bent * side);
+            let root = increment(pitch + bent * side, p.rate);
             for ((step_, k), (bar, level)) in steps
                 .iter_mut()
                 .zip(HARMONICS)
@@ -242,7 +242,7 @@ impl Voice for Sound {
             }
         }
         let harmonic = if set.percussion == 1 { 4. } else { 6. };
-        self.percussion_step = step(increment(pitch) * harmonic);
+        self.percussion_step = step(increment(pitch, p.rate) * harmonic);
         self.base = (self.steps, self.percussion_step);
         let level = set.level
             * lerp(1., self.velocity, set.velocity)

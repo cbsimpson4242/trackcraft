@@ -235,9 +235,9 @@ pub(super) fn moving(
             // Playing notes must not be the first to use one.
             instruments::warm();
         }
-        Moving::dials(dials)
+        Moving::dials(dials, crate::session::Rate::FILE)
     } else {
-        Moving::new(automation::tone_lines(s, track, &mut mine))
+        Moving::new(automation::tone_lines(s, track, &mut mine), crate::session::Rate::FILE)
     };
     match notes.as_mut().filter(|n| n.turns()) {
         Some(notes) => {

@@ -32,7 +32,7 @@ impl Score {
     pub fn new(p: &Program, events: &[Event], len: u64) -> Self {
         let mut scripts: Vec<Script> = vec![];
         let mut index = HashMap::new();
-        let mut allocator = Allocator::new();
+        let mut allocator = Allocator::new(p.rate);
         for e in events.iter().take_while(|e| e.at < len) {
             allocator.event(p, e, &mut |serial, order| {
                 let end = |left: u64| e.at.saturating_add(left).min(len);
@@ -180,10 +180,11 @@ impl Score {
             players.retain(|x| x.script.end > end);
             p.finish(&mut sum);
             // Notes that ring past the last bar must still end in silence.
+            let fade = p.rate.long(480);
             for (i, y) in sum.iter_mut().enumerate() {
                 let left = self.len - pos - i as u64 - 1;
-                if left < 480 {
-                    *y = y.map(|x| x * left as f32 / 480.);
+                if left < fade {
+                    *y = y.map(|x| x * left as f32 / fade as f32);
                 }
             }
             write(&sum)?;

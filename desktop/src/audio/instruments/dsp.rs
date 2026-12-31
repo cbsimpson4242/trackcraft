@@ -3,13 +3,14 @@
 //! envelopes, slow oscillators and noise. Tables are built once, before any
 //! voice exists. Nothing else here allocates, locks or fails.
 use crate::audio::exact::Exact;
-use crate::{audio::modulation::rush::runs, session::RATE};
+use crate::{audio::modulation::rush::runs, session::rate::Rate};
 use std::{
     f32::consts::{PI, TAU},
     sync::OnceLock,
 };
 
-pub const FS: f32 = RATE as f32;
+#[cfg(test)]
+pub const FS: f32 = Rate::FILE.f32();
 /// Frames between two looks at slow changes, counted from a voice's start.
 /// Most unison lines of an oscillator.
 pub const WIDE: usize = 8;
@@ -29,8 +30,8 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 /// Pitch in semitones as a share of the sample rate.
-pub fn increment(pitch: f32) -> f32 {
-    440. / FS * ((pitch - 69.) / 12.).xexp2()
+pub fn increment(pitch: f32, rate: Rate) -> f32 {
+    440. / rate.f32() * ((pitch - 69.) / 12.).xexp2()
 }
 /// A share of the sample rate as a step of a 32-bit phase.
 pub fn step(share: f32) -> u32 {
@@ -310,8 +311,8 @@ struct Coefficients {
     m: [f32; 3],
 }
 impl Coefficients {
-    fn new(mode: usize, cutoff: f32, k: f32) -> Self {
-        let g = (PI * (cutoff / FS).clamp(0.0002, 0.42)).xtan();
+    fn new(mode: usize, cutoff: f32, k: f32, rate: Rate) -> Self {
+        let g = (PI * (cutoff / rate.f32()).clamp(rate.step(0.0002), rate.step(0.42))).xtan();
         let a1 = 1. / (1. + g * (g + k));
         Self {
             a: [a1, g * a1, g * g * a1],
@@ -335,9 +336,9 @@ fn damping(mode: usize, resonance: f32) -> [f32; 2] {
     }
 }
 /// Gain of the filter at a frequency, from the same prototype.
-pub fn response(mode: usize, cutoff: f32, resonance: f32, freq: f32) -> f32 {
-    let warp = |f: f32| (PI * (f / FS).clamp(0.0002, 0.4999)).xtan() as f64;
-    let w = warp(freq) / warp(cutoff.min(0.42 * FS));
+pub fn response(mode: usize, cutoff: f32, resonance: f32, freq: f32, rate: Rate) -> f32 {
+    let warp = |f: f32| (PI * (f / rate.f32()).clamp(rate.step(0.0002), 0.4999)).xtan() as f64;
+    let w = warp(freq) / warp(cutoff.min(rate.step(0.42) * rate.f32()));
     let k = damping(mode, resonance).map(f64::from);
     // One stage at s = jw: denominator 1 - w^2 + jkw.
     let stage = |k: f64| {
@@ -353,8 +354,10 @@ pub fn response(mode: usize, cutoff: f32, resonance: f32, freq: f32) -> f32 {
 }
 
 /// Two-pole state variable filter, twice for the steep slope. Stereo.
-#[derive(Clone, Default)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct Filter {
+    rate: Rate,
     now: [Coefficients; 2],
     /// Change of `a` in each frame.
     step: [[f32; 3]; 2],
@@ -372,6 +375,20 @@ pub struct Filter {
 /// Kind, cutoff and resonance, as the last look has them.
 pub type Aim = (usize, f32, f32);
 impl Filter {
+    pub fn new(rate: Rate) -> Self {
+        Self {
+            rate,
+            now: Default::default(),
+            step: Default::default(),
+            state: Default::default(),
+            drive: 0.,
+            steep: false,
+            begun: false,
+            open: false,
+            hurried: false,
+            damped: None,
+        }
+    }
     /// Head for these settings over the next `TICK` frames. `drive` is 0 to 1.
     pub fn tune(&mut self, mode: usize, cutoff: f32, resonance: f32, drive: f32) {
         self.steep = mode == 1;
@@ -388,7 +405,7 @@ impl Filter {
         }
         let k = damping(mode, resonance);
         for (i, k) in k.into_iter().enumerate().take(1 + usize::from(self.steep)) {
-            let next = Coefficients::new(mode, cutoff, k);
+            let next = Coefficients::new(mode, cutoff, k, self.rate);
             if !self.begun {
                 self.now[i] = next;
             }
@@ -412,7 +429,7 @@ impl Filter {
             .insert(known.unwrap_or_else(|| ((mode, resonance), damping(mode, resonance))));
         let stages = self.now.iter_mut().zip(k);
         for (now, k) in stages.take(1 + usize::from(self.steep)) {
-            *now = Coefficients::new(mode, cutoff, k);
+            *now = Coefficients::new(mode, cutoff, k, self.rate);
         }
         self.step = [[0.; 3]; 2];
         (self.begun, self.open, self.hurried) = (true, false, true);
@@ -482,6 +499,7 @@ impl Filter {
 /// Times in frames, and the level held by a key.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Adsr {
+    pub rate: Rate,
     pub attack: f32,
     pub decay: f32,
     pub sustain: f32,
@@ -495,11 +513,12 @@ pub struct Adsr {
 }
 impl Adsr {
     /// Shortest rise and fall that do not click.
-    const RISE: f32 = 24.;
-    const FALL: f32 = 96.;
-    pub fn ms(attack: f32, decay: f32, sustain: f32, release: f32) -> Self {
-        let frames = |ms: f32, least: f32| (ms * FS / 1000.).round().max(least);
+    const RISE: usize = 24;
+    const FALL: usize = 96;
+    pub fn ms(attack: f32, decay: f32, sustain: f32, release: f32, rate: Rate) -> Self {
+        let frames = |ms: f32, least: usize| rate.ms(ms).round().max(rate.of(least) as f32);
         Self {
+            rate,
             attack: frames(attack, Self::RISE),
             decay: frames(decay, Self::FALL),
             sustain,
@@ -510,7 +529,8 @@ impl Adsr {
     }
     /// The same with other times, by factors for the attack and the rest.
     pub fn scaled(&self, attack: f32, rest: f32) -> Self {
-        let frames = |x: f32, by: f32, least: f32| (x * by).round().max(least);
+        let least = |n: usize| self.rate.of(n) as f32;
+        let frames = |x: f32, by: f32, n: usize| (x * by).round().max(least(n));
         Self {
             attack: frames(self.attack, attack, Self::RISE),
             decay: frames(self.decay, rest, Self::FALL),
@@ -655,8 +675,12 @@ impl Env {
                 }
                 Stage::Sustain => {
                     // Follow a turned knob without a step.
+                    let near = match self.level == p.sustain {
+                        true => 0.01,
+                        false => p.rate.ease(0.01),
+                    };
                     for y in &mut out[i..] {
-                        self.level += (p.sustain - self.level) * 0.01;
+                        self.level += (p.sustain - self.level) * near;
                         if (p.sustain - self.level).abs() < 1e-5 {
                             self.level = p.sustain;
                         }
@@ -788,20 +812,39 @@ impl Lfo {
 }
 
 /// White noise through a gentle tilt: dark at -1, bright at 1.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Noise {
     state: u32,
     low: f32,
+    /// Level that puts as much into every part of the band at any rate, and
+    /// what the dark side takes on with every frame.
+    level: f32,
+    near: f32,
 }
 impl Noise {
+    #[cfg(test)]
     pub fn new(seed: u32) -> Self {
+        Self::at(seed, Rate::FILE)
+    }
+    pub fn at(seed: u32, rate: Rate) -> Self {
         Self {
             state: hash(seed, 0xA5) | 1,
             low: 0.,
+            level: rate.noise(),
+            near: rate.ease(0.1),
         }
     }
     #[inline(always)]
     pub fn white(&mut self) -> f32 {
+        self.draw() * self.level
+    }
+    /// How much louder `white` is than `draw`.
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+    /// A number from -1 to 1.
+    #[inline(always)]
+    pub fn draw(&mut self) -> f32 {
         self.state ^= self.state << 13;
         self.state ^= self.state >> 17;
         self.state ^= self.state << 5;
@@ -810,12 +853,37 @@ impl Noise {
     #[inline(always)]
     pub fn next(&mut self, tilt: f32) -> f32 {
         let x = self.white();
-        self.low += (x - self.low) * 0.1;
+        self.low += (x - self.low) * self.near;
         if tilt < 0. {
             lerp(x, self.low * 3., -tilt)
         } else {
             lerp(x, x - self.low, tilt)
         }
+    }
+}
+/// Numbers that stay for as long as a frame at the rate of files, for noise that
+/// moves something else and does not get louder with the rate.
+#[derive(Clone, Copy, Debug)]
+pub struct Held {
+    by: f32,
+    turn: f32,
+    now: f32,
+}
+impl Held {
+    pub fn new(rate: Rate) -> Self {
+        Self {
+            by: rate.step(1.).min(1.),
+            turn: 1.,
+            now: 0.,
+        }
+    }
+    #[inline(always)]
+    pub fn next(&mut self, x: f32) -> f32 {
+        if self.turn >= 1. {
+            (self.now, self.turn) = (x, self.turn - 1.);
+        }
+        self.turn += self.by;
+        self.now
     }
 }
 /// Decaying level for percussion: 1 at the start, about -60 dB at `frames`.

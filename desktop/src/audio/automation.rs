@@ -3890,12 +3890,12 @@ pub fn ring(s: &Session, track: usize) -> Result<Option<u64>> {
     }
     let t = &s.tracks[track];
     let seq = t.sequence()?;
-    Ok(Some(match seq.program(&t.bank)? {
+    Ok(Some(match seq.program(&t.bank, crate::session::Rate::FILE)? {
         Some(p) => {
             let spots = dials(s, track, lines(s, Owner::Track(track)));
             p.longest(&spots.iter().map(|d| d.1).collect::<Vec<_>>())
         }
-        None => seq.reach(),
+        None => seq.reach(crate::session::Rate::FILE),
     }))
 }
 /// Take the lines one processor is responsible for.

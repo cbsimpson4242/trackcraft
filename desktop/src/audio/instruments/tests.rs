@@ -378,7 +378,7 @@ fn filter_follows_its_cutoff_and_drawn_curve() {
                 let (mut before, mut after, mut want) = (0., 0., 0.);
                 for k in -12..=12 {
                     let f = f + k as f64;
-                    let gain = dsp::response(mode, cutoff, resonance / 100., f as f32) as f64;
+                    let gain = dsp::response(mode, cutoff, resonance / 100., f as f32, Rate::FILE) as f64;
                     let power = tone(&dry, f, true).0.powi(2);
                     before += power;
                     after += tone(&wet, f, true).0.powi(2);
@@ -391,7 +391,7 @@ fn filter_follows_its_cutoff_and_drawn_curve() {
             }
         }
     }
-    let at = |mode, f| decibels(dsp::response(mode, 1_000., 0., f) as f64);
+    let at = |mode, f| decibels(dsp::response(mode, 1_000., 0., f, Rate::FILE) as f64);
     // Flat below, 3 dB down at the cutoff, then 12 or 24 dB for each octave.
     assert!(at(0, 50.).abs() < 0.1 && (at(0, 1_000.) + 3.).abs() < 0.1);
     assert!((at(1, 1_000.) + 3.).abs() < 0.1);
@@ -442,7 +442,7 @@ fn envelopes_keep_their_times() {
     assert!(peak(&x[48_480 + 270 * 48..48_480 + 290 * 48]) > 1e-5);
     assert_eq!(peak(&x[48_480 + 300 * 48 + 2..]), 0.);
     // The curve on the page is the one that is heard.
-    let adsr = dsp::Adsr::ms(100., 200., 0.5, 300.);
+    let adsr = dsp::Adsr::ms(100., 200., 0.5, 300., Rate::FILE);
     for ms in [10, 60, 140, 260] {
         let drawn = adsr.level(ms as f32 * 48.) as f64;
         assert!((height(ms) / full - drawn).abs() < 0.03, "{ms} ms");

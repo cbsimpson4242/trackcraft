@@ -3,7 +3,7 @@
 //! phase distortion synth. In the second one each operator also bends its own
 //! phase, which turns its sine into brighter shapes.
 use super::{
-    dsp::{hash, increment, lerp, read, step, tables, Adsr, Env, Filter, Lfo, Noise, FS, TICK},
+    dsp::{hash, increment, lerp, read, step, tables, Adsr, Env, Filter, Lfo, Noise, TICK},
     params::*,
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
@@ -211,6 +211,8 @@ pub struct Set {
     noise: f32,
     tilt: f32,
     noise_decay: f32,
+    /// The shortest time that a voice is given after its key.
+    least: f32,
     noise_hold: f32,
     key: f32,
     tone: Tone,
@@ -235,7 +237,7 @@ impl Set {
             op.tune = 12. * times.xlog2() + r.share();
             let fixed = r.index() == 1;
             let hertz = r.raw();
-            op.fixed = fixed.then_some(hertz / FS);
+            op.fixed = fixed.then_some(hertz / r.rate().f32());
             op.out = r.share();
             if self.phase {
                 op.shape = r.index();
@@ -265,7 +267,8 @@ impl Set {
         }
         self.noise = r.share();
         self.tilt = r.share();
-        self.noise_decay = r.frames().max(48.);
+        self.noise_decay = r.frames().max(r.rate().of(48) as f32);
+        self.least = r.rate().of(480) as f32;
         self.noise_hold = r.share();
         self.key = r.share();
         self.tone = r.tone();
@@ -281,7 +284,7 @@ impl Set {
     pub fn tail(&self) -> u64 {
         let heard = |op: &&Op| op.out > 0.;
         let out = self.ops.iter().filter(heard).map(|op| op.env.release);
-        out.fold(480., f32::max) as u64 + 1
+        out.fold(self.least, f32::max) as u64 + 1
     }
 }
 
@@ -310,7 +313,7 @@ pub struct Sound {
 }
 impl Voice for Sound {
     type Set = Set;
-    fn new(set: &Set, _: &Program, s: &Start) -> Self {
+    fn new(set: &Set, p: &Program, s: &Start) -> Self {
         Self {
             phase: [0; N],
             past: [[0.; N]; 2],
@@ -318,10 +321,10 @@ impl Voice for Sound {
             bend_env: Env::default(),
             shaper: Env::default(),
             lfo: Lfo::new(&set.sway.slow, s.when(), hash(s.seed, 100)),
-            noise: Noise::new(s.seed),
+            noise: Noise::at(s.seed, p.rate),
             noise_env: 1.,
             fading: Env::default(),
-            filter: Filter::default(),
+            filter: Filter::new(p.rate),
             velocity: s.velocity,
             steps: [0; N],
             base: ([0; N], 0.),
@@ -354,7 +357,7 @@ impl Voice for Sound {
         self.lfo.next(&set.sway.slow, n);
         self.noise_env = set.noise_hold;
     }
-    fn look(&mut self, set: &Set, _: &Program, m: &Mods) {
+    fn look(&mut self, set: &Set, p: &Program, m: &Mods) {
         let mut waste = [0f32; TICK];
         let lfo = self.lfo.next(&set.sway.slow, TICK as f32);
         let felt = |x: (Adsr, f32), env: &Env| env.level() * lerp(1., self.velocity, x.1);
@@ -367,7 +370,7 @@ impl Voice for Sound {
         let high = ((pitch - 60.) / 12.).max(0.);
         self.depth = touch.max(0.) * (-high * set.key).xexp2();
         for (i, op) in set.ops.iter().enumerate() {
-            let share = op.fixed.unwrap_or(increment(pitch + op.tune));
+            let share = op.fixed.unwrap_or(increment(pitch + op.tune, p.rate));
             self.steps[i] = step(share);
             let mut d = (op.bend * (touch * lerp(0.15, 1., bend))).clamp(0., 1.);
             // Bright shapes give way before they fold back into view.

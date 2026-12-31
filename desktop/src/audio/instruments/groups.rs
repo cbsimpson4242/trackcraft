@@ -52,7 +52,7 @@ impl Groups {
             let (attack, hold) = (r.raw(), r.frames().round());
             let amp = Adsr {
                 hold,
-                ..Adsr::ms(attack, r.raw(), r.share(), r.raw())
+                ..Adsr::ms(attack, r.raw(), r.share(), r.raw(), r.rate())
             };
             Shared {
                 sides: [level * (1. - pan.max(0.)), level * (1. + pan.min(0.))],

@@ -7,6 +7,7 @@ use super::{
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS},
     Program,
 };
+use crate::session::rate::Rate;
 use crate::audio::exact::Exact;
 use crate::audio::modulation::rush::Rushes;
 
@@ -64,9 +65,11 @@ pub struct Set {
     gain: [f32; 2],
     velocity: f32,
     pub rules: Rules,
+    rate: Rate,
 }
 impl Set {
     pub fn read(&mut self, r: &mut Reader) {
+        self.rate = r.rate();
         self.strike.model = r.index() + 1;
         self.tune = r.raw() + r.share();
         self.strike.decay = r.raw();
@@ -85,13 +88,13 @@ impl Set {
     pub fn layers(&self, out: &mut [Layer; LAYERS]) -> usize {
         out[0] = Layer {
             once: true,
-            most: self.strike.length(),
+            most: self.strike.length(self.rate),
             ..Layer::default()
         };
         1
     }
     pub fn tail(&self) -> u64 {
-        self.strike.length()
+        self.strike.length(self.rate)
     }
 }
 /// How much of the accent a hit gets: all of it at full velocity, and none
@@ -121,11 +124,11 @@ pub struct Sound {
 }
 impl Voice for Sound {
     type Set = Set;
-    fn new(set: &Set, _: &Program, s: &Start) -> Self {
+    fn new(set: &Set, p: &Program, s: &Start) -> Self {
         Self {
-            hit: Hit::new(&set.strike, s.seed),
+            hit: Hit::new(&set.strike, s.seed, p.rate),
             shaper: Env::default(),
-            filter: Filter::default(),
+            filter: Filter::new(p.rate),
             base: 0.,
             velocity: s.velocity,
             punch: punch(s.velocity, set.accent),

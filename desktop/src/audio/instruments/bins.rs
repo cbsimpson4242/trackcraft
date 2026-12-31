@@ -16,9 +16,10 @@ use super::{
     dsp::{tables, REACH, TICK},
     motion::{Bending, View},
     partials::Warp,
+    sampler::pace,
 };
 use crate::audio::exact::Exact;
-use crate::session::stretch::Fft;
+use crate::session::{rate::Rate, stretch::Fft};
 use std::sync::OnceLock;
 
 /// Frames of a window.
@@ -26,8 +27,13 @@ pub const SIZES: &[&str] = &["Short", "Medium", "Long"];
 const LENGTHS: [usize; 3] = [1024, 2048, 4096];
 /// Windows over each frame.
 const OVER: usize = 4;
-/// Highest speed at which the stretched sound is read.
+/// Furthest from its own pitch that the stretched sound is read.
 const FASTEST: f64 = 16.;
+/// How fast it is read at a speed, within that.
+fn within(speed: f64, rate: Rate) -> f64 {
+    let own = pace(rate);
+    speed.clamp(own / FASTEST, own * FASTEST)
+}
 
 pub fn length(size: usize) -> usize {
     LENGTHS[size.min(LENGTHS.len() - 1)]
@@ -169,12 +175,12 @@ impl Vocoder {
         x: &[f32],
         view: &View,
         cuts: &[i64],
-        set: &Bending,
+        (set, engine): (&Bending, Rate),
         now: (f64, f64, f64, f32),
         first: bool,
     ) {
         let hop = (LENGTHS[self.size] / OVER) as i64;
-        let (place, speed) = (now.0, now.2.clamp(1. / FASTEST, FASTEST));
+        let (place, speed) = (now.0, within(now.2, engine));
         (self.now, self.read) = ((now.0, now.1, speed, now.3), 0);
         if first {
             self.ring.fill([0.; 2]);
@@ -185,7 +191,7 @@ impl Vocoder {
             self.struck = false;
         }
         let need = self.at + speed * TICK as f64 + REACH as f64 + 2.;
-        self.write(x, view, cuts, set, need);
+        self.write(x, view, cuts, (set, engine), need);
     }
     /// Everything up to this place is there.
     fn ready(&self) -> f64 {
@@ -194,7 +200,14 @@ impl Vocoder {
     /// Go on writing until everything up to this place is there. It needs much
     /// room for its work, which most frames can do without.
     #[inline(never)]
-    fn write(&mut self, x: &[f32], view: &View, cuts: &[i64], set: &Bending, need: f64) {
+    fn write(
+        &mut self,
+        x: &[f32],
+        view: &View,
+        cuts: &[i64],
+        (set, engine): (&Bending, Rate),
+        need: f64,
+    ) {
         let n = LENGTHS[self.size];
         let hop = (n / OVER) as i64;
         let (place, rate, speed, apart) = self.now;
@@ -231,7 +244,7 @@ impl Vocoder {
                 }
             }
             let how = (speed, apart * n as f32, fresh);
-            self.window(x, view, set, p.round() as i64, how);
+            self.window(x, view, (set, engine), p.round() as i64, how);
             self.next += hop;
         }
     }
@@ -254,7 +267,7 @@ impl Vocoder {
         &mut self,
         x: &[f32],
         view: &View,
-        set: &Bending,
+        (set, engine): (&Bending, Rate),
         p: i64,
         (speed, apart, fresh): (f64, f32, bool),
     ) {
@@ -276,7 +289,7 @@ impl Vocoder {
         let (mut re, mut im) = ([0f32; 4096], [0f32; 4096]);
         let (re, im) = (&mut re[..n], &mut im[..n]);
         let turn = !fresh && self.begun;
-        let warp = set.partials.warp(n, speed, apart / n as f32);
+        let warp = set.partials.warp(n, speed, apart / n as f32, engine);
         if turn && p - self.last != hop as i64 || warp.is_some() && !turn {
             // What the recording does over the frames between two windows.
             Self::hear(plan, x, view, p - hop as i64, re, im);
@@ -305,7 +318,8 @@ impl Vocoder {
         (self.begun, self.last) = (true, p);
         // Reading faster moves everything up: resonances go back from there,
         // and what would pass half of the sample rate goes away.
-        let pull = speed.xlog2() as f32 * (1. - set.follow) - set.formant / 12.;
+        let pull = (speed / pace(engine)).xlog2() as f32;
+        let pull = pull * (1. - set.follow) - set.formant / 12.;
         let level = Self::bend(loud, pull.xexp2(), apart);
         let top = (bins as f64 / speed.max(1.)) as f32;
         let scale = 1. / (1.5 * n as f32);
@@ -465,17 +479,17 @@ impl Vocoder {
         x: &[f32],
         view: &View,
         cuts: &[i64],
-        set: &Bending,
+        (set, engine): (&Bending, Rate),
         speed: f64,
         out: &mut [[f32; 2]],
     ) {
-        let speed = speed.clamp(1. / FASTEST, FASTEST);
+        let speed = within(speed, engine);
         let mut rest = out;
         while !rest.is_empty() {
             // Frames that are faster than the last look knew need more of it.
             let need = self.at + REACH as f64 + 2.;
             if need > self.ready() {
-                self.write(x, view, cuts, set, need);
+                self.write(x, view, cuts, (set, engine), need);
             }
             let more = ((self.ready() - need) / speed) as usize + 1;
             let (now, later) = rest.split_at_mut(more.min(rest.len()));

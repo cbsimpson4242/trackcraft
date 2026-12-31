@@ -114,8 +114,8 @@ impl Track {
             None => vec![],
         };
         let (voice, swing) = (self.lane.voice, self.lane.swing);
-        let was = Work::new(&old, voice, swing, &source, &self.bank)?;
-        let now = Work::new(&next, voice, swing, &source, &self.bank)?;
+        let was = Work::new(&old, voice, swing, &source, &self.bank, self.media.rate)?;
+        let now = Work::new(&next, voice, swing, &source, &self.bank, self.media.rate)?;
         let total = next.frames();
         let mut spans = was.changes(&now);
         if total != before {

@@ -14,7 +14,7 @@ use super::{
     automation::dice::Pass as Throws,
     deck::Ramp,
     modulation::carried::Coming,
-    instruments::{Act, Host, Program, Shape, LAST},
+    instruments::{last, Act, Host, Program, Shape},
     order::settle,
     *,
 };
@@ -748,7 +748,7 @@ impl Player {
     }
     /// Notes count from `place` on the timeline.
     fn tone<'a>(&'a self, moving: Option<&'a Moving>, place: i64) -> Tone<'a> {
-        Tone::new(&self.seq, self.voice, &self.source).moving(moving, place)
+        Tone::new(&self.seq, self.voice, &self.source, crate::session::Rate::FILE).moving(moving, place)
     }
 }
 /// Voices of one instrument of the collection, which the passes on it share:
@@ -933,7 +933,7 @@ impl Live {
         };
         let program = match hosted {
             true => None,
-            false => seq.program(&t.bank)?,
+            false => seq.program(&t.bank, crate::session::Rate::FILE)?,
         };
         let program = program.map(|mut p| {
             p.chain(session::rig::chained(&t.lane));
@@ -1870,7 +1870,7 @@ impl Running {
     fn drop(&self, at: u64) -> instruments::Event {
         instruments::Event {
             at,
-            act: Act::Drop((BLEND + LAST) as u32),
+            act: Act::Drop((BLEND + last(crate::session::Rate::FILE)) as u32),
             channel: 0,
             tag: self.serial,
             id: 0,

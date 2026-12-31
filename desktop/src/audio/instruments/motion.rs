@@ -16,10 +16,11 @@
 use super::{
     bins::Vocoder,
     character,
-    dsp::{hash, increment, lerp, read as table, spread, tables, FS, REACH, TICK},
+    dsp::{hash, increment, lerp, read as table, spread, tables, REACH, TICK},
     partials::Partials,
-    sampler::Zone,
+    sampler::{pace, Zone},
 };
+use crate::session::rate::Rate;
 use crate::audio::exact::Exact;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -340,6 +341,8 @@ pub const TAILS: &[&str] = &["Silence", "Loop", "Back and forth"];
 /// What the settings of the sampler say about its playhead.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Motion {
+    /// The one that it is heard at.
+    pub rate: Rate,
     /// Times the speed of the recording, or of the song.
     pub speed: f32,
     pub tempo: bool,
@@ -401,12 +404,12 @@ impl Motion {
     pub fn rate(&self, z: &Zone) -> f64 {
         let speed = self.speed as f64;
         if !self.tempo || z.beats <= 0. {
-            return speed;
+            return speed * pace(self.rate);
         }
-        let song = z.beats as f64 * 60. / self.bpm.max(1.) as f64 * FS as f64;
+        let song = z.beats as f64 * 60. / self.bpm.max(1.) as f64 * self.rate.f64();
         speed * (z.end - z.start) as f64 / song
     }
-    /// Frames between fragments, or None where they begin at slices.
+    /// Frames of the zone between fragments, or None where they begin at slices.
     fn grid(&self, z: &Zone, slices: bool) -> Option<f64> {
         let step = match self.cuts.every {
             0 if slices => return None,
@@ -415,7 +418,7 @@ impl Motion {
         };
         let beat = match z.beats {
             b if b > 0. => (z.end - z.start) as f64 / b as f64,
-            _ => 60. / self.bpm.max(1.) as f64 * FS as f64,
+            _ => 60. / self.bpm.max(1.) as f64 * (self.rate.f64() * pace(self.rate)),
         };
         Some((step * beat).max(64.))
     }
@@ -451,7 +454,13 @@ struct Grain {
     window: u8,
 }
 /// Frames over which one fragment takes over from another.
-const SEAM: i32 = 48;
+const SEAM: usize = 48;
+/// Frames over which a wave that jumps to another place fades over.
+const JUMP: usize = 5 * TICK;
+/// Pitch of a zone as a share of the rate of its recording.
+fn own_pitch(z: &Zone) -> f32 {
+    increment(z.root as f32 - z.cents as f32 / 100., Rate::FILE)
+}
 #[derive(Clone, Copy, Default)]
 struct Slice {
     on: bool,
@@ -595,7 +604,7 @@ impl Desk {
                 self.head += ((a as f64 - self.head) / len).ceil() * len;
             }
         }
-        let turns = increment(pitch) as f64 * frames as f64;
+        let turns = increment(pitch, m.rate) as f64 * frames as f64;
         self.phase = (self.phase + turns / PERIODS[m.cycle.length.min(4)]).fract();
         self.begun = false;
         self.grains.fill(Grain::default());
@@ -620,9 +629,8 @@ impl Desk {
                 let from = self.place;
                 if let Some(b) = &mut self.bins {
                     let first = !std::mem::replace(&mut self.begun, true);
-                    let apart = increment(z.root as f32 - z.cents as f32 / 100.);
-                    let now = (from, rate, speed, apart);
-                    b.look(x, &self.view, cuts, &m.bins, now, first);
+                    let now = (from, rate, speed, own_pitch(z));
+                    b.look(x, &self.view, cuts, (&m.bins, m.rate), now, first);
                 }
             }
         }
@@ -647,14 +655,14 @@ impl Desk {
                 }
             }
             Way::Fragments => {
-                let lens = Lens::new(speed);
+                let (lens, seam) = (Lens::new(speed), m.rate.of(SEAM) as i32);
                 for s in self.slices.iter_mut().filter(|s| s.on) {
-                    s.play(x, &lens, speed, m.cuts.fade, out);
+                    s.play(x, &lens, speed, (m.cuts.fade, seam), out);
                 }
             }
             Way::Spectral => {
                 if let Some(b) = &mut self.bins {
-                    b.render(x, &self.view, cuts, &m.bins, speed, out);
+                    b.render(x, &self.view, cuts, (&m.bins, m.rate), speed, out);
                 }
             }
         }
@@ -708,8 +716,7 @@ impl Desk {
     }
     /// Frames from one cycle to the next, and those that one is made of.
     fn period(z: &Zone, m: &Motion) -> (f64, f64) {
-        let own = z.root as f32 - z.cents as f32 / 100.;
-        let long = PERIODS[m.cycle.length.min(4)] / increment(own) as f64;
+        let long = PERIODS[m.cycle.length.min(4)] / own_pitch(z) as f64;
         (long, long * (m.cycle.formant as f64 / 12.).xexp2())
     }
     /// Which cycle is at the playhead.
@@ -737,7 +744,7 @@ impl Desk {
         } else if (wanted - now).abs() > 1.5 {
             // A jump fades over, so that it makes no step.
             if self.was.1 == 0 {
-                (self.was, self.cells) = ((now, 5 * TICK as i32), [wanted; 2]);
+                (self.was, self.cells) = ((now, m.rate.of(JUMP) as i32), [wanted; 2]);
             } else {
                 self.cells = [now; 2];
             }
@@ -745,11 +752,12 @@ impl Desk {
     }
     fn turn(&mut self, x: &[f32], z: &Zone, m: &Motion, pitch: f32, out: &mut [[f32; 2]]) {
         let (long, reach) = Self::period(z, m);
-        let step = increment(pitch) as f64 / PERIODS[m.cycle.length.min(4)];
+        let step = increment(pitch, m.rate) as f64 / PERIODS[m.cycle.length.min(4)];
         let reach = reach.round().max(1.);
         let how = (m.cycle.tone, m.cycle.seam);
         let lens = character::lens(how.0, step * reach);
         let mut taps = Taps([0.; 2 * WIDEST as usize]);
+        let jump = m.rate.of(JUMP) as f32;
         let reach = reach as i64;
         for y in out {
             let place = self.phase * reach as f64;
@@ -759,7 +767,7 @@ impl Desk {
             let cell = a + (b - a) * self.frame as f64 / TICK as f64;
             let mut z = self.cycle(x, &lens, &taps, cell, long, reach, how);
             if self.was.1 > 0 {
-                let t = self.was.1 as f32 / (5 * TICK) as f32;
+                let t = self.was.1 as f32 / jump;
                 let old = self.cycle(x, &lens, &taps, self.was.0, long, reach, how);
                 z = [lerp(z[0], old[0], t), lerp(z[1], old[1], t)];
                 self.was.1 -= 1;
@@ -781,7 +789,7 @@ impl Desk {
     fn scatter(&mut self, m: &Motion, rate: f64, speed: f64) {
         let g = &m.grains;
         let (from, _) = self.travel(m, rate, TICK as f64);
-        let apart = FS / g.density.max(0.1);
+        let apart = m.rate.f32() / g.density.max(0.1);
         if !std::mem::replace(&mut self.begun, true) {
             // As if it had been going on for ever.
             let mut age = apart;
@@ -816,7 +824,8 @@ impl Desk {
             1 => true,
             _ => d < 0.,
         };
-        let from = (place + (g.spray * a) as f64).max(0.);
+        // How far away it begins is a time in the recording.
+        let from = (place + (g.spray * a) as f64 * pace(m.rate)).max(0.);
         let step = if back { -speed } else { speed };
         let from = if back {
             from + long as f64 * speed
@@ -825,8 +834,9 @@ impl Desk {
         };
         // Grains that are alike add up in step, others as noise does.
         let window = [0.5, 0.875, 0.3, 0.3][g.window.min(3)];
-        let over = (g.density / FS * long as f32).min(MOST as f32) * window;
-        let loose = (g.spray / (0.01 * FS) + g.detune * 2.).min(1.);
+        let fs = m.rate.f32();
+        let over = (g.density / fs * long as f32).min(MOST as f32) * window;
+        let loose = (g.spray / (0.01 * fs) + g.detune * 2.).min(1.);
         let level = over.max(1.).xpowf(0.5 * loose - 1.);
         let side = g.spread * c;
         *slot = Grain {
@@ -843,6 +853,7 @@ impl Desk {
 
     fn chop(&mut self, z: &Zone, cuts: &[i64], m: &Motion, rate: f64, speed: f64) {
         let (from, to) = self.travel(m, rate, TICK as f64);
+        let seam = m.rate.of(SEAM) as i32;
         let len = self.view.len() as f64;
         let grid = m.grid(z, cuts.len() > 1);
         let counted = grid.filter(|_| m.winds && z.beats <= 0.);
@@ -871,7 +882,7 @@ impl Desk {
         let now = if begun { to } else { from };
         if ends(now) {
             for s in self.slices.iter_mut().filter(|s| s.on) {
-                s.out.get_or_insert(SEAM);
+                s.out.get_or_insert(seam);
             }
             self.cut = f64::MAX;
             return;
@@ -920,7 +931,7 @@ impl Desk {
             },
         };
         for s in self.slices.iter_mut().filter(|s| s.on) {
-            s.out.get_or_insert(SEAM + delay as i32);
+            s.out.get_or_insert(seam + delay as i32);
         }
         let free = self.slices.iter().position(|s| !s.on);
         // With none free, the one closest to its end goes.
@@ -988,7 +999,14 @@ pub fn shape(kind: usize, t: f32) -> f32 {
     window(&tables().sine, kind as u8, t.clamp(0., 1.))
 }
 impl Slice {
-    fn play(&mut self, x: &[f32], lens: &Lens, speed: f64, fade: f32, out: &mut [[f32; 2]]) {
+    fn play(
+        &mut self,
+        x: &[f32],
+        lens: &Lens,
+        speed: f64,
+        (fade, seam): (f32, i32),
+        out: &mut [[f32; 2]],
+    ) {
         for y in out {
             if let Some(left) = &mut self.out {
                 *left -= 1;
@@ -1002,13 +1020,13 @@ impl Slice {
                 continue;
             }
             let mut gain = 1.;
-            if !self.first && self.age < SEAM {
-                gain = (self.age + 1) as f32 / (SEAM + 1) as f32;
+            if !self.first && self.age < seam {
+                gain = (self.age + 1) as f32 / (seam + 1) as f32;
             }
             if let Some(left) = self.out {
-                gain *= (left.min(SEAM) + 1) as f32 / (SEAM + 1) as f32;
+                gain *= (left.min(seam) + 1) as f32 / (seam + 1) as f32;
             }
-            let fade = fade.max(SEAM as f32);
+            let fade = fade.max(seam as f32);
             if let Some(end) = self.end {
                 let left = ((end - self.at) / speed) as f32;
                 gain *= (left / fade).clamp(0., 1.);

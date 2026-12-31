@@ -579,7 +579,7 @@ pub struct Sound {
 }
 impl Voice for Sound {
     type Set = Set;
-    fn new(set: &Set, _: &Program, s: &Start) -> Self {
+    fn new(set: &Set, p: &Program, s: &Start) -> Self {
         let random = |k: u32| hash(s.seed, k);
         Self {
             // One line starts at zero. More start apart, or they would beat.
@@ -595,11 +595,11 @@ impl Voice for Sound {
             ring: [[0.; 2 * EDGE]; WIDE],
             at: 0,
             sub: 0,
-            noise: Noise::new(s.seed),
+            noise: Noise::at(s.seed, p.rate),
             amp: Env::default(),
             shaper: Env::default(),
             lfo: from_fn(|i| Lfo::new(&set.sways[i].slow, s.when(), random(100 + i as u32))),
-            filter: Filter::default(),
+            filter: Filter::new(p.rate),
             velocity: s.velocity,
             share: [0.; 2],
             shape: [0.; 2],
@@ -608,7 +608,12 @@ impl Voice for Sound {
             frame: 0,
             base: ([0.; 2], 0.),
             key: s.key,
-            deeper: deeper::Voice::new(&set.deeper, &set.amp, &set.shaper, s.key, s.velocity),
+            deeper: deeper::Voice::new(
+                &set.deeper,
+                (&set.amp, &set.shaper),
+                (s.key, s.velocity),
+                p.rate,
+            ),
         }
     }
     fn strike(&mut self, velocity: f32) {
@@ -631,7 +636,7 @@ impl Voice for Sound {
             lfo.next(&s.slow, frames as f32);
         }
     }
-    fn look(&mut self, set: &Set, _: &Program, m: &Mods) {
+    fn look(&mut self, set: &Set, p: &Program, m: &Mods) {
         let mut waste = [0f32; TICK];
         let lfo: [f32; 2] = from_fn(|i| self.lfo[i].next(&set.sways[i].slow, TICK as f32));
         let sum = |f: fn(&Sway) -> f32| lfo[0] * f(&set.sways[0]) + lfo[1] * f(&set.sways[1]);
@@ -648,7 +653,7 @@ impl Voice for Sound {
         let shape = shape + to(|t| t.wave) + deeper.play.shape * self.velocity;
         let apart = [0., self.deeper.pitch2];
         for (i, (osc, apart)) in set.osc.iter().zip(apart).enumerate() {
-            self.share[i] = increment(pitch + osc.tune + apart);
+            self.share[i] = increment(pitch + osc.tune + apart, p.rate);
             if set.wavetable {
                 self.shape[i] = osc.shape + shape;
             } else if osc.shape >= 2.5 {

@@ -4,7 +4,7 @@
 //! ways a zone can play are in `motion.rs`.
 use super::{
     bins, character,
-    dsp::{hash, lerp, tables, Adsr, Env, Filter, Lfo, FS, REACH, TICK},
+    dsp::{hash, lerp, tables, Adsr, Env, Filter, Lfo, REACH, TICK},
     groups::{self, Groups},
     motion::{self, Bending, Cutting, Cycling, Grains, Lease, Motion, Pool, View, Way},
     params::*,
@@ -13,6 +13,7 @@ use super::{
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS, POOL},
     Program, Wave, MAX_VOICES,
 };
+use crate::session::rate::Rate;
 use crate::audio::exact::Exact;
 use crate::{
     audio::modulation::rush::{runs, Rushes},
@@ -167,16 +168,17 @@ impl Own {
             && (0. ..=100.).contains(&self.sustain)
             && self.cutoff.is_none_or(|c| (20. ..=20_000.).contains(&c))
     }
-    fn envelope(&self) -> Adsr {
-        let e = Adsr::ms(self.attack, self.decay, self.sustain / 100., self.release);
+    fn envelope(&self, rate: Rate) -> Adsr {
+        let sustain = self.sustain / 100.;
+        let e = Adsr::ms(self.attack, self.decay, sustain, self.release, rate);
         Adsr {
-            hold: (self.hold * FS / 1000.).round(),
+            hold: rate.ms(self.hold).round(),
             ..e
         }
     }
     /// Whole ticks, so that everything in a voice begins on one.
-    fn wait(&self) -> u64 {
-        (self.delay * FS / 1000.) as u64 / TICK as u64 * TICK as u64
+    fn wait(&self, rate: Rate) -> u64 {
+        rate.ms(self.delay) as u64 / TICK as u64 * TICK as u64
     }
 }
 impl Zone {
@@ -308,6 +310,14 @@ pub fn key_of(text: &str) -> Option<u8> {
 }
 
 // ------------------------------------------------------------ playing back
+
+/// Frames of a recording for each one that is heard, at its own speed. The
+/// recordings of a bank are at the rate of files. They are read as they are and
+/// not converted first, so that loops and slices begin on whole frames of them
+/// at any rate, and a loop of one cycle stays in tune.
+pub fn pace(rate: Rate) -> f64 {
+    Rate::FILE.f64() / rate.f64()
+}
 
 /// A place in a sample and how it moves on.
 #[derive(Clone, Copy, Default)]
@@ -632,6 +642,7 @@ pub struct Set {
     groups: Groups,
     /// The project's, for partials that go to its notes.
     key: Option<Key>,
+    rate: Rate,
 }
 /// What a note brings along for the choice of its zones and slices.
 pub struct Lot<'a> {
@@ -699,6 +710,7 @@ impl Set {
         }
     }
     pub fn read(&mut self, r: &mut Reader) {
+        self.rate = r.rate();
         self.tune = r.raw() + r.share();
         self.start = r.share();
         self.start_velocity = r.share();
@@ -715,6 +727,7 @@ impl Set {
         self.pressure_level = r.share();
         self.timbre_cutoff = r.raw();
         self.motion = Motion {
+            rate: r.rate(),
             speed: r.share(),
             tempo: r.index() == 1,
             bpm: r.bpm(),
@@ -752,7 +765,7 @@ impl Set {
         };
         self.depth = r.raw();
         let (a, d, s, l) = (r.raw(), r.raw(), r.share(), r.raw());
-        self.bend = Adsr::ms(a, d, s, l);
+        self.bend = Adsr::ms(a, d, s, l, r.rate());
         self.amp.0.hold = r.frames().round();
         self.layers = r.index();
         self.place = r.share();
@@ -795,7 +808,7 @@ impl Set {
     }
     fn amp(&self, z: &Zone) -> Adsr {
         let shared = || self.groups.of(z.group).and_then(|g| g.amp);
-        let own = z.own.map(|o| o.envelope()).or_else(shared);
+        let own = z.own.map(|o| o.envelope(self.rate)).or_else(shared);
         own.unwrap_or(self.amp.0)
     }
     /// Whether zones play their slices in turn.
@@ -811,11 +824,11 @@ impl Set {
         if let Some(g) = self.groups.of(z.group) {
             up += g.tune;
         }
-        (up as f64 / 12.).xexp2()
+        (up as f64 / 12.).xexp2() * pace(self.rate)
     }
     /// Frames a zone lasts at the lowest pitch it can be bent to.
     fn length(&self, z: &Zone, key: u8, lowest: f32) -> u64 {
-        let wait = z.own.map_or(0, |o| o.wait());
+        let wait = z.own.map_or(0, |o| o.wait(self.rate));
         if z.repeat.is_some() && !z.late {
             return u64::MAX;
         }
@@ -827,14 +840,14 @@ impl Set {
         }
         let low =
             key as f32 + lowest.min(0.) - self.to_pitch.abs() - self.rules.bend - self.depth.abs();
-        wait + ((z.end - z.start) as f64 / self.speed(z, low)).ceil() as u64 + REACH as u64
+        wait + ((z.end - z.start) as f64 / self.speed(z, low)).ceil() as u64 + self.rate.of(REACH) as u64
     }
     /// Frames until a playhead of its own has passed a zone, or has stood
     /// still for as long as anybody waits for it.
     fn travels(&self, z: &Zone) -> u64 {
         let all = (z.end - z.start) as f64;
-        let slowest = self.motion.rate(z).abs().max(0.02);
-        let after = self.motion.grains.size as f64 + bins::length(2) as f64;
+        let slowest = self.motion.rate(z).abs().max(0.02 * pace(self.rate));
+        let after = self.motion.grains.size as f64 + self.rate.of(bins::length(2)) as f64;
         (all / slowest).ceil() as u64 + after as u64
     }
     /// Zones and slices that a note plays.
@@ -909,7 +922,7 @@ impl Set {
                 once: (z.once && z.repeat.is_none()) || late,
                 most,
                 ring: match &z.own {
-                    Some(own) => own.envelope().release as u64 + 1,
+                    Some(own) => own.envelope(self.rate).release as u64 + 1,
                     None => self.ring(z.group),
                 },
                 fixed: z.own.is_some(),
@@ -951,7 +964,7 @@ impl Set {
         };
         let longest = once.map(long).max().unwrap_or(0);
         let own = self.zones.iter().filter_map(|z| z.own.as_ref());
-        let own = own.map(|o| o.envelope().release as u64 + 1).max();
+        let own = own.map(|o| o.envelope(self.rate).release as u64 + 1).max();
         let shared = self.zones.iter().map(|z| self.ring(z.group)).max();
         let longest = longest.max(shared.unwrap_or(0)).max(self.ring(0));
         longest.max(own.unwrap_or(0))
@@ -1001,7 +1014,7 @@ enum Path {
 }
 impl Voice for Sound {
     type Set = Set;
-    fn new(set: &Set, _: &Program, s: &Start) -> Self {
+    fn new(set: &Set, p: &Program, s: &Start) -> Self {
         let zone = s.layer as usize;
         let mut tape = Tape::default();
         let mut side = [1.; 2];
@@ -1023,7 +1036,7 @@ impl Voice for Sound {
             blend = z.blend(s.key, velocity);
             side = side.map(|x| x * blend);
             side = set.groups.sides(z.group, 1. - s.hushed, side);
-            wait = z.own.map_or(0, |o| o.wait() as u32);
+            wait = z.own.map_or(0, |o| o.wait(p.rate) as u32);
             path = match &set.pool {
                 Some(pool) if z.way != Way::Repitch => {
                     let mut desk = pool.lease();
@@ -1051,7 +1064,7 @@ impl Voice for Sound {
             amp: Env::default(),
             shaper: Env::default(),
             lfo: Lfo::new(&set.slow, s.when(), hash(s.seed, 100)),
-            filter: Filter::default(),
+            filter: Filter::new(p.rate),
             velocity: s.velocity,
             speed: 1.,
             base: (1., 0., 0.),

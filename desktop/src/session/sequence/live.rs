@@ -29,8 +29,8 @@ const SPAN: usize = 256;
 /// are worked out anew each time.
 const CARRIED: usize = 256;
 
-fn frames_of(ms: f32) -> u64 {
-    (ms * RATE as f32 / 1000.).round() as u64
+fn frames_of(ms: f32, rate: Rate) -> u64 {
+    (ms * rate.f32() / 1000.).round() as u64
 }
 
 /// Phase of a second oscillator whose interval moves.
@@ -66,6 +66,7 @@ struct Dial {
 
 /// The settings of a built-in instrument as curves on the timeline.
 pub(crate) struct Moving {
+    rate: Rate,
     /// In the order of `Setting`.
     tones: [Line; 5],
     /// Second sine and phase modulation on each frame from `start`.
@@ -167,9 +168,12 @@ impl Moving {
         }
     }
     /// Longest release a curve can ask for, in frames.
-    pub const RELEASE: u64 = RATE as u64 * 5;
-    pub fn new(tones: [Line; 5]) -> Self {
+    pub fn longest_release(rate: Rate) -> u64 {
+        rate.u64() * 5
+    }
+    pub fn new(tones: [Line; 5], rate: Rate) -> Self {
         Self {
+            rate,
             tones,
             values: [[0.; 2]; SPAN],
             rates: [1.; SPAN],
@@ -198,15 +202,16 @@ impl Moving {
         self.voiced.as_ref().is_some_and(|v| guide.serves(v))
     }
     /// For an instrument of the collection.
-    pub fn dials(lines: Vec<(Line, Spot)>) -> Self {
+    pub fn dials(lines: Vec<(Line, Spot)>, rate: Rate) -> Self {
         let rest = |t| Line::fixed(crate::audio::automation::Param::Instrument(t), 0.);
-        let mut out = Self::new([
+        let tones = [
             rest(Setting::Attack),
             rest(Setting::Release),
             rest(Setting::SecondSine),
             rest(Setting::Interval),
             rest(Setting::PhaseMod),
-        ]);
+        ];
+        let mut out = Self::new(tones, rate);
         let dial = |(line, spot): (Line, Spot)| Dial {
             line,
             spot,
@@ -272,14 +277,16 @@ impl Moving {
     /// Attack in frames and the decay of drums for a note struck here, whose
     /// own modulators move them `by` so much.
     pub fn onset(&self, frame: i64, by: &[f32; 5]) -> (f32, f32) {
-        let attack = frames_of(self.plain(Setting::Attack, (frame, frame), by)).max(48);
+        let attack = self.plain(Setting::Attack, (frame, frame), by);
+        let attack = frames_of(attack, self.rate).max(self.rate.long(48));
         let stretch = self.plain(Setting::Release, (frame, frame), by) / 40.;
         (attack as f32, stretch.clamp(0.25, 4.))
     }
     /// Release in frames for a key that comes up here, as far as modulation is
     /// `known`.
     pub fn release(&self, frame: i64, known: i64, by: &[f32; 5]) -> u64 {
-        frames_of(self.plain(Setting::Release, (frame, known), by)).max(240)
+        let release = self.plain(Setting::Release, (frame, known), by);
+        frames_of(release, self.rate).max(self.rate.long(240))
     }
     /// Modulators move these settings, so that they are only known once a
     /// block is about to be played.
@@ -439,6 +446,7 @@ impl Band {
 
 /// Plays the notes of a track as they are written.
 pub struct Live {
+    rate: Rate,
     /// In order of attack.
     strikes: Vec<Strike>,
     /// The furthest frame any strike up to here can reach.
@@ -463,32 +471,33 @@ impl Live {
         self.band.as_ref().map_or(0, |b| b.heads.len())
     }
     pub(crate) fn new(t: &Track, moving: Moving) -> Result<Self> {
-        let mut seq = t.sequence()?;
-        let band = seq.program(&t.bank)?.map(|program| Band {
+        let (mut seq, rate) = (t.sequence()?, moving.rate);
+        let band = seq.program(&t.bank, rate)?.map(|program| Band {
             program,
-            events: events(&seq, t.lane.swing),
+            events: events(&seq, t.lane.swing, rate),
             heads: Vec::with_capacity(HEADS),
         });
         let source = match seq.sample {
-            Some(s) => t.media.samples(seq.frames(), s.len)?,
+            Some(s) => t.media.samples(seq.frames_at(rate), s.len)?,
             None => vec![],
         };
-        let total = seq.frames();
+        let total = seq.frames_at(rate);
         let strikes = match &band {
             Some(_) => vec![],
-            None => strikes(&seq, t.lane.voice, t.lane.swing, &source)?,
+            None => strikes(&seq, t.lane.voice, t.lane.swing, &source, rate)?,
         };
         seq.notes.clear();
         let mut furthest = 0;
         let reach = strikes.iter().map(|s| {
             let stop = match seq.instrument {
-                Instrument::Drums => s.start + ringing(s.key, 4.),
-                _ => s.gate + Moving::RELEASE,
+                Instrument::Drums => s.start + ringing(s.key, 4., rate),
+                _ => s.gate + Moving::longest_release(rate),
             };
             furthest = stop.min(total).max(furthest);
             furthest
         });
         Ok(Self {
+            rate,
             reach: reach.collect(),
             strikes,
             seq,
@@ -542,7 +551,7 @@ impl Live {
             self.level(clip, offset, out, dst, shape);
             return true;
         }
-        let tone = Tone::new(&self.seq, self.voice, &self.source);
+        let tone = Tone::new(&self.seq, self.voice, &self.source, self.rate);
         let tone = tone.moving(Some(&self.moving), place);
         let out = &mut out[..frames];
         let mut k = self.strikes.partition_point(|s| s.start < end);
@@ -584,7 +593,7 @@ impl Live {
         let [left, right] = clip.level.sides();
         for (i, (pair, y)) in dst.chunks_exact_mut(2).zip(out).enumerate() {
             let at = offset + i as u64;
-            let gain = shape(i as u64, tail(&self.seq, at) * clip.gain(at));
+            let gain = shape(i as u64, tail(&self.seq, at, self.rate) * clip.gain(at));
             pair[0] += y[0] * (gain * left);
             pair[1] += y[1] * (gain * right);
         }
