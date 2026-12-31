@@ -67,7 +67,7 @@ fn every_copy_is_of_what_was_chosen() -> Result<()> {
     Ok(())
 }
 
-/// One of each kind is chosen on one track, and both go on in turn.
+/// One of each kind is chosen on one track, and the dice take both.
 #[test]
 fn both_kinds_on_one_track_are_scattered_each_as_it_is() -> Result<()> {
     let mut a = ready()?;
@@ -78,7 +78,7 @@ fn both_kinds_on_one_track_are_scattered_each_as_it_is() -> Result<()> {
     let find = |keys| t.lane.clips.iter().position(|c| t.keys(c) == keys && !c.is_blank());
     let both = vec![(BASS, find(true).unwrap()), (BASS, find(false).unwrap())];
     a.now.id += 1;
-    a.midi.roll.tools.spray.density = 1;
+    a.midi.roll.tools.spray.density = 4;
     a.pick_clips(both);
     once(&mut a, "both kinds", |a| stroke(a, (4 * BAR, BASS), (7 * BAR, BASS)))?;
     let t = &a.now.session.tracks[BASS];

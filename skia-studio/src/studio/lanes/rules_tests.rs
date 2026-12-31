@@ -193,7 +193,7 @@ fn select(a: &mut Studio, time: bool) -> Result<()> {
 /// Commands that change curves by moving clips or time. Every one of the
 /// arrangement is tried, and one that is not here and does it all the same
 /// fails the test.
-const MOVING: [&str; 16] = [
+const MOVING: [&str; 20] = [
     "edit.split",
     "edit.duplicate",
     "edit.delete",
@@ -210,6 +210,10 @@ const MOVING: [&str; 16] = [
     "clips.slide-later",
     "clips.slide-earlier",
     "clips.reverse",
+    "clips.stretch-start-earlier",
+    "clips.stretch-start-later",
+    "clips.stretch-end-earlier",
+    "clips.stretch-end-later",
 ];
 /// The same that need marked time.
 const TIMED: [&str; 4] = [

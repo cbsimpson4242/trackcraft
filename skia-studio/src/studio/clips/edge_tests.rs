@@ -202,7 +202,14 @@ fn both_kinds_on_one_track_are_stretched_each_in_its_own_way() -> Result<()> {
     // Audio alone, by its end and by its start, as on a track of its own.
     let mut b = alone(SOUND)?;
     pull(&mut b, "Alt", SOUND, (2 * BAR, 3 * BAR))?;
-    let own = b.now.session.tracks[SOUND].lane.clips[0].elastic.clone();
+    // The sound may begin a frame later in the tape of another track.
+    let bend = |c: &session::Clip| {
+        let w = c.elastic.clone().unwrap();
+        let first = w.anchors()[0].0;
+        let places: Vec<_> = w.anchors().iter().map(|a| (a.0 - first, a.1)).collect();
+        (c.len, places, w.style(), w.cents())
+    };
+    let own = bend(&b.now.session.tracks[SOUND].lane.clips[0]);
     for (from, to, now) in [(6 * BAR, 7 * BAR, (4 * BAR, 7 * BAR)), (4 * BAR, 3 * BAR, (3 * BAR, 6 * BAR))] {
         let mut a = both()?;
         let j = sound_of(&a);
@@ -210,7 +217,7 @@ fn both_kinds_on_one_track_are_stretched_each_in_its_own_way() -> Result<()> {
         once(&mut a, "audio beside notes", |a| pull(a, "Alt", KEYS, (from, to)))?;
         assert_eq!((kind(&a, true), kind(&a, false)), (notes.to_vec(), vec![now]));
         let c = &a.now.session.tracks[KEYS].lane.clips[sound_of(&a)];
-        assert_eq!(c.elastic, own);
+        assert_eq!(bend(c), own);
     }
     // Notes alone, and then one of each with one factor.
     let mut a = both()?;
