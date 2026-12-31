@@ -526,7 +526,7 @@ pub(super) fn key_button(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32,
     let label = here.map_or("No key".into(), |k| k.label());
     let all = d.measure(&label, 11.) + 46.;
     // Of a long name the end may be missing, but no more.
-    if room < all.min(84.).max(60.) {
+    if room < all.clamp(60., 84.) {
         return 0.;
     }
     let w = all.min(170.).min(room);
