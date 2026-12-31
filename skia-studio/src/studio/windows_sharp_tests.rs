@@ -95,8 +95,9 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 34] = [
+const SHOWN: [(&str, Way); 35] = [
     ("display system", |a| run(a, "go.display")),
+    ("files out", |a| run(a, "go.files-out")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
     ("plug-ins", |a| run(a, "plugin.page")),

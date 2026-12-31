@@ -36,6 +36,8 @@ pub enum Sheet {
     Touch,
     /// The crossfader and the cue.
     Cue,
+    /// What goes out to other programs.
+    Outgoing,
     /// Shared sessions, and clocks from outside.
     Sync,
     /// MIDI clock and time code, both ways.
@@ -90,6 +92,7 @@ impl Sheet {
             | Self::Display
             | Self::Touch
             | Self::Cue
+            | Self::Outgoing
             | Self::Sync
             | Self::SyncMidi
             | Self::Exchange
@@ -123,6 +126,7 @@ impl Sheet {
             Self::Display => "Display system page",
             Self::Touch => "Touch page",
             Self::Cue => "Cue page",
+            Self::Outgoing => "Files out page",
             Self::Sync => "Sync page",
             Self::SyncMidi => "Sync page, MIDI",
             Self::Exchange => "Import and export page",
@@ -168,6 +172,7 @@ impl Sheet {
             Self::Display => "display-page",
             Self::Touch => "touch-page",
             Self::Cue => "cue-page",
+            Self::Outgoing => "files-out",
             Self::Sync => "sync-page",
             Self::SyncMidi => "sync-midi-page",
             Self::Exchange => "exchange",
@@ -297,6 +302,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Engine", "Load", "=", "@go.engine"),
             ("Engine", "Late blocks", "=", "@engine.reset"),
             ("Mix", "Crossfader and cue", "=", "@go.cue"),
+            ("Other programs", "Files out", "=", "@go.files-out"),
         ],
     ),
     (
@@ -314,6 +320,27 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Listening", "Metronome", "goes back one", "Hear the metronome with the mix, on the cue only, or on both"),
             ("Listening", "Solo cues", "=", "@cue.solo"),
             ("Listening", "Back to session", "=", "Return to the Session page"),
+        ],
+    ),
+    (
+        Sheet::Outgoing,
+        &[
+            ("Selected here", "Clips", "opens the folder", "The selected clips or slot, a file each. Drag it out, or click to copy"),
+            ("Selected here", "Take", "opens the folder", "The take with the focus in the take lanes, as it was recorded"),
+            ("Selected here", "Slice", "opens the folder", "The slice with the mark in the sampler, or the sample of the pad"),
+            ("Selected here", "Preset", "opens the folder", "The device of the last page, or all devices of the track"),
+            ("Selected here", "Tracks", "opens the folder", "All clips of each chosen track in one file, with silence between"),
+            ("Selected here", "Loop range", "opens the folder", "What the chosen tracks play in the loop, one file each"),
+            ("Selected here", "Browser item", "opens the folder", "The file that is chosen in the browser, as it is"),
+            ("How", "Audio", "=", "@out.audio"),
+            ("How", "Notes", "=", "@out.notes"),
+            ("How", "Names", "=", "@out.names"),
+            ("How", "Cancel", "=", "@out.cancel"),
+            ("Folder", "Open folder", "=", "@out.folder"),
+            ("Folder", "Size limit", "goes back one", "Beyond it, files that were not used for longest are deleted"),
+            ("Folder", "Empty", "=", "@out.empty"),
+            ("Folder", "Back to session", "=", "Return to the Session page"),
+            ("Made lately", "*", "opens the folder", "A file from an export or a bounce. Drag it out, or click to copy"),
         ],
     ),
     (

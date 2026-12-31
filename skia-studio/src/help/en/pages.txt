@@ -250,6 +250,9 @@ Every display has a scale of its own, and everything is drawn with all of its pi
 - Most plug-ins need X11 for their windows. With XWayland these open beside the program. They can be resized as far as the plug-in allows, open with the size that they had, and leave the program the keys that they leave it elsewhere. Without XWayland the [page.plugins|parameters] still work.
 - A plug-in that can open a window on Wayland itself does that instead. Such a window is all its own: the program does not know its size and gets no keys from it.
 - The window of a plug-in cannot belong to one of the program. It does not move, hide or come to the front with it.
+## Dragging to other programs
+Files go [page.files-out|out to other programs] on both systems, as a list of files and as plain text. On X11 the program follows the pointer itself, and Escape ends the drag. A program that does not answer is given up after a few seconds.
+On Wayland the desktop has the drag from the edge of the window on. Many desktops keep the keyboard to themselves until you let go, so Escape may do nothing: let go where nothing takes files. The desktop does not tell the program which other window the pointer is over.
 ## Behaviour
 “Pointer on knobs” decides whether the pointer stays in place while you turn a knob, so that no edge of the screen ends the turn. It is back where it was as soon as you let go. The arrow keys turn the control with the focus in either case.
 “Desktop shortcuts” sends the keys that the desktop uses to the program while one of its windows has the focus. The desktop may keep some.
@@ -311,6 +314,30 @@ Unlike the cue, the crossfader is part of the mix. It gets into exports, and it 
 ! go.cue cue.*
 ! fade.*
 ! track.side track.side-back
+
+# page.files-out
+title: Files out page
+see: page.exchange, page.export, page.bounce, page.browser, page.display-system
+Drag clips, takes, presets and more out of the window into a file manager or another program. They arrive as files. <go.files-out> opens the page.
+What can be dragged inside the program goes out as soon as the pointer leaves its windows: clips, slots and scenes of the launcher, the heads of tracks, and files in the browser. Hold Ctrl and Alt while you drag to take it out at once, when a window fills the whole screen or lies below another one. Escape gives up, where the [page.display-system|display system] leaves the key to the program. Nothing in the project changes.
+A finger cannot drag things out. Copy them as files instead.
+## With the keyboard
+<out.copy> puts what has the focus on the clipboard as files. Paste it in a file manager. <out.show> writes the file and opens its folder. On this page the arrow keys choose a row, and Enter copies it.
+## Selected here
+Each row is something that can go out. Drag it, click it to copy the files, or right-click it to open the folder with them.
+- “Clips” are the selected clips, one file each. “Tracks” joins all clips of each chosen track in one file, with the silence between them. “Loop range” is what the chosen tracks play between the ends of the loop, or the whole song without one.
+- “Take” is the take with the focus, whole and as it was recorded. “Slice” is the slice with the mark in the sampler, or the sample of the pad on show.
+- “Preset” is the device that the last page was about, or all devices of the track. “Browser item” is the chosen file of the browser as it is.
+- “Made lately” lists what exports and bounces have made since the program began.
+## How files are made
+“Audio” decides what an audio clip becomes. “As recorded” is the part of the recording that the clip shows, sample for sample. “Printed” has its fades, gain and stretch; joined tracks and the loop range always have them. The devices of the track are in neither; [page.bounce|bounce] the clip for that. All audio in a project has 48,000 samples in a second and 32 bits, also when its file had others, and so do these files.
+“Notes” decides whether a note clip is a MIDI file as it is written, or as the note effects play it. The file holds the tempo and the key.
+“Names” takes the same fields as an [page.export|export]. {marker} is the name of the clip, if it has one of its own.
+Files are written while you drag, and long ones show how far they are. If you let go earlier, the other program waits for them. “Cancel” stops the writing.
+## The folder
+A saved project has a folder beside it for these files. Without one they lie in the cache folder of the program. What goes out twice without a change is the same file and is not written again.
+Many programs use a file where it lies and do not copy it. Beyond “Size limit” the files that were not used for longest are deleted, so make the limit larger or choose “None” if other projects depend on them. <out.empty> deletes them all and asks first. Only files that the program has written there are ever deleted, and none that you have changed. Exports and files of the browser go out from where they are and are never deleted.
+! go.files-out out.*
 
 # page.bounce
 title: Bounce page
