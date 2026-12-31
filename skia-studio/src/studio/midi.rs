@@ -1495,6 +1495,7 @@ impl Studio {
             return;
         }
         self.midi.roll.mods = mods;
+        self.edge_hover();
         if let Some((_, rect)) = self.roll_drag() {
             let grid = self.roll_grid();
             self.midi.roll.again(rect, grid);

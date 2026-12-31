@@ -858,7 +858,7 @@ impl Studio {
         self.release()?;
         self.tools_used();
         self.touch_loose(true);
-        if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(h, x, y)) {
+        if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(self.edge_hit(h), x, y)) {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
             }
@@ -1123,7 +1123,7 @@ impl Studio {
             Ok(false) => {}
             Err(e) => self.status = format!("{e:#}"),
         }
-        self.hover = self.hit(x, y).map(|h| h.action);
+        self.hover = self.hit(x, y).map(|h| self.edge_hit(h).action);
         self.strand_hover(x, y);
         if self.tempo_motion(x, y) {
             return;

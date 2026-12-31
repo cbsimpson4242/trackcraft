@@ -202,6 +202,41 @@ impl Studio {
             tempo: None,
         })
     }
+    /// With Alt the handle of a fade that sits at an edge is part of the edge,
+    /// since nearly half of it would mark time otherwise.
+    pub(in crate::studio) fn edge_hit(&self, h: Hit) -> Hit {
+        let edge = match h.action {
+            FadeIn(i, j) => Left(i, j),
+            FadeOut(i, j) => Right(i, j),
+            _ => return h,
+        };
+        let mods = self.midi.roll.mods;
+        let pointer = self.tool_of(tools::Editor::Arrange) == Some(tools::Tool::Pointer);
+        if !pointer || !mods.alt || mods.ctrl {
+            return h;
+        }
+        let there = |e: &&Hit| e.action == edge && h.x < e.x + e.w && e.x < h.x + h.w;
+        self.hits.iter().rev().find(there).copied().unwrap_or(h)
+    }
+    /// The pointer rests on a handle while Alt goes down or up.
+    pub(in crate::studio) fn edge_hover(&mut self) {
+        let end = |a| matches!(a, Left(..) | Right(..) | FadeIn(..) | FadeOut(..));
+        if self.drag.is_none() && self.hover.is_some_and(end) {
+            let (x, y) = self.hands.at;
+            if let Some(h) = self.hit(x, y).filter(|h| end(h.action)) {
+                self.hover = Some(self.edge_hit(h).action);
+            }
+        }
+    }
+    /// Escape while an edge or the content of a clip is pulled, also with the
+    /// key held that the pull began with.
+    pub(in crate::studio) fn pull_cancel(&mut self) -> bool {
+        let pulled = self.arrange.pull.is_some() && self.arrange_cancel();
+        if pulled {
+            self.status = "Cancelled. Nothing changed".into();
+        }
+        pulled
+    }
     /// What the pointer is stretching.
     pub fn clips_stretching(&self) -> Option<Stretching> {
         let p = self.arrange.pull.as_ref()?;

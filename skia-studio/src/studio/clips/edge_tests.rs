@@ -7,6 +7,8 @@ use super::super::super::{
 };
 use super::*;
 use crate::audio::automation::{Curve, Param, Point, Shape};
+use crate::studio::keymap::Chord;
+use sdl2::keyboard::{Keycode, Mod};
 use session::stretch::Mode;
 
 /// Drag an edge of a clip from one frame to another.
@@ -248,6 +250,55 @@ fn commands_move_an_edge_by_a_grid_step() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn with_alt_the_handle_of_a_fade_at_the_edge_is_the_edge() -> Result<()> {
+    for left in [false, true] {
+        let mut a = alone(SOUND)?;
+        a.arrange_change("Move", |s| back(s, (SOUND, 0), BAR as i64))?;
+        let c = &a.now.session.tracks[SOUND].lane.clips[0];
+        let (start, end) = (c.start, c.end());
+        let (fade, edge) = match left {
+            true => (FadeIn(SOUND, 0), Left(SOUND, 0)),
+            false => (FadeOut(SOUND, 0), Right(SOUND, 0)),
+        };
+        see(&mut a);
+        let handle = find(&a, fade);
+        // Also where the handle is wider than the edge.
+        for x in [handle.x + 1., middle(handle).0, handle.x + handle.w - 1.] {
+            let y = middle(handle).1;
+            a.motion(x, y);
+            assert_eq!(a.hover, Some(fade));
+            hold(&mut a, "Alt");
+            assert_eq!(a.hover, Some(edge));
+            hold(&mut a, "");
+            assert_eq!(a.hover, Some(fade));
+            hold(&mut a, "Alt");
+            let was = bytes(&a.now.session)?;
+            a.press(x, y)?;
+            let from = if left { start } else { end };
+            let goal = if left { from - BEAT } else { from + BEAT };
+            a.motion(x + at(&a, goal, SOUND).0 - at(&a, from, SOUND).0, y);
+            assert!(a.clips_stretching().is_some());
+            assert!(a.arrange.range.is_none());
+            // Alt is still down when Escape is pressed.
+            a.key(Chord::of(Keycode::Escape, Mod::LALTMOD), false)?;
+            assert!(a.clips_stretching().is_none());
+            a.release()?;
+            hold(&mut a, "");
+            settle(&mut a);
+            assert_eq!((bytes(&a.now.session)?, steps(&a)), (was, 1));
+        }
+        // Without Alt it sets the fade as before.
+        let (x, y) = middle(find(&a, fade));
+        a.press(x, y)?;
+        a.motion(if left { x + 40. } else { x - 40. }, y);
+        a.release()?;
+        let c = &a.now.session.tracks[SOUND].lane.clips[0];
+        assert!(if left { c.fade_in.is_some() } else { c.fade_out.is_some() });
+        assert_eq!((c.start, c.end()), (start, end));
+    }
+    Ok(())
+}
 #[test]
 fn a_factor_counts_exactly() {
     let k = Factor::new(3 * BAR, 2 * BAR);

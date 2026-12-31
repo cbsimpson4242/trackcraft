@@ -2740,7 +2740,9 @@ impl Studio {
         if let Some(done) = self.ring_key(chord.key) {
             return done;
         }
-        if chord.key == sdl2::keyboard::Keycode::Escape && self.tool_cancel() {
+        // Whatever key holds the gesture is still down.
+        let escape = chord.key == sdl2::keyboard::Keycode::Escape;
+        if escape && (self.tool_cancel() || self.pull_cancel()) {
             return Ok(());
         }
         let found = self.resolve(chord);
