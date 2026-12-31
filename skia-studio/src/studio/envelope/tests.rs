@@ -583,6 +583,7 @@ fn the_groove_of_the_song_is_written_shown_and_found() -> Result<()> {
     assert!(!a.midi_tools()[4].value.contains("now"));
     // By hand, with nothing written, each move is one step.
     a.envelope.mode = 0;
+    a.refresh_tools(900.);
     for i in [4, 5, 8, 9, 10] {
         let (was, steps) = (a.now.session.play.groove, a.undo.len());
         a.adjust(i, 1)?;
