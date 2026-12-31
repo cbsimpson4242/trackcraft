@@ -8,6 +8,7 @@ use super::spec::{choice, lin, log, Spec, Unit::*};
 use crate::audio::io::{ports::MOST, Jack};
 
 /// The rate of the engine in Hz.
+/// Where the crusher leaves the sound alone.
 const ENGINE: f32 = crate::session::RATE as f32;
 
 /// What a port carries. Only for colours and hints, as any output reaches any

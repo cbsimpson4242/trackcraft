@@ -400,7 +400,7 @@ fn the_editor_sees_levels_and_traces() {
 #[test]
 fn curves_of_notes_move_voices_smoothly_and_alike_in_any_block() {
     use crate::{audio::notes, session::expression::Lane};
-    let wide = |p: &Patch| Engine::wide(p, 120, true).unwrap();
+    let wide = |p: &Patch| Engine::wide(p, 120, Rate::FILE, true).unwrap();
     // Movements by absolute frame, on key 69.
     let run = |p: &Patch, events: &[(usize, u8, u8)], moves: &[(usize, Lane, f32)], block| {
         let mut e = wide(p);

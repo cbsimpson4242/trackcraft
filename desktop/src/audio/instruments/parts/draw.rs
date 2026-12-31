@@ -30,7 +30,7 @@ pub fn cycle(p: &Patch) -> Vec<f32> {
     if osc.kind == Module::Trio {
         values[8] = 0.;
     }
-    let osc = Recipe::new(osc.kind, &values);
+    let osc = Recipe::new(osc.kind, &values, crate::session::Rate::FILE);
     let own = p.waves[0].as_ref().and_then(|w| w.table());
     let mut x: Ins = part::SILENT;
     x[0] = [[(super::super::dsp::FS / SIZE as f32 / part::MIDDLE_C).log2(); FRAMES]; 2];

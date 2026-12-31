@@ -8,13 +8,13 @@
 use super::{
     dsp::{amp, random, Rates},
     kinds::Normal,
-    run::{Cell, Space},
+    run::{self, Cell, Space},
     spec::Spec,
     tap::{Probe, Tap},
     *,
 };
 use crate::audio::exact::Exact;
-use crate::session::{Bpm, Section};
+use crate::session::{rate::Rate, Bpm, Section};
 use crate::{
     audio::{
         automation::{Line, Param, Visit, TICK},
@@ -33,7 +33,6 @@ struct Offer {
     ear: Arc<Ear>,
 }
 
-pub(super) const RATE: f32 = crate::session::RATE as f32;
 /// About +48 dBFS. Keeps extreme gain stages finite.
 pub(super) const RAIL: f32 = 256.;
 pub(super) const GATE: f32 = 0.5;
@@ -41,14 +40,15 @@ pub(super) const GATE: f32 = 0.5;
 pub(super) const N: usize = 32;
 pub(super) type Buf = [f32; N];
 pub(super) type Frame = [f32; 2];
-/// Frames over which a new version of a patch takes over.
+/// Frames, at the rate of files, over which a new version of a patch takes over.
 const FADE: usize = 480;
 /// Most frames of a block for which that works.
 const BLOCK: usize = 512;
-/// Frames a setting takes to a value sent while playing.
+/// Frames, at the rate of files, that a setting takes to a value sent while
+/// playing.
 const GLIDE: usize = 240;
 /// Frames a held note takes to the next point of a curve, which is as far apart
-/// as they come.
+/// as they come at any rate.
 const SMOOTH: usize = 64;
 /// Movements of notes that one block may carry.
 const MOVES: usize = 4096;
@@ -147,6 +147,7 @@ pub(super) struct Proc {
     follows: bool,
     pub cells: Vec<Cell>,
     pub space: Space,
+    pub fixed: run::Fixed,
     pub sample: Option<Sample>,
     /// Its own wavetable.
     pub table: Option<std::sync::Arc<dsp::Table>>,
@@ -482,10 +483,12 @@ impl Lane {
 /// What every node may read about the frames at hand.
 #[derive(Clone, Copy)]
 pub(super) struct Now {
-    /// Timeline frame of the first, at 48 kHz.
+    /// That of the timeline.
+    pub rate: Rate,
+    /// Timeline frame of the first.
     frame: u64,
     start: f64,
-    /// Frames at 48 kHz for each sample.
+    /// Frames of the timeline for each sample.
     part: f64,
     /// Doublings of the rate.
     shift: u32,
@@ -497,7 +500,7 @@ pub(super) struct Now {
     /// Beats in a bar, and the number of bars at `origin`.
     meter: f64,
     bar: f64,
-    /// Beats per frame at 48 kHz.
+    /// Beats per frame of the timeline.
     pub tempo: f64,
     /// Samples since playback began or jumped.
     pub since: u64,
@@ -517,12 +520,16 @@ impl Now {
                 .section
                 .here((frame - frame % N as u64).max(self.section.frame));
             self.stand(s);
-            self.tempo = self.bpm.f64() / (60. * RATE as f64);
+            self.pace();
         }
     }
+    fn pace(&mut self) {
+        self.tempo = self.bpm.f64() / (60. * self.rate.f64());
+    }
     /// For a voice that is on its own, so many frames after it began.
-    pub(super) fn alone(frame: u64) -> Self {
+    pub(super) fn alone(frame: u64, rate: Rate) -> Self {
         Self {
+            rate,
             frame,
             start: frame as f64,
             part: 1.,
@@ -545,7 +552,7 @@ impl Now {
     pub fn moment(&self, i: usize) -> u64 {
         self.frame.wrapping_add((i >> self.shift) as u64)
     }
-    /// Timeline position in frames at 48 kHz.
+    /// Timeline position in frames.
     #[inline(always)]
     pub fn at(&self, i: usize) -> f64 {
         self.start + i as f64 * self.part
@@ -557,9 +564,13 @@ impl Now {
     pub fn bars(&self, i: usize) -> f64 {
         self.bar + (self.beat(i) - self.origin.0) / self.meter
     }
-    /// Samples per frame at 48 kHz.
+    /// Samples per frame of the timeline.
     pub fn times(&self) -> f64 {
         (1u32 << self.shift) as f64
+    }
+    /// Samples for each frame at the rate of files.
+    pub fn long(&self) -> f64 {
+        self.times() * self.rate.times()
     }
 }
 
@@ -582,6 +593,8 @@ pub(super) struct Io<'a> {
 
 /// Prepared patch for one track.
 pub struct Engine {
+    /// That of the timeline. Modules run at `times` as much.
+    rate: Rate,
     active: bool,
     procs: Vec<Proc>,
     /// Ranges of `procs`, and whether their nodes take turns frame by frame.
@@ -760,28 +773,35 @@ fn sides(p: &Patch, plan: &Plan, voiced: &[bool], pans: bool) -> Vec<bool> {
 impl Engine {
     #[cfg(test)]
     pub fn new(patch: &Patch, bpm: impl Into<Bpm>) -> Result<Self> {
-        Self::wide(patch, bpm, false)
+        Self::wide(patch, bpm, Rate::FILE, false)
     }
     /// `pans` makes room for notes that move from side to side, which costs
     /// work and changes nothing for others.
-    pub fn wide(patch: &Patch, bpm: impl Into<Bpm>, pans: bool) -> Result<Self> {
-        Self::build(patch, bpm.into(), pans, patch.active() || patch.reaches())
+    pub fn wide(patch: &Patch, bpm: impl Into<Bpm>, rate: Rate, pans: bool) -> Result<Self> {
+        let active = patch.active() || patch.reaches();
+        Self::build(patch, (bpm.into(), rate), pans, active)
     }
     /// As a note effect, which takes notes and gives other ones. See `said`.
-    pub fn speaking(patch: &Patch, bpm: impl Into<Bpm>) -> Result<Self> {
-        let mut out = Self::build(patch, bpm.into(), false, patch.speaks())?;
+    pub fn speaking(patch: &Patch, bpm: impl Into<Bpm>, rate: Rate) -> Result<Self> {
+        let mut out = Self::build(patch, (bpm.into(), rate), false, patch.speaks())?;
         for p in out.procs.iter_mut().filter(|p| p.kind.speaks()) {
             p.said = Vec::with_capacity(SAID);
         }
         Ok(out)
     }
-    fn build(patch: &Patch, bpm: Bpm, pans: bool, active: bool) -> Result<Self> {
+    fn build(
+        patch: &Patch,
+        (bpm, own): (Bpm, Rate),
+        pans: bool,
+        active: bool,
+    ) -> Result<Self> {
         patch.check()?;
         ensure!(bpm.micros() > 0, "Tempo must be above zero");
         let slots = patch.slots();
         let times = patch.oversample as usize;
-        let rate = RATE * times as f32;
+        let rate = own.f32() * times as f32;
         let mut out = Self {
+            rate: own,
             active,
             procs: vec![],
             groups: vec![],
@@ -813,6 +833,7 @@ impl Engine {
             bent: [0; 128],
             own: 0,
             now: Now {
+                rate: own,
                 frame: 0,
                 start: 0.,
                 part: 1. / times as f64,
@@ -862,7 +883,7 @@ impl Engine {
             for i in group {
                 place[i] = out.procs.len();
                 let n = &patch.nodes[i];
-                let mut p = Self::proc(n, i, voiced[i], stereo[i], slots, times, base);
+                let mut p = Self::proc(n, i, (voiced[i], stereo[i]), slots, (own, times), base);
                 p.keeps = out.closer.is_none_or(|id| id == n.id);
                 p.picture = patch.picture(n.id).filter(|_| n.kind.pictured() > 0);
                 base += p.width * slots;
@@ -931,15 +952,14 @@ impl Engine {
     fn proc(
         n: &Node,
         lane: usize,
-        voiced: bool,
-        stereo: bool,
+        (voiced, stereo): (bool, bool),
         slots: usize,
-        times: usize,
+        (own, times): (Rate, usize),
         base: usize,
     ) -> Proc {
         let info = n.kind.info();
         run::prepare(n.kind);
-        let rate = RATE * times as f32;
+        let rate = own.f32() * times as f32;
         let count = if voiced { slots } else { 1 };
         // A loop's end hears its partner through an input nobody sees.
         let hidden = usize::from(n.kind == Kind::Return || n.kind.reads().is_some());
@@ -969,7 +989,8 @@ impl Engine {
             flat: (0..outs).fold(0, |m, i| m | u32::from(n.kind.flat(i)) << i),
             follows: n.follows(),
             cells: vec![Cell::NEW; count],
-            space: Space::new(n, count, times),
+            space: Space::new(n, count, times, own),
+            fixed: run::Fixed::new(own, times),
             sample: n.sample.clone().filter(|_| n.kind == Kind::Sample),
             table: n.waves.as_ref().and_then(|w| w.table()),
             glides: Default::default(),
@@ -1062,6 +1083,12 @@ impl Engine {
 
     // ------------------------------------------------ changes while playing
 
+    /// The rate that modules run at, and how long a setting takes there.
+    fn fast(&self) -> (f32, usize) {
+        let times = self.times;
+        (self.rate.f32() * times as f32, self.rate.of(GLIDE) * times)
+    }
+
     /// Write levels and traces of this patch while the editor watches `track`.
     pub fn attach(&mut self, tap: Arc<Tap>, track: usize) {
         self.tap = Some((tap, track));
@@ -1073,8 +1100,7 @@ impl Engine {
     }
     /// Move one setting without a step in the sound.
     pub fn tweak(&mut self, node: u16, param: usize, value: f32) {
-        let rate = RATE * self.times as f32;
-        let frames = GLIDE * self.times;
+        let (rate, frames) = self.fast();
         if let Some(p) = self.procs.iter_mut().find(|p| p.id == node) {
             if let Some(s) = p.kind.info().params.get(param) {
                 if s.accepts(value) {
@@ -1090,7 +1116,7 @@ impl Engine {
     /// The same by the place within the range, for whoever follows a curve. The
     /// first of all values is there at once.
     pub fn dial_to(&mut self, node: u16, param: usize, norm: f32, first: bool) {
-        let (rate, frames) = (RATE * self.times as f32, GLIDE * self.times);
+        let (rate, frames) = self.fast();
         let Some(p) = self.procs.iter_mut().find(|p| p.id == node) else {
             return;
         };
@@ -1136,7 +1162,7 @@ impl Engine {
                 (v.offset, v.gain) = self::place(v.copy, self.stack, self.detune, self.spread);
             }
         }
-        if self.times != old.times {
+        if (self.times, self.rate) != (old.times, old.rate) {
             return;
         }
         self.before = old.before;
@@ -1546,8 +1572,9 @@ impl Engine {
         spare[..count].copy_from_slice(&pcm[..count]);
         old.play(&mut spare[..count], events, frame);
         self.play(pcm, events, frame);
+        let long = self.rate.of(FADE);
         for (new, old) in pcm.chunks_exact_mut(2).zip(spare.chunks_exact(2)) {
-            let gain = (self.fade as f32 / FADE as f32).min(1.);
+            let gain = (self.fade as f32 / long as f32).min(1.);
             for ch in 0..2 {
                 new[ch] = old[ch] + (new[ch] - old[ch]) * gain;
             }
@@ -1555,7 +1582,7 @@ impl Engine {
         }
         self.spare = spare;
         self.old = Some(old);
-        if self.fade >= FADE {
+        if self.fade >= long {
             self.bury();
         }
     }
@@ -1565,7 +1592,7 @@ impl Engine {
         }
         let gear = self.procs.iter_mut().filter_map(|p| p.gear.as_mut());
         gear.for_each(|g| g.begin());
-        self.now.tempo = self.now.bpm.f64() / (60. * RATE as f64);
+        self.now.pace();
         let mut events = events.iter().peekable();
         let (mut moved, mut dialled) = (0, 0);
         let frames = pcm.len() / 2;
@@ -1609,7 +1636,7 @@ impl Engine {
                 n = n.min((TICK - at % TICK) as usize);
                 let (first, jumped) = (self.next.is_none(), self.next != Some(at));
                 if jumped || at.is_multiple_of(TICK) {
-                    let rate = RATE * self.times as f32;
+                    let rate = self.fast().0;
                     for p in self.procs.iter_mut().filter(|p| !p.moving.is_empty()) {
                         p.aim(at, first, jumped, rate);
                     }
@@ -1716,13 +1743,15 @@ impl Engine {
             .iter_mut()
             .for_each(|s| s.listen(pcm.len() / 2, times));
     }
+    /// How far a voice fades in, and out, with every sample.
+    fn fades(&self) -> (f32, f32) {
+        let by = |n: usize| 1. / (self.rate.of(n) * self.times) as f32;
+        (by(48), by(960))
+    }
     /// Work out gates, glides and fades of the voices.
     fn voice(&mut self, n: usize) {
         self.live.clear();
-        let (up, down) = (
-            1. / (48. * self.times as f32),
-            1. / (960. * self.times as f32),
-        );
+        let (up, down) = self.fades();
         for slot in 0..self.voices.len() {
             if !self.voices[slot].active {
                 continue;
@@ -1821,10 +1850,7 @@ impl Engine {
     }
     /// See which voices end.
     fn finish(&mut self, whole: bool) {
-        let (up, down) = (
-            1. / (48. * self.times as f32),
-            1. / (960. * self.times as f32),
-        );
+        let (up, down) = self.fades();
         for k in 0..self.live.len() {
             let slot = self.live[k];
             let mut v = self.voices[slot];
@@ -1917,8 +1943,9 @@ impl Engine {
         if self.procs[k].gliding > 0 {
             self.procs[k].step();
         }
+        let rate = self.fast().0;
         if self.procs[k].led() {
-            self.procs[k].lead(&self.now, a, RATE * self.times as f32);
+            self.procs[k].lead(&self.now, a, rate);
         }
         let count = if self.procs[k].voiced {
             self.live.len()
@@ -1954,7 +1981,7 @@ impl Engine {
                 audio: &self.audio,
                 key: p.side.and_then(|i| Some(&*self.sides.get(i)?.key)),
                 board: &self.board,
-                rate: RATE * self.times as f32,
+                rate,
             };
             let outs = &mut self.outs[p.base + slot * p.width..][..p.width];
             if let Some(gear) = p.gear.as_mut().filter(|_| p.on) {

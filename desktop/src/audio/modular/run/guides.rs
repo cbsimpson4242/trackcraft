@@ -17,7 +17,7 @@ fn cycles(c: &mut Cell, io: &Io, i: usize, p: &[f32]) -> f64 {
         let rate = if tempo {
             io.now.tempo / p[2] as f64
         } else {
-            p[1] as f64 / f64::from(RATE)
+            p[1] as f64 / io.now.rate.f64()
         };
         let at = c.phase;
         let bend = if io.on & 2 != 0 {
@@ -30,7 +30,7 @@ fn cycles(c: &mut Cell, io: &Io, i: usize, p: &[f32]) -> f64 {
     } else if tempo {
         io.now.beat(i) / p[2] as f64
     } else {
-        io.now.at(i) * (p[1] as f64 / f64::from(RATE))
+        io.now.at(i) * (p[1] as f64 / io.now.rate.f64())
     }
 }
 /// Position in a cycle: the patched phase, or so many beats of the song.
@@ -271,7 +271,7 @@ impl Work<'_> {
         let from = (p[5] as usize - 1 + later).min(hold);
         let (hold, from) = (curve.place(hold).0 as f64, curve.place(from).0 as f64);
         // What a jump leaves behind fades within 5 ms.
-        let fade = 1. / (240. * io.now.times() as f32);
+        let fade = 1. / (240. * io.now.long() as f32);
         for i in r {
             let open = gates[i] > GATE;
             let mut to = None;

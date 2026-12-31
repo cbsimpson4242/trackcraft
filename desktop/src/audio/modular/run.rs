@@ -5,10 +5,10 @@
 #![allow(clippy::needless_range_loop)] // One index runs over many signals.
 use super::{
     dsp::{self, amp, blep, exp2, flush, fract, hermite, random, reach, tanh, warp},
-    engine::{Buf, Frame, Io, Proc, GATE, N, RATE},
+    engine::{Buf, Frame, Io, Proc, GATE, N},
     *,
 };
-use crate::audio::exact::Exact;
+use crate::{audio::exact::Exact, session::rate::Rate};
 use std::{
     array::from_fn,
     f32::consts::{FRAC_PI_2, PI, TAU},
@@ -167,6 +167,27 @@ pub(super) struct Reel {
     /// The frame that is written next, counted like `Now::since`.
     stamp: u64,
 }
+/// What depends on the rate alone.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fixed {
+    /// See `rough::leak`.
+    leak: f32,
+    /// See `filters::turns`.
+    turns: filters::Turns,
+}
+impl Fixed {
+    pub const FILE: Self = Self {
+        leak: rough::LEAK,
+        turns: filters::TURNS,
+    };
+    /// For work at so many times a rate.
+    pub fn new(rate: Rate, times: usize) -> Self {
+        Self {
+            leak: rough::leak(rate),
+            turns: filters::turns(rate, times),
+        }
+    }
+}
 /// Make the waves that a kind of node reads, so that playing never has to.
 pub(super) fn prepare(kind: Kind) {
     match kind {
@@ -187,7 +208,7 @@ pub(super) fn prepare(kind: Kind) {
         _ => {}
     }
 }
-/// Longest delay in frames.
+/// Longest delay in frames, at the rate of files as all of these.
 const DELAY: usize = 96000;
 /// Mutually prime lengths, 30 to 58 ms.
 const LINES: [usize; 8] = [1433, 1601, 1867, 2053, 2251, 2399, 2617, 2797];
@@ -257,7 +278,9 @@ impl Space {
                     k => Self::tape(k) * slots * 8,
                 }
     }
-    pub fn new(node: &Node, slots: usize, times: usize) -> Self {
+    pub fn new(node: &Node, slots: usize, times: usize, rate: Rate) -> Self {
+        // Lines whose length is a power of two.
+        let wide = times * rate.fold();
         match node.kind {
             kind if node.lines() > 1 => Self::Choir(Choir {
                 cells: vec![[Cell::NEW; LINES_MOST - 1]; slots],
@@ -269,7 +292,7 @@ impl Space {
                 },
             }),
             Kind::LineIn | Kind::Recorder => Self::Reel(Reel {
-                data: vec![[0.; 2]; REEL * times],
+                data: vec![[0.; 2]; REEL * wide],
                 at: 0,
                 used: 0,
                 stamp: 0,
@@ -290,17 +313,17 @@ impl Space {
                 Some(s) => Self::Waves(waves::cut(s, 256 << node.params[4] as usize)),
                 None => Self::None,
             },
-            Kind::Tuner => Self::Tuner(Box::new(super::tuner::Tuner::new(crate::session::Rate::FILE))),
+            Kind::Tuner => Self::Tuner(Box::new(super::tuner::Tuner::new(rate))),
             Kind::Delay => Self::Echo(Echo {
-                data: vec![[0.; 2]; DELAY * times + 2].into(),
+                data: vec![[0.; 2]; rate.of(DELAY) * times + 2].into(),
                 at: 0,
             }),
             Kind::Reverb => Self::Hall(Box::new(Hall {
-                lines: LINES.map(|n| vec![0.; n * times].into()),
+                lines: LINES.map(|n| vec![0.; rate.of(n) * times].into()),
                 at: [0; 8],
                 low: [0.; 8],
             })),
-            k => match Self::tape(k) * times {
+            k => match Self::tape(k) * wide {
                 0 => match Self::numbers(k) {
                     0 => Self::None,
                     len => Self::Numbers(Numbers {
@@ -532,6 +555,7 @@ pub(super) struct Work<'a> {
     /// Outputs in use.
     pub used: u32,
     pub seed: u64,
+    pub fixed: &'a Fixed,
     pub sample: Option<&'a Sample>,
     /// The wavetable of its own, if it has one.
     pub table: Option<&'a dsp::Table>,
@@ -566,6 +590,7 @@ impl Proc {
             more,
             used: self.used,
             seed: self.seed,
+            fixed: &self.fixed,
             sample: self.sample.as_ref(),
             table: self.table.as_deref(),
             tonal: self.tonal,
@@ -626,6 +651,7 @@ impl Work<'_> {
                 more: &mut [],
                 used: self.used,
                 seed: (self.seed << 8 | io.slot as u64) << 8 | u as u64,
+                fixed: self.fixed,
                 sample: None,
                 table: self.table,
                 tonal: false,
@@ -889,8 +915,12 @@ impl Work<'_> {
                 STAY => {
                     // Usually there already, unless the setting moves.
                     let goal = f.stay.unwrap_or(0.) as f64;
+                    let near = match c.d[0] == goal {
+                        true => 0.004,
+                        false => io.now.rate.eased(0.004),
+                    };
                     for y in &mut out[0][i..to] {
-                        c.d[0] += (goal - c.d[0]) * 0.004;
+                        c.d[0] += (goal - c.d[0]) * near;
                         if (goal - c.d[0]).abs() < 1e-6 {
                             c.d[0] = goal;
                         }
@@ -1067,14 +1097,15 @@ impl Work<'_> {
         };
         let most = (tape.len - 4) as f32;
         let mut at = c.n[0] as usize;
-        let damp = dsp::dull(1. - 0.95 * p[3], io.now.times());
+        let damp = dsp::dull(1. - 0.95 * p[3], io.now.long());
+        let lowest = io.now.rate.step(1e-4);
         let tune = p[0] / 12. + p[1] / 1200.;
         let len = tape.len;
         let line = tape.line(io.slot, (at + io.b - io.a - 1).min(len - 1));
         for i in io.a..io.b {
             let pitch = io.x[1][0][i] + tune;
             if c.moved([pitch, damp, 0.]) {
-                let f = (MIDDLE_C * exp2(pitch) / io.rate).clamp(1e-4, 0.45);
+                let f = (MIDDLE_C * exp2(pitch) / io.rate).clamp(lowest, 0.45);
                 c.k[0] = dsp::comb_delay(f, damp).clamp(2., most);
             }
             let back = (p[2] + io.x[2][0][i]).clamp(-0.9995, 0.9995);
@@ -1199,11 +1230,12 @@ impl Work<'_> {
                 }
             }
             Kind::PitchSteps => {
+                let least = io.now.rate.of(6) as f32;
                 for i in r {
                     let (n, _, _) = self.place(io, i);
                     let to = self.p[STEP_HEAD + n] / 12.;
                     let c = &mut self.cells[io.slot];
-                    c.level = if c.attack && self.p[2] > 6. {
+                    c.level = if c.attack && self.p[2] > least {
                         flush(c.level + (to - c.level) * reach(self.p[2]))
                     } else {
                         to
@@ -1463,7 +1495,7 @@ impl Work<'_> {
             }
             Kind::Colour => {
                 // At a higher rate the same colour takes other gains.
-                let times = io.now.times() as f32;
+                let times = io.now.long() as f32;
                 let gain = p[1]
                     * match p[0] as u8 {
                         0 => times.sqrt(),
@@ -1524,6 +1556,7 @@ impl Work<'_> {
                 let root = if p[7] == 0. { (p[0] - 60.) / 12. } else { 0. };
                 let tune = p[1] / 12. + p[2] / 1200. - root;
                 let rate = s.rate as f32 / io.rate;
+                let fall = io.now.rate.keep(0.95);
                 let gain = s.scale() * p[6];
                 let end = (p[4] as f64 * frames).max(1.);
                 let from = |x: f32| (((p[3] + x).clamp(0., 1.) as f64) * frames).min(end - 1.);
@@ -1550,7 +1583,7 @@ impl Work<'_> {
                         } else {
                             0.
                         };
-                        c.hold[ch] = flush(c.hold[ch] * 0.95);
+                        c.hold[ch] = flush(c.hold[ch] * fall);
                         let y = y + c.hold[ch];
                         c.svf[0][ch] = y;
                         out[ch][i] = y * x[3][ch][i];
@@ -1672,7 +1705,7 @@ impl Work<'_> {
             Kind::Clock => {
                 let times = io.now.times();
                 let rate = if p[0] > 0. {
-                    p[1] as f64 / f64::from(RATE)
+                    p[1] as f64 / io.now.rate.f64()
                 } else {
                     io.now.tempo / p[2] as f64
                 };
@@ -1757,7 +1790,7 @@ impl Work<'_> {
                     out[0][i] = 1.;
                     out[2][i] = io.now.beat(i).rem_euclid(256.) as f32;
                     out[4][i] = gate(io.now.since + (i as u64) < start);
-                    out[6][i] = (io.now.tempo * f64::from(RATE)) as f32;
+                    out[6][i] = (io.now.tempo * io.now.rate.f64()) as f32;
                 }
             }
 
@@ -1783,7 +1816,7 @@ impl Work<'_> {
                 let rate = if p[0] > 0. {
                     io.now.tempo / p[2] as f64
                 } else {
-                    p[1] as f64 / f64::from(RATE)
+                    p[1] as f64 / io.now.rate.f64()
                 };
                 for i in r {
                     let cycles = if io.on & 1 != 0 {
@@ -1921,6 +1954,8 @@ impl Work<'_> {
             },
             Kind::Crush => {
                 let fixed = (exp2(p[0] - 1.), p[1] / io.rate);
+                // At its end the setting leaves the sound alone.
+                let most = self.kind.info().params[1].max;
                 for i in r {
                     let (steps, rate) = if io.on & 6 == 0 {
                         fixed
@@ -1930,7 +1965,7 @@ impl Work<'_> {
                             fixed.1 * exp2(x[2][0][i]),
                         )
                     };
-                    let full = p[1] >= RATE && io.on & 4 == 0;
+                    let full = p[1] >= most && io.on & 4 == 0;
                     c.step += rate;
                     let take = full || c.step >= 1. || !c.attack;
                     if take {
@@ -2022,7 +2057,7 @@ impl Work<'_> {
                     return;
                 };
                 let len = tape.len;
-                let times = io.now.times();
+                let (times, long) = (io.now.times(), io.now.long());
                 let mut at = c.n[0] as usize;
                 let line = tape.line(io.slot, (at + io.b - io.a - 1).min(len - 1));
                 let base = if p[0] > 0. {
@@ -2030,7 +2065,7 @@ impl Work<'_> {
                 } else {
                     p[1] as f64
                 };
-                let damp = dsp::dull(1. - p[4] * 0.95, times);
+                let damp = dsp::dull(1. - p[4] * 0.95, long);
                 let bounce = p[5] > 0.;
                 for i in r {
                     let bend = if io.on & 2 != 0 {
@@ -2043,7 +2078,7 @@ impl Work<'_> {
                     c.d[0] = if c.d[0] == 0. {
                         goal
                     } else {
-                        c.d[0] + (goal - c.d[0]) * (0.0005 / times)
+                        c.d[0] + (goal - c.d[0]) * (0.0005 / long)
                     };
                     if (c.d[0] - goal).abs() < 1e-3 {
                         c.d[0] = goal;
@@ -2452,7 +2487,7 @@ impl Work<'_> {
         let c = &mut self.cells[io.slot];
         let r = io.a..io.b;
         let x = io.x;
-        let times = io.now.times();
+        let (times, long) = (io.now.times(), io.now.long());
         match self.kind {
             Kind::Input => {
                 for ch in 0..2 {
@@ -2498,8 +2533,8 @@ impl Work<'_> {
                 }
             }
             Kind::Noise => {
-                let dark = dsp::dull(1. - p[1] * 0.98, times);
-                let loud = times.sqrt() as f32;
+                let dark = dsp::dull(1. - p[1] * 0.98, long);
+                let loud = long.sqrt() as f32;
                 for ch in 0..2 {
                     let seed = self.seed << 8 | (io.slot as u64) << 1 | ch as u64;
                     for i in r.clone() {
@@ -2514,7 +2549,7 @@ impl Work<'_> {
                 let rate = if tempo {
                     io.now.tempo / p[3] as f64
                 } else {
-                    p[2] as f64 / f64::from(RATE)
+                    p[2] as f64 / io.now.rate.f64()
                 };
                 for i in r {
                     let cycles = if io.on & 3 != 0 {
@@ -2660,8 +2695,8 @@ impl Work<'_> {
                 };
                 let n = e.data.len();
                 let most = n - 2;
-                let damp = dsp::dull(1. - p[4] * 0.9, times);
-                let glide = 0.001 / times as f32;
+                let damp = dsp::dull(1. - p[4] * 0.9, long);
+                let glide = 0.001 / long as f32;
                 for i in r {
                     let bend = if io.on & 2 != 0 {
                         x[1][0][i].xexp2()
@@ -2696,7 +2731,7 @@ impl Work<'_> {
                     return;
                 };
                 let feedback = 0.7 + 0.28 * p[0];
-                let damp = dsp::dull(1. - p[1] * 0.8, times);
+                let damp = dsp::dull(1. - p[1] * 0.8, long);
                 for i in r {
                     let mut wet = [0.; 2];
                     let mut sum = 0.;

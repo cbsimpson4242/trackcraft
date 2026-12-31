@@ -271,7 +271,7 @@ impl super::Work<'_> {
                 Some(tune) if now == last => tune,
                 old => {
                     last = now;
-                    old.insert(Tune::new(model, doubled(now[0]), now[1], now[2], leak(Rate::FILE)))
+                    old.insert(Tune::new(model, doubled(now[0]), now[1], now[2], self.fixed.leak))
                 }
             };
             for ch in 0..io.chans {

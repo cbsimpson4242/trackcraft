@@ -4,13 +4,33 @@ use super::*;
 
 /// Numbers that `quarter` keeps for one side.
 pub(super) const QUARTER: usize = 21;
-/// Two copies of a signal, the second a quarter turn behind the first at every
-/// frequency that can be heard. Two chains of all-passes with coefficients
-/// found by Olli Niemitalo.
-#[inline(always)]
-pub(super) fn quarter(s: &mut [f32], x: f32) -> (f32, f32) {
+/// The coefficients of both chains in `quarter`.
+pub(super) type Turns = [[f32; 4]; 2];
+/// Those found by Olli Niemitalo, for 44.1 and 48 kHz.
+pub(super) const TURNS: Turns = {
     const A: [f32; 4] = [0.692_387_8, 0.936_065_4, 0.988_229_5, 0.998_748_84];
     const B: [f32; 4] = [0.402_192_1, 0.856_171_1, 0.972_290_95, 0.995_288_5];
+    let mut out = [A, B];
+    let mut i = 0;
+    while i < 8 {
+        out[i / 4][i % 4] *= out[i / 4][i % 4];
+        i += 1;
+    }
+    out
+};
+/// At higher rates they would only be right from higher up on. There a design
+/// is worked out that begins at 48 Hz as they do.
+pub(super) fn turns(rate: Rate, times: usize) -> Turns {
+    if rate.fold() == 1 {
+        return TURNS;
+    }
+    let [ahead, behind] = crate::audio::sound::fx::quarters(48. / (rate.f64() * times as f64), 4);
+    [behind, ahead].map(|all| std::array::from_fn(|i| all[i]))
+}
+/// Two copies of a signal, the second a quarter turn behind the first at every
+/// frequency that can be heard. Two chains of all-passes.
+#[inline(always)]
+pub(super) fn quarter(s: &mut [f32], x: f32, turns: &Turns) -> (f32, f32) {
     #[inline(always)]
     fn chain(s: &mut [f32], x: f32, coefs: [f32; 4]) -> f32 {
         let mut y = x;
@@ -18,7 +38,7 @@ pub(super) fn quarter(s: &mut [f32], x: f32) -> (f32, f32) {
             // What came in two frames ago, and what went out: the output of
             // one stage is the input of the next.
             let (x2, y2) = (s[k * 2 + 1], s[k * 2 + 3]);
-            let z = a * a * (y + y2) - x2;
+            let z = a * (y + y2) - x2;
             (s[k * 2 + 1], s[k * 2]) = (s[k * 2], flush(y));
             y = z;
         }
@@ -27,8 +47,8 @@ pub(super) fn quarter(s: &mut [f32], x: f32) -> (f32, f32) {
     }
     let (one, rest) = s.split_at_mut(10);
     let (two, rest) = rest.split_at_mut(10);
-    let a = chain(one, x, A);
-    let b = chain(two, x, B);
+    let a = chain(one, x, turns[0]);
+    let b = chain(two, x, turns[1]);
     let real = rest[0];
     rest[0] = flush(a);
     (real, b)
@@ -127,7 +147,7 @@ impl Work<'_> {
                 let s = all.of(io.slot);
                 for (ch, s) in s.chunks_exact_mut(QUARTER).enumerate().take(io.chans) {
                     for i in r.clone() {
-                        let (a, b) = quarter(s, x[0][ch][i]);
+                        let (a, b) = quarter(s, x[0][ch][i], &self.fixed.turns);
                         out[ch][i] = a;
                         out[2 + ch][i] = b;
                         out[4 + ch][i] = (a * a + b * b).sqrt();

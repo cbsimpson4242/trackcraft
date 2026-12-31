@@ -69,7 +69,7 @@ impl Change {
     pub(super) fn of(s: &Session, track: usize) -> Result<Self> {
         let t = s.tracks.get(track).context("Choose a track")?.awake();
         let patch = &t.lane.modular;
-        let mut engine = Box::new(Engine::wide(patch, s.bpm, pans(&t))?);
+        let mut engine = Box::new(Engine::wide(patch, s.bpm, crate::session::Rate::FILE, pans(&t))?);
         engine.bind(automation::lines(s, automation::Owner::Track(track)));
         engine.keyed(s.tonal.line());
         engine.seek_sides(s);

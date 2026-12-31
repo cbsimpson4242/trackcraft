@@ -107,7 +107,7 @@ impl Bench {
         node
     }
     fn velocity(&mut self, group: &str, form: &Form, name: &str) -> u16 {
-        let soften = Recipe::new(Module::VeloGain, &[form.velocity, 0.]);
+        let soften = Recipe::new(Module::VeloGain, &[form.velocity, 0.], crate::session::Rate::FILE);
         let node = self.node(soften, name);
         self.heir(format!("{group}_env.velocity"), node, 0, 0.01, 0.);
         node
@@ -136,7 +136,7 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
         },
         heirs: vec![],
     };
-    let plain = |kind: Module| Recipe::new(kind, &[]);
+    let plain = |kind: Module| Recipe::new(kind, &[], crate::session::Rate::FILE);
     let note = b.node(plain(Module::Note), "");
     let feel = b.node(plain(Module::Expression), "");
 
@@ -160,7 +160,7 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
     };
     pitch(&mut b, source);
     if rest.abs() > 1e-3 {
-        let off = b.node(Recipe::new(Module::Constant, &[rest]), "Rest of the tuning");
+        let off = b.node(Recipe::new(Module::Constant, &[rest], crate::session::Rate::FILE), "Rest of the tuning");
         b.wire((off, 0), (source, 0), 1. / 1200.);
     }
     for (i, (id, factor)) in [("osc.tune", 1.), ("osc.fine", 1.), ("osc.level", 0.01)]
@@ -194,7 +194,7 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
     }
     let shaped = osc.kind.info().ins.len() > 5;
     if shaped && (set.timbre_shape != 0. || moved("touch.timbre_shape")) {
-        let by = Recipe::new(Module::Attenuverter, &[set.timbre_shape * 2.]);
+        let by = Recipe::new(Module::Attenuverter, &[set.timbre_shape * 2.], crate::session::Rate::FILE);
         let by = b.node(by, "Timbre to shape");
         b.wire((feel, 2), (by, 0), 0.5);
         b.wire((by, 0), (source, 5), 1.);
@@ -223,7 +223,7 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
     b.wire((shaper, 0), (soft, 0), 1.);
     let mut octaves = |name: &str, id: &str, from: &[(u16, u8)], amount: f32, factor: f32| {
         // The knob of this module has a range of two either way.
-        let by = b.node(Recipe::new(Module::Attenuverter, &[amount / factor]), name);
+        let by = b.node(Recipe::new(Module::Attenuverter, &[amount / factor], crate::session::Rate::FILE), name);
         for f in from {
             b.wire(*f, (by, 0), factor);
         }
@@ -281,7 +281,7 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
     let place = b.node(plain(Module::Pan), "Place of the note");
     b.wire((own, 0), (place, 0), 1.);
     b.wire((feel, 3), (place, 1), 1.);
-    let out = b.node(Recipe::new(Module::Output, &[get("out.level")]), "");
+    let out = b.node(Recipe::new(Module::Output, &[get("out.level")], crate::session::Rate::FILE), "");
     b.wire((place, 0), (out, 0), 1.);
     b.heir("out.level", out, 0, 1., 0.);
     b.patch.check()?;

@@ -292,7 +292,8 @@ impl Work<'_> {
             }
             Kind::Burst => {
                 let (c, p) = (&mut self.cells[io.slot], &self.p);
-                let dark = dsp::dull(1. - p[2] * 0.98, io.now.times());
+                let dark = dsp::dull(1. - p[2] * 0.98, io.now.long());
+                let loud = io.now.rate.noise();
                 let length = p[1].round().max(1.);
                 let mut y = [0.; N];
                 for i in r {
@@ -309,7 +310,7 @@ impl Work<'_> {
                     }
                     c.n[0] += 1;
                     let raw = match p[0] as u8 {
-                        0 => random(seed, io.now.tick(i)),
+                        0 => random(seed, io.now.tick(i)) * loud,
                         1 => 1.,
                         _ => {
                             let y = dsp::sin(c.phase as f32);
@@ -357,15 +358,16 @@ impl Work<'_> {
             // The pitch wanders by a few cents, each voice on its own.
             let seed = (self.seed << 8 | io.slot as u64) ^ 0x5a5a;
             let c = &mut self.cells[io.slot];
-            let shift = 13 + io.now.times().xlog2() as u32;
+            // How long it takes from one place to the next.
+            let long = (io.now.rate.of(1 << 13) as f64 * io.now.times()) as u64;
             for (i, inc) in inc.iter_mut().enumerate().take(io.b).skip(io.a) {
                 let tick = io.now.tick(i);
-                let n = tick >> shift;
+                let n = tick / long;
                 if c.n[3] != n as i32 || c.n[2] == 0 {
                     (c.n[3], c.n[2]) = (n as i32, 1);
                     c.svf[1] = [random(seed, n), random(seed, n + 1)];
                 }
-                let t = (tick & ((1 << shift) - 1)) as f32 / (1u64 << shift) as f32;
+                let t = (tick % long) as f32 / long as f32;
                 let y = c.svf[1][0] + (c.svf[1][1] - c.svf[1][0]) * t * t * (3. - 2. * t);
                 *inc = (*inc * exp2(y * self.p[8] * 0.01)).min(0.45);
             }

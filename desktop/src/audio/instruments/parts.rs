@@ -282,13 +282,13 @@ impl Form {
         let [attack, hold, decay] = [r.raw(), r.raw(), r.raw()];
         let (sustain, release) = (r.share(), r.raw());
         let recipe = match kind {
-            Module::Adsr => Recipe::new(kind, &[attack, decay, sustain, release, fall]),
+            Module::Adsr => Recipe::new(kind, &[attack, decay, sustain, release, fall], crate::session::Rate::FILE),
             Module::Ahdsr => {
                 let all = [attack, hold, decay, sustain, release, rise, fall];
-                Recipe::new(kind, &all)
+                Recipe::new(kind, &all, crate::session::Rate::FILE)
             }
-            Module::Ad => Recipe::new(kind, &[attack, decay, fall, repeat]),
-            _ => Recipe::new(kind, &[decay, release]),
+            Module::Ad => Recipe::new(kind, &[attack, decay, fall, repeat], crate::session::Rate::FILE),
+            _ => Recipe::new(kind, &[decay, release], crate::session::Rate::FILE),
         };
         Self {
             recipe,
@@ -349,9 +349,9 @@ impl Set {
         all[4 + own.len()..][..3].copy_from_slice(&unison);
         // Behind the unison, as it came later.
         all[7 + own.len()] = how;
-        self.osc = Recipe::new(kind, &all[..8 + own.len()]);
-        self.sub = Recipe::new(Module::Sub, &[r.raw(), r.raw() + 1., r.share()]);
-        self.noise = Recipe::new(Module::Colour, &[r.raw(), r.share(), 1.]);
+        self.osc = Recipe::new(kind, &all[..8 + own.len()], crate::session::Rate::FILE);
+        self.sub = Recipe::new(Module::Sub, &[r.raw(), r.raw() + 1., r.share()], crate::session::Rate::FILE);
+        self.noise = Recipe::new(Module::Colour, &[r.raw(), r.share(), 1.], crate::session::Rate::FILE);
         let kind = FILTERS[r.index().min(FILTERS.len() - 1)];
         let (cutoff, resonance, drive) = (r.raw(), r.share(), r.raw());
         (self.track, self.envelope) = (r.share(), r.raw());
@@ -360,13 +360,13 @@ impl Set {
         let (peaks, bright, moves) = (r.raw(), r.share(), r.raw());
         let first = [cutoff, resonance, drive];
         self.filter = match kind {
-            Module::Svf => Recipe::new(kind, &[cutoff, resonance, slope]),
-            Module::DriveSvf => Recipe::new(kind, &first),
-            Module::Ladder => Recipe::new(kind, &[cutoff, resonance, drive, ladder]),
-            Module::PoleMix => Recipe::new(kind, &[cutoff, resonance, drive, poles]),
-            Module::WarmLadder => Recipe::new(kind, &[cutoff, resonance, drive, warmth]),
-            Module::SallenKey => Recipe::new(kind, &[cutoff, resonance, drive, model, clips]),
-            _ => Recipe::new(kind, &[cutoff, resonance, drive, peaks, bright, moves]),
+            Module::Svf => Recipe::new(kind, &[cutoff, resonance, slope], crate::session::Rate::FILE),
+            Module::DriveSvf => Recipe::new(kind, &first, crate::session::Rate::FILE),
+            Module::Ladder => Recipe::new(kind, &[cutoff, resonance, drive, ladder], crate::session::Rate::FILE),
+            Module::PoleMix => Recipe::new(kind, &[cutoff, resonance, drive, poles], crate::session::Rate::FILE),
+            Module::WarmLadder => Recipe::new(kind, &[cutoff, resonance, drive, warmth], crate::session::Rate::FILE),
+            Module::SallenKey => Recipe::new(kind, &[cutoff, resonance, drive, model, clips], crate::session::Rate::FILE),
+            _ => Recipe::new(kind, &[cutoff, resonance, drive, peaks, bright, moves], crate::session::Rate::FILE),
         };
         self.pass = if matches!(kind, Module::Svf | Module::DriveSvf) {
             pass
@@ -376,7 +376,7 @@ impl Set {
         self.shaper = Form::read(r);
         self.amp = Form::read(r);
         self.rules = r.rules();
-        self.slide = part::slide(self.rules.glide * 1000. / super::dsp::FS);
+        self.slide = part::slide(self.rules.glide * 1000. / super::dsp::FS, crate::session::Rate::FILE);
         (self.pressure, self.timbre) = (r.raw(), r.raw());
         self.timbre_shape = r.share();
         self.level = part::amp(r.raw());

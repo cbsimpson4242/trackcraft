@@ -384,7 +384,7 @@ impl Source {
             notes.ends = sound::volts::score::asked(&lane.sound).then(|| Vec::with_capacity(1024));
         }
         let envelope = automation::Envelope::new(s, i, &mut lines);
-        let mut synth = modular::Engine::wide(&lane.modular, s.bpm, patching::pans(t))?;
+        let mut synth = modular::Engine::wide(&lane.modular, s.bpm, crate::session::Rate::FILE, patching::pans(t))?;
         let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
         synth.bind(automation::take(&mut lines, node));
         synth.keyed(s.tonal.line());

@@ -6,7 +6,7 @@ use crate::session::expression::Lane;
 
 /// Plays a patch as a note effect and collects what it says.
 fn speak(p: &Patch, frames: usize, events: &[(usize, u8, u8)], block: usize) -> Vec<Said> {
-    let mut e = Engine::speaking(p, 120).unwrap();
+    let mut e = Engine::speaking(p, 120, Rate::FILE).unwrap();
     let mut out = vec![];
     let mut said = Vec::with_capacity(SAID);
     let mut at = 0;
@@ -144,7 +144,7 @@ fn late_notes_outlive_their_keys() {
         let at: Vec<u64> = on.iter().map(|n| n.0).collect();
         assert_eq!((at, off), (vec![100, 4900], vec![1100, 5900]));
     }
-    let mut e = Engine::speaking(&p, 120).unwrap();
+    let mut e = Engine::speaking(&p, 120, Rate::FILE).unwrap();
     e.process(&mut [0.; 64], &[(0, 60, 100), (20, 60, 0)], 0);
     assert!(e.sounding());
     e.process(&mut vec![0.; 40000], &[], 32);
@@ -154,7 +154,7 @@ fn late_notes_outlive_their_keys() {
 fn expression_and_channels_go_along() {
     let cables: Vec<_> = (0..8).map(|k| (0, k, 1, k, 1.)).collect();
     let p = wired(&[(Kind::NoteIn, &[]), (Kind::NoteOut, &[])], &cables);
-    let mut e = Engine::speaking(&p, 120).unwrap();
+    let mut e = Engine::speaking(&p, 120, Rate::FILE).unwrap();
     let mut said = Vec::with_capacity(SAID);
     e.channel(60, 4);
     e.touch(
@@ -201,7 +201,7 @@ fn expression_and_channels_go_along() {
         &[(Kind::NoteIn, &[(0, 3.)]), (Kind::NoteOut, &[])],
         &[(0, 0, 1, 0, 1.)],
     );
-    let mut e = Engine::speaking(&p, 120).unwrap();
+    let mut e = Engine::speaking(&p, 120, Rate::FILE).unwrap();
     e.channel(60, 2);
     e.process(&mut [0.; 128], &[(0, 60, 100), (0, 61, 100)], 0);
     e.said(&mut said);

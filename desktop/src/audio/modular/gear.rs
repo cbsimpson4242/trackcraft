@@ -22,7 +22,7 @@ use crate::audio::{
     },
     sound::volts::tuning::{Scale, Tuning},
 };
-use crate::session::rig::Way;
+use crate::session::{rate::Rate, rig::Way};
 use std::sync::Arc;
 
 /// Position of the setting that says which connector it is.
@@ -140,7 +140,7 @@ impl Gear {
 
     /// Frames `io.a..io.b`. They may be single samples of a frame.
     pub fn run(&mut self, kind: Kind, p: &[f32], io: &Io, out: &mut [Buf]) {
-        let times = io.now.times() as usize;
+        let (times, rate) = (io.now.times() as usize, io.now.rate);
         let from = self.began.wrapping_add(self.done);
         for i in io.a..io.b {
             let (at, part) = (from.wrapping_add((i / times) as u64), i % times);
@@ -179,7 +179,7 @@ impl Gear {
                 Kind::VoltsIn | Kind::PitchVoltsIn => {
                     if part == 0 {
                         let x = self.way.as_ref().map_or(0., |w| w.hear(at)[0]);
-                        let by = pole(p[SMOOTH_IN[usize::from(kind == Kind::PitchVoltsIn)]], times);
+                        let by = pole(p[SMOOTH_IN[usize::from(kind == Kind::PitchVoltsIn)]], times, rate);
                         let x = self.follow(x, by);
                         self.raw[0][0] = match kind {
                             Kind::VoltsIn => x * p[1] + p[2],
@@ -192,7 +192,7 @@ impl Gear {
                 }
                 Kind::VoltsOut if last => {
                     let x = (io.x[0][0][i] * p[2] + p[3]).clamp(-1., 1.);
-                    let x = self.follow(x, pole(p[4], times));
+                    let x = self.follow(x, pole(p[4], times, rate));
                     if let Some(hub) = &self.hub {
                         hub.send(0, at, x);
                     }
@@ -215,10 +215,10 @@ impl Gear {
     }
 }
 /// How much of the way a voltage goes on every frame, for a time in samples.
-fn pole(samples: f32, times: usize) -> f32 {
+fn pole(samples: f32, times: usize, rate: Rate) -> f32 {
     let frames = samples / times as f32;
     // The shortest time is none at all, also where it was rounded.
-    match frames < 2.5 {
+    match rate.step(frames) < 2.5 {
         true => 1.,
         false => 1. - (-1. / frames).xexp(),
     }

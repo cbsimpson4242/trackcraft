@@ -62,7 +62,7 @@ impl Work<'_> {
         let x = io.x;
         let p = &self.p;
         let c = &mut self.cells[io.slot];
-        let times = io.now.times();
+        let (times, long) = (io.now.times(), io.now.long());
         match (self.kind, &mut *self.space) {
             (Kind::LineIn, Space::Reel(reel)) => {
                 let len = reel.data.len();
@@ -87,7 +87,7 @@ impl Work<'_> {
                     p[2] as f64
                 };
                 let most = (reel.data.len() - 4) as f64;
-                let by = if p[4] > 0. { 1. } else { HEAD / times };
+                let by = if p[4] > 0. { 1. } else { HEAD / long };
                 for i in r {
                     let bend = if io.on & 1 != 0 {
                         exp2(x[0][0][i]) as f64
@@ -154,7 +154,8 @@ impl Work<'_> {
             (Kind::TakeOut, Space::Reel(reel)) => {
                 let tune = p[1] / 12. + p[2] / 1200.;
                 let (loops, back) = (p[5] > 0., p[6] > 0.);
-                let end_fade = 64. * times;
+                let end_fade = 64. * long;
+                let fall = io.now.rate.keep(0.95);
                 for i in r {
                     let used = reel.used as f64;
                     let (low, high) = (p[3].min(p[4]) as f64 * used, p[3].max(p[4]) as f64 * used);
@@ -190,7 +191,7 @@ impl Work<'_> {
                         } else {
                             0.
                         };
-                        c.hold[ch] = flush(c.hold[ch] * 0.95);
+                        c.hold[ch] = flush(c.hold[ch] * fall);
                         let y = y + c.hold[ch];
                         c.svf[0][ch] = y;
                         out[ch][i] = y * p[7] * x[3][ch][i];
@@ -355,7 +356,7 @@ impl Work<'_> {
                                 let dry = x[0][ch][i];
                                 let late = read_line(line, at, p[4], ch);
                                 let u = dry + p[3] * late;
-                                let (a, b) = quarter(&mut turns[ch], u);
+                                let (a, b) = quarter(&mut turns[ch], u, &self.fixed.turns);
                                 let turn = t + if ch > 0 { p[5] * 0.5 } else { 0. };
                                 let (sin, cos) = (dsp::sin(turn), dsp::sin(turn + 0.25));
                                 let (up, down) = (a * cos + b * sin, a * cos - b * sin);

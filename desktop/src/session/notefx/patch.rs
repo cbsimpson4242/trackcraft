@@ -188,7 +188,7 @@ impl Speaker {
         if !p.speaks() {
             return None;
         }
-        let mut engine = modular::Engine::speaking(p, bpm).ok()?;
+        let mut engine = modular::Engine::speaking(p, bpm, crate::session::Rate::FILE).ok()?;
         engine.vary(seed);
         let flow = clock.flow.clone();
         Some(Self {

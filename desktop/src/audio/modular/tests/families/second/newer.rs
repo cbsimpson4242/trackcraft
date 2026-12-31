@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The third part of the modules, and what older ones have gained.
 use super::{super::super::quality::aliasing, *};
-use crate::session::Rate;
 use crate::audio::{instruments::Zone, modular::run::sixteen::sort};
 use crate::session::key::{Key, Tonal, SCALES};
 

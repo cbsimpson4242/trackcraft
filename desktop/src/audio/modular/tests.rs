@@ -2,11 +2,8 @@
 //! Behaviour of whole patches. The first half came with the first release and
 //! still holds; `families` measures every module, `playing` the changes made
 //! while a patch sounds.
-use super::{
-    dsp::random,
-    engine::{RAIL, RATE},
-    *,
-};
+use super::{dsp::random, engine::RAIL, *};
+use crate::session::Rate;
 
 mod compat;
 mod families;
@@ -14,6 +11,7 @@ mod playing;
 pub(in crate::audio) mod quality;
 
 const HALF: usize = 24000;
+const RATE: f32 = Rate::FILE.f32();
 fn near(a: f32, b: f32, tolerance: f32) {
     assert!(
         (a - b).abs() <= tolerance,

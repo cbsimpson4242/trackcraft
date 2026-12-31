@@ -5,10 +5,11 @@
 pub(in crate::audio) use super::run::Cell;
 use super::{
     dsp,
-    engine::{self, Board, Io, Lane, Now, RATE},
+    engine::{self, Board, Io, Lane, Now},
     run::{self, Space, Work, LINES_MOST},
     Kind, MAX_INS,
 };
+use crate::session::rate::Rate;
 pub use super::{
     dsp::{amp, exp2, Blend, Rates, Table, BLENDS},
     run::{line, MIDDLE_C},
@@ -28,21 +29,23 @@ pub const SETTINGS: usize = 16;
 /// A module and its settings: as its page has them, and made ready to play.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recipe {
+    pub rate: Rate,
     pub kind: Kind,
     pub values: [f32; SETTINGS],
     ready: [f32; SETTINGS],
 }
 impl Default for Recipe {
     fn default() -> Self {
-        Self::new(Kind::Sine, &[])
+        Self::new(Kind::Sine, &[], Rate::default())
     }
 }
 impl Recipe {
     /// Values are kept within what the module can take. Those that are missing
     /// are its own.
-    pub fn new(kind: Kind, values: &[f32]) -> Self {
+    pub fn new(kind: Kind, values: &[f32], rate: Rate) -> Self {
         let specs = kind.info().params;
         let mut out = Self {
+            rate,
             kind,
             values: [0.; SETTINGS],
             ready: [0.; SETTINGS],
@@ -51,7 +54,7 @@ impl Recipe {
             let v = values.get(i).copied().unwrap_or(s.default);
             let v = v.clamp(s.min, s.max);
             out.values[i] = v;
-            out.ready[i] = engine::prepared(kind, s, v, RATE);
+            out.ready[i] = engine::prepared(kind, s, v, rate.f32());
         }
         out
     }
@@ -114,6 +117,8 @@ pub fn play(r: &Recipe, state: State, span: Span, x: &Ins, out: &mut [Buf]) {
         more: state.more,
         used: span.used,
         seed: span.seed,
+        // None of the parts needs any of it.
+        fixed: &run::Fixed::FILE,
         sample: None,
         table: state.table,
         tonal: false,
@@ -127,11 +132,11 @@ pub fn play(r: &Recipe, state: State, span: Span, x: &Ins, out: &mut [Buf]) {
         chans: span.sides,
         slot: 0,
         lane: &LANE,
-        now: &Now::alone(span.at),
+        now: &Now::alone(span.at, r.rate),
         audio: &NOTHING,
         key: None,
         board: &BOARD,
-        rate: RATE,
+        rate: r.rate.f32(),
     };
     work.run(&io, out);
 }
@@ -141,9 +146,9 @@ pub fn prepare(kind: Kind) {
 }
 /// How much of the way to a new pitch a patch goes on every frame, for a glide
 /// of so many milliseconds.
-pub fn slide(ms: f32) -> f32 {
+pub fn slide(ms: f32, rate: Rate) -> f32 {
     if ms > 0. {
-        engine::reach(ms, RATE)
+        engine::reach(ms, rate.f32())
     } else {
         1.
     }

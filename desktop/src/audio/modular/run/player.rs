@@ -85,6 +85,7 @@ impl<'a> Cut<'a> {
 pub(super) fn play(io: &Io, out: &mut [Buf], p: &[f32], c: &mut Cell, s: &Sample) {
     let x = io.x;
     let gated = p[8] > 0.;
+    let fall = io.now.rate.keep(0.95);
     let mut last = None;
     for i in io.a..io.b {
         let shift = x[2][0][i];
@@ -134,7 +135,7 @@ pub(super) fn play(io: &Io, out: &mut [Buf], p: &[f32], c: &mut Cell, s: &Sample
             } else {
                 0.
             };
-            c.hold[ch] = flush(c.hold[ch] * 0.95);
+            c.hold[ch] = flush(c.hold[ch] * fall);
             let y = y + c.hold[ch];
             c.svf[0][ch] = y;
             out[ch][i] = y * x[3][ch][i];
