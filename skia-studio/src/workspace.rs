@@ -2542,8 +2542,8 @@ fn hint(a: Action) -> &'static str {
         }
         Action::FadeIn(..) => "Drag to fade in, right-click for another curve",
         Action::FadeOut(..) => "Drag to fade out, right-click for another curve",
-        Action::Left(..) => "Drag to trim the start",
-        Action::Right(..) => "Drag to trim the end",
+        Action::Left(..) => "Drag to trim the start, with Alt to stretch",
+        Action::Right(..) => "Drag to trim the end, with Alt to stretch",
         Action::ScrollUp => "Show earlier tracks",
         Action::ScrollDown => "Show later tracks",
         Action::Previous => "Scroll the timeline left",

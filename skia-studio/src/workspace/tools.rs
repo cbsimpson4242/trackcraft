@@ -680,7 +680,7 @@ pub(super) fn notes(d: &mut Draw<'_>, v: &View<'_>, f: &crate::studio::roll::Fra
 /// What the tool in hand would do with something. The pointer leaves that to
 /// the thing itself.
 pub(super) fn use_of(v: &View<'_>, a: Action) -> Option<&'static str> {
-    let (editor, tool, _) = v.studio.tool_at(a)?;
+    let (editor, tool) = v.studio.tool_over(a)?;
     let own = || v.studio.lane_about(a).unwrap_or(hint(editor, tool));
     (tool != Hand::Pointer && editor != Editor::Notes).then(own)
 }

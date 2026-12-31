@@ -235,6 +235,12 @@ fn slots_and_results_are_heard_where_they_are_held() -> Result<()> {
     see(&mut a);
     let cell = |a: &Studio, i, j| middle(find(a, Grid(launch::Part::Cell(i, j))));
     let (x, y) = cell(&a, SOUND, 1);
+    // Pointing at it shows the tool, as on a clip.
+    a.motion(x, y);
+    assert_eq!(a.tool_mark().map(|m| m.0), Some(Tool::Audition));
+    hold(&mut a, "Ctrl");
+    assert_eq!(a.tool_mark().map(|m| m.0), None);
+    hold(&mut a, "");
     let empty = cell(&a, SOUND, 0);
     nothing(&mut a, "hearing a slot", |a| {
         a.press(x, y)?;

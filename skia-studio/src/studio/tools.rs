@@ -446,6 +446,12 @@ impl Studio {
         let (tool, second) = switch(editor, own, held);
         Some((editor, tool, second))
     }
+    /// The same for what is shown, also where only the audition tool works: on
+    /// the slots of the launcher and the results of the browser.
+    pub fn tool_over(&self, a: Action) -> Option<(Editor, Tool)> {
+        let heard = self.listens_to(a).map(|(editor, _)| (editor, Tool::Audition));
+        heard.or_else(|| self.tool_at(a).map(|(editor, tool, _)| (editor, tool)))
+    }
     /// A press with a tool. False if the pointer does what it does without
     /// one, with the modifiers that are left to it.
     pub(super) fn tool_press(&mut self, hit: Hit, x: f32, y: f32) -> Result<bool> {
@@ -629,7 +635,7 @@ impl Studio {
         if self.drag.is_some() || self.arrange.dragging() {
             return None;
         }
-        let (editor, tool, _) = self.tool_at(self.hover?)?;
+        let (editor, tool) = self.tool_over(self.hover?)?;
         match tool {
             Tool::Pointer => None,
             Tool::Pencil if editor == Editor::Notes => None,
@@ -650,7 +656,7 @@ impl Studio {
             Some(Stroke::Spray(_)) => Tool::Spray,
             None if self.lane_stroke().is_some() => self.tool_in_lane(),
             None if self.drag.is_some() || self.arrange.dragging() => return None,
-            None => self.tool_at(self.hover?)?.1,
+            None => self.tool_over(self.hover?)?.1,
         };
         (tool != Tool::Pointer).then_some((tool, x, y))
     }

@@ -770,7 +770,10 @@ fn hint(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let title = match &help {
         Some(h) => h.title.clone(),
         // A knob is called what its curve is called.
-        None => v.studio.name_of(a).unwrap_or_else(|| spoken(v, a)),
+        None => {
+            let about = || hands::use_of(v, a).map_or_else(|| spoken(v, a), Into::into);
+            v.studio.name_of(a).unwrap_or_else(about)
+        }
     };
     if title.is_empty() {
         return;
