@@ -350,29 +350,33 @@ fn the_browser_scrolls_and_plays_and_gives_its_files_to_a_finger() -> Result<()>
     let mut a = wide(1)?;
     browser::tests::begin(&mut a, dir.path());
     a.folder_add(files.to_str().context("No text")?)?;
+    browser::tests::settle(&mut a)?;
     a.browser_panel()?;
     a.browser_type("Tone")?;
     browser::tests::settle(&mut a)?;
     see(&mut a);
+    // Rows by their place on the screen.
     let row = |a: &Studio, n: u16| middle(find(a, Action::Library(browser::Part::Row(n))));
     // Two fingers' breadths up, and other results come below the finger.
+    assert_eq!(a.browser.top, 0);
     let (x, y) = row(&a, 4);
     slide(&mut a, 0, 20, &[((x, y), (x, y - 120.))])?;
     see(&mut a);
-    let gone = |h: &Hit| h.action == Action::Library(browser::Part::Row(0));
-    assert!(!a.hits.iter().any(gone), "it stayed");
+    let top = a.browser.top;
+    assert!(top > 0, "it stayed");
     // A tap chooses one, and it is heard.
-    let p = row(&a, 8);
+    let p = row(&a, 1);
     a.prefs.set.browser.hear = true;
     tap(&mut a, 9000, p)?;
-    assert_eq!(a.browser.at, 8);
+    assert_eq!((a.browser.top, a.browser.at), (top, top + 1));
     // One that rests picks the file up, and lifts it into the lanes.
-    let (p, q) = (row(&a, 9), at(&a, 48_000, 0));
+    let (p, q) = (row(&a, 2), at(&a, 48_000, 0));
     let count = a.now.session.tracks.len();
     let clips = |a: &Studio| -> usize { a.now.session.tracks.iter().map(|t| t.lane.clips.len()).sum() };
     let had = clips(&a);
     hand(&mut a, &format!("12000 down finger 1 {} {}", p.0, p.1))?;
     a.touch_tick(Duration::from_millis(12_600))?;
+    assert!(a.browser.item().is_some_and(|i| i.about.name.starts_with("Tone ")));
     hand(&mut a, &format!("12700 move finger 1 {} {}", q.0, q.1))?;
     look(&mut a, (1160, 740));
     hand(&mut a, &format!("12800 up finger 1 {} {}", q.0, q.1))?;

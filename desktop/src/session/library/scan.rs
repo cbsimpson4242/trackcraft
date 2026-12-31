@@ -10,6 +10,8 @@
 //!
 //! The cache can be deleted at any time.
 use super::*;
+#[cfg(test)]
+use std::sync::atomic::Ordering::{Acquire, Release};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -95,6 +97,9 @@ struct Shared {
     /// Something needs the processor more than listening to samples does.
     quiet: AtomicBool,
     closed: AtomicBool,
+    /// Orders that were given and not carried out yet.
+    #[cfg(test)]
+    ahead: AtomicU64,
 }
 /// The thread that knows what there is.
 pub struct Library {
@@ -125,18 +130,28 @@ impl Library {
         let now = self.shared.now.lock();
         now.map(|n| n.clone()).unwrap_or_default()
     }
+    fn order(&self, order: Order) {
+        #[cfg(test)]
+        self.shared.ahead.fetch_add(1, Relaxed);
+        let _ = self.orders.send(order);
+    }
     pub fn places(&self, places: Places) {
-        let _ = self.orders.send(Order::Places(places));
+        self.order(Order::Places(places));
     }
     pub fn book(&self, book: Arc<Book>) {
-        let _ = self.orders.send(Order::Book(book));
+        self.order(Order::Book(book));
     }
     #[cfg(test)]
     pub fn again(&self) {
-        let _ = self.orders.send(Order::Again);
+        self.order(Order::Again);
+    }
+    /// Whether the latest list knows of every order so far.
+    #[cfg(test)]
+    pub fn caught_up(&self) -> bool {
+        self.shared.ahead.load(Acquire) == 0
     }
     pub fn look(&self, files: Vec<PathBuf>) {
-        let _ = self.orders.send(Order::Look(files));
+        self.order(Order::Look(files));
     }
     pub fn quiet(&self, on: bool) {
         self.shared.quiet.store(on, Relaxed);
@@ -403,6 +418,8 @@ impl Keeper {
                     self.publish();
                 }
             }
+            #[cfg(test)]
+            self.shared.ahead.fetch_sub(1, Release);
         }
     }
     fn publish(&mut self) {

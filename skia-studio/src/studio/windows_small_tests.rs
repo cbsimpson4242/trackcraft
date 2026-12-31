@@ -556,7 +556,7 @@ fn whatever_waits_for_an_answer_is_drawn_in_every_arrangement() -> Result<()> {
         ("form", |a| run(a, "track.new"), "New track"),
         ("list", |a| run(a, "help.palette"), "Find an action"),
         ("shortcuts", |a| run(a, "help.shortcuts"), "Shortcuts"),
-        ("field", |a| run(a, "track.rename"), "Rename track"),
+        ("field", |a| run(a, "track.rename"), "Name of this track"),
         ("manual", |a| run(a, "help.manual"), "Manual"),
         ("tour", |a| run(a, "help.tour"), "Not now"),
         ("question", |a| run(a, "help.shortcuts").and_then(|_| {

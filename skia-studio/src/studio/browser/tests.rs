@@ -62,7 +62,9 @@ fn until(a: &mut Studio, what: &str, ok: impl Fn(&Studio) -> bool) -> Result<()>
 pub(in crate::studio) fn settle(a: &mut Studio) -> Result<()> {
     until(a, "at rest", |a| {
         let b = &a.browser;
-        let here = b.library.as_ref().is_none_or(|l| !l.catalogue().busy);
+        // First whether the library went through all orders. The answers after
+        // that are those of the list that came out of it.
+        let here = b.library.as_ref().is_none_or(|l| l.caught_up() && !l.catalogue().busy);
         let asked = b.shown.is_none() || b.found.as_ref().is_some_and(|f| f.number == b.asked);
         let seen = b.shown.is_none() || b.library.as_ref().is_none_or(|l| l.number() == b.listed);
         here && asked && seen && !b.active() && b.settled.is_none()
