@@ -71,6 +71,31 @@ impl Rate {
         }
         ((n as u128 * self.0 as u128 + RATE as u128 / 2) / RATE as u128) as u64
     }
+    /// The frame of files that is nearest to one here. The other way round is
+    /// `long`, which is monotone: what comes later never comes sooner here.
+    pub const fn back(self, n: u64) -> u64 {
+        if self.0 == RATE {
+            return n;
+        }
+        ((n as u128 * RATE as u128 + self.0 as u128 / 2) / self.0 as u128) as u64
+    }
+    /// `long` for places that may lie before the start.
+    pub const fn signed(self, n: i64) -> i64 {
+        if self.0 == RATE {
+            return n;
+        }
+        let all = n as i128 * self.0 as i128 + RATE as i128 / 2;
+        all.div_euclid(RATE as i128) as i64
+    }
+    /// So many frames of files take a whole number of frames here, and no fewer
+    /// do.
+    const fn turn(self) -> u64 {
+        let (mut a, mut b) = (RATE, self.0);
+        while b > 0 {
+            (a, b) = (b, a % b);
+        }
+        (RATE / a) as u64
+    }
     /// How many times as long a window over the sound has to be, to see as much
     /// of it as at 44.1 or 48 kHz: a power of two.
     pub const fn fold(self) -> usize {
@@ -148,6 +173,74 @@ impl Rate {
     }
 }
 
+/// How the frames of a clip's source are counted at another rate.
+///
+/// A place on the timeline goes to the frame there that is nearest to it. Where
+/// frames count from the first one of a source, that has to come out as if they
+/// counted from the start of the timeline: else two halves of a clip would not
+/// meet, or a note would lie a frame before the clip that it begins. So this
+/// knows where its source starts, as far as it matters: which part of a frame
+/// is left there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Grid {
+    rate: Rate,
+    phase: u32,
+}
+impl From<Rate> for Grid {
+    /// For what counts from the start of the timeline.
+    fn from(rate: Rate) -> Self {
+        Self { rate, phase: 0 }
+    }
+}
+impl Grid {
+    /// For a source whose first frame lies there on the timeline, which may be
+    /// before its start.
+    pub const fn new(rate: Rate, zero: i64) -> Self {
+        Self {
+            rate,
+            phase: zero.rem_euclid(rate.turn() as i64) as u32,
+        }
+    }
+    /// For a source that begins so many frames of files further on.
+    pub const fn later(self, by: i64) -> Self {
+        Self::new(self.rate, self.phase as i64 + by)
+    }
+    pub const fn rate(self) -> Rate {
+        self.rate
+    }
+    /// The frame that one of files is.
+    pub const fn to(self, x: u64) -> u64 {
+        if self.rate.0 == RATE {
+            return x;
+        }
+        let phase = self.phase as u64;
+        self.rate.long(x + phase) - self.rate.long(phase)
+    }
+    pub const fn signed(self, x: i64) -> i64 {
+        if self.rate.0 == RATE {
+            return x;
+        }
+        let phase = self.phase as i64;
+        self.rate.signed(x + phase) - self.rate.signed(phase)
+    }
+    /// The same between frames.
+    pub fn place(self, x: f64) -> f64 {
+        if self.rate == Rate::FILE {
+            return x;
+        }
+        let phase = f64::from(self.phase);
+        (x + phase) * self.rate.times() - self.rate.long(self.phase.into()) as f64
+    }
+    /// The place among the frames of files of one here.
+    pub fn back(self, y: f64) -> f64 {
+        if self.rate == Rate::FILE {
+            return y;
+        }
+        let first = self.rate.long(self.phase.into()) as f64;
+        (y + first) / self.rate.times() - f64::from(self.phase)
+    }
+}
+
 /// An amount for each frame that follows a setting. It is worked out again only
 /// where the setting moves, since that takes a power at every other rate.
 #[derive(Clone, Copy, Debug)]
@@ -205,5 +298,35 @@ mod tests {
         }
         assert_eq!((double.ease(1.), double.ease(0.)), (1., 0.));
         assert_eq!(Rate(44_100).of(480), 441);
+    }
+
+    #[test]
+    fn places_go_to_the_nearest_frame_and_halves_meet() {
+        for rate in Rate::ALL {
+            let by = rate.times();
+            for at in [0u64, 1, 79, 80, 159, 160, 161, 4_799, 999_983, MAX_FRAMES] {
+                let there = rate.long(at);
+                assert!((there as f64 - at as f64 * by).abs() <= 0.5, "{rate:?} {at}");
+                assert!(rate.back(there).abs_diff(at) <= u64::from(by < 1.), "{rate:?} {at}");
+                assert_eq!(rate.signed(at as i64), there as i64);
+                // Times before the start go the same way.
+                let (minus, whole) = (rate.signed(-(at as i64)), rate.turn() * 100_000_000);
+                let whole = (whole as i64, rate.long(whole) as i64);
+                assert_eq!(rate.signed(whole.0 - at as i64) - whole.1, minus);
+            }
+            for zero in [-1_234i64, -1, 0, 7, 48_001] {
+                let g = Grid::new(rate, zero);
+                for x in 0..2_000u64 {
+                    // As on the timeline, to the frame.
+                    let there = rate.signed(zero + x as i64) - rate.signed(zero);
+                    assert_eq!(g.to(x) as i64, there);
+                    assert_eq!(g.signed(x as i64), there);
+                    assert!((g.place(x as f64) - there as f64).abs() <= 0.5 + 1e-9);
+                    assert!((g.back(g.place(x as f64)) - x as f64).abs() < 1e-9);
+                }
+            }
+        }
+        assert_eq!(Rate(44_100).turn(), 160);
+        assert_eq!(Rate(192_000).turn(), 1);
     }
 }
