@@ -23,7 +23,7 @@ use super::{
 use crate::audio::{
     automation::{self, Curve, Owner, Param, Point, Shape},
     exact::Exact as _,
-    plugins::Plugin,
+    plugins::{Plugin, Tap},
     routing::{self, Output},
     sound,
 };
@@ -443,6 +443,8 @@ impl Exact {
             strands,
             stems,
             stretching,
+            // Only parts of projects have these.
+            outside: _,
         } = s;
         Self {
             play: *play,
@@ -1097,10 +1099,16 @@ impl Builder<'_> {
         if exact.is_none() {
             // Nobody knows any more which track or bus had which number.
             let mut lost = 0;
-            s.taps_mut(&mut |t| lost += usize::from(t.take().is_some()));
+            s.taps_mut(&mut |t| {
+                // An input and the chain of the device itself are what they were.
+                let far = |t: &mut Tap| {
+                    matches!(t.key, routing::Key::Track(_) | routing::Key::Bus(_))
+                };
+                lost += usize::from(t.take_if(far).is_some());
+            });
             if lost > 0 {
                 self.report
-                    .lost("What plug-ins listened to, as its other end is not known");
+                    .lost("What devices listened to, as its other end is not known");
             }
             for t in &mut s.tracks {
                 let rigs = t.lane.rig.iter_mut().flat_map(|r| &mut r.cells);
@@ -1134,6 +1142,11 @@ impl Builder<'_> {
             }
             self.report
                 .lost("Sidechain keys, which fed back into themselves");
+        }
+        for l in s.listeners().iter().filter(|l| !l.shared) {
+            let name = s.listener_name(l.who);
+            self.report
+                .of(Fate::Kept, "What devices listen to, which only TrackCraft can store", &name);
         }
         check(s)
     }

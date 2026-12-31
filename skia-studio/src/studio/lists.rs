@@ -45,6 +45,8 @@ pub enum Scope {
     Curves,
     /// What clips play, for one or more of them.
     Patterns(Aim),
+    /// What a device, side input, module or modulator can listen to.
+    Sources,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -74,6 +76,7 @@ impl Scope {
             Self::RemoteSettings => "Settings for this knob   •   Enter puts it on one",
             Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
             Self::Patterns(_) => "Patterns of the project   •   Enter puts one into the clip",
+            Self::Sources => "Listen to a track, bus or input   •   Enter chooses it",
             Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
         }
     }
@@ -208,6 +211,7 @@ impl Studio {
             }
             Scope::Patterns(to) => self.pattern_entries(to),
             Scope::Devices => self.nest_entries(why),
+            Scope::Sources => self.source_entries(why),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
                 self.plugs_entries(scope, why)
@@ -232,6 +236,7 @@ impl Studio {
             Scope::Keys | Scope::KeyHere => self.note_entry_start(),
             Scope::Patterns(to) => self.pattern_start(to),
             Scope::Devices => self.nest_start(),
+            Scope::Sources => self.source_start(),
             Scope::Displays => self.window_entry_start(),
             Scope::Remotes | Scope::RemoteSettings => self.remote_entry_start(scope),
             _ => 0,
@@ -291,6 +296,7 @@ impl Studio {
             }
             Scope::Patterns(to) => self.pattern_run(to, n, name),
             Scope::Devices => self.nest_run(n),
+            Scope::Sources => self.source_run(n, name),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
                 self.plugs_run(scope, n, name)

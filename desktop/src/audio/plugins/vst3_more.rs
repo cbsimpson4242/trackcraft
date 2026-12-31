@@ -637,17 +637,17 @@ impl Vst3 {
         let wanted = self.wanted.get();
         let ports = |direction: i32| -> Vec<Port> {
             let count = self.buses(AUDIO, direction).clamp(0, MAX_BUSES as i32);
-            let last = match direction {
-                0 => i32::from(wanted.side),
-                _ => i32::from(wanted.outs),
+            let on = |i: i32| match direction {
+                0 => wanted.input(i as usize, self.mains()),
+                _ => i <= i32::from(wanted.outs),
             };
             let one = |i| {
                 let info = self.bus(AUDIO, direction, i)?;
                 Some(Port {
                     name: wide(&info.name),
                     channels: info.channels.clamp(0, 64) as u8,
-                    main: i == 0,
-                    on: i <= last,
+                    main: i < if direction == 0 { self.mains() as i32 } else { 1 },
+                    on: on(i),
                 })
             };
             (0..count).filter_map(one).collect()

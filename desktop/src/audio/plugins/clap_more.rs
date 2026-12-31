@@ -490,9 +490,10 @@ impl Clap {
         let Some(ports) = ports else { return };
         let mut shut = self.shut.borrow_mut();
         for input in [true, false] {
-            for i in 1..self.port_count(input).min(MAX_BUSES as u32) {
+            let from = if input { self.mains.get() as u32 } else { 1 };
+            for i in from..self.port_count(input).min(MAX_BUSES as u32) {
                 let on = match input {
-                    true => wanted.side && i == 1,
+                    true => wanted.input(i as usize, self.mains.get()),
                     false => i <= u32::from(wanted.outs),
                 };
                 if on != shut.contains(&(input, i)) {
@@ -520,9 +521,10 @@ impl Clap {
         let shut = self.shut.borrow();
         let mut differ = false;
         for input in [true, false] {
-            for i in 1..self.port_count(input).min(MAX_BUSES as u32) {
+            let from = if input { self.mains.get() as u32 } else { 1 };
+            for i in from..self.port_count(input).min(MAX_BUSES as u32) {
                 let on = match input {
-                    true => wanted.side && i == 1,
+                    true => wanted.input(i as usize, self.mains.get()),
                     false => i <= u32::from(wanted.outs),
                 };
                 differ |= on == shut.contains(&(input, i));
@@ -615,7 +617,7 @@ impl Clap {
             Some(Port {
                 name,
                 channels: channels as u8,
-                main: i == 0,
+                main: i < if input { self.mains.get() as u32 } else { 1 },
                 on: !self.shut.borrow().contains(&(input, i)),
             })
         };

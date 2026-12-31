@@ -136,6 +136,7 @@ impl Rack {
         bay: &Bay,
         lead: usize,
     ) {
+        self.plug_ears(owner, way, bay);
         let late = self.late + self.held.frames();
         for p in self.modules.iter_mut().filter(|_| self.outboard) {
             p.each(&mut |p| {
@@ -167,5 +168,5 @@ pub(super) fn any(patch: &Patch) -> bool {
         list.iter()
             .any(|m| m.on && (own(m) || m.chains.iter().any(|c| within(c))))
     }
-    patch.enabled && within(&patch.modules)
+    patch.enabled && (within(&patch.modules) || ear::jacks(patch).next().is_some())
 }

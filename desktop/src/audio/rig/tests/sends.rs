@@ -186,6 +186,30 @@ fn sends_of_all_layers_are_the_track() -> Result<()> {
     Ok(())
 }
 
+/// A device cannot listen to a bus that hears a layer of its own track, and the
+/// list of sources says so beforehand.
+#[test]
+fn a_key_from_the_bus_of_an_own_layer_is_a_ring() -> Result<()> {
+    use crate::audio::{plugins::Tap, routing::{ring::closing, Key}};
+    let (mut s, bus) = aside(Kind::Layers, vec![layer("A", Voice::Saw)])?;
+    let mut press = Module::new(sound::Kind::CompPlus);
+    let (at, on) = press.kind.key_setting().unwrap();
+    press.params[at] = on;
+    press.tap = Some(Tap { key: Key::Bus(bus), pre: false, first: false });
+    let sound = &mut s.tracks[0].lane.sound;
+    sound.enabled = true;
+    sound.insert(None, press)?;
+    check(&s)?;
+    assert_eq!(closing(&s, 0), [true, false]);
+    rig(&mut s).cells[0].lane.routing.sends = vec![send(bus, 0.5, false)];
+    let said = check(&s).unwrap_err().to_string();
+    assert!(said.contains("feed back into itself"), "{said}");
+    s.tracks[0].lane.sound.modules[0].tap = None;
+    check(&s)?;
+    assert_eq!(closing(&s, 0), [true, true]);
+    Ok(())
+}
+
 /// Sends of every kind from anywhere, some of them moved.
 fn sending(seed: u64) -> Result<Session> {
     let mut s = nested(seed, seed.is_multiple_of(2))?;

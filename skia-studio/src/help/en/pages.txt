@@ -296,6 +296,7 @@ title: Import and export page
 see: page.export, page.files, page.browser, guide.set-files
 How imported files become tracks, and how the project gets into other programs.
 DAWproject is an open format that keeps tracks, clips, notes, levels and automation. The project folder holds the audio files and a readable description. Neither can carry everything, so “Results” lists what was kept, changed and left out. Read it before you delete the original.
+- What a device [guide.listening|listens to] is in a DAWproject file as well, but only TrackCraft reads it. If another program has written the file again, tracks and buses are no longer known as sources; inputs still are.
 - Imports run in the background. A file that cannot be read says why, and the others go on.
 - Loops that carry their length in beats can follow the tempo of the song at once.
 - “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove.

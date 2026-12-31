@@ -39,22 +39,13 @@ impl Bench {
     }
 }
 
-/// Position of the track that a patch listens to.
-pub(super) fn key(s: &Session, patch: &Patch) -> Option<usize> {
-    let heard = patch.nodes.iter().find(|n| n.kind == Kind::Sidechain)?;
-    let id = *heard.params.first()? as u16;
-    s.tracks
-        .iter()
-        .position(|t| id != 0 && t.lane.routing.id == id)
-}
-/// Let sidechains hear what their tracks played in this block, behind the
-/// fader, which a router may have taken over from the mixer.
+/// Let sidechains hear what others played in this block, behind the fader,
+/// which a router may have taken over from the mixer, or wherever else.
 pub(super) fn feed(sources: &mut [Source], mixer: &BlockMixer, router: Option<&routing::Router>) {
     for s in sources {
-        s.all(&mut |s| match (s.key, router) {
-            (Some(k), Some(router)) => s.synth.feed(router.track(k)),
-            (Some(k), None) => s.synth.feed(mixer.stem(k).unwrap_or(&[])),
-            _ => {}
+        s.all(&mut |s| {
+            s.synth.feed(|h| h.of(router, mixer));
+            s.asides_mut().for_each(|a| a.feed(|h| h.of(router, mixer)));
         });
     }
 }
@@ -68,7 +59,7 @@ pub(super) fn pans(t: &session::Track) -> bool {
 
 /// A change to one track's patch.
 pub(super) enum Change {
-    Whole(Box<Engine>, Option<usize>),
+    Whole(Box<Engine>),
     Setting(u16, usize, f32),
     /// Channel, number and value of a controller, for the track's patches.
     Control(u8, u8, u8),
@@ -81,7 +72,8 @@ impl Change {
         let mut engine = Box::new(Engine::wide(patch, s.bpm, pans(&t))?);
         engine.bind(automation::lines(s, automation::Owner::Track(track)));
         engine.keyed(s.tonal.line());
-        Ok(Self::Whole(engine, key(s, patch)))
+        engine.seek_sides(s);
+        Ok(Self::Whole(engine))
     }
 }
 impl Graph {
@@ -95,9 +87,8 @@ impl Graph {
 impl Source {
     pub(super) fn change(&mut self, change: Change) {
         match change {
-            Change::Whole(engine, key) => {
+            Change::Whole(engine) => {
                 self.synth.replace(engine);
-                self.key = key;
                 // Its curves have to follow what plays, and as late as it is.
                 self.told = None;
                 self.settle();
@@ -144,6 +135,7 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::before::Heard;
     use std::time::Instant;
 
     fn song() -> Result<Session> {
@@ -229,8 +221,8 @@ mod tests {
             amount: 1.,
         })?;
         s.tracks[2].lane.modular = p;
-        assert_eq!(key(&s, &s.tracks[2].lane.modular), Some(0));
         let mut g = Graph::new(&s, 0, false)?;
+        assert_eq!(g.sources[2].synth.found(), [Heard::Track(0)]);
         let mut buf = [[0.; 2]; BLOCK];
         let mut heard = vec![];
         let mut said = vec![];
@@ -247,7 +239,8 @@ mod tests {
         }
         // Without its track there is nothing to hear.
         s.tracks.remove(0);
-        assert_eq!(key(&s, &s.tracks[1].lane.modular), None);
+        let g = Graph::new(&s, 0, false)?;
+        assert_eq!(g.sources[1].synth.found(), []);
         Ok(())
     }
     /// A latent device behind a patch with a sidechain makes everything else

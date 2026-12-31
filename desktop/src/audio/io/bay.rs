@@ -56,6 +56,9 @@ pub enum Seat {
     Modulator,
     /// A module of a patch.
     Node,
+    /// Whatever in a chain has an input as its key: devices, modulators and
+    /// modules of a patch. Its number is that of the input.
+    Key,
 }
 /// A hardware device somewhere in a project.
 #[derive(Clone, Debug, PartialEq)]
@@ -135,6 +138,9 @@ pub fn silence(lane: &mut session::Lane) {
     }
     lane.lanes_mut(&mut |l| {
         walk(&mut l.sound.modules);
+        session::hosted::chain_taps_mut(l, &mut |t| {
+            t.take_if(|t| t.jack().is_some());
+        });
         for m in &mut l.modulation.list {
             m.on &= m.kind != modulation::Kind::VoltIn;
         }
@@ -142,6 +148,33 @@ pub fn silence(lane: &mut session::Lane) {
             n.on &= !n.kind.gear();
         }
     });
+}
+/// The inputs that somebody in a chain has as a key.
+fn keys(
+    all: &mut Vec<Spot>,
+    (owner, way): (Owner, Way),
+    patch: &sound::Patch,
+    others: impl Iterator<Item = plugins::Tap>,
+) {
+    let mut jacks: Vec<Jack> = sound::ear::jacks(patch).collect();
+    for jack in others.filter_map(|t| t.jack()) {
+        if !jacks.contains(&jack) {
+            jacks.push(jack);
+        }
+    }
+    for jack in jacks {
+        all.push(Spot {
+            owner,
+            way,
+            seat: Seat::Key,
+            module: Jack::code(Some(jack)) as u16,
+            to: None,
+            from: Some(jack),
+            late: 0,
+            lead: latency(0),
+            notes: None,
+        });
+    }
 }
 /// Goes to every device of a patch that is on and not deactivated, wherever they
 /// are nested. Only these take up connectors.
@@ -222,7 +255,8 @@ pub fn spots(s: &Session) -> Vec<Spot> {
     let tracks = s.tracks.iter().enumerate();
     for (i, t) in tracks.filter(|(_, t)| !t.lane.rest.track) {
         chains(&t.lane, &mut |way, l| {
-            gauges(&mut all, Owner::Track(i), way, &l.modulation)
+            gauges(&mut all, Owner::Track(i), way, &l.modulation);
+            keys(&mut all, (Owner::Track(i), way), &l.sound, before::chain(l));
         });
     }
     nodes(s, &mut |owner, way, n, jack| {
@@ -241,9 +275,13 @@ pub fn spots(s: &Session) -> Vec<Spot> {
     let buses = s.routing.buses.iter().filter(|b| !b.off);
     for b in buses {
         gauges(&mut all, Owner::Bus(b.id), Way::default(), &b.modulation);
+        let own = (Owner::Bus(b.id), Way::default());
+        keys(&mut all, own, &b.effects, before::list(&b.modulation));
     }
     let master = &s.routing.master.modulation;
     gauges(&mut all, Owner::PROJECT, Way::default(), master);
+    let own = (Owner::PROJECT, Way::default());
+    keys(&mut all, own, &Default::default(), before::list(master));
     all
 }
 /// What the user calls a track or a bus.
@@ -377,6 +415,10 @@ impl Bay {
     }
     pub fn find(&self, owner: Owner, way: Way, module: u16) -> Option<Arc<Loop>> {
         self.find_at(owner, way, Seat::Device, module)
+    }
+    /// The input that devices of a chain listen to.
+    pub fn find_key(&self, owner: Owner, way: Way, jack: Jack) -> Option<Arc<Loop>> {
+        self.find_at(owner, way, Seat::Key, Jack::code(Some(jack)) as u16)
     }
     pub fn find_at(&self, owner: Owner, way: Way, seat: Seat, id: u16) -> Option<Arc<Loop>> {
         let mut all = self.loops.iter();

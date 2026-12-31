@@ -1588,6 +1588,8 @@ pub fn scan(mark: &Mark) -> Result<(Vec<Class>, Module)> {
 struct Voice {
     inputs: Vec<Bus>,
     outputs: Vec<Bus>,
+    /// Inputs ahead of the side inputs.
+    mains: usize,
     active: bool,
     /// What the format wants to know of them, written anew for each block.
     buffers: [Vec<Buffers>; 2],
@@ -1675,6 +1677,7 @@ impl Vst3 {
             separate: false,
             links: None,
             voice: Mutex::new(Voice {
+                mains: 1,
                 inputs: vec![],
                 outputs: vec![],
                 active: false,
@@ -1716,6 +1719,11 @@ impl Vst3 {
         for &(id, value) in changes {
             p.set(id, value);
         }
+        p.settle();
+        if p.office.room.restart.swap(false, SeqCst) {
+            // Its settings may have given it other buses.
+            p.arrange_buses(&mut p.voice())?;
+        }
         p.start(&mut p.voice())?;
         Ok(p)
     }
@@ -1730,6 +1738,11 @@ impl Vst3 {
         let mut info: BusInfo = unsafe { std::mem::zeroed() };
         let code = unsafe { (c.v().bus)(c.0, media, direction, i, &mut info) };
         (code == OK).then_some(info)
+    }
+    /// Input buses ahead of the side inputs, one or none.
+    fn mains(&self) -> usize {
+        let aside = self.instrument && self.bus(AUDIO, 0, 0).is_some_and(|b| b.kind != 0);
+        usize::from(!aside)
     }
     /// Look up once what every controller of every channel moves.
     fn learn(&self, voice: &mut Voice) {
@@ -1958,12 +1971,12 @@ impl Vst3 {
             );
             for (direction, list) in buses.iter().enumerate() {
                 // The main bus, and whichever of the others is connected.
-                let last = match direction {
-                    0 => i32::from(wanted.side),
-                    _ => wanted.outs.into(),
-                };
                 for i in 0..list.len() as i32 {
-                    (c.v().activate_bus)(c.0, AUDIO, direction as i32, i, (i <= last).into());
+                    let on = match direction {
+                        0 => wanted.input(i as usize, self.mains()),
+                        _ => i <= wanted.outs.into(),
+                    };
+                    (c.v().activate_bus)(c.0, AUDIO, direction as i32, i, on.into());
                 }
             }
             for direction in 0..2 {
@@ -1976,6 +1989,7 @@ impl Vst3 {
                 false => [vec![], vec![]],
             };
             [voice.inputs, voice.outputs] = buses;
+            voice.mains = self.mains();
         }
         Ok(())
     }
@@ -2025,23 +2039,25 @@ impl Effect for Vst3 {
     fn describe(&self) -> Opened {
         let info = |direction, i| self.bus(AUDIO, direction, i);
         let outs = (1..self.buses(AUDIO, 1)).filter_map(|i| info(1, i));
+        let output = |b: BusInfo| Output {
+            name: wide(&b.name),
+            channels: b.channels.clamp(0, 64) as u8,
+        };
+        let input = |i| info(0, i).map(output).unwrap_or_default();
+        let sides = sides::told((self.mains() as i32..self.buses(AUDIO, 0)).map(input));
         Opened {
             latency: self.latency(),
             tail: self.tail(),
             instrument: self.instrument,
-            side: self.buses(AUDIO, 0) > 1 && info(0, 1).is_some_and(|b| b.channels > 0),
+            side: sides.first().is_some_and(|b| b.channels > 0),
+            sides: wire::Known(sides),
             hears: self.buses(EVENT, 0) > 0,
             sends: self.buses(EVENT, 1) > 0,
             silent: self.buses(AUDIO, 1) == 0,
             // Only making one tells whether there is an editor.
             editor: self.controller.is_some(),
             presets: self.programs(true).next().is_some(),
-            outs: outs
-                .map(|b| Output {
-                    name: wide(&b.name),
-                    channels: b.channels.clamp(0, 64) as u8,
-                })
-                .collect(),
+            outs: outs.map(output).collect(),
             // The format moves nothing for single notes but their expression.
             ..Opened::default()
         }
@@ -2091,12 +2107,17 @@ impl Effect for Vst3 {
         voice.inputs.iter_mut().for_each(Bus::clear);
         voice.outputs.iter_mut().for_each(Bus::clear);
         // What an instrument does with a single channel is its own business.
+        let mains = voice.mains;
         let usable = |b: &&mut Bus| !self.instrument || b.data.len() == 2;
-        if let Some(main) = voice.inputs.first_mut().filter(usable) {
+        if let Some(main) = voice.inputs.iter_mut().take(mains).find(usable) {
             main.load(b.pcm);
         }
-        if let (Some(bus), Some(side)) = (voice.inputs.get_mut(1), b.side) {
-            bus.load(side);
+        for (i, bus) in voice.inputs.iter_mut().skip(mains).enumerate() {
+            // One that is not connected yet is not to hear anything.
+            let on = self.wanted.get().sides.checked_shr(i as u32).unwrap_or(0) & 1 != 0;
+            if let Some(side) = b.sides.get(i, b.pcm.len()).filter(|_| on) {
+                bus.load(side);
+            }
         }
         // Lists that are taken out go back with their room, for the next block.
         let [mut events, mut heard] = std::mem::take(&mut voice.events);

@@ -334,6 +334,25 @@ fn line(
     d.text(x + 4., y + (line_h() - 2.) / 2., 10., &text, ink);
     d.hit(a, x, y - 1., w, line_h());
 }
+/// What a device listens to stands at the end of its line, as far as the name
+/// leaves room, and a dot there in any case.
+fn heeds(
+    d: &mut Draw<'_>,
+    i: &crate::studio::mixer::Insert,
+    (x, y, w): (f32, f32, f32),
+    faded: bool,
+) {
+    let ink = if faded { FAINT } else { AMBER_INK };
+    let (end, mid) = (x + w - 6., y + (line_h() - 2.) / 2.);
+    let name = d.measure(&i.name, 10.).min(w - 18.);
+    let room = end - 5. - (x + 4. + name + 8.);
+    d.circle(end, mid, 2., ink);
+    if room > 14. {
+        let text = fit(d, &i.key, 10., room);
+        let long = d.measure(&text, 10.);
+        d.text(end - 5. - long, mid, 10., &text, ink);
+    }
+}
 /// Peak and average side by side, with the held peak as a line.
 fn bars(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32, l: Level, accent: u32) {
     let (x, y, _, h) = d.snap(x, y, 16., h);
@@ -498,16 +517,24 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         let carried = m.carried().filter(|c| c.0 == id);
         let faded = carried.is_some_and(|c| c.1 as usize == k);
         let ink = if faded { FAINT } else { ink };
+        // A mark at the end says that it listens to something.
+        let name = match i.key.is_empty() {
+            true => i.name.clone(),
+            false => fit(d, &i.name, 10., iw - 32. - step),
+        };
         line(
             d,
             v,
             a,
             (ix + 14. + step, ly, iw - 14. - step),
-            &i.name,
+            &name,
             None,
             focus(Spot::Insert(k)),
             ink,
         );
+        if !i.key.is_empty() {
+            heeds(d, i, (ix + 14. + step, ly, iw - 14. - step), faded);
+        }
         if let Some(pic) = i.pic.filter(|_| lines[k] > 1) {
             // The name and the picture are one thing to click.
             if let Some(h) = d.hits.last_mut() {

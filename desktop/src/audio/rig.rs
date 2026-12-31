@@ -790,12 +790,13 @@ impl Source {
     /// A plug-in or a receiver in here hears another track.
     fn eared(&self) -> bool {
         let mut cells = self.rig.iter().flat_map(|r| &r.cells);
-        self.rack.ears().next().is_some() || cells.any(|c| c.source.eared())
+        self.rack.eared() || cells.any(|c| c.source.eared())
     }
     /// Any device in here stands for hardware.
     pub(super) fn outboards(&self) -> bool {
         self.rack.outboard()
             || self.synth.wired()
+            || self.asides().any(|a| a.wired())
             || cells_of(self.rig.iter()).any(|c| c.source.outboards())
     }
     /// A replacer in here plays hardware, so the track cannot be read ahead.
@@ -822,7 +823,7 @@ impl Source {
     fn delays(&self) -> (Option<usize>, usize) {
         let (keyed, tied) = self.tardy();
         let (rack, effect) = (self.rack.latency() + self.lag(), self.behind());
-        let listens = self.rack.listens() || self.rack.ears().next().is_some();
+        let listens = self.rack.listens() || self.rack.eared();
         let keyed = keyed.or(listens.then_some(0));
         let tied = match tied > 0 || self.tied() {
             true => tied + rack,
@@ -865,7 +866,7 @@ impl Source {
         let late = keyed.map_or(0, |a| base + a).max(tied);
         let base = base + self.behind();
         self.line_inner(base);
-        let listens = self.rack.listens() || self.rack.ears().next().is_some();
+        let listens = self.rack.listens() || self.rack.eared();
         let inner = self.rig.as_ref().map_or(0, |r| r.late);
         let hold = if listens {
             base.saturating_sub(inner)

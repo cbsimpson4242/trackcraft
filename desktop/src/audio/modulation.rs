@@ -14,6 +14,8 @@
 use super::{
     automation::{self, Owner, Param, Scale},
     curves::Ways,
+    plugins::Tap as Source,
+    routing::Key,
     sound::{lin, log, pick, Spec, Unit},
 };
 use crate::{
@@ -44,6 +46,8 @@ pub use follow::Ear;
 pub use run::{follows_groove, Scope};
 #[cfg(test)]
 mod later_tests;
+#[cfg(test)]
+mod ears_tests;
 #[cfg(test)]
 mod keyed_tests;
 #[cfg(test)]
@@ -574,6 +578,9 @@ pub struct Modulator {
     pub params: Vec<f32>,
     /// Routing identity of the track a follower listens to. Zero for none.
     pub key: u16,
+    /// What it listens to where that is anything else than a track behind its
+    /// fader. The number above is zero then.
+    pub tap: Option<Source>,
     /// The lasting name of the MIDI port that one of that kind listens to.
     /// Empty for any.
     pub port: String,
@@ -603,6 +610,8 @@ struct Stored {
     params: Vec<f32>,
     #[serde(default, skip_serializing_if = "none")]
     key: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tap: Option<Source>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     port: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -650,6 +659,7 @@ impl From<Modulator> for Stored {
             home: m.home,
             params,
             key: m.key,
+            tap: m.tap,
             port: m.port,
             waves: m.waves,
             ways: m.ways,
@@ -674,6 +684,7 @@ impl TryFrom<Stored> for Modulator {
             home: s.home,
             params,
             key: s.key,
+            tap: s.tap,
             port: s.port,
             waves: s.waves,
             ways: s.ways,
@@ -693,6 +704,7 @@ impl Modulator {
             home,
             params: kind.specs().iter().map(|s| s.default).collect(),
             key: 0,
+            tap: None,
             port: String::new(),
             waves: None,
             ways: Ways::default(),
@@ -707,6 +719,19 @@ impl Modulator {
             self.params[at.unwrap_or_else(|| panic!("no {name}"))] = *value;
         }
         self
+    }
+    /// What it listens to, unless that is the sound of its own device.
+    pub fn ear(&self) -> Option<Source> {
+        let some = self.kind.hears_sound() && self.param(0) >= 0.5;
+        self.tap.or(Source::track(self.key)).filter(|_| some)
+    }
+    /// Have it listen to this. A track behind its fader is kept as it always
+    /// was, and nothing else than that is in older projects.
+    pub fn listen_to(&mut self, ear: Option<Source>) {
+        (self.key, self.tap) = match ear.and_then(|e| e.plain()) {
+            Some(id) => (id, None),
+            None => (0, ear),
+        };
     }
     /// The module of the patch whose value it takes, or none for the first.
     pub fn offered(&self) -> Option<u16> {
@@ -751,6 +776,9 @@ impl Modulator {
             && self.kind != Kind::Carried
             && self.name.chars().count() <= MAX_NAME
             && self.port.chars().count() <= 200
+            && self
+                .tap
+                .is_none_or(|t| self.kind.hears_sound() && self.key == 0 && t.valid())
             && self
                 .waves
                 .as_ref()
@@ -979,6 +1007,7 @@ impl Modulators {
         };
         let fresh = Modulator::new(kind, m.home);
         (m.kind, m.params, m.key) = (kind, fresh.params, 0);
+        m.tap = None;
         (m.inputs, m.more) = ([None; 2], [None; 2]);
         m.port.clear();
         (m.waves, m.ways) = (None, Ways::default());
@@ -1383,6 +1412,11 @@ pub(crate) fn spans(s: &Session) -> Option<String> {
         return Some(b.name.clone());
     }
     used(&s.routing.master.modulation).then(|| "the project".into())
+}
+/// Whether a modulator anywhere has a place at this track as its source.
+pub(crate) fn followed(s: &Session, id: u16) -> bool {
+    let at = |t: Source| t.key == Key::Track(id);
+    modulators(s).any(|m| m.tap.is_some_and(at))
 }
 /// Whether a modulator anywhere follows the notes of this track.
 pub(crate) fn overheard(s: &Session, id: u16) -> bool {

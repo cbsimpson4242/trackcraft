@@ -84,6 +84,10 @@ fn every_chooser_has_favourites_first_and_no_hidden_port() -> Result<()> {
     assert_eq!(a.now.session.tracks[0].lane.record.input, Input::Master);
     a.app.source_step(0, -1)?;
     assert_eq!(a.now.session.tracks[0].lane.record.input, Input::Mono(7));
+    // The key of a device: whole ports, then channels, and the one in use.
+    let all = a.app.source_jacks(None);
+    assert_eq!(all, [Pair(4), Pair(0), Mono(6), Mono(7), Mono(4), Mono(5), Mono(0), Mono(1)]);
+    assert_eq!(a.app.source_jacks(Some(Pair(2))).last(), Some(&Pair(2)));
     // Speakers, and what is heard ahead of the mix.
     a.face(Face::Monitors)?;
     let all = round(&mut a, |a| {

@@ -105,6 +105,7 @@ impl Studio {
                         off: l.rest.instrument,
                         depth: 0,
                         pic: None,
+                        key: String::new(),
                     };
                     x.inserts.insert(at, new);
                 }

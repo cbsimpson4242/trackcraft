@@ -162,6 +162,8 @@ pub(super) struct Proc {
     /// Notes and controllers it has sent. Without room it sends none.
     pub said: Vec<Said>,
     probe: Probe,
+    /// Which of the sources outside of the patch it hears.
+    side: Option<usize>,
     /// What it needs to reach out of the computer.
     gear: Option<Box<gear::Gear>>,
 }
@@ -572,7 +574,8 @@ pub(super) struct Io<'a> {
     pub lane: &'a Lane,
     pub now: &'a Now,
     pub audio: &'a [Buf; 2],
-    pub key: &'a [Buf; 2],
+    /// What it hears of others.
+    pub key: Option<&'a [Buf; 2]>,
     pub board: &'a Board,
     pub rate: f32,
 }
@@ -627,18 +630,14 @@ pub struct Engine {
     rates: Option<Box<[Rates; 2]>>,
     listens: bool,
     audio: Box<[Buf; 2]>,
-    key: Box<[Buf; 2]>,
+    /// What modules hear of others, each source once.
+    pub(super) sides: Vec<sides::Side>,
     board: Box<Board>,
     /// The keys of the project, for the modules that follow them.
     keys: Keys,
     /// Controllers that arrive in the next block: offset, channel, number and
     /// value.
     dials: Vec<(u16, u8, u8, u8)>,
-    /// The sidechain for this block, and how far it has been heard.
-    chain: Vec<Frame>,
-    chain_at: usize,
-    /// Tracks that Sidechain in modules listen to.
-    source: Option<u16>,
     tap: Option<(Arc<Tap>, usize)>,
     /// The version before this one, on its way out.
     old: Option<Box<Engine>>,
@@ -835,13 +834,10 @@ impl Engine {
             rates: (times > 1).then(|| Box::new([Rates::new(), Rates::new()])),
             listens: false,
             audio: Box::new([[0.; N]; 2]),
-            key: Box::new([[0.; N]; 2]),
+            sides: vec![],
             board: Box::new(Board::NEW),
             keys: Keys::from([]),
             dials: Vec::with_capacity(if active { DIALS } else { 0 }),
-            chain: vec![],
-            chain_at: 0,
-            source: None,
             tap: None,
             old: None,
             offers: vec![],
@@ -926,10 +922,9 @@ impl Engine {
         let has = |k: Kind| patch.nodes.iter().any(|n| n.kind == k);
         out.listens = has(Kind::Input) || has(Kind::Sides);
         out.touchy = has(Kind::Expression) || has(Kind::NoteIn) || has(Kind::NoteGain);
-        let chain = patch.nodes.iter().find(|n| n.kind == Kind::Sidechain);
-        out.source = chain.map(|n| n.params[0] as u16).filter(|&id| id > 0);
-        if out.source.is_some() {
-            out.chain = Vec::with_capacity(BLOCK * 8);
+        out.sides = sides::of(patch);
+        for p in &mut out.procs {
+            p.side = sides::which(patch, &out.sides, p.id);
         }
         Ok(out)
     }
@@ -985,6 +980,7 @@ impl Engine {
             picture: None,
             said: vec![],
             probe: Probe::new(lane, n.id, n.kind),
+            side: None,
             gear: gear::Gear::of(n),
         }
     }
@@ -1208,6 +1204,7 @@ impl Engine {
     pub(in crate::audio) fn wired(&self) -> bool {
         let mut all = self.procs.iter().filter(|p| p.on && p.gear.is_some());
         all.any(|p| crate::audio::io::Jack::of_code(p.p[gear::PORT]).is_some())
+            || self.sides.iter().any(|s| s.wired())
     }
     /// The modules that reach out of the computer.
     pub(super) fn geared(&self) -> impl Iterator<Item = u16> + '_ {
@@ -1222,19 +1219,8 @@ impl Engine {
                 }
             }
         }
+        self.plug_sides(place.as_ref());
         self.place = place;
-    }
-    /// The track that the sidechain listens to, by its routing identity.
-    pub fn sidechain(&self) -> Option<u16> {
-        self.source.filter(|_| self.active)
-    }
-    /// What that track played, for the next frames.
-    pub fn feed(&mut self, stem: &[f32]) {
-        self.chain.clear();
-        let room = self.chain.capacity();
-        let frames = stem.chunks_exact(2).take(room);
-        self.chain.extend(frames.map(|f| [safe(f[0]), safe(f[1])]));
-        self.chain_at = 0;
     }
 
     // --------------------------------------------- notes and controllers
@@ -1726,15 +1712,9 @@ impl Engine {
                 }
             }
         }
-        if self.source.is_some() {
-            for i in 0..pcm.len() / 2 {
-                let x = self.chain.get(self.chain_at).copied().unwrap_or_default();
-                self.chain_at += 1;
-                for (key, x) in self.key.iter_mut().zip(x) {
-                    key[i * times..][..times].fill(x);
-                }
-            }
-        }
+        self.sides
+            .iter_mut()
+            .for_each(|s| s.listen(pcm.len() / 2, times));
     }
     /// Work out gates, glides and fades of the voices.
     fn voice(&mut self, n: usize) {
@@ -1972,7 +1952,7 @@ impl Engine {
                 lane,
                 now: &self.now,
                 audio: &self.audio,
-                key: &self.key,
+                key: p.side.and_then(|i| Some(&*self.sides.get(i)?.key)),
                 board: &self.board,
                 rate: RATE * self.times as f32,
             };

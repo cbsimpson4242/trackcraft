@@ -2,14 +2,15 @@
  * Synthetic VST3 plugins for what a studio asks of a host besides a gain: an
  * effect with a side-chain, an instrument with further outputs, programs and
  * controllers that also sends notes, and an effect whose controller turns its
- * own knobs, gets dirty and changes its latency. Component and controller are
+ * own knobs, gets dirty and changes its latency, and one with several side
+ * inputs that change places or go. Component and controller are
  * one object. The host contract is checked with a crash. */
 #include "vst3_abi.h"
 
-enum kind { LISTEN, MULTI, HAND, KINDS };
+enum kind { LISTEN, MULTI, HAND, SIDES, SPEAK, KINDS };
 static const uid class_ids[KINDS] = {
-    UID(0x54524143u, 0x4B535455u, 0x44494F00u, 1u), UID(0x54524143u, 0x4B535455u, 0x44494F00u, 2u), UID(0x54524143u, 0x4B535455u, 0x44494F00u, 3u)};
-static const char *const class_names[KINDS] = {"Listen", "Multi", "Hand"};
+    UID(0x54524143u, 0x4B535455u, 0x44494F00u, 1u), UID(0x54524143u, 0x4B535455u, 0x44494F00u, 2u), UID(0x54524143u, 0x4B535455u, 0x44494F00u, 3u), UID(0x54524143u, 0x4B535455u, 0x44494F00u, 4u), UID(0x54524143u, 0x4B535455u, 0x44494F00u, 5u)};
+static const char *const class_names[KINDS] = {"Listen", "Multi", "Hand", "Sides", "Speak"};
 static const uid units_id = UID(0x3D4BD6B5u, 0x913A4FD2u, 0xA886E768u, 0xA5EB92C1u), map_id = UID(0xDF0FF9F7u, 0x49B74669u, 0xB63AB732u, 0x7ADBF5E5u),
     handler2_id = UID(0xF040B4B3u, 0xA36045ECu, 0xABCDC045u, 0xB4D5A2CCu);
 #define V(type, p) (*(const type *const *)(p))
@@ -40,11 +41,13 @@ static const struct param params_of[KINDS][6] = {
     [LISTEN] = {{1, "Amount", 0, 0, AUTOMATE, 1}},
     [MULTI] = {{1, "Level", 0, 7, AUTOMATE, 1}, {10, "Wheel", 0, 0, AUTOMATE, 0}, {11, "Bend", 0, 0, AUTOMATE, .5}, {12, "Touch", 0, 0, AUTOMATE, 0}, {20, "Program", 2, 0, PROGRAM, 1}},
     [HAND] = {{1, "Turn", 1, 0, AUTOMATE, 0}, {2, "Knob", 0, 0, AUTOMATE, .5}, {3, "Delay", 0, 0, AUTOMATE, 0}, {4, "Off", 1, 0, AUTOMATE | 1 << 16, 0}},
+    [SPEAK] = {{1, "Level", 0, 0, AUTOMATE, 1}},
+    [SIDES] = {{1, "Amount", 0, 0, AUTOMATE, 1}, {2, "Order", 2, 0, AUTOMATE, 0}},
 };
 struct object {
     const ComponentV *component; const ProcessorV *processor; const ControllerV *controller; const UnitsV *units; const MapV *map;
     enum kind kind;
-    int refs, ready, active, side, outs;
+    int refs, ready, active, side, outs, order; /* `side` has a bit for each side input that is on. */
     void *host, *handler;
     double heard[32], shown[32], held[128];
     unsigned delay, at;
@@ -83,9 +86,14 @@ static int32_t c_initialize(void *p, void *h) { struct object *o = FROM(componen
 static int32_t c_terminate(void *p) { struct object *o = FROM(component, p); need(o->ready); o->ready = 0; return 0; }
 static int32_t c_class(void *p, uid id) { (void)p; (void)id; return 1; }
 static int32_t c_mode(void *p, int32_t m) { (void)p; (void)m; return 3; }
+/* Three side inputs, the same the other way round, or none for now. */
+static const char *const side_names[] = {"Duck", "Voice", "Key"};
+static int side_at(const struct object *o, int32_t i) { return o->order ? 3 - i : i - 1; }
 static int32_t c_count(void *p, int32_t media, int32_t dir) {
     enum kind k = FROM(component, p)->kind;
-    if (media) return k == MULTI;
+    if (media) return k == MULTI || (k == SPEAK && !dir);
+    if (k == SPEAK) return dir ? 1 : 2;
+    if (k == SIDES) return dir || FROM(component, p)->order > 1 ? 1 : 4;
     return k == LISTEN ? (dir ? 1 : 2) : k == MULTI ? (dir ? 3 : 0) : 1;
 }
 static int32_t c_bus(void *p, int32_t media, int32_t dir, int32_t i, BusInfo *o) {
@@ -94,6 +102,18 @@ static int32_t c_bus(void *p, int32_t media, int32_t dir, int32_t i, BusInfo *o)
     o->direction = dir;
     o->channelCount = FROM(component, p)->kind == MULTI && i == 1 ? 1 : 2;
     o->busType = i > 0;
+    /* An instrument without a main input. */
+    if (FROM(component, p)->kind == SPEAK && !media && !dir) {
+        o->busType = 1;
+        o->channelCount = i ? 1 : 2;
+        widen(o->name, i ? "Breath" : "Carrier");
+        return 0;
+    }
+    if (FROM(component, p)->kind == SIDES && i) {
+        o->channelCount = side_at(FROM(component, p), i) == 1 ? 1 : 2;
+        widen(o->name, side_names[side_at(FROM(component, p), i)]);
+        return 0;
+    }
     widen(o->name, i ? dir ? i == 1 ? "Kick" : "Snare" : "Key" : "Main");
     return 0;
 }
@@ -101,7 +121,8 @@ static int32_t c_route(void *p, void *a, void *b) { (void)p; (void)a; (void)b; r
 static int32_t c_bus_on(void *p, int32_t media, int32_t dir, int32_t i, uint8_t on) {
     struct object *o = FROM(component, p);
     need(!o->active);
-    if (!media && !dir && i == 1) o->side = on;
+    if (!media && !dir && o->kind == SPEAK) i++;
+    if (!media && !dir && i) o->side = on ? o->side | 1 << (i - 1) : o->side & ~(1 << (i - 1));
     if (!media && dir) { if (!i) o->outs = 0; if (on) o->outs++; }
     return 0;
 }
@@ -109,6 +130,7 @@ static int32_t c_active(void *p, uint8_t on) {
     struct object *o = FROM(component, p);
     need(o->active != on);
     o->active = on;
+    if (!on && o->kind == SIDES) o->order = (int)(o->shown[2] * 2 + .5);
     if (on) { o->delay = (unsigned)(o->shown[3] * 1000 + .5) * (o->kind == HAND); memset(o->ring, 0, sizeof o->ring); memset(o->held, 0, sizeof o->held); }
     return 0;
 }
@@ -118,7 +140,7 @@ static const ComponentV component_v = {component_query, component_add, component
 
 /* ---- Processor ---- */
 static int32_t p_arrange(void *p, uint64_t *in, int32_t ins, uint64_t *out, int32_t outs) { (void)p; (void)in; (void)ins; (void)out; (void)outs; return 0; }
-static int32_t p_arrangement(void *p, int32_t dir, int32_t i, uint64_t *o) { *o = FROM(processor, p)->kind == MULTI && dir && i == 1 ? 1u << 19 : 3; return 0; }
+static int32_t p_arrangement(void *p, int32_t dir, int32_t i, uint64_t *o) { if (FROM(processor, p)->kind == SPEAK && !dir) { *o = i ? 1u << 19 : 3; return 0; } if (FROM(processor, p)->kind == SIDES && !dir && i) { *o = side_at(FROM(processor, p), i) == 1 ? 1u << 19 : 3; return 0; } *o = FROM(processor, p)->kind == MULTI && dir && i == 1 ? 1u << 19 : 3; return 0; }
 static int32_t p_can(void *p, int32_t size) { (void)p; return size; }
 static uint32_t p_latency(void *p) { return FROM(processor, p)->delay; }
 static int32_t p_setup(void *p, Setup *s) { need(!FROM(processor, p)->active); return s->sampleRate != 48000 || s->maxSamplesPerBlock != 256; }
@@ -156,7 +178,7 @@ static int32_t p_process(void *p, Data *d) {
             int key = x.type ? x.noteOff.pitch : x.noteOn.pitch;
             o->held[key] = x.type ? 0 : x.noteOn.velocity;
             /* The same key an octave higher, and the wheel with it. */
-            if (key + 12 > 127) continue;
+            if (o->kind == SPEAK || key + 12 > 127) continue;
             if (x.type) x.noteOff.pitch += 12; else x.noteOn.pitch += 12;
             need(!V(EventsV, d->outputEvents)->addEvent(d->outputEvents, &x));
             if (x.type) continue;
@@ -171,6 +193,21 @@ static int32_t p_process(void *p, Data *d) {
                 float side = d->inputs[1].channelBuffers32[k][i];
                 need(o->side || side == 0);
                 d->outputs[0].channelBuffers32[k][i] = d->inputs[0].channelBuffers32[k][i] + side * (float)o->heard[1];
+            }
+        } else if (o->kind == SPEAK) {
+            need(d->numInputs == 2);
+            for (int c = 0; c < 2; c++) d->outputs[0].channelBuffers32[c][i] = (float)o->held[60] + (d->inputs[0].channelBuffers32[c][i] + 2 * d->inputs[1].channelBuffers32[0][i]) * (float)o->heard[1];
+        } else if (o->kind == SIDES) {
+            need(d->numInputs == (o->order > 1 ? 1 : 4));
+            for (int c = 0; c < 2; c++) d->outputs[0].channelBuffers32[c][i] = d->inputs[0].channelBuffers32[c][i];
+            for (int32_t k = 1; k < d->numInputs; k++) {
+                const Buffers *b = &d->inputs[k];
+                need(b->numChannels == (side_at(o, k) == 1 ? 1 : 2));
+                for (int c = 0; c < 2; c++) {
+                    float side = b->channelBuffers32[c % b->numChannels][i];
+                    need(o->side >> (k - 1) & 1 || side == 0);
+                    d->outputs[0].channelBuffers32[c][i] += side * (float)(1 << side_at(o, k)) * (float)o->heard[1];
+                }
             }
         } else if (o->kind == MULTI) {
             need(d->numOutputs == 3 && !d->numInputs);
@@ -196,7 +233,13 @@ static const ProcessorV processor_v = {processor_query, processor_add, processor
 /* ---- Controller ---- */
 static int32_t e_initialize(void *p, void *h) { (void)p; (void)h; abort(); }
 static int32_t e_terminate(void *p) { (void)p; abort(); }
-static int32_t e_follow(void *p, void *s) { int32_t n; struct object *o = FROM(controller, p); return V(StreamV, s)->read(s, o->shown, sizeof o->shown, &n) || n != sizeof o->shown; }
+static int32_t e_follow(void *p, void *s) {
+    int32_t n;
+    struct object *o = FROM(controller, p);
+    if (V(StreamV, s)->read(s, o->shown, sizeof o->shown, &n) || n != sizeof o->shown) return 1;
+    if (o->kind == SIDES && !o->active) o->order = (int)(o->shown[2] * 2 + .5);
+    return 0;
+}
 static int32_t e_state(void *p, void *s) { (void)p; (void)s; return 3; }
 static int32_t e_count(void *p) { int n = 0; while (n < 6 && params_of[FROM(controller, p)->kind][n].name) n++; return n; }
 static int32_t e_info(void *p, int32_t i, ParameterInfo *o) {
@@ -237,6 +280,8 @@ static int32_t e_set(void *p, uint32_t id, double v) {
         need(!V(Handler2V, second)->setDirty(second, 1));
         V(UnknownV, second)->release(second);
     }
+    if (o->kind == SIDES && id == 2 && !o->active) o->order = (int)(v * 2 + .5);
+    if (o->kind == SIDES && o->handler && id == 2 && v != old) need(!V(HandlerV, o->handler)->restartComponent(o->handler, 1 << 1));
     if (o->kind == HAND && o->handler && id == 3 && v != old) need(!V(HandlerV, o->handler)->restartComponent(o->handler, 1 << 3));
     return 0;
 }
@@ -292,7 +337,7 @@ static int32_t f_class2(void *p, int32_t i, ClassInfo2 *o) {
     if (f_class(p, i, &first)) return 2;
     memset(o, 0, sizeof *o);
     memcpy(o, &first, sizeof first);
-    strcpy(o->subCategories, i == MULTI ? "Instrument|Synth" : "Fx");
+    strcpy(o->subCategories, i == MULTI || i == SPEAK ? "Instrument|Synth" : "Fx");
     return 0;
 }
 static int32_t f_create(void *p, const char *cid, const char *id, void **out) {

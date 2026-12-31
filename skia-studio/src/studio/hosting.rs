@@ -10,6 +10,7 @@ use crate::{
     bridge::Tool,
 };
 
+const ALONE: &str = "This plug-in is not here in another format";
 const WAIT: &str = "Stop playback first: plug-ins start again for this";
 
 /// The names of some plug-ins, or how many there are of them.
@@ -74,6 +75,68 @@ impl Studio {
             ),
         ]);
         self.window_tools(p, out);
+        let missing = !p.path().exists();
+        let other = self.census().twin(p);
+        out.push(tool(
+            "Format",
+            "Other format",
+            match (&other, missing) {
+                (Some(t), true) => format!("Use {}, as this one is missing", t.format),
+                (Some(t), false) => format!("{} is here, too", t.format),
+                (None, _) => "Not here".into(),
+            },
+            missing && other.is_some(),
+        ));
+    }
+    /// Check the same plug-in in its other format, to put it in the place of
+    /// this one. A project never does that by itself.
+    fn plugin_exchange(&mut self, p: &Plugin) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let twin = self.census().twin(p).context(ALONE)?;
+        self.mix_check(twin.path, twin.id)?;
+        self.hosted.exchanging = Some(p.uid());
+        self.status = format!("Checking {} as {}…", p.name(), twin.format);
+        Ok(())
+    }
+    pub(super) fn plugin_exchange_now(&mut self) -> Result<()> {
+        let p = self.hosted_seat().context(hosted::NONE)?.2.clone();
+        self.plugin_exchange(&p)
+    }
+    pub(super) fn twin_refusal(&self) -> Option<&'static str> {
+        let Some((_, _, p)) = self.hosted_seat() else {
+            return Some(hosted::NONE);
+        };
+        self.census().twin(p).is_none().then_some(ALONE)
+    }
+    /// The other format has been checked. False if nobody asked for that.
+    pub(super) fn plugin_exchanged(&mut self, list: &[Plugin]) -> Result<bool> {
+        let Some(uid) = self.hosted.exchanging.take() else {
+            return Ok(false);
+        };
+        let seat = self.now.session.seat_of(uid);
+        let seat = seat.context("Approved. This plug-in is gone")?;
+        let new = list.first().context("Nothing in this file fits")?.clone();
+        let format = match new.path().extension().is_some_and(|x| x == "clap") {
+            true => "CLAP",
+            false => "VST3",
+        };
+        let name = new.name();
+        self.saying = Some(format!("{name} as {format}"));
+        let (mut lost, mut now) = (vec![], None);
+        let done = self.change(|s, _, _| {
+            lost = s.exchange_plugin(seat, new)?;
+            now = s.plugin(seat).map(|p| p.uid());
+            audio::routing::check(s)
+        });
+        self.saying = None;
+        done?;
+        self.hosted.uid = now.context(hosted::NONE)?;
+        self.status = match lost.is_empty() {
+            true => format!("{name} is the {format} one now   •   Settings by name"),
+            false => format!("{name} is the {format} one now   •   Left out: {}", lost.join(", ")),
+        };
+        Ok(true)
     }
     /// Whether a plug-in lets through what it gets: by its own switch, or
     /// because it is switched off here.
@@ -140,6 +203,7 @@ impl Studio {
             5 => self.plugins_bring_back(),
             6 => self.plugin_bypass(p.uid()),
             7..=10 => self.window_tool(p, k - 7, d),
+            11 => self.plugin_exchange(p),
             _ => anyhow::bail!("Unknown control"),
         }
     }

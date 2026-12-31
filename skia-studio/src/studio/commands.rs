@@ -929,6 +929,14 @@ fn tracks(r: &mut Rows) {
         .when(changeable);
     r.add("track.shorter", &["Ctrl+Shift+["], "Shorter track", "Make the rows of the selected tracks shorter", Call(|a| a.track_height(-1)))
         .when(changeable);
+    r.add("source.choose", &[], "Listen to", "Choose what this device, side input, module or modulator listens to from a list with a search", Call(Studio::source_list))
+        .when(Studio::source_refusal);
+    r.add("source.place", &[], "Listen at another place", "Hear the source after its fader, before it, or before its devices", Call(Studio::source_place_now))
+        .when(Studio::source_place_refusal);
+    r.add("source.hear", &[], "Hear the key", "Hear the key of this device in its place until you leave its page, or hear the device again", Call(Studio::source_hear))
+        .when(Studio::source_hear_refusal);
+    r.add("source.listeners", &[], "Who listens", "Show everything that listens to this track or bus", Call(Studio::listeners_now))
+        .when(Studio::listeners_refusal);
     r.add("track.copy-devices", &["Alt+E"], "Copy devices", "Copy the devices, sound devices and patch of the selected track", Call(Studio::copy_devices))
         .when(|a| some_track(a).or_else(|| {
             let t = a.now.session.tracks.get(a.now.track);
@@ -1261,6 +1269,7 @@ fn hosted(r: &mut Rows) {
     r.add("plugin.add", &["Ctrl+Alt+Shift+X"], "Add plug-in", "Choose a CLAP or VST3 file for this track or bus", Call(Studio::add_plugin)).when(tracks);
     r.add("plugin.window", &["Ctrl+Alt+W"], "Plug-in's own window", "Open or close the window of the plug-in on show", Call(Studio::plugin_window_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.reload", &["Ctrl+Alt+Shift+W"], "Reload plug-in", "Start the plug-in on show again with the settings of the project", Call(Studio::plugin_reload_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.exchange", &[], "Use the other format of a plug-in", "Put the plug-in on show in its other format in the same place, with all settings that both know by name", Call(Studio::plugin_exchange_now)).when(|a| tracks(a).or_else(|| a.twin_refusal()));
     r.add("plugin.bring-back", &[], "Bring back stopped plug-ins", "Start every plug-in again that has stopped, with the sound that it had", Call(Studio::plugins_bring_back)).when(|a| tracks(a).or_else(|| a.stopped_refusal()));
     r.add("plugin.controls", &[], "Plug-in parameters", "Show the parameters of the plug-in on show as controls of the program", Call(Studio::plugin_controls_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.bypass", &[], "Bypass plug-in", "Let through what the plug-in on show gets, by its own switch if it has one", Call(Studio::plugin_bypass_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));

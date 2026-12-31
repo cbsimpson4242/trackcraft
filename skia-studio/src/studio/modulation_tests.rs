@@ -750,7 +750,7 @@ fn copies_take_their_modulators_to_other_tracks_and_projects() -> Result<()> {
     a.action(New)?;
     a.paste_copied_tracks()?;
     assert!(
-        a.status.contains("Echo") && a.status.contains("listened"),
+        a.status.contains("the send to Echo") && a.status.contains("the source Sub Bass"),
         "{}",
         a.status
     );

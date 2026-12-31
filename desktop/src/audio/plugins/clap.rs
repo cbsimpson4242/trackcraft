@@ -831,7 +831,9 @@ pub struct Clap {
     /// It only takes notes that have a channel to themselves.
     mpe: Cell<bool>,
     /// Names of the further outputs, and whether another input can listen.
-    shape: RefCell<(Vec<Output>, bool)>,
+    shape: RefCell<(Vec<Output>, Vec<Output>)>,
+    /// Input ports ahead of the side inputs, one or none.
+    mains: Cell<usize>,
     /// The layout of channels that was chosen, the ports that are switched off,
     /// and the buses in use.
     layout: Cell<Option<u32>>,
@@ -869,6 +871,7 @@ impl Clap {
             midi: Cell::new(false),
             mpe: Cell::new(false),
             shape: RefCell::default(),
+            mains: Cell::new(1),
             layout: Cell::new(None),
             can: RefCell::default(),
             shut: RefCell::default(),
@@ -902,6 +905,10 @@ impl Clap {
             p.set(id, value);
         }
         p.flush();
+        if p.room.restart.swap(false, SeqCst) {
+            // Its settings have given it other ports.
+            p.layout(&mut p.voice())?;
+        }
         p.activate_ports(request.wanted, true);
         p.start(&mut p.voice())?;
         Ok(p)
@@ -957,27 +964,38 @@ impl Clap {
     /// Read the audio ports, at first and whenever they change.
     fn layout(&self, voice: &mut Voice) -> Result<()> {
         let (inputs, outputs) = (self.buses(true)?, self.buses(false)?);
-        let side = inputs.get(1).is_some_and(|b| !b.data.is_empty());
+        let side = |i: usize| Output {
+            name: self.port(true, i as u32).map_or(String::new(), |p| p.0),
+            channels: inputs[i].data.len() as u8,
+        };
+        let flags = self.port_info(true, 0).map_or(1, |p| p.flags);
+        let aside = self.instrument && flags & 1 == 0;
+        self.mains.set(usize::from(!aside));
+        let sides = sides::told((self.mains.get()..inputs.len()).map(side));
         let outs = (1..outputs.len())
             .map(|i| Output {
                 name: self.port(false, i as u32).map_or(String::new(), |p| p.0),
                 channels: outputs[i].data.len() as u8,
             })
             .collect();
-        *self.shape.borrow_mut() = (outs, side);
+        *self.shape.borrow_mut() = (outs, sides);
         (voice.inputs, voice.outputs) = (inputs, outputs);
         voice.make_room();
         Ok(())
     }
     fn port(&self, input: bool, i: u32) -> Option<(String, usize)> {
+        let mut info = self.port_info(input, i)?;
+        info.name[255] = 0;
+        let name = unsafe { text(info.name.as_ptr()) };
+        Some((name, info.channels as usize))
+    }
+    fn port_info(&self, input: bool, i: u32) -> Option<PortInfo> {
         let ports = self.extension::<Ports>(c"clap.audio-ports")?;
         let mut info: PortInfo = unsafe { std::mem::zeroed() };
         if unsafe { ((*ports).get)(self.fx, i, input.into(), &mut info) } == 0 {
             return None;
         }
-        info.name[255] = 0;
-        let name = unsafe { text(info.name.as_ptr()) };
-        Some((name, info.channels as usize))
+        Some(info)
     }
     fn note_out(&self) -> bool {
         let ports = self.extension::<NotePorts>(c"clap.note-ports");
@@ -1317,7 +1335,8 @@ impl Effect for Clap {
             latency: self.latency(),
             tail: self.tail(),
             instrument: self.instrument,
-            side: self.shape.borrow().1,
+            side: self.shape.borrow().1.first().is_some_and(|b| b.channels > 0),
+            sides: wire::Known(self.shape.borrow().1.clone()),
             hears: self.notes.is_some(),
             sends: self.sends_notes,
             silent: self.voice().outputs.is_empty(),
@@ -1369,8 +1388,11 @@ impl Effect for Clap {
         match self.ports_differ(wanted) {
             Some(true) => self.rested(|| Ok(()))?,
             Some(false) => {
-                let _voice = self.voice();
+                let _change = self.room.change();
+                let voice = self.voice();
                 self.activate_ports(wanted, false);
+                self.room.reopen(self.latency());
+                drop(voice);
             }
             None => {}
         }
@@ -1384,12 +1406,15 @@ impl Effect for Clap {
         voice.inputs.iter_mut().for_each(Bus::clear);
         voice.outputs.iter_mut().for_each(Bus::clear);
         // What an instrument does with a single channel is its own business.
+        let mains = self.mains.get();
         let usable = |b: &&mut Bus| !self.instrument || b.data.len() == 2;
-        if let Some(main) = voice.inputs.first_mut().filter(usable) {
+        if let Some(main) = voice.inputs.iter_mut().take(mains).find(usable) {
             main.load(b.pcm);
         }
-        if let (Some(bus), Some(side)) = (voice.inputs.get_mut(1), b.side) {
-            bus.load(side);
+        for (i, bus) in voice.inputs.iter_mut().skip(mains).enumerate() {
+            if let Some(side) = b.sides.get(i, b.pcm.len()) {
+                bus.load(side);
+            }
         }
         voice.events.notes.clear();
         if let Some((port, dialect)) = self.notes {

@@ -7,10 +7,11 @@
 //! same way that side-chains take, and everything else waits for it. So the
 //! tracks of a block can still be worked out in any order.
 use super::{
+    before::Asides,
     automation::{Line, Param, Visit},
     notes::Notes,
     plugins::{live, long::Long, Host, Midi, Wanted},
-    sound::Wait,
+    sound::{overheard::Over, Wait},
     *,
 };
 use session::{hosted::Spot, Lane, Section};
@@ -26,6 +27,11 @@ const MOST: usize = 4096;
 /// A note effect in front of an instrument.
 pub(super) struct Player {
     host: Host,
+    /// Its place among those of the chain.
+    pub at: usize,
+    pub sides: Asides,
+    /// Whoever looks at one of them.
+    pub over: Option<Over>,
     silence: [f32; BLOCK * 2],
     /// Controllers that it sent in this block.
     midi: Vec<Midi>,
@@ -33,7 +39,7 @@ pub(super) struct Player {
     down: u128,
 }
 impl Player {
-    pub fn all(lane: &Lane, lines: &mut Vec<Line>) -> Result<Vec<Self>> {
+    pub fn all(s: &Session, lane: &Lane, lines: &mut Vec<Line>) -> Result<Vec<Self>> {
         let players = lane.players.iter().enumerate().filter(|(_, p)| p.on);
         players
             .map(|(i, p)| {
@@ -41,6 +47,9 @@ impl Player {
                 let mine = |p: &Param| matches!(p, Param::Player { at, .. } if *at as usize == i);
                 host.bind(automation::take(lines, mine), &p.plugin);
                 Ok(Self {
+                    at: i,
+                    over: None,
+                    sides: Asides::new(s, &p.plugin, &host),
                     host,
                     silence: [0.; BLOCK * 2],
                     midi: Vec::with_capacity(MOST),
@@ -56,8 +65,12 @@ impl Player {
     pub fn run(&mut self, notes: &mut Notes, frames: usize) -> Result<()> {
         let pcm = &mut self.silence[..frames * 2];
         pcm.fill(0.);
+        let feed = plugins::Feed {
+            sides: self.sides.take(frames),
+            ..Default::default()
+        };
         self.host
-            .process_touched(pcm, &notes.events, &notes.touches)?;
+            .process_fed(pcm, &notes.events, &notes.touches, feed)?;
         self.midi.clear();
         if self.host.lost() {
             // The notes go on without it.
@@ -451,7 +464,7 @@ pub(super) fn load(s: &Session) -> Vec<Arc<live::Instance>> {
         };
         let outs = track.map_or(0, |i| s.outs_of(i)).min(p.has().outs.len());
         let wanted = Wanted {
-            side: p.key.is_some(),
+            sides: p.side_bits(),
             outs: outs as u8,
             offline: false,
         };

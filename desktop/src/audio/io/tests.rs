@@ -16,6 +16,7 @@ use Jack::{Mono, Pair};
 
 mod clips;
 mod gear;
+mod keys;
 mod letters;
 mod modulators;
 mod modules;

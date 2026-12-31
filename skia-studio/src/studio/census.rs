@@ -19,7 +19,7 @@ pub(super) struct Known {
     asked: bool,
     /// The question whether to run them all was put.
     warned: bool,
-    list: std::cell::OnceCell<Census>,
+    pub(super) list: std::cell::OnceCell<Census>,
 }
 impl Known {
     pub fn looking(&self) -> bool {
@@ -39,7 +39,7 @@ fn line(parts: &[&str]) -> String {
 }
 
 impl Studio {
-    fn census(&self) -> &Census {
+    pub(super) fn census(&self) -> &Census {
         self.hosted.census.list.get_or_init(Census::load)
     }
     /// The program has started. Whatever is new is found in the background, if

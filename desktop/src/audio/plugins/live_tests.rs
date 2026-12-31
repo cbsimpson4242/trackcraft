@@ -515,7 +515,7 @@ fn vst3_plugins_do_all_of_this_as_well() -> Result<()> {
     let path = tests::compile(dir.path(), "studio_vst3.c", "Studio.vst3");
     let mut found = Plugin::approve_all(&path)?;
     let names: Vec<_> = found.iter().map(Plugin::name).collect();
-    assert_eq!(names, ["Listen", "Multi", "Hand"]);
+    assert_eq!(names, ["Listen", "Multi", "Hand", "Sides", "Speak"]);
     let (hand, multi, listen) = (found.remove(2), found.remove(1), found.remove(0));
 
     let mut s = song(2, 4000)?;

@@ -14,6 +14,7 @@
 //! silences what is not needed to hear the soloed channels, but never a key.
 #![allow(dead_code)] // Classic loads and plays routings but has no editor.
 use super::{
+    before::{self, Heard},
     automation::{self, follow, Curve, Line, Owner, Param, Visit, SOFT, TICK},
     load::Costs,
     master,
@@ -45,6 +46,7 @@ pub(super) mod align;
 mod align_tests;
 mod edit;
 mod order;
+pub mod ring;
 pub(super) mod shared;
 use super::{
     cells::Row,
@@ -52,7 +54,7 @@ use super::{
     rig::sends::{sent, To},
 };
 use align::Waits;
-pub use edit::{Place, Watched};
+pub use edit::{Looked, Place, Watched};
 use order::{sorted, Ids};
 
 pub const MAX_BUSES: usize = 1024;
@@ -88,12 +90,16 @@ pub struct Send {
 }
 
 /// Tracks are identified by their `Channel::id`, which survives reordering.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Key {
     #[default]
     None,
     Track(u16),
     Bus(u16),
+    /// An input of the audio device. Only for what has a source of its own.
+    Input(super::io::Jack),
+    /// What comes into the chain of devices that the listener is in. The same.
+    Own,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,7 +142,10 @@ impl Default for Dynamics {
 impl Dynamics {
     // Range checks also reject NaN.
     pub fn valid(&self) -> bool {
-        !matches!(self.key, Key::Track(0) | Key::Bus(0))
+        !matches!(
+            self.key,
+            Key::Track(0) | Key::Bus(0) | Key::Input(_) | Key::Own
+        )
             && (-60. ..=0.).contains(&self.threshold_db)
             && (1. ..=20.).contains(&self.ratio)
             && (0. ..=60.).contains(&self.range_db)
@@ -352,7 +361,8 @@ impl Routing {
 pub fn check(s: &Session) -> Result<()> {
     s.check_posts()?;
     let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
-    plan(&s.routing, &channels, &ears(s), &spouts(s)).map(|_| ())
+    let plan = plan(&s.routing, &channels, &ears(s), &spouts(s));
+    plan.map(|_| ()).map_err(|e| ring::named(e, s))
 }
 /// Where the layers of each track's instrument send to.
 fn spouts(s: &Session) -> Vec<Vec<To>> {
@@ -363,7 +373,7 @@ fn spouts(s: &Session) -> Vec<Vec<To>> {
 /// leads there, and what their dynamics, devices, patches and modulators listen
 /// to. Those of `raw` are only meant up to where their devices begin.
 pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec<bool>> {
-    use super::{modular, modulation::Kind};
+    use super::modulation::Kind;
     let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
     let tracks = channels.len();
     let ids = Ids::new(channels.iter().map(|c| c.id));
@@ -376,6 +386,11 @@ pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec
         }
         l.sends.iter().for_each(|s| from[s.0].push(k));
     }
+    let place = |tap: Ear| match tap.key {
+        Key::Track(id) => track(id),
+        Key::Bus(id) => s.routing.index(id).map(|k| tracks + k),
+        _ => None,
+    };
     let modulators = |i: usize| match i.checked_sub(tracks) {
         None => &s.tracks[i].lane.modulation.list,
         Some(b) => &s.routing.buses[b].modulation.list,
@@ -396,12 +411,13 @@ pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec
         let own = modulators(i).iter().filter(|m| m.on);
         let global = own.clone().any(|m| m.kind == Kind::Global);
         let own = own.chain(whole.iter().filter(|m| m.on && global));
-        todo.extend(own.filter_map(|m| Some((track(m.key)?, true))));
+        let own = own.map(|m| (track(m.key), m.ear().and_then(place)));
+        let own = own.flat_map(|(notes, sound)| [notes, sound]);
+        todo.extend(own.flatten().map(|k| (k, true)));
         if i < tracks {
             for lane in s.tracks[i].lane.lanes() {
                 let patch = lane.modular.nodes.iter();
-                let keys = patch.filter(|n| n.kind == modular::Kind::Sidechain);
-                let keys = keys.filter_map(|n| track(*n.params.first()? as u16));
+                let keys = patch.filter_map(|n| place(n.ear()?));
                 todo.extend(keys.map(|k| (k, true)));
             }
             todo.extend(s.feeder(i).map(|f| (f.0, false)));
@@ -519,7 +535,7 @@ fn plan(
     let (buses, tracks) = (routing.ids(), Ids::new(channels.iter().map(|c| c.id)));
     let node = |id| buses.at(id).map(|i| first + i);
     let source = |key: Key| match key {
-        Key::None => None,
+        Key::None | Key::Input(_) | Key::Own => None,
         Key::Bus(id) => node(id),
         Key::Track(id) => tracks.at(id),
     };
@@ -569,6 +585,12 @@ fn plan(
         }
         links
     }));
+    let needs = needs(&links);
+    let order = sorted(&needs).ok_or_else(|| ring::Ring::find(&needs))?;
+    Ok((links, order))
+}
+/// Who has to be worked out ahead of each.
+fn needs(links: &[Links]) -> Vec<Vec<usize>> {
     let mut needs = vec![vec![]; links.len()];
     for (i, l) in links.iter().enumerate() {
         if let Out::Node(to) = l.out {
@@ -580,8 +602,7 @@ fn plan(
         needs[i].extend(l.key);
         needs[i].extend(l.ears.iter().map(|e| e.1));
     }
-    let order = sorted(&needs).context("This routing would feed back into itself")?;
-    Ok((links, order))
+    needs
 }
 
 /// Curves on a mixer strip.
@@ -906,6 +927,7 @@ impl Node {
         if let Some(m) = &mut n.modulation {
             m.run_bus(spans);
             m.hear(Tap::Whole, &n.pre[..frames * 2]);
+            m.hear(Tap::Came, &n.pre[..frames * 2]);
         }
         if bus && !n.raw.is_empty() {
             let raw = &mut n.raw[..frames * 2];
@@ -1178,10 +1200,13 @@ impl Router {
             .map(|owner| automation::lines(s, owner))
             .collect();
         let strips = |l: &Vec<Line>| l.iter().any(|l| l.param.strip());
+        // Those who hear the block before have no say in the order.
+        let loose = before::all(s);
         if !always
             && s.routing.buses.is_empty()
             && !channels.iter().any(|c| c.safe || c.side.is_some())
             && !lines.iter().any(strips)
+            && loose.is_empty()
             && links.iter().all(|l| {
                 l.out == Out::Master && l.sends.is_empty() && l.key.is_none() && l.ears.is_empty()
             })
@@ -1217,6 +1242,10 @@ impl Router {
         let mut raw = vec![false; links.len()];
         for (_, k) in links.iter().flat_map(|l| &l.ears).filter(|e| e.0.first) {
             raw[*k] = true;
+        }
+        for (tap, k) in &loose {
+            early[*k] |= tap.pre;
+            raw[*k] |= tap.first;
         }
         let mut nodes = Vec::with_capacity(links.len());
         let trims = trim::Parts::new(s);
@@ -1510,18 +1539,21 @@ impl Router {
             self.nodes[i].modulation = Some(m);
         }
     }
-    /// Let followers on buses hear what their tracks played in the last block.
+    /// Let followers on buses hear what others played in the last block.
     pub(super) fn overhear(&mut self) {
-        let (tracks, buses) = self.nodes.split_at_mut(self.tracks);
-        for m in buses.iter_mut().filter_map(|n| n.modulation.as_mut()) {
-            m.feed(|k| {
-                let n = &tracks[k];
-                if n.speaks() {
-                    &n.post[..]
-                } else {
-                    &self.silence[..]
-                }
-            });
+        for i in self.tracks..self.nodes.len() {
+            // Lent out, so that every node can be asked. Moves only.
+            if let Some(mut m) = self.nodes[i].modulation.take() {
+                m.feed(|h| self.aside(h));
+                self.nodes[i].modulation = Some(m);
+            }
+        }
+    }
+    /// What someone who hears the block before hears of a node.
+    pub(super) fn aside(&self, heard: Heard) -> &[f32] {
+        match heard {
+            Heard::Track(i) => self.track(i),
+            Heard::Node(i, tap) => self.nodes[i].heard(tap),
         }
     }
 

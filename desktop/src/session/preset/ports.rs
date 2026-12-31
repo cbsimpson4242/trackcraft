@@ -135,6 +135,9 @@ impl Content {
             t.unplug();
         }
         let Some(rack) = self.rack_mut() else { return };
+        let mut heard = std::mem::take(&mut rack.heard);
+        heard.name_inputs(rack, inputs);
+        rack.heard = heard;
         rig::wired(rack, &mut |way, m| {
             let (send, back) = places(m.kind);
             let name = |side, at: Option<usize>| {
@@ -196,7 +199,11 @@ impl Content {
         }
         let Some(rack) = self.rack_mut() else { return };
         let ports = std::mem::take(&mut rack.ports);
-        let mut lost = vec![];
+        let mut heard = std::mem::take(&mut rack.heard);
+        let mut lost = heard.find_inputs(rack, inputs);
+        lost.iter_mut()
+            .for_each(|n| *n = format!("the input {n}"));
+        rack.heard = heard;
         let mut find = |side: &Side, name: &str, what: &str| {
             let jack = side.find(name);
             if jack.is_none() && !name.is_empty() {

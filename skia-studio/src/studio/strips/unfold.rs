@@ -739,6 +739,7 @@ fn inserts_in(of: &Making, own: Way, on: bool, open: bool) -> Vec<Insert> {
         off: r.off,
         depth: r.depth.saturating_sub(base).min(255) as u8,
         pic: None,
+        key: String::new(),
     };
     rows.filter(|r| !matches!(r.item, Item::Chain(..)))
         .map(one)

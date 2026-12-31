@@ -600,6 +600,10 @@ impl Kind {
     pub fn listens(self) -> bool {
         matches!(self, Kind::Follower | Kind::Cue | Kind::Signal)
     }
+    /// The same, for its sound.
+    pub fn hears_sound(self) -> bool {
+        matches!(self, Kind::Follower | Kind::Signal)
+    }
     pub(super) fn later(self) -> Option<(&'static str, &'static str, &'static [Spec])> {
         Some(match self {
             Kind::Drawn => (

@@ -28,7 +28,7 @@ use crate::{
 };
 use envelope::Hold;
 use nest::tree::Item;
-use session::{rig::Way as Path, LiveMidi};
+use session::{listening::Who as Listening, rig::Way as Path, LiveMidi};
 use std::collections::VecDeque;
 
 #[path = "modulation_later.rs"]
@@ -272,7 +272,7 @@ fn shown(m: &Modulator, step: usize) -> Vec<(&'static str, Option<usize>)> {
     let all = (0..specs.len()).filter(once);
     out.extend(all.map(|i| (specs[i].name, Some(i))));
     match m.kind {
-        Kind::Follower | Kind::Signal => out.insert(1, ("Track", None)),
+        Kind::Follower | Kind::Signal => out.insert(1, ("Source", None)),
         Kind::Cue => out.insert(0, ("Track", None)),
         Kind::Midi => out.insert(2, ("Port", None)),
         Kind::Global => out.insert(1, ("Position", None)),
@@ -300,7 +300,7 @@ fn card(i: usize, n: usize) -> &'static str {
         MORE
     }
 }
-const ABOUT: [(&str, &str); 42] = [
+const ABOUT: [(&str, &str); 43] = [
     ("Shape", "What the LFO draws in each cycle"),
     (
         "Clock",
@@ -366,6 +366,10 @@ const ABOUT: [(&str, &str); 42] = [
         "The sound of this device, or that of another track",
     ),
     ("Track", "The track that is listened to"),
+    (
+        "Source",
+        "The track, bus or input that is listened to, from a list with a search",
+    ),
     (
         "Port",
         "The MIDI port it listens to, or every one that is open",
@@ -1375,6 +1379,12 @@ impl Studio {
                     let v = self.param_now(Owner::PROJECT, &knob).unwrap_or(0.);
                     format!("{:.1}%", v * 100.)
                 }
+                (_, "Source") => match self.sway_owner() {
+                    Some(owner) => {
+                        self.heard_name(Listening::Modulator(owner, self.sway_way(), m.id))
+                    }
+                    None => none(),
+                },
                 (_, "Add point or remove") => m.used().to_string(),
                 (_, "Own table") => match &m.waves {
                     None => "None".into(),
@@ -1586,6 +1596,11 @@ impl Studio {
                     all.get_mut(id).context(NONE)?.port = next;
                     Ok(())
                 })
+            }
+            "Source" => {
+                let owner = self.sway_owner().context(NONE)?;
+                let who = Listening::Modulator(owner, self.sway_way(), id);
+                self.source_tool(who, d)
             }
             "Track" => {
                 let tracks = &self.now.session.tracks;

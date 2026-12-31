@@ -979,7 +979,7 @@ fn every_module_of_a_patch_is_worked_with_a_finger() -> Result<()> {
                 let to = (from.0, from.1 + way);
                 let at = ms + if way > 0. { 2000 } else { 0 };
                 slide(&mut a, at, 20, &[(from, to)])?;
-                let asks = a.patch.popup.is_some();
+                let asks = a.patch.popup.is_some() || a.desk.palette.is_some();
                 if asks || a.now.session.tracks[0].lane.modular != was {
                     break;
                 }
@@ -987,7 +987,12 @@ fn every_module_of_a_patch_is_worked_with_a_finger() -> Result<()> {
             // Which track is heard, and which connector of the audio device,
             // comes from a list, which opens at the touch.
             if (*kind == Block::Sidechain || kind.gear()) && k == 0 {
-                assert!(a.patch.popup.take().is_some(), "{kind:?}: no list to choose from");
+                // Sources have the one with a search.
+                let list = match kind {
+                    Block::Sidechain => a.desk.palette.take().is_some(),
+                    _ => a.patch.popup.take().is_some(),
+                };
+                assert!(list, "{kind:?}: no list to choose from");
                 turned += 1;
                 draw(&mut a);
                 continue;
