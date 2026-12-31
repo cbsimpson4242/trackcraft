@@ -1001,6 +1001,8 @@ impl World for Reach<'_> {
         Ok(match p.spot {
             Spot::Playing => a.play.is_some().into(),
             Spot::Recording => a.capturing().into(),
+            Spot::Mastered => a.master_told().0.into(),
+            Spot::MasterTime => a.master_told().1.into(),
             Spot::Looping => a.looping.into(),
             Spot::LoopStart => a.beat_of(a.round().0).into(),
             Spot::LoopEnd => a.beat_of(a.round().1).into(),

@@ -177,6 +177,23 @@ impl Studio {
             ..Facts::default()
         }
     }
+    /// How a recording of the master that begins at a frame is called, if there
+    /// are names for exports. Its marker is the one that it begins behind.
+    pub(in crate::studio) fn export_name_at(&self, at: u64) -> Result<Option<(Scheme, Facts)>> {
+        let Some(scheme) = read(&self.shelf.settings.export.files)? else {
+            return Ok(None);
+        };
+        let cues = self.now.session.cues.iter().filter(|c| c.frame <= at);
+        let cue = cues.max_by_key(|c| c.frame);
+        let span = Span {
+            from: at,
+            to: at,
+            tail: 0,
+            marker: cue.map_or(String::new(), |c| c.name.trim().into()),
+            number: String::new(),
+        };
+        Ok(Some((scheme, self.export_facts(&span))))
+    }
     /// What the files of the master would be called. Without a text a single
     /// one has the time in its name, so that is left to the caller.
     fn export_named(&self, spans: &[Span], text: &str) -> Result<Option<Vec<Planned>>> {

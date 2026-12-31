@@ -77,6 +77,9 @@ pub fn aspect(name: &str) -> Option<Aspect> {
 pub enum Spot {
     Playing,
     Recording,
+    /// The recording of the master, and how long it is.
+    Mastered,
+    MasterTime,
     Looping,
     LoopStart,
     LoopEnd,
@@ -335,6 +338,8 @@ const ROWS: &[Row] = {
     &[
         ("transport.playing", Switch, true, S::Playing, "Whether the song plays. Giving it a value starts or stops it."),
         ("transport.recording", Switch, true, S::Recording, "Whether a take is recorded."),
+        ("transport.master", Switch, false, S::Mastered, "Whether the master is recorded to a file."),
+        ("transport.master_time", Text, false, S::MasterTime, "How long that recording is so far, in minutes and seconds."),
         ("transport.loop", Switch, true, S::Looping, "Whether playback goes round."),
         ("transport.loop_start", BEATS, false, S::LoopStart, "Where the loop begins, in beats from the start of the song."),
         ("transport.loop_end", BEATS, false, S::LoopEnd, "Where it ends."),

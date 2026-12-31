@@ -679,6 +679,7 @@ impl Studio {
         if self.master_rolling() {
             self.pause()?;
         }
+        self.master_file()?;
         if self.busy() || self.master_ending() {
             // Everything in the background ends by itself.
             self.quit_soon();

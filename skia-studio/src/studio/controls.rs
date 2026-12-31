@@ -763,6 +763,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Stems", "Split with", "=", "Type the path of a program of your own that splits audio, or use what is built in"),
             ("Stems", "Cancel split", "=", "@stems.cancel"),
             ("Master", "Files begin", "=", "@master.begin"),
+            ("Master", "One file holds", "goes back one", "@master.holds"),
         ],
     ),
     (

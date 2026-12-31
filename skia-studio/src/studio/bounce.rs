@@ -60,6 +60,8 @@ pub struct Settings {
     source: Source,
     /// The file of a recorded master leaves out the silence ahead of it.
     pub(super) from_sound: bool,
+    /// What one file of a recorded master holds.
+    holds: master::Holds,
     /// For files and recordings. None is a folder with the other music.
     pub folder: Option<PathBuf>,
 }
@@ -1021,8 +1023,8 @@ impl Studio {
             10 => self.consolidate()?,
             11..=13 => self.mastering_tool(k - 7, d)?,
             14 => self.bounce_folder_ask(),
-            15..=17 => self.master_tool(k - 15)?,
-            k => self.split_row(k - 18, d)?,
+            15..=18 => self.master_tool(k - 15, d)?,
+            k => self.split_row(k - 19, d)?,
         }
         Ok(())
     }

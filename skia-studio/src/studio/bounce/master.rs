@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Recording what leaves the master. While the switch is on, every run of the
-//! transport becomes a file. It can go into the project as a track after that.
+//! Recording what leaves the master. It begins and ends with its switch, whether
+//! or not the transport runs, and everything that is played meanwhile is in one
+//! file, or in one for each run. It can go into the project as a track after
+//! that. The file is called as the export page says.
 //!
 //! A note in the folder of the takes tells of the file until it is complete, so
 //! that the next start of the program can offer what a crash has left.
@@ -9,10 +11,32 @@ use audio::{
     performance::Clock,
     takes::{
         journal::{self, Journal},
-        mix::{Done, Mix},
+        mix::{join, Done, Mix, Name, Run},
         Tap,
     },
 };
+
+/// What one file holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Holds {
+    /// Everything until the switch is off, with the time between runs.
+    #[default]
+    All,
+    /// The same without that time.
+    Tight,
+    /// One run of the transport.
+    Run,
+}
+impl Holds {
+    const EVERY: [Self; 3] = [Self::All, Self::Tight, Self::Run];
+    fn name(self) -> &'static str {
+        match self {
+            Self::All => "All until it is off",
+            Self::Tight => "All without pauses",
+            Self::Run => "One run",
+        }
+    }
+}
 
 /// A recording that is running.
 struct Running {
@@ -21,12 +45,23 @@ struct Running {
     /// The note has the frame that the file begins with.
     placed: bool,
     lost: u64,
+    /// Silence between the run before and this one.
+    wait: u64,
+}
+/// A run that is over, while the recording goes on.
+struct Part {
+    run: Run,
+    note: journal::Open,
+    start: u64,
+    /// The frames that were heard, and when that ended.
+    frames: u64,
+    ended: Instant,
 }
 /// One that is being given its format.
 struct Ending {
     handle: JoinHandle<Result<Option<Done>>>,
     progress: Arc<Progress>,
-    note: journal::Open,
+    notes: Vec<journal::Open>,
     /// Where it began on the timeline.
     start: u64,
     from_sound: bool,
@@ -37,10 +72,20 @@ struct Recording {
     /// The project that has it, by its key.
     added: Option<u64>,
 }
+impl Master {
+    /// Frames so far, with those that a file would have between two runs.
+    fn frames(&self) -> u64 {
+        let done: u64 = self.parts.iter().map(|p| p.run.wait + p.frames).sum();
+        done + self.now.as_ref().map_or(0, |r| r.wait + r.mix.written())
+    }
+}
 #[derive(Default)]
 pub struct Master {
     pub on: bool,
     now: Option<Running>,
+    parts: Vec<Part>,
+    /// What the file will be called, as it was when the first run began.
+    name: Option<Name>,
     ending: Vec<Ending>,
     last: Option<Recording>,
 }
@@ -58,6 +103,14 @@ impl Studio {
     pub(in crate::studio) fn master_ending(&self) -> bool {
         !self.printer.master.ending.is_empty()
     }
+    /// What a recording that begins now is called: like an export if there are
+    /// names for those that can be used, or else after the project.
+    fn master_name(&self) -> Name {
+        match self.export_name_at(self.cursor) {
+            Ok(Some((scheme, facts))) => Name::Export(scheme, Box::new(facts)),
+            _ => Name::Title(format!("{} master", self.title)),
+        }
+    }
     /// Get ready to record a run of the transport, if the switch is on.
     pub(in crate::studio) fn master_open(&mut self) -> Result<Option<Tap>> {
         if !self.printer.master.on {
@@ -66,7 +119,21 @@ impl Studio {
         let folder = self.bounce_folder()?;
         let title = format!("{} master", self.title);
         let takes = self.place("Takes")?;
-        let (tap, mix) = Mix::new(&self.now.session, &folder, &takes, &title)
+        let mut wait = 0;
+        if let Some(last) = self.printer.master.parts.last() {
+            if self.bouncer().holds == Holds::All {
+                wait = (last.ended.elapsed().as_secs_f64() * RATE as f64) as u64;
+            }
+            // Nothing holds more than a day. A new file begins then.
+            if self.printer.master.frames().saturating_add(wait) >= session::MAX_MEDIA {
+                self.master_file()?;
+                wait = 0;
+            }
+        }
+        if self.printer.master.parts.is_empty() {
+            self.printer.master.name = Some(self.master_name());
+        }
+        let (tap, mix) = Mix::new(&self.now.session, &folder, &takes)
             .context("The master cannot be recorded there")?;
         let entry = journal::Entry {
             name: title,
@@ -88,6 +155,7 @@ impl Studio {
             note,
             placed: false,
             lost: 0,
+            wait,
         });
         Ok(Some(tap))
     }
@@ -105,20 +173,46 @@ impl Studio {
         let Some(r) = self.printer.master.now.take() else {
             return Ok(());
         };
-        let start = r.mix.began().map_or(0, |at| clock.timeline(at));
+        r.mix.close();
+        let began = r.mix.began();
+        self.printer.master.parts.push(Part {
+            start: began.map_or(0, |at| clock.timeline(at)),
+            frames: began.map_or(0, |at| end.saturating_sub(at)),
+            ended: Instant::now(),
+            note: r.note,
+            run: Run {
+                mix: r.mix,
+                end,
+                wait: r.wait,
+            },
+        });
+        match self.printer.master.on && self.bouncer().holds != Holds::Run {
+            true => Ok(()),
+            false => self.master_file(),
+        }
+    }
+    /// Make a file of the runs that are over.
+    pub(in crate::studio) fn master_file(&mut self) -> Result<()> {
+        let parts = std::mem::take(&mut self.printer.master.parts);
+        // Where the first run that was heard began.
+        let first = parts.iter().find(|p| p.frames > 0).or(parts.first());
+        let Some(start) = first.map(|p| p.start) else {
+            return Ok(());
+        };
+        let name = self.printer.master.name.take();
+        let name = name.unwrap_or_else(|| self.master_name());
         let spec = self.mastering_spec();
         let progress = Arc::new(Progress::default());
         let shared = progress.clone();
-        let mut mix = r.mix;
-        mix.from_sound = self.bouncer().from_sound;
-        let from_sound = mix.from_sound;
+        let from_sound = self.bouncer().from_sound;
+        let (runs, notes) = parts.into_iter().map(|p| (p.run, p.note)).unzip();
         let handle = std::thread::Builder::new()
             .name("master file".into())
-            .spawn(move || mix.finish(end, spec, &shared))?;
+            .spawn(move || join(runs, &name, from_sound, spec, &shared))?;
         self.printer.master.ending.push(Ending {
             handle,
             progress,
-            note: r.note,
+            notes,
             start,
             from_sound,
         });
@@ -133,8 +227,11 @@ impl Studio {
     /// Take the tap out of a running playback and finish the file.
     fn master_part(&mut self) -> Result<()> {
         let Some(p) = &self.play else {
-            return Ok(());
+            return self.master_file();
         };
+        if self.printer.master.now.is_none() {
+            return self.master_file();
+        }
         p.record_mix(None);
         let (end, clock) = (p.performed(), p.clock());
         self.master_close(end, &clock)
@@ -144,8 +241,13 @@ impl Studio {
         let on = !self.printer.master.on;
         self.printer.master.on = on;
         if !on {
+            let any = self.printer.master.frames() > 0;
             self.master_part()?;
-            self.status = "The master is not recorded any more".into();
+            self.status = match any {
+                true => "The recording of the master is being written",
+                false => "The master is not recorded any more",
+            }
+            .into();
             return Ok(());
         }
         // A folder that is gone is found out about now, not at the next start.
@@ -162,7 +264,10 @@ impl Studio {
                 p.record_mix(tap);
                 "Recording the master from here on"
             }
-            None => "The master is recorded to a file from the next start on",
+            None => match self.bouncer().holds {
+                Holds::Run => "Every run of the transport becomes a recording of the master",
+                _ => "Recording the master   •   Play and stop as you like until you switch it off",
+            },
         }
         .into();
         Ok(())
@@ -192,6 +297,9 @@ impl Studio {
                 stop = Some(r.mix.failed());
             }
         }
+        if stop.is_none() && self.printer.master.frames() >= session::MAX_MEDIA {
+            stop = Some(false);
+        }
         if let Some(failed) = stop {
             self.printer.master.on = false;
             self.master_part()?;
@@ -209,7 +317,7 @@ impl Studio {
         let gone = |_| Err(anyhow::anyhow!("The writer of the recording stopped"));
         // After an error the note stays, for the next start of the program.
         let done = e.handle.join().unwrap_or_else(gone)?;
-        e.note.close();
+        e.notes.into_iter().for_each(journal::Open::close);
         let Some(done) = done else {
             if e.from_sound {
                 self.status = "The master was silent, so there is no recording".into();
@@ -220,8 +328,12 @@ impl Studio {
             0 => String::new(),
             n => format!(" with {}", arrange::count(n, "gap")),
         };
+        let runs = match done.runs {
+            0 | 1 => String::new(),
+            n => format!(" in {n} runs"),
+        };
         self.status = format!(
-            "Recorded {}{gaps} to {}   •   {} adds it to the project",
+            "Recorded {}{runs}{gaps} to {}   •   {} adds it to the project",
             time(done.frames - done.skipped),
             saving::short(&done.path),
             self.key_text("master.add")
@@ -271,13 +383,14 @@ impl Studio {
     pub(in crate::studio) fn master_row(&self) -> Tool {
         let m = &self.printer.master;
         let state = match &m.now {
-            Some(r) => time(r.mix.written()),
+            Some(_) => time(m.frames()),
+            None if !m.parts.is_empty() => format!("{}, waits", time(m.frames())),
             None if m.on => "Waits for Play".into(),
             None => "Off".into(),
         };
         tool("Master", "Record master", state, m.on)
     }
-    pub(super) fn master_rows(&self) -> [Tool; 3] {
+    pub(super) fn master_rows(&self) -> [Tool; 4] {
         let m = &self.printer.master;
         let last = match &m.last {
             Some(r) if r.added == Some(self.key) => "Added".into(),
@@ -296,6 +409,12 @@ impl Studio {
                 },
                 self.bouncer().from_sound,
             ),
+            tool(
+                "Master",
+                "One file holds",
+                self.bouncer().holds.name(),
+                self.bouncer().holds != Holds::All,
+            ),
         ]
     }
     /// Whether files have the silence ahead of the first sound.
@@ -303,15 +422,40 @@ impl Studio {
         self.bouncer_set(|s| s.from_sound ^= true);
         self.status = match self.bouncer().from_sound {
             true => "Recordings of the master begin with the first sound in them",
-            false => "Recordings of the master begin when the transport starts",
+            false => "Recordings of the master begin with the first start of the transport",
         }
         .into();
         Ok(())
     }
-    pub(super) fn master_tool(&mut self, k: usize) -> Result<()> {
+    /// The next choice of what one file holds.
+    pub(in crate::studio) fn master_holds(&mut self, d: i32) -> Result<()> {
+        self.bouncer_set(|s| s.holds = turn(&Holds::EVERY, s.holds, d));
+        let holds = self.bouncer().holds;
+        self.status = match holds {
+            Holds::All => "One file from switching it on to switching it off, pauses and all",
+            Holds::Tight => "One file, where each run follows the one before without a pause",
+            Holds::Run => "One file for every run of the transport",
+        }
+        .into();
+        match holds {
+            Holds::Run => self.master_file(),
+            _ => Ok(()),
+        }
+    }
+    /// What a controller shows: whether it is on, and for how long so far.
+    pub(in crate::studio) fn master_told(&self) -> (bool, String) {
+        let m = &self.printer.master;
+        let long = match m.on {
+            true => time(m.frames()),
+            false => String::new(),
+        };
+        (m.on, long)
+    }
+    pub(super) fn master_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
             0 => self.master_toggle(),
             2 => self.master_begin(),
+            3 => self.master_holds(d),
             _ => self.master_add(),
         }
     }

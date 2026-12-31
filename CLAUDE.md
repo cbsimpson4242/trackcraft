@@ -94,6 +94,11 @@ python3 -m unittest discover -s tools/tests
 - An effect that can strike many notes in one block counts in `Plan::crowd()`, which sizes the lists that the audio thread fills. A control that is there only for some effects gets its reason in `notefx_missing`, or the command palette leads nowhere.
 - A note effect that plays early reports it as latency. No note begins before its clip does, nor before the round of a loop that it belongs to.
 - What a page remembers (its chosen row, a drag) belongs to its window: trade it in `windows.rs` with the page. A gesture that shows a preview also keeps hints away (`busy` in `help/hints.rs`).
+- A slot of a track holds music or a clip of automation (`Lane::sweeps`, `session/launcher/sweeps.rs`), and the slots of a folder or bus hold automation alone. The two play side by side. While automation plays from a slot it takes the place of the lane's curve of the same kind; a hand comes before it, modulation is added on top, and what a hand writes goes into the lane, never into the slot. What a clip leaves behind is worked out in one place, `audio/movers.rs`.
+- Every round of a recording in a slot is as long as its first one, to the frame, and is a take of the clip. Edits of a playing clip that wait for the next round are a graph held until that frame; what asks for another patch, take or way of playing is heard at once.
+- What a playing slot shows (how far, which round, when a waiting one starts) comes from `studio/launch/counts.rs` for the grid, the controller places, remote pages and the screen reader tree alike. Do not work it out again elsewhere.
+- Two clips hold one pattern if they play the same phrase from the same tick over the same round (`Track::pattern_key` in `session/clips/patterns.rs`), whether they are linked or not. A clip that the program makes gets its name from `Session::name_new` or `name_sweep`, and only where the setting for that is on.
+- A recording of the master is made of runs of the transport, each with a file and a crash note of its own, and `join` in `audio/takes/mix/joined.rs` makes one file of them. It ends through `master_file`, never by dropping the runs.
 - Do not stub or fake behaviour. If something cannot be finished, leave the code working and say exactly what is open.
 
 ## Commits, branches and privacy

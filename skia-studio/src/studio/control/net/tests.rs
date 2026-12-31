@@ -728,6 +728,7 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "display.save",
         "bounce.in-place",
         "master.record",
+        "master.holds",
         "patch.load",
         "patch.save",
         "audio.waves",
