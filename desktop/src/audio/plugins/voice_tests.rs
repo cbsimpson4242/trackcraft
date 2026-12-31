@@ -330,9 +330,7 @@ fn listen(p: &Playback, speaker: &mut Speaker, frames: usize) -> Vec<f32> {
     let mut out = vec![];
     while out.len() < frames * 2 && !p.done() {
         let mut data = [0f32; 2 * BLOCK];
-        while speaker.rx.slots() < BLOCK && !speaker.rx.is_abandoned() {
-            thread::yield_now();
-        }
+        speaker.until_there(BLOCK);
         let n = speaker.rx.slots().min(BLOCK);
         speaker.fill(&mut data);
         out.extend_from_slice(&data[..n * 2]);

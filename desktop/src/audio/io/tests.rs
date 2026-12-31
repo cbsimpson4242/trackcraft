@@ -348,6 +348,8 @@ fn the_round_trip_is_exact_or_not_told() -> Result<()> {
             }
             ensure!(Instant::now() < until, "no end");
             d.turn();
+            // The other thread needs the processor more than an empty device.
+            thread::sleep(Duration::from_micros(50));
         }
     }
     for (rate, block, cable) in [
@@ -759,13 +761,18 @@ fn hardware_stays_in_step_after_a_gap() -> Result<()> {
     let rig = d.rig();
     let p = play(&rig, &song(vec![wet, dry]))?;
     d.run(20_000);
-    // Callbacks that do not wait for the engine.
+    // Callbacks that do not wait for the engine. Longer ones empty the queue
+    // however fast that is.
     let gaps = || p.stats.underruns.load(Relaxed);
-    let until = Instant::now() + Duration::from_secs(20);
-    while gaps() < 3 {
+    for size in [256, 1_024, 4_096, 16_384].into_iter().cycle() {
+        if gaps() >= 3 {
+            break;
+        }
+        assert!(!p.done(), "the queue never ran dry");
+        d.bench().block = size;
         d.turn();
-        assert!(Instant::now() < until, "the queue never ran dry");
     }
+    d.bench().block = 256;
     d.run(40_000);
     let heard = pair(&d, 0);
     let last = &heard[heard.len() - 15_000..];

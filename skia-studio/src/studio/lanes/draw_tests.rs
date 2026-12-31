@@ -384,28 +384,43 @@ fn five_hundred_lanes_of_two_thousand_points_scroll_and_edit_smoothly() -> Resul
     a.span = 48_000;
     a.scroll_to(0.);
     record(&mut a);
-    // A point is dragged. Every step of it is heard and drawn.
-    let n = a
-        .arrange
-        .strands
-        .seen
-        .iter()
-        .position(|s| !s.place.cover)
-        .unwrap();
-    let h = find(&a, Action::Arrange(Spot::Strand(Part::Graph(n as u16))));
-    let place = a.arrange.strands.seen[n].place.clone();
-    let at = a.strand_points(place.owner, &place.param)[100];
-    let x = h.x + h.w * at.at as f32 / a.span as f32;
-    let y = h.y + ROOM + (h.h - 2. * ROOM) * (1. - at.value);
-    let press = times(1, |_| a.press(x, y).unwrap());
-    check("Taking hold of a point", press, 60.);
-    let drag = times(20, |k| {
-        a.motion(x, y - 4. - k as f32);
-        record(&mut a);
+    // A point is dragged. Every step of it is heard and drawn. The points of the
+    // second lane lie in an automation clip, which begins again from what it was
+    // with each step.
+    let lanes = a.arrange.strands.seen.iter().enumerate();
+    let own: Vec<usize> = lanes.filter(|s| !s.1.place.cover).map(|s| s.0).collect();
+    let clip = a.arrange.strands.seen[own[1]].place.clone();
+    let long = (0, 2_000 * 192);
+    a.now.session.make_block(clip.owner, &clip.param, long)?;
+    // Its points are shown and not the clip, which the pointer would take.
+    a.now.session.with_shelf(clip.owner, |f| {
+        let row = f.at(&clip.param).unwrap();
+        f.rows[row].blocks = false;
     });
-    check("A frame while dragging a point", drag, 16.);
-    let drop = times(1, |_| a.release().unwrap());
-    check("Letting go of it", drop, 60.);
+    record(&mut a);
+    for (n, what) in [(own[0], "a point"), (own[1], "a point of an automation clip")] {
+        let place = a.arrange.strands.seen[n].place.clone();
+        let held = a.now.session.held(place.owner, &place.param).is_some();
+        assert_eq!(held, n == own[1]);
+        let points = |a: &Studio| a.strand_points(place.owner, &place.param).to_vec();
+        let was = points(&a);
+        let (left, _, wide, _) = a.strand_rect(n).unwrap();
+        let x = left + wide * was[100].at as f32 / a.span as f32;
+        let y = a.strand_height_of(n, was[100].value);
+        let press = times(1, |_| a.press(x, y).unwrap());
+        check(&format!("Taking hold of {what}"), press, 60.);
+        let drag = times(20, |k| {
+            a.motion(x, y - 4. - k as f32);
+            record(&mut a);
+        });
+        check(&format!("A frame while dragging {what}"), drag, 16.);
+        let now = points(&a);
+        let gone: Vec<_> = was.iter().filter(|p| !now.contains(p)).collect();
+        assert_eq!(gone, [&was[100]], "that one and no other has moved");
+        assert!(now.iter().any(|p| p.at == was[100].at));
+        let drop = times(1, |_| a.release().unwrap());
+        check("Letting go of it", drop, 60.);
+    }
     let key = times(6, |_| {
         a.strand_key(Key::Raise(1)).unwrap();
         record(&mut a);

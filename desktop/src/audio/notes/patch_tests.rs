@@ -130,9 +130,7 @@ fn playback_export_stems_and_bounce_agree() -> Result<()> {
     let (mut p, mut speaker) = Playback::prepare(&s, 0, false, RATE, 0)?;
     let mut heard = vec![0f32; first.len()];
     for block in heard.chunks_mut(512) {
-        while speaker.rx.slots() < block.len() / 2 && !speaker.rx.is_abandoned() {
-            thread::sleep(Duration::from_millis(1));
-        }
+        speaker.until_there(block.len() / 2);
         speaker.fill(block);
     }
     drop(speaker);

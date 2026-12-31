@@ -9,6 +9,9 @@ use super::{
 };
 use std::sync::{Mutex, MutexGuard};
 
+/// Frames of the outputs that are kept at least, for a cable that a test puts in
+/// later.
+const KEPT: usize = 96_000;
 /// What stands between the outputs and the inputs.
 pub type Outside = dyn FnMut(&[f32], &mut [f32]) + Send;
 
@@ -40,7 +43,9 @@ pub struct Bench {
     outlet: Option<Home<Outlet>>,
     intake: Option<Home<Intake>>,
     health: Option<Arc<rig::Health>>,
+    /// What was played last, from the frame `wire_at` on.
     wire: Vec<f32>,
+    wire_at: u64,
     at: u64,
 }
 /// The device as a test holds it.
@@ -77,6 +82,7 @@ impl Double {
             intake: None,
             health: None,
             wire: vec![],
+            wire_at: 0,
             at: 0,
         })))
     }
@@ -107,6 +113,14 @@ impl Double {
         }
         b.allocated += device_tests::allocations(|| outlet.fill(&mut out));
         b.wire.extend_from_slice(&out);
+        // A test may go on for as long as something else takes. Only what a
+        // cable can still bring back is kept.
+        let kept = b.cable.unwrap_or(0).max(KEPT) + n;
+        if b.wire.len() > 2 * kept * outs {
+            let old = b.wire.len() / outs - kept;
+            b.wire.drain(..old * outs);
+            b.wire_at += old as u64;
+        }
         if let Some(tape) = &mut b.tape {
             tape.extend_from_slice(&out);
         }
@@ -118,6 +132,7 @@ impl Double {
                     let mut x = b.air.as_ref().map_or(0., |f| f(at, c));
                     if let Some(late) = b.cable.filter(|_| c < outs) {
                         let from = at.checked_sub(late as u64);
+                        let from = from.and_then(|f| f.checked_sub(b.wire_at));
                         let from = from.map(|f| f as usize * outs + c);
                         x += from.and_then(|f| b.wire.get(f)).copied().unwrap_or(0.);
                     }
@@ -178,7 +193,7 @@ impl System for Double {
         b.intake = (ins > 0).then(|| parts.intake(ins, rate));
         b.health = Some(parts.health.clone());
         b.opened += 1;
-        (b.at, b.wire) = (0, vec![]);
+        (b.at, b.wire_at, b.wire) = (0, 0, vec![]);
         // The counts of the halves go on when they come back.
         let shape = |channels| Shape {
             channels,
