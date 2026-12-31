@@ -668,11 +668,11 @@ impl Studio {
     fn strand_draft(&mut self, mut edits: Edits) {
         let held = self.arrange.strands.held.as_ref();
         let new = held.is_some_and(|h| h.new);
-        // Blocks have to begin from what they were before the drag. Only then is
-        // the project copied, since this runs with every step of the pointer.
-        let from = held.map(|h| &h.base.session);
-        let from = from.filter(|s| edits.iter().any(|e| s.held(e.0, &e.1).is_some()));
-        let from = from.cloned();
+        // Blocks have to begin from what they were before the drag. The project of
+        // that time is only read and never copied, since this runs with every step
+        // of the pointer.
+        let over = |s: &Session| edits.iter().any(|e| s.held(e.0, &e.1).is_some());
+        let over = held.is_some_and(|h| over(&h.base.session));
         for (owner, param, points) in &mut edits {
             self.strand_fit(*owner, param, points);
             if *param == Param::Tempo {
@@ -681,8 +681,9 @@ impl Studio {
             }
             let points = std::mem::take(points);
             let s = &mut self.now.session;
-            let done = match &from {
-                Some(from) => s.store_over(from, *owner, param, points),
+            let held = self.arrange.strands.held.as_ref().filter(|_| over);
+            let done = match held {
+                Some(h) => s.store_over(&h.base.session, *owner, param, points),
                 None => auto::store(s, *owner, param, points),
             };
             if let Err(e) = done {
