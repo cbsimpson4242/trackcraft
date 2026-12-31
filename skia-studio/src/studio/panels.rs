@@ -420,13 +420,13 @@ impl Studio {
                 tool(
                     "Audio",
                     "Input",
-                    p.io.input.as_deref().unwrap_or("Default"),
+                    self.device_title(true),
                     false,
                 ),
                 tool(
                     "Audio",
                     "Output",
-                    p.io.output.as_deref().unwrap_or("Default"),
+                    self.device_title(false),
                     false,
                 ),
                 tool(
@@ -571,7 +571,7 @@ impl Studio {
     /// Ask the output what it can do. Keeps a chosen rate only if it is there.
     fn check_rate(&mut self) -> Result<Vec<u32>> {
         self.panel.output_rate = None;
-        let offer = audio::Offer::of(false, &self.panel.io)?;
+        let offer = audio::Offer::of(false, &self.clock_io())?;
         let rates = offer.rates();
         if !rates.contains(&self.panel.io.rate) {
             self.panel.io.rate = 0;
@@ -609,7 +609,11 @@ impl Studio {
     /// The next audio device for the input or the output.
     pub(super) fn device_step(&mut self, input: bool, d: i32) -> Result<()> {
         ensure!(self.play.is_none(), "Stop before switching devices");
-        let list = audio::devices(input)?;
+        ensure!(
+            !self.set_used(),
+            "Several devices are used as one   •   The audio page has them"
+        );
+        let list = self.wires.shelf.names(input)?;
         let slot = if input {
             &mut self.panel.io.input
         } else {

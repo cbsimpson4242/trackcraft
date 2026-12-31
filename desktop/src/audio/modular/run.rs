@@ -5,7 +5,7 @@
 #![allow(clippy::needless_range_loop)] // One index runs over many signals.
 use super::{
     dsp::{self, amp, blep, exp2, flush, fract, hermite, random, reach, tanh, warp},
-    engine::{Buf, Frame, Io, Proc, GATE, N},
+    engine::{Buf, Frame, Io, Proc, GATE, N, RATE},
     *,
 };
 use crate::audio::exact::Exact;
@@ -1672,7 +1672,7 @@ impl Work<'_> {
             Kind::Clock => {
                 let times = io.now.times();
                 let rate = if p[0] > 0. {
-                    p[1] as f64 / 48000.
+                    p[1] as f64 / f64::from(RATE)
                 } else {
                     io.now.tempo / p[2] as f64
                 };
@@ -1757,7 +1757,7 @@ impl Work<'_> {
                     out[0][i] = 1.;
                     out[2][i] = io.now.beat(i).rem_euclid(256.) as f32;
                     out[4][i] = gate(io.now.since + (i as u64) < start);
-                    out[6][i] = (io.now.tempo * 48000.) as f32;
+                    out[6][i] = (io.now.tempo * f64::from(RATE)) as f32;
                 }
             }
 
@@ -1783,7 +1783,7 @@ impl Work<'_> {
                 let rate = if p[0] > 0. {
                     io.now.tempo / p[2] as f64
                 } else {
-                    p[1] as f64 / 48000.
+                    p[1] as f64 / f64::from(RATE)
                 };
                 for i in r {
                     let cycles = if io.on & 1 != 0 {
@@ -1930,7 +1930,7 @@ impl Work<'_> {
                             fixed.1 * exp2(x[2][0][i]),
                         )
                     };
-                    let full = p[1] >= 48000. && io.on & 4 == 0;
+                    let full = p[1] >= RATE && io.on & 4 == 0;
                     c.step += rate;
                     let take = full || c.step >= 1. || !c.attack;
                     if take {
@@ -2514,7 +2514,7 @@ impl Work<'_> {
                 let rate = if tempo {
                     io.now.tempo / p[3] as f64
                 } else {
-                    p[2] as f64 / 48000f32 as f64
+                    p[2] as f64 / f64::from(RATE)
                 };
                 for i in r {
                     let cycles = if io.on & 3 != 0 {
