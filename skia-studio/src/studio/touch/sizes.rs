@@ -79,6 +79,7 @@ pub fn pages() -> Result<Vec<(String, Studio)>> {
     on("Keys", Tab::Devices, a)?;
     all.extend(line_tests::pages()?);
     all.extend(line_tests::others()?);
+    all.extend(strips::reach_tests::pages()?);
     Ok(all)
 }
 
@@ -102,6 +103,7 @@ fn roomy(a: Action) -> bool {
                 p,
                 M::Mute(_) | M::Solo(_) | M::Cue(_) | M::Arm(_) | M::Volume(_) | M::Pan(_)
                     | M::Send(..) | M::AddSend(_) | M::Output(_) | M::Group(_) | M::Insert(..)
+                    | M::Knob(..)
             )
         }
         Grid(launch::Part::Cell(..) | launch::Part::Scene(_)) => true,
@@ -183,7 +185,7 @@ fn sizes_for_fingers_are_drawn_well_in_every_theme_and_scale() -> Result<()> {
     let mut poor = vec![];
     for (name, mut a) in pages()? {
         let few = ["Devices", "Mixer", "Notes", "Audio", "Session", "Launch", "Mix layout", "Keys"];
-        let line = ["Automation", "Curves", "Settings", "Operators", "Stretch", "Relative", "Curve", "Pictures", "Help", "Sync"];
+        let line = ["Automation", "Curves", "Settings", "Operators", "Stretch", "Relative", "Curve", "Pictures", "Help", "Sync", "Strip"];
         let line = line.iter().any(|w| name.starts_with(w));
         if !line && !few.contains(&name.as_str()) {
             continue;

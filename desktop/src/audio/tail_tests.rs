@@ -31,6 +31,9 @@ const SECOND: usize = RATE as usize / BLOCK;
 const FIRST: usize = 4;
 /// How much longer a second of silence may take than one of the sound.
 const SLOWER: f64 = 3.;
+/// What stands in free memory before a device is made. Read as a number it is
+/// below the normal range.
+const LITTER: u32 = 0x0005_dcba;
 
 /// Finds out whether any work is done with numbers below the normal range. The
 /// processor stops at the first such instruction, as at a division by zero.
@@ -80,6 +83,10 @@ mod below {
         /// below the normal range: a bit for each page, first those of the
         /// positive numbers and then those of the negative ones.
         static ROOMS: Cell<Pages> = const { Cell::new([0; PAGES / 64]) };
+        /// The last one that was found: its instruction, how far that is from
+        /// `stopped`, and what is in the registers that it names.
+        static LAST: Cell<([u8; 12], i64, [[u32; 4]; 2])> =
+            const { Cell::new(([0; 12], 0, [[0; 4]; 2])) };
     }
     /// Pages of 4 KiB in the 8 MiB that numbers of one sign take.
     const SIDE: usize = 1 << 11;
@@ -127,9 +134,11 @@ mod below {
         let second = (which >> 6 == 3).then_some(which & 7 | (high & 1) << 3);
         [Some(which >> 3 & 7 | (high & 4) << 1), second]
     }
-    /// Some flags, a count or half of an address, read as a number.
+    /// Some flags, a count or half of an address, read as a number. Or a place
+    /// that nobody ever wrote to, but for its first byte: what fills up the
+    /// room behind a choice, or belongs to a choice that was not taken.
     fn small(x: u32) -> bool {
-        x < 0x1_0000 || x & !0x0101_0101 == 0
+        x < 0x1_0000 || x & !0x0101_0101 == 0 || x >> 8 == super::LITTER >> 8
     }
     /// The lower half of an address, read as a number. The upper half is always
     /// a small one. This one is below the normal range only if the memory lies
@@ -232,8 +241,21 @@ mod below {
             } else {
                 // One is enough, the rest may run.
                 FOUND.set(true);
+                let mut held = [[0; 4]; 2];
+                for (to, r) in held.iter_mut().zip(named(place as *const u8)) {
+                    if let Some(r) = r {
+                        to.copy_from_slice(&floats[r * 4..r * 4 + 4]);
+                    }
+                }
+                let far = (place as i64).wrapping_sub(stopped as *const () as i64);
+                LAST.set((*(place as *const [u8; 12]), far, held));
             }
         }
+    }
+    /// Where the last of them was, for whoever looks for it.
+    pub fn last() -> String {
+        let (code, far, held) = LAST.get();
+        format!("{code:02x?} at {far:#x} with {held:08x?}")
     }
     /// Remembers what is there from the start, in place of what was before.
     pub fn learn(work: impl FnOnce()) {
@@ -398,6 +420,33 @@ mod below {
         }
         learn(|| ());
     }
+    #[test]
+    fn gets_over_what_was_never_written() {
+        use super::LITTER;
+        let add = |bits: [u32; 4]| {
+            move || {
+                let x = bits.map(f32::from_bits);
+                // SAFETY: loads these four, adds nothing to them and forgets
+                // them again.
+                unsafe {
+                    asm!("movups {0}, [{1}]", "xorps {2}, {2}", "addps {0}, {2}",
+                        out(xmm_reg) _, in(reg) &raw const x, out(xmm_reg) _);
+                }
+            }
+        };
+        learn(|| ());
+        // Behind the two that are needed, with a choice in its first byte.
+        assert!(!meets(add([0, 0, 0, LITTER])));
+        assert!(!meets(add([0, 0, LITTER, LITTER & !0xff | 5])));
+        // Not in place of a number that is needed, unless it was there from
+        // the start, and nothing else of that size.
+        assert!(meets(add([LITTER, 0, 0, 0])) && meets(add([0, LITTER, 0, 0])));
+        assert!(meets(add([0, 0, 0, LITTER ^ 0x100])));
+        assert!(meets(add([0, 0, 0, LITTER | 0x8000_0000])));
+        learn(add([LITTER, 0, 0, 0]));
+        assert!(!meets(add([LITTER, 0, 0, 0])));
+        assert!(meets(add([LITTER ^ 0x100, 0, 0, 0])));
+    }
 }
 /// Elsewhere only what comes out and how long it takes can be judged.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
@@ -413,6 +462,9 @@ mod below {
     }
     pub fn which() -> u32 {
         0
+    }
+    pub fn last() -> String {
+        String::new()
     }
     pub fn meets(work: impl FnOnce()) -> bool {
         work();
@@ -443,13 +495,18 @@ fn hiss(at: usize, y: &mut [f32]) {
 }
 
 /// Threads get the stacks of others that are gone, with all that these left
-/// there. An option without a value keeps what lies in its place, and the
-/// compiler may begin to work with that before it asks whether there is a value.
-/// So whether the processor stops there would depend on the tests before.
+/// there, and so does the memory that a device takes hold what was there before.
+/// An option without a value keeps what lies in its place, and so does the room
+/// beside a choice. The compiler may load that, and even begin to work with it,
+/// before it asks whether there is a value. So whether the processor stops there
+/// would depend on the tests before. This empties the stack that comes next, and
+/// fills memory off it with something that is known.
 #[inline(never)]
-fn clean_stack() {
+fn clean_memory() {
     let mut below = [0u8; 1 << 20];
     std::hint::black_box(&mut below);
+    let some: Vec<_> = (4..18).map(|n| vec![LITTER; 1 << n]).collect();
+    std::hint::black_box(some);
 }
 
 /// What to do with a device: how many blocks there is something to hear, for
@@ -467,7 +524,7 @@ impl Course {
         let mut slow = f64::MAX;
         // What only this machine was slow with is not slow each time.
         for _ in 0..3 {
-            clean_stack();
+            clean_memory();
             let mut play = make();
             let mut y = [0f32; BLOCK * 2];
             // What is there from the start is remembered, and once more after
@@ -517,7 +574,8 @@ impl Course {
                 };
                 return Some(format!(
                     "works with numbers below the normal range in {met} of {SECOND} blocks, \
-                     and gives {given}, for instance {which:#010x}{more}"
+                     and gives {given}, for instance {which:#010x}{more}. The last: {}",
+                    below::last()
                 ));
             }
             slow = slow.min(worst / loud);

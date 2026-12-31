@@ -588,6 +588,8 @@ impl Studio {
         let owner = |n: u16| match self.mixer.strips.get(n as usize)?.lane {
             mixer::Lane::Track(i) => Some(Owner::Track(i)),
             mixer::Lane::Folder(_, 0) | mixer::Lane::Stem(_) => None,
+            // A track takes things for all of its layers.
+            mixer::Lane::Layer(..) | mixer::Lane::Pad(..) => None,
             mixer::Lane::Folder(_, id) | mixer::Lane::Bus(id) => Some(Owner::Bus(id)),
         };
         match hit.action {

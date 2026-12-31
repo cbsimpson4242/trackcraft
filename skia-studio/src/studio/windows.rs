@@ -376,6 +376,8 @@ pub(super) struct State {
     first: usize,
     inspector: inspector::Inspector,
     strips: (usize, usize),
+    /// What its mixer looks at beside the strips.
+    beside: strips::Own,
     height: f32,
     hits: Vec<Hit>,
     hover: Option<Action>,
@@ -403,6 +405,7 @@ impl Default for State {
             first: 0,
             inspector: Default::default(),
             strips: (0, 0),
+            beside: Default::default(),
             height: 0.,
             hits: vec![],
             hover: None,
@@ -424,6 +427,9 @@ impl State {
     pub fn patch(&self) -> (bool, bool) {
         let on = self.page.tab == patch::PAGE;
         (on, on && self.page.patch.settles())
+    }
+    pub fn beside(&self) -> &strips::Own {
+        &self.beside
     }
     pub fn viewer(&self) -> &device::Viewer {
         &self.page.viewer
@@ -847,6 +853,7 @@ impl Studio {
         swap(&mut self.inspector, &mut o.inspector);
         swap(&mut self.mixer.left, &mut o.strips.0);
         swap(&mut self.mixer.shown, &mut o.strips.1);
+        swap(&mut self.mixer.own, &mut o.beside);
         swap(&mut self.desk.height, &mut o.height);
         swap(&mut self.hits, &mut o.hits);
         swap(&mut self.hover, &mut o.hover);
@@ -898,7 +905,7 @@ impl Studio {
         self.trade_shell(&mut shell);
         self.windows.seat = Some((w, p));
         // Its mixer may have other strips.
-        if self.mixer.stems.on != self.layout.stems {
+        if self.mixer.stems.on != self.layout.stems || self.mixer.built != self.strips_built() {
             self.mixer_refresh();
         }
     }
@@ -947,6 +954,7 @@ impl Studio {
                 p.own.page.bounced = None;
                 p.own.page.viewer.rest();
                 p.own.page.nest = Default::default();
+                p.own.beside = Default::default();
                 p.own.mark = None;
             }
         }
@@ -2107,6 +2115,7 @@ impl Studio {
             || self.drag.as_ref().is_some_and(clip)
             || self.drag.is_none() && self.arrange.carries_row()
             || self.mixer.carried().is_some()
+            || self.mixer.borne().is_some()
     }
     /// The pane of this program under a point of window `w`, in the same
     /// window or in another, if what is dragged can be let go there.
@@ -2123,7 +2132,7 @@ impl Studio {
                 false => &self.windows.list[w].panes[p].own.hits,
             };
             let slot = self.live.grab.is_some();
-            let strip = self.mixer.carried().is_some();
+            let strip = self.mixer.carried().is_some() || self.mixer.borne().is_some();
             hits.iter().any(|h| match h.action {
                 Action::Arrange(arrange::Part::Field) => !strip,
                 Grid(launch::Part::Area) => slot,
@@ -2477,6 +2486,7 @@ impl Studio {
             out.last = Some(Tab::Mixer);
             out.own.layout = from.own.layout.clone();
             out.own.strips = from.own.strips;
+            out.own.beside = take(&mut from.own.beside);
             from.own.layout.kind = layout::Kind::Arrange;
         } else if from.own.focus || from.own.inspector.focus {
             out.show = Show::Upper;

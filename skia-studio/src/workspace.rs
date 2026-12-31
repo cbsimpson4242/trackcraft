@@ -112,6 +112,8 @@ mod slices;
 mod strands;
 #[path = "workspace/start.rs"]
 mod start;
+#[path = "workspace/strips.rs"]
+mod strips_more;
 #[path = "workspace/templates.rs"]
 pub mod templates;
 #[path = "workspace/stretch.rs"]
@@ -838,6 +840,7 @@ fn fader(
     d.hit(a, x - 40., y - 12., 58., h + 24.);
     let x = d.px(x);
     for (label, gain) in [
+        ("+12", 3.981),
         ("+6", 2.),
         ("+3", 1.4125),
         ("0", 1.),
@@ -853,7 +856,7 @@ fn fader(
         d.rect(x - 16., ty, 32., 1., 0., c);
         // A low fader has no room for every number of its scale.
         let near = |g: f32| (gain - g).abs() * h / max < 10.;
-        if room::on() && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
+        if (room::on() || max > 2.) && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
             continue;
         }
         d.right(
@@ -1013,7 +1016,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         let c = if v.input_peak > 1. { HOT } else { TEXT };
         d.right(ix + 68., 17., 10., &db(v.input_peak as f64), c);
     }
-    level(d, ix, 26., 16, v.input_peak);
+    level(d, ix, 26., 16, v.input_peak, v.studio.law().gain(v.input_peak));
     let left = x;
     let x = x + 286.;
     d.rect(x, 7., 262., 38., 5., BAR_EDGE);
@@ -1087,18 +1090,19 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32) {
     let peak = v.master_peak;
     let c = if peak > 1. { HOT } else { TEXT };
     d.right(x + 148., 13., 10., &db(peak as f64), c);
-    level(d, x + 33., 20., 28, peak);
-    for (label, g) in [("-36", -36f32), ("-18", -18.), ("-6", -6.), ("0", 0.)] {
-        let tx = x + 35. + (g + 54.) / 60. * 112.;
+    let law = v.studio.law();
+    level(d, x + 33., 20., 28, peak, law.gain(peak));
+    for (g, label) in law.few() {
+        let tx = x + 35. + law.at(*g) * 112.;
         d.rect(tx, 32., 1., 3., 0., FAINT);
         d.center(tx, 40., 9., label, DIM);
     }
     d.hit(Action::Master, x - 2., 8., 34., 36.);
 }
 /// Horizontal meter in a well, `4 * n + 4` wide.
-fn level(d: &mut Draw<'_>, x: f32, y: f32, n: usize, peak: f32) {
+fn level(d: &mut Draw<'_>, x: f32, y: f32, n: usize, peak: f32, at: f32) {
     d.rect(x, y, n as f32 * 4. + 4., 11., 2., INK);
-    let (at, gap) = (meter_at(peak), d.unit().0);
+    let gap = d.unit().0;
     for i in 0..n {
         let t = (i + 1) as f32 / n as f32;
         let on = peak > 0.002 && at >= t - 0.5 / n as f32;
@@ -2530,7 +2534,7 @@ fn hint(a: Action) -> &'static str {
         }
         Action::Mute(_) => "Mute this track",
         Action::Solo(_) => {
-            "Solo this track, Shift+click it alone, right-click keeps it from being silenced"
+            "Solo this track, Shift+click it alone, Ctrl+click beside others, right-click keeps it from being silenced"
         }
         Action::Volume(_) => {
             "Drag up or down to set track volume. In the mixer, right-click sets 0 dB"

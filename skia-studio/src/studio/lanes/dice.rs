@@ -21,7 +21,7 @@ type Aimed = Vec<(Owner, Param, Vec<u64>)>;
 impl Studio {
     /// The selected points, or those in marked time. With `all` a lane without
     /// either has all of its points in it.
-    fn strand_aimed(&self, all: bool) -> Aimed {
+    fn dice_aimed(&self, all: bool) -> Aimed {
         let l = &self.arrange.strands;
         let times = |o: Owner, p: &Param, (a, b): (u64, u64)| -> Vec<u64> {
             let points = self.strand_points(o, p);
@@ -49,7 +49,7 @@ impl Studio {
     /// How far the points that are meant may land from their values.
     pub(in crate::studio) fn strand_spreads(&self) -> Vec<f32> {
         let mut out = vec![];
-        for (owner, param, times) in self.strand_aimed(false) {
+        for (owner, param, times) in self.dice_aimed(false) {
             let points = self.strand_points(owner, &param);
             let mine = points.iter().filter(|p| times.binary_search(&p.at).is_ok());
             out.extend(mine.map(Point::spread));
@@ -57,7 +57,7 @@ impl Studio {
         out
     }
     fn strand_diced(&self) -> bool {
-        self.strand_aimed(true).iter().any(|(o, p, times)| {
+        self.dice_aimed(true).iter().any(|(o, p, times)| {
             let points = self.strand_points(*o, p);
             let mut mine = points.iter().filter(|p| times.binary_search(&p.at).is_ok());
             mine.any(|p| p.dice.some())
@@ -65,7 +65,7 @@ impl Studio {
     }
     /// Why a key for ranges has nothing to do. `wants` ranges that are there.
     pub(super) fn strand_range_refusal(&self, wants: bool) -> Option<&'static str> {
-        let all = self.strand_aimed(wants);
+        let all = self.dice_aimed(wants);
         if all.iter().any(|a| a.1 == Param::Tempo) {
             return Some(TEMPO);
         }
@@ -84,7 +84,7 @@ impl Studio {
             anyhow::bail!(why);
         }
         let mut edits: Edits = vec![];
-        for (n, (owner, param, times)) in self.strand_aimed(false).into_iter().enumerate() {
+        for (n, (owner, param, times)) in self.dice_aimed(false).into_iter().enumerate() {
             let steps = self.strand_scale(owner, &param).map_or(0, |s| s.steps());
             let points = self.strand_points(owner, &param);
             let out = widened(&points, &times, turn(steps)?, chance() ^ n as u32);
@@ -124,7 +124,7 @@ impl Studio {
             anyhow::bail!(why);
         }
         let mut edits: Edits = vec![];
-        for (n, (owner, param, times)) in self.strand_aimed(true).into_iter().enumerate() {
+        for (n, (owner, param, times)) in self.dice_aimed(true).into_iter().enumerate() {
             let mut points = self.strand_points(owner, &param).into_owned();
             f(&mut points, &times, chance() ^ n as u32);
             edits.push((owner, param, points));
@@ -146,7 +146,7 @@ impl Studio {
     }
     /// The same for a single one, by what it may come to.
     fn strand_range_text(&self) -> Option<String> {
-        let all = self.strand_aimed(false);
+        let all = self.dice_aimed(false);
         let (owner, param, times) = all.first()?;
         let points = self.strand_points(*owner, param);
         let i = points.binary_search_by_key(times.first()?, |p| p.at).ok()?;
@@ -177,7 +177,7 @@ impl Studio {
             }
             let (low, high) = p.reach();
             for (v, up) in [(high, true), (low, false)] {
-                let (dx, dy) = (self.strand_x(p.at) - x, self.strand_height_of(n, v) - y);
+                let (dx, dy) = (self.strand_x(n, p.at) - x, self.strand_height_of(n, v) - y);
                 let far = dx.abs().max(dy.abs());
                 // The point itself is closer than an end that lies on it.
                 let own = (self.strand_height_of(n, p.value) - y).abs();

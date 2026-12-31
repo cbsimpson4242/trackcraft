@@ -19,7 +19,21 @@ type Curves = Vec<(Owner, Param)>;
 impl Studio {
     /// The rule for a lane that is about to be opened, if it is a new one.
     pub(in crate::studio) fn lane_new_rule(&self, owner: Owner, param: &Param) -> Option<Rule> {
-        let s = &self.now.session;
+        self.lane_rule_in(&self.now.session, owner, param)
+    }
+    /// A curve got other points since this project. If it began without a lane
+    /// that was opened for it, as those below the strips of the mixer do, it
+    /// gets the rule of new lanes now.
+    pub(super) fn lane_begun(&mut self, was: &Session, owner: Owner, param: &Param) {
+        if let Some(rule) = self.lane_rule_in(was, owner, param) {
+            let s = &mut self.now.session;
+            let shelf = s.shelf(owner);
+            if shelf.at(param).is_none() && shelf.rule(param).is_none() {
+                s.with_shelf(owner, |f| f.set_rule(param, Some(rule)));
+            }
+        }
+    }
+    fn lane_rule_in(&self, s: &Session, owner: Owner, param: &Param) -> Option<Rule> {
         let shelf = s.shelf(owner);
         let known = shelf.at(param).is_some() || shelf.rule(param).is_some();
         let drawn = || auto::points(s, owner, param).is_some_and(|p| !p.is_empty());

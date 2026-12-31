@@ -1093,7 +1093,7 @@ impl Studio {
     // ------------------------------------------------------------------- moves
 
     /// Take the chosen devices to another place, in any chain.
-    pub(super) fn nest_carry(&mut self, rows: Vec<Row>, to: Place) -> Result<()> {
+    pub(in crate::studio) fn nest_carry(&mut self, rows: Vec<Row>, to: Place) -> Result<()> {
         let names = match rows.as_slice() {
             [] => anyhow::bail!(NOTHING),
             [r] => r.name.clone(),

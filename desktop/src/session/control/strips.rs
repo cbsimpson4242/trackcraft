@@ -119,10 +119,13 @@ impl Book {
                 Some(Whose::Bus(id)) => bus(id).map(|id| Some(Whose::Bus(id))),
                 None => Some(None),
             };
-            let param = match s.param {
-                Param::Send(id) => bus(id).map(Param::Send),
-                ref p => Some(p.clone()),
-            };
+            let mut param = Some(s.param.clone());
+            if let Some(id) = param.as_mut().and_then(Param::sends_to_mut) {
+                match bus(*id) {
+                    Some(new) => *id = new,
+                    None => param = None,
+                }
+            }
             match of.zip(param) {
                 Some((of, param)) => (s.of, s.param) = (of, param),
                 None => *slot = None,
@@ -264,7 +267,7 @@ impl Session {
         })
     }
     /// Every slot of folders and of the project.
-    fn far_slots(&mut self) -> impl Iterator<Item = &mut Option<Slot>> {
+    pub(in crate::session) fn far_slots(&mut self) -> impl Iterator<Item = &mut Option<Slot>> {
         let folders = self.folders.iter_mut().map(|f| &mut f.remotes);
         let books = folders.chain([&mut self.routing.master.remotes]);
         books.flat_map(|b| &mut b.0).flat_map(|p| &mut p.slots)

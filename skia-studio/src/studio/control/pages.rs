@@ -92,7 +92,7 @@ fn yes(on: bool) -> &'static str {
         "Off"
     }
 }
-pub(super) fn around(i: usize, d: i32, n: usize) -> usize {
+pub(in crate::studio) fn around(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
 /// Another of several names, or none, in a circle.

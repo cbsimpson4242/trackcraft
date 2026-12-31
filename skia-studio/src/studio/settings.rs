@@ -79,6 +79,13 @@ choices! {
     }
 }
 choices! {
+    /// What becomes of other solos with a new one.
+    Solos {
+        #[default] Add "Join others",
+        Alone "One at a time",
+    }
+}
+choices! {
     /// Height of the rows of the arrangement.
     Rows {
         Small "Small",
@@ -195,6 +202,19 @@ choices! {
         Pan "Moves the view",
     }
 }
+choices! {
+    /// How the height of a meter goes with the level, see `strips/law.rs`.
+    Law {
+        /// The same height for each decibel, from -54 up.
+        #[default] Even "Even steps",
+        /// The same from -90 up, for quiet music.
+        Deep "Even, down to -90",
+        /// Half of the height for the upper twenty decibels.
+        Upper "Wide at the top",
+        /// Zero stands twenty decibels below full scale.
+        Twenty "Zero at -20 dB",
+    }
+}
 /// The entry before or after one of a list whose ends meet.
 pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
@@ -217,6 +237,7 @@ pub struct Settings {
     pub on_clip: OnClip,
     pub on_track: OnTrack,
     pub new_lanes: NewLanes,
+    pub solos: Solos,
     /// Piano roll: grid, length and velocity of new notes, in ticks.
     pub grid: u32,
     pub length: u32,
@@ -271,6 +292,8 @@ pub struct Settings {
     pub feel: crate::touch::pen::Feel,
     pub barrel: Barrel,
     pub tilt: bool,
+    /// The mixer: the law of the meters.
+    pub law: Law,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -289,6 +312,7 @@ impl Default for Settings {
             on_clip: Default::default(),
             on_track: Default::default(),
             new_lanes: Default::default(),
+            solos: Default::default(),
             grid: session::STEP,
             length: session::STEP,
             velocity: 96,
@@ -323,6 +347,7 @@ impl Default for Settings {
             feel: Default::default(),
             barrel: Default::default(),
             tilt: false,
+            law: Default::default(),
             other: Map::new(),
         }
     }
@@ -670,6 +695,7 @@ impl Studio {
                 s.follow.name(),
                 s.follow != Follow::Off,
             ),
+            tool("Playing", "Solos", s.solos.name(), s.solos != Solos::Add),
             tool("Playing", "Snap at first", on(s.snap), s.snap),
             tool("Playing", "Loop at first", on(s.looping), s.looping),
             tool(
@@ -730,6 +756,7 @@ impl Studio {
         ]
         .into_iter()
         .chain(self.display_tools())
+        .chain([tool("Displays", "Meter law", s.law.name(), false)])
         .collect()
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -774,6 +801,8 @@ impl Studio {
             (_, "Space") => self.prefer(|s| s.pause.step(d)),
             (_, "Stop") => self.prefer(|s| s.stop.step(d)),
             (_, "Follow playhead") => self.prefer(|s| s.follow.step(d)),
+            (_, "Meter law") => self.prefer(|s| s.law.step(d)),
+            (_, "Solos") => self.prefer(|s| s.solos.step(d)),
             (_, "Snap at first") => self.prefer(|s| s.snap = !s.snap),
             (_, "Loop at first") => self.prefer(|s| s.looping = !s.looping),
             (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),

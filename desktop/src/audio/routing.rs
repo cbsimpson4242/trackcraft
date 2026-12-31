@@ -46,7 +46,11 @@ mod align_tests;
 mod edit;
 mod order;
 pub(super) mod shared;
-use super::{cells::Row, plugins::Tap as Ear};
+use super::{
+    cells::Row,
+    plugins::Tap as Ear,
+    rig::sends::{sent, To},
+};
 use align::Waits;
 pub use edit::{Place, Watched};
 use order::{sorted, Ids};
@@ -300,7 +304,7 @@ impl Routing {
             })
             && (self.main == 0 || known(self.main))
             && self.master.valid()
-            && plan(self, &[], &[]).is_ok()
+            && plan(self, &[], &[], &[]).is_ok()
     }
     pub fn is_default(&self) -> bool {
         *self == Self::default()
@@ -343,7 +347,11 @@ impl Routing {
 pub fn check(s: &Session) -> Result<()> {
     s.check_posts()?;
     let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
-    plan(&s.routing, &channels, &ears(s)).map(|_| ())
+    plan(&s.routing, &channels, &ears(s), &spouts(s)).map(|_| ())
+}
+/// Where the layers of each track's instrument send to.
+fn spouts(s: &Session) -> Vec<Vec<To>> {
+    s.tracks.iter().map(|t| sent(&t.lane)).collect()
 }
 /// Everything that is part of what these channels sound like, by position with
 /// the tracks first and the buses behind them: the channels themselves, what
@@ -355,7 +363,7 @@ pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec
     let tracks = channels.len();
     let ids = Ids::new(channels.iter().map(|c| c.id));
     let track = |id: u16| ids.at(id);
-    let (links, _) = plan(&s.routing, &channels, &ears(s))?;
+    let (links, _) = plan(&s.routing, &channels, &ears(s), &spouts(s))?;
     let mut from = vec![vec![]; links.len()];
     for (k, l) in links.iter().enumerate() {
         if let Out::Node(to) = l.out {
@@ -442,6 +450,9 @@ pub fn remove_bus(s: &mut Session, id: u16) -> Result<()> {
     for t in &mut s.tracks {
         let c = &mut t.lane.routing;
         repair(&mut c.output, &mut c.sends, &mut c.dynamics);
+        if t.lane.rig.is_some() {
+            t.lane.lanes_mut(&mut |l| l.routing.sends.retain(|s| s.bus != id));
+        }
     }
     Ok(())
 }
@@ -478,10 +489,13 @@ enum Out {
 }
 struct Links {
     out: Out,
-    /// Destination, level and pre-fader tap.
+    /// Destination, level and pre-fader tap. Behind its own sends come those of
+    /// the layers in its instrument, whose levels are in what they bring.
     sends: Vec<(usize, f32, bool)>,
-    /// The bus each of them goes to.
+    /// The bus each of its own goes to.
     buses: Vec<u16>,
+    /// What the others bring.
+    spouts: Vec<To>,
     key: Option<usize>,
     /// What plug-ins listen to, and whether ahead of its fader.
     ears: Vec<(Ear, usize)>,
@@ -494,6 +508,7 @@ fn plan(
     routing: &Routing,
     channels: &[&Channel],
     heard: &[Vec<Ear>],
+    inner: &[Vec<To>],
 ) -> Result<(Vec<Links>, Vec<usize>)> {
     let first = channels.len();
     let (buses, tracks) = (routing.ids(), Ids::new(channels.iter().map(|c| c.id)));
@@ -524,13 +539,22 @@ fn plan(
             .map(|s| s.bus)
             .filter(|&bus| node(bus).is_some())
             .collect(),
+        spouts: vec![],
         key: source(d.key),
     };
     let none = vec![];
     let ears = |i: usize| heard.get(i).unwrap_or(&none);
     let tracks = channels.iter().enumerate();
     let mut links: Vec<_> = tracks
-        .map(|(i, c)| link(c.output, &c.sends, &c.dynamics, ears(i)))
+        .map(|(i, c)| {
+            let mut l = link(c.output, &c.sends, &c.dynamics, ears(i));
+            for &to in inner.get(i).into_iter().flatten() {
+                let bus = node(to.0);
+                l.sends.extend(bus.map(|b| (b, 1., to.1)));
+                l.spouts.extend(bus.map(|_| to));
+            }
+            l
+        })
         .collect();
     links.extend(routing.buses.iter().map(|b| {
         let ears = crate::session::hosted::keys(&b.effects);
@@ -599,7 +623,10 @@ impl Strip {
                 ),
                 wet: vec![0.; BLOCK * 2],
             }),
-            sends: links.buses.iter().map(|&b| find(Param::Send(b))).collect(),
+            sends: {
+                let own = links.buses.iter().map(|&b| find(Param::Send(b)));
+                own.chain(links.spouts.iter().map(|_| None)).collect()
+            },
             response: automation::take(lines, |p| matches!(p, Param::Sidechain(_))),
             side: f64::NAN,
             sides: [0.; 4],
@@ -687,6 +714,10 @@ struct Node {
     post: Vec<f32>,
     /// What comes ahead of its devices, if someone listens to that.
     raw: Vec<f32>,
+    /// What layers of its instrument send, in the order of `Links::spouts`, and
+    /// how far these are open while the track is muted.
+    spouts: Vec<Vec<f32>>,
+    hush: Option<f32>,
     level: [f32; 2],
     /// Deepest reduction in the last block, in dB.
     worst: f32,
@@ -715,6 +746,14 @@ struct Node {
     bare: Option<Vec<f32>>,
     /// The trim of its stem type.
     trim: trim::Hold,
+}
+/// What the layers send behind the fader takes it as well, one frame at a time.
+fn lead(spouts: &mut [Vec<f32>], taps: &[To], i: usize, m: [f32; 4]) {
+    for (x, _) in spouts.iter_mut().zip(taps).filter(|x| !x.1 .1) {
+        let [a, b] = [x[2 * i], x[2 * i + 1]];
+        x[2 * i] = m[0] * a + m[1] * b;
+        x[2 * i + 1] = m[2] * a + m[3] * b;
+    }
 }
 /// The gain of every frame on a straight way over one block.
 fn ramp([from, to]: [f32; 2], frames: usize) -> impl Iterator<Item = f32> {
@@ -763,6 +802,9 @@ impl Node {
             self.pre[..frames * 2].fill(0.);
             self.post[..frames * 2].fill(0.);
         }
+        if !self.spouts.is_empty() {
+            self.hush(frames);
+        }
         self.waits.early[0].run(&mut self.pre[..frames * 2]);
         self.waits.early[1].run(&mut self.post[..frames * 2]);
     }
@@ -772,6 +814,42 @@ impl Node {
             let own = &mut self.raw[..raw.len()];
             own.copy_from_slice(raw);
             self.waits.raw.run(own);
+        }
+    }
+    /// What layers of its instrument send to a bus, ahead of `load`.
+    fn load_spout(&mut self, to: To, sound: &[f32]) {
+        let at = self.links.spouts.iter().position(|t| *t == to);
+        if let Some(own) = at.and_then(|k| self.spouts.get_mut(k)) {
+            own[..sound.len()].copy_from_slice(sound);
+        }
+    }
+    /// The mixer mutes the track. This has not come through there.
+    fn hush(&mut self, frames: usize) {
+        let to = if self.controls.mute { 0. } else { 1. };
+        let from = self.hush.replace(to).unwrap_or(to);
+        for (own, wait) in self.spouts.iter_mut().zip(&mut self.waits.spouts) {
+            let own = &mut own[..frames * 2];
+            if (from, to) != (1., 1.) {
+                for (f, gain) in own.chunks_exact_mut(2).zip(ramp([from, to], frames)) {
+                    f[0] *= gain;
+                    f[1] *= gain;
+                }
+            }
+            wait.run(own);
+        }
+    }
+    /// Those behind the fader.
+    fn behind(&mut self) -> impl Iterator<Item = &mut Vec<f32>> {
+        let taps = self.links.spouts.iter();
+        let own = self.spouts.iter_mut().zip(taps).filter(|x| !x.1 .1);
+        own.map(|x| x.0)
+    }
+    /// The signal of a send, by its place.
+    fn tap(&self, s: usize, early: bool) -> &[f32] {
+        match (s.checked_sub(self.links.buses.len()), early) {
+            (Some(k), _) => &self.spouts[k],
+            (_, true) => &self.pre,
+            _ => &self.post,
         }
     }
     /// The signal that someone listens to.
@@ -853,9 +931,11 @@ impl Node {
                 f[1] *= g;
             }
             if !bus {
-                for (f, g) in n.post.chunks_exact_mut(2).zip(gains) {
-                    f[0] *= g;
-                    f[1] *= g;
+                for x in std::iter::once(&mut n.post).chain(&mut n.spouts) {
+                    for (f, g) in x.chunks_exact_mut(2).zip(gains) {
+                        f[0] *= g;
+                        f[1] *= g;
+                    }
                 }
             }
         }
@@ -875,6 +955,11 @@ impl Node {
             }
         }
         // Behind its own fader and all that moves it.
+        for (x, to) in n.spouts.iter_mut().zip(&n.links.spouts) {
+            if !to.1 {
+                n.trim.pass(&master.trims, n.waits.own, x);
+            }
+        }
         n.trim.apply(&master.trims, n.waits.own, &mut n.post);
         n.level = [0.; 2];
         if n.open || n.open_sends.contains(&true) {
@@ -889,10 +974,14 @@ impl Node {
         }
     }
     fn scale(&mut self, gains: &[f32; BLOCK]) {
-        for (f, g) in self.post.chunks_exact_mut(2).zip(gains) {
-            f[0] *= g;
-            f[1] *= g;
-        }
+        let by = |x: &mut [f32]| {
+            for (f, g) in x.chunks_exact_mut(2).zip(gains) {
+                f[0] *= g;
+                f[1] *= g;
+            }
+        };
+        by(&mut self.post);
+        self.behind().for_each(|x| by(x));
     }
     /// Keep what stems and the master read, where that has to wait.
     fn print(&mut self, silence: &[f32], frames: usize) {
@@ -979,10 +1068,14 @@ impl Node {
             bare[..count * 2].copy_from_slice(pre);
         }
         if strip.mute.is_some() {
-            for (f, at) in pre.chunks_exact_mut(2).zip(frames(spans)) {
+            for (i, (f, at)) in pre.chunks_exact_mut(2).zip(frames(spans)).enumerate() {
                 let gate = strip.mute(at);
                 f[0] *= gate;
                 f[1] *= gate;
+                for x in &mut self.spouts {
+                    x[2 * i] *= gate;
+                    x[2 * i + 1] *= gate;
+                }
             }
         }
     }
@@ -995,10 +1088,11 @@ impl Node {
                     .chunks_exact_mut(2)
                     .zip(self.pre.chunks_exact(2))
                     .take(frames);
-                for ((y, x), at) in pairs.zip(times) {
+                for (i, ((y, x), at)) in pairs.zip(times).enumerate() {
                     let m = strip.matrix(at);
                     y[0] = m[0] * x[0] + m[1] * x[1];
                     y[1] = m[2] * x[0] + m[3] * x[1];
+                    lead(&mut self.spouts, &self.links.spouts, i, m);
                     self.gain = Some(m);
                 }
                 return;
@@ -1023,6 +1117,10 @@ impl Node {
             };
             y[0] = m(0) * x[0] + m(1) * x[1];
             y[1] = m(2) * x[0] + m(3) * x[1];
+            if !self.spouts.is_empty() {
+                let m = std::array::from_fn(m);
+                lead(&mut self.spouts, &self.links.spouts, i, m);
+            }
         }
     }
 }
@@ -1067,7 +1165,7 @@ impl Router {
             "Invalid routing"
         );
         let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
-        let (links, order) = plan(&s.routing, &channels, &ears(s))?;
+        let (links, order) = plan(&s.routing, &channels, &ears(s), &spouts(s))?;
         let tracks = channels.len();
         let mut lines: Vec<_> = (0..tracks)
             .map(Owner::Track)
@@ -1091,7 +1189,11 @@ impl Router {
         let mut early: Vec<_> = links
             .iter()
             .zip(&lines)
-            .map(|(l, c)| l.sends.iter().any(|s| s.2) || c.iter().any(|c| ahead.contains(&c.param)))
+            .map(|(l, c)| {
+                l.sends.iter().any(|s| s.2)
+                    || !l.spouts.is_empty()
+                    || c.iter().any(|c| ahead.contains(&c.param))
+            })
             .collect();
         let mut kernel = None;
         let dynamics: Vec<_> = channels
@@ -1155,6 +1257,8 @@ impl Router {
                     None => channels[i].safe,
                 },
                 open_sends: vec![true; links.sends.len()],
+                spouts: links.spouts.iter().map(|_| vec![0.; BLOCK * 2]).collect(),
+                hush: None,
                 links,
                 fader: i >= tracks || early[i] || s.outs_of(i) > 0,
                 shared: i < tracks && s.outs_of(i) > 0,
@@ -1271,6 +1375,7 @@ impl Router {
                 new.reduction = old.reduction;
             }
             new.gain = old.gain;
+            new.hush = old.hush;
             new.tap = old.tap;
             new.trim.follow(&old.trim);
             if let (Some(a), Some(b)) = (&mut new.modulation, &mut old.modulation) {
@@ -1429,6 +1534,10 @@ impl Router {
     pub fn load_raw(&mut self, i: usize, raw: &[f32]) {
         self.nodes[i].load_raw(raw);
     }
+    /// What layers of its instrument send, ahead of `load`.
+    pub fn load_spout(&mut self, i: usize, to: To, sound: &[f32]) {
+        self.nodes[i].load_spout(to, sound);
+    }
     /// A track's post-fader signal as the older groups should see it.
     pub fn track(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
@@ -1505,6 +1614,8 @@ impl Router {
         // Lend the buffers out so another node can be written. Moves only.
         let pre = std::mem::take(&mut self.nodes[i].pre);
         let post = std::mem::take(&mut self.nodes[i].post);
+        let spouts = std::mem::take(&mut self.nodes[i].spouts);
+        let own = self.nodes[i].links.buses.len();
         if let (Out::Node(to), true) = (self.nodes[i].links.out, self.nodes[i].open) {
             let pair = self.nodes.get_disjoint_mut([i, to]);
             let [n, to] = pair.expect("no node feeds itself");
@@ -1518,7 +1629,11 @@ impl Router {
                 continue;
             }
             let (to, level, early) = self.nodes[i].links.sends[s];
-            let tap = if early { &pre } else { &post };
+            let tap = match (s.checked_sub(own), early) {
+                (Some(k), _) => &spouts[k],
+                (_, true) => &pre,
+                _ => &post,
+            };
             // Lent out for the same reason.
             let mut strip = self.nodes[i].strip.take();
             let line = strip.as_mut().and_then(|x| x.sends[s].as_mut());
@@ -1542,6 +1657,7 @@ impl Router {
         }
         self.nodes[i].pre = pre;
         self.nodes[i].post = post;
+        self.nodes[i].spouts = spouts;
     }
 
     pub fn len(&self) -> usize {

@@ -110,6 +110,10 @@ pub mod instruments;
 #[allow(unused_imports)] // Classic does not show it.
 pub mod io;
 pub mod levels;
+#[allow(dead_code)] // Classic has no tall meters.
+pub mod ears;
+#[allow(dead_code)] // Classic does not unfold instruments.
+pub mod within;
 #[allow(dead_code)] // Classic does not show it.
 pub mod load;
 #[allow(dead_code)] // Classic plays these controls but does not show them.
@@ -479,6 +483,7 @@ impl Source {
         self.outs.iter_mut().for_each(hosted::Outs::begin);
         self.raw.iter_mut().for_each(|r| r.begin(dst.len()));
         self.aside.iter_mut().for_each(|a| a.ask(dst.len()));
+        self.begin_spouts(dst.len());
         self.read(span, dst)?;
         self.outs.iter_mut().for_each(|o| o.finish(dst.len()));
         if let Some(inserts) = &mut self.inserts {
@@ -1021,6 +1026,13 @@ impl Graph {
         stretches(&mut self.spans, &self.sections, clock, now, frames);
         self.desk.run(&self.spans, frames);
         if let Some(router) = &mut self.router {
+            for (i, source) in sources.iter_mut().enumerate() {
+                for s in source.spouts() {
+                    if let Some(raw) = &mut s.late {
+                        router.load_spout(i, s.to, raw.take(frames));
+                    }
+                }
+            }
             router.load(&self.mixer, &self.spans, frames);
             for (i, source) in sources.iter_mut().enumerate() {
                 if let Some(raw) = &mut source.raw {
@@ -1852,6 +1864,7 @@ impl Playback {
                     }
                     routes.publish(graph.router.as_ref());
                     tap.hear(&graph.mixer, graph.router.as_ref(), &buf[..n]);
+                    tap.out.within.hear(&mut graph.sources, n);
                     graph.desk.trims.hear(graph.router.as_ref(), &tap.out.types);
                 }
                 if !count {

@@ -1131,13 +1131,15 @@ impl Moved {
                     p = Param::Hosted { module, id: *id };
                 }
             }
-            Param::Send(bus) => *bus = new_of(&self.buses, *bus)?,
             Param::Modulator { modulator, .. } | Param::Route { modulator, .. } => {
                 if let Some(all) = &self.modulators {
                     *modulator = new_of(all, *modulator)?;
                 }
             }
             _ => {}
+        }
+        if let Some(bus) = p.sends_to_mut() {
+            *bus = new_of(&self.buses, *bus)?;
         }
         Some(p)
     }
@@ -1412,11 +1414,15 @@ impl Session {
         });
         let mut moved = Moved::default();
         for (id, name) in &rack.buses {
-            let mut all = self.routing.buses.iter();
-            if let Some(b) = all.find(|b| b.name.eq_ignore_ascii_case(name)) {
+            let all = self.routing.buses.iter();
+            let mut all = all.filter(|b| b.name.eq_ignore_ascii_case(name));
+            // Of several with that name the very same one, if it is here.
+            let first = all.clone().find(|b| b.id == *id).or_else(|| all.next());
+            if let Some(b) = first {
                 moved.buses.push((*id, b.id));
             }
         }
+        done.lost.extend(rack.lead_sends(&moved.buses));
         // An effect goes among the sound devices, unless the track has one in
         // its own place already.
         if old != Some(Which::Plugin) && old != Some(Which::All) {
@@ -1557,7 +1563,7 @@ impl Session {
                     let between =
                         |p: &Param| matches!(p, Param::Modulator { .. } | Param::Route { .. });
                     list.filter(|r| !between(&r.to) && m.param(&r.to).is_none())
-                        .filter(|r| !matches!(r.to, Param::Send(_)))
+                        .filter(|r| r.to.sends_to().is_none())
                         .map(|r| r.label.clone())
                         .collect::<Vec<_>>()
                 };
@@ -1568,6 +1574,9 @@ impl Session {
                     |p| match p {
                         // These have their names here already.
                         Param::Send(_) => Some(p.clone()),
+                        Param::Within { .. } if p.sends_to().is_some() => {
+                            moved.rig.then(|| p.clone())
+                        }
                         p => moved.param(p),
                     },
                 )

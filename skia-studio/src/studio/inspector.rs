@@ -1799,6 +1799,26 @@ impl Studio {
             m.on = flip(m.on)?;
             return Ok(());
         }
+        if f == Field::Solo && self.solo_ends() {
+            let folder = self.arrange.folder;
+            let bus = folder.and_then(|id| s.folder(id)).map(|f| f.bus);
+            let tracks = match folder {
+                Some(_) => vec![],
+                None => self.chosen().0,
+            };
+            ensure!(bus != Some(0), "This folder has no bus");
+            // Off is what it always was, and so is on where it is on alone.
+            let turned = match change {
+                Change::Set(t) => switch(t)?,
+                _ => flip(false)?,
+            };
+            if turned && !solos::only(s, &tracks, bus) && matches!(change, Change::Set(_)) {
+                solos::only(s, &tracks, bus);
+            }
+            if turned || !matches!(change, Change::Set(_)) {
+                return Ok(());
+            }
+        }
         if let Some(id) = self.arrange.folder {
             let folder = s.folder_mut(id).context("This folder is gone")?;
             match f {

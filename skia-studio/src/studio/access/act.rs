@@ -251,6 +251,8 @@ impl Studio {
                 M::Group(n) => (Some(n as usize), S::Group),
                 M::Send(n, k) => (Some(n as usize), S::Send(k as usize)),
                 M::Insert(n, k) => (Some(n as usize), S::Insert(k as usize)),
+                M::Knob(n, k) => (Some(n as usize), S::Knob(k as usize)),
+                M::Page(n, _) => (Some(n as usize), S::Page),
                 M::Desk(k) => (Some(last), S::Desk(k as usize)),
                 M::Law => (Some(last), S::Law),
                 M::Master => (Some(last), S::Volume),

@@ -2,17 +2,21 @@
 //! The mixer, in the lower panel or in the whole window. It shows as much of a
 //! strip as its height allows: inserts and sends appear once the fader has
 //! room to spare. The strips are made in `studio/mixer.rs`.
-use super::*;
+use super::{strips_more as more_of, *};
+use crate::studio::strips::pictures::END;
 use crate::studio::mixer::{Lane, Level, Part, Spot, Strip};
 #[path = "stemview.rs"]
 mod stemview;
 
-fn strip_w() -> f32 {
-    room::or(96., 160.)
+fn strip_w(v: &View<'_>) -> f32 {
+    match v.studio.strips_look().tall {
+        true => room::or(140., 200.),
+        false => room::or(96., 160.),
+    }
 }
 const GAP: f32 = 4.;
 const MASTER: f32 = 168.;
-fn line_h() -> f32 {
+pub(super) fn line_h() -> f32 {
     room::or(17., 34.)
 }
 /// Height of the keys at the foot of a strip.
@@ -26,7 +30,7 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Volume(_) | Part::Master => "Drag up or down, right-click sets 0 dB",
         Part::Pan(_) => "Drag left or right, right-click centres it",
         Part::Mute(_) => "Silence this strip. Shift+click deactivates it",
-        Part::Solo(_) => "Hear only this strip and other solos",
+        Part::Solo(_) => "Hear only this strip and other solos. Shift+click for it alone, Ctrl+click always joins the others",
         Part::Cue(_) => "Hear this strip on the cue. Right-click clears every cue",
         Part::Side(_) => "Side of the crossfader. Right-click goes back one",
         Part::Desk(0) => "Crossfader. Drag, right-click centres it. Alt+click automates",
@@ -43,13 +47,14 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::AddSend(_) => "Send this strip to another bus",
         Part::Insert(..) => "Click opens it, drag moves it, right-click switches it",
         Part::Power(..) => "Turn this insert on or off. Shift+click deactivates it",
-        Part::Fold(_) => "Fold or unfold this folder",
+        Part::Fold(_) => "Fold or unfold this folder, or the layers or pads of this instrument",
         Part::Clip(_) => "Highest peak. Red once it went over 0 dB. Click clears the marks",
         Part::Loud => "Loudness of the mix since playback began. Click begins again",
         Part::Device(false) => "Audio output device. Click takes the next one",
         Part::Device(true) => "Audio input device of every track. Click takes the next one",
         Part::Bar => "Scroll through the strips",
         Part::Stems => "One strip for each stem type, or one for each track again",
+        Part::Auto(..) | Part::View(_) | Part::Knob(..) | Part::Page(..) => more_of::describe(part).unwrap_or(""),
     }
 }
 
@@ -80,17 +85,28 @@ fn cost(d: &mut Draw<'_>, x: f32, y: f32, w: f32, load: f32) {
 
 /// What a list of `all` rows shows on pages of `size`: the first row, how many,
 /// and how many are out of sight. Its pages turn with the focus.
-fn page(all: usize, size: usize, focus: Option<usize>) -> (usize, usize, usize) {
-    if all <= size {
+fn page(lines: &[usize], size: usize, focus: Option<usize>) -> (usize, usize, usize) {
+    let all = lines.len();
+    if lines.iter().sum::<usize>() <= size {
         return (0, all, 0);
     }
     if size == 0 {
         // There is only room to say so. A click still goes through them.
         return (focus.map_or(0, |k| (k + 1) % all), 0, all);
     }
-    let first = focus.unwrap_or(0).min(all - 1) / size * size;
-    let count = size.min(all - first);
-    (first, count, all - count)
+    // From one page to the next, up to that with the focus.
+    let focus = focus.unwrap_or(0).min(all - 1);
+    let (mut first, mut used) = (0, 0);
+    for (k, n) in lines.iter().enumerate() {
+        if used + n > size && k > first {
+            if k > focus {
+                return (first, k - first, all - (k - first));
+            }
+            (first, used) = (k, 0);
+        }
+        used += n;
+    }
+    (first, all - first, first)
 }
 /// The row at the end of a list that is too long. A click turns to its next
 /// page, and from the last one to the first.
@@ -106,13 +122,39 @@ fn pan_h() -> f32 {
 struct Plan {
     y: f32,
     h: f32,
+    /// Width of a strip.
+    w: f32,
+    /// The meter takes most of the height.
+    tall: bool,
     inserts: usize,
     sends: usize,
     /// Output and group rows have room.
     routes: bool,
+    /// So has a line about automation.
+    autos: bool,
+    /// Lines of a picture below the name of a device.
+    picture: usize,
+    /// Lines of the remote controls.
+    knobs: usize,
 }
 impl Plan {
-    fn new(y: f32, h: f32, strips: &[&Strip]) -> Self {
+    fn new(v: &View<'_>, y: f32, h: f32, strips: &[&Strip]) -> Self {
+        let (w, tall) = (strip_w(v), v.studio.strips_look().tall);
+        if tall {
+            let (inserts, sends, routes, autos) = (0, 0, false, false);
+            return Self {
+                y,
+                h,
+                w,
+                tall,
+                inserts,
+                sends,
+                routes,
+                autos,
+                picture: 0,
+                knobs: 0,
+            };
+        }
         // Name, pan, peak and keys, which every strip has.
         let fixed = 26. + pan_h() + 20. + key_h() + 9.;
         let mut room = h - fixed - 104.;
@@ -120,11 +162,29 @@ impl Plan {
         if routes {
             room -= 2. * line_h() + 4.;
         }
+        let autos = routes && room >= line_h();
+        if autos {
+            room -= line_h() + 1.;
+        }
         // A taller window gives a part of its height to the faders.
-        let lines = ((room * 0.62) / line_h()).floor().max(0.) as usize;
+        let pictures = v.studio.strips_look().pictures;
+        let knobs = v.studio.strips_look().knobs;
+        let share = if pictures || knobs { 0.8 } else { 0.62 };
+        let lines = ((room * share) / line_h()).floor().max(0.) as usize;
+        // The remote controls leave a few lines to inserts and sends.
+        let knobs = match knobs {
+            true if lines >= more_of::knobs::LINES + 4 => more_of::knobs::LINES,
+            true if lines >= more_of::knobs::LEAST => lines.min(more_of::knobs::LINES),
+            _ => 0,
+        };
+        let lines = lines - knobs;
+        let picture = match pictures && lines > 5 {
+            true => more_of::pictures::lines(line_h()),
+            false => 0,
+        };
         let most = |f: fn(&Strip) -> usize| strips.iter().map(|s| f(s)).max().unwrap_or(0);
         let want = (
-            most(|s| s.inserts.len()).max(1),
+            strips.iter().map(|s| lines_of(s, picture).iter().sum()).max().unwrap_or(0).max(1),
             most(|s| s.sends.len()) + 1,
         );
         let (inserts, sends) = match lines {
@@ -137,11 +197,21 @@ impl Plan {
         Self {
             y,
             h,
+            w,
+            tall,
             inserts,
             sends,
             routes,
+            autos,
+            picture,
+            knobs,
         }
     }
+}
+/// Lines that each insert of a strip takes.
+fn lines_of(s: &Strip, picture: usize) -> Vec<usize> {
+    let one = |i: &crate::studio::mixer::Insert| 1 + i.pic.map_or(0, |_| picture);
+    s.inserts.iter().map(one).collect()
 }
 
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f32) {
@@ -154,13 +224,17 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
     }
     let left = x + 8.;
     let room = w - MASTER - 24.;
-    let fit = ((room + GAP) / (strip_w() + GAP)).floor().max(1.) as usize;
+    let wide = strip_w(v);
+    let fit = ((room + GAP) / (wide + GAP)).floor().max(1.) as usize;
     let count = m.count();
     let bar = count > fit;
     if m.stems.on && !v.session.typed() {
-        let (cx, cy) = (x + (w - MASTER) / 2. + strip_w() / 2., y + h / 2.);
+        let (cx, cy) = (x + (w - MASTER) / 2. + wide / 2., y + h / 2.);
         d.center(cx, cy, 11., stemview::EMPTY, MID);
     }
+    let row = more_of::row_room(v, h);
+    let whole = h;
+    let h = h - row;
     let (sy, sh) = (y + 8., h - 16. - if bar { 10. } else { 0. });
     let first = m.left.min(count.saturating_sub(fit));
     let places = first..count.min(first + fit);
@@ -168,8 +242,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
         .map(|k| m.strip_at(k))
         .filter_map(|n| Some((n, m.strips.get(n)?)))
         .collect();
-    let plan = Plan::new(sy, sh, &shown.iter().map(|s| s.1).collect::<Vec<_>>());
+    let plan = Plan::new(v, sy, sh, &shown.iter().map(|s| s.1).collect::<Vec<_>>());
     let mut at = left;
+    let mut cells = vec![];
     let mut of = None;
     for (n, s) in shown {
         match m.group(n) {
@@ -181,9 +256,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
         }
         // An open type and all of its strips are under one line.
         if let Some(c) = of {
-            d.rect(at, sy - 5., strip_w() + GAP, 2., 0., c);
+            d.rect(at, sy - 5., wide + GAP, 2., 0., c);
         }
-        at += strip_w() + GAP;
+        cells.push((n, at, wide));
+        at += wide + GAP;
     }
     if bar {
         let (by, bw) = (y + h - 14., room - GAP);
@@ -202,7 +278,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
         );
         d.hit(a, left, by - 3., bw, 14.);
     }
-    master(d, v, x + w - MASTER - 8., sy, h - 16.);
+    let right = x + w - MASTER - 8.;
+    master(d, v, right, sy, h - 16.);
+    if row > 0. {
+        cells.push((m.strips.len(), right, MASTER));
+        more_of::row(d, v, (x, y + h, w, row), &cells);
+    }
+    more_of::chooser(d, v, x, y, w - MASTER - 8., whole);
+    more_of::menu(d, v, right - 6., sy);
 }
 #[allow(clippy::too_many_arguments)]
 fn plate(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, on: bool, keys: bool, c: u32) {
@@ -252,26 +335,27 @@ fn line(
     d.hit(a, x, y - 1., w, line_h());
 }
 /// Peak and average side by side, with the held peak as a line.
-fn bars(d: &mut Draw<'_>, x: f32, y: f32, h: f32, l: Level, accent: u32) {
+fn bars(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32, l: Level, accent: u32) {
     let (x, y, _, h) = d.snap(x, y, 16., h);
+    let law = v.studio.law();
     d.rect(x - 1., y - 1., 16., h + 2., 2., INK);
     for (bx, bw, level, c) in [
         (x, 8., l.peak, accent),
         (x + 9., 5., l.rms, mix(accent, LIFT, 0.45)),
     ] {
         d.rect(bx, y, bw, h, 0., METER_WELL);
-        let tall = meter_at(level) * h;
+        let tall = law.gain(level) * h;
         if level > 0.002 {
             d.rect(bx, y + h - tall, bw, tall, 0., mix(c, INK, 0.2));
             // The last six decibels stand out.
-            let red = (meter_at(level) - meter_at(0.501)).max(0.) * h;
+            let red = (law.gain(level) - law.gain(0.501)).max(0.) * h;
             d.rect(bx, y + h - tall, bw, red, 0., mix(c, TEXT, 0.55));
         }
     }
-    let zero = y + h * (1. - meter_at(1.));
+    let zero = y + h * (1. - law.gain(1.));
     d.rect(x, zero, 14., 1., 0., FAINT);
     if l.hold > 0.002 {
-        let at = y + h * (1. - meter_at(l.hold));
+        let at = y + h * (1. - law.gain(l.hold));
         let c = if l.hold > 1. { RED } else { TEXT };
         d.rect(x, at, 8., 1., 0., c);
     }
@@ -298,15 +382,16 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     let id = n as u16;
     let part = Action::Strip;
     let m = v.mixer;
-    let keys = !v.arrange.focus && !v.inspector.focus;
+    let keys = v.studio.strips_keys();
     let main = m.at == n;
     let on = main || matches!(s.lane, Lane::Track(i) if v.arrange.tracks.contains(&i));
     let c = match s.lane {
         Lane::Track(i) => hue(v, i),
         Lane::Folder(k, _) => rows::folder_hue(v, k),
+        Lane::Layer(i, _) | Lane::Pad(i, ..) => hue(v, i),
         Lane::Bus(_) | Lane::Stem(_) => SLATE,
     };
-    let (y, w, h) = (p.y, strip_w(), p.h);
+    let (y, w, h) = (p.y, p.w, p.h);
     plate(d, x, y, w, h, on, main && keys, c);
     if s.depth > 0 {
         // Strips inside a folder carry its band along the top.
@@ -347,7 +432,12 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     };
     let ink = if heard && !s.off { TEXT } else { DIM };
     let mark = if s.stem.is_some() { stems::SIGN + 3. } else { 0. };
-    let room = x + w - 6. - nx - mark;
+    let owner = v.studio.strip_owner(n).filter(|_| track.is_some() || s.sounds());
+    let key_a = owner.filter(|o| !p.autos && (main || more_of::told(v, *o)));
+    let room = x + w - 6. - nx - mark - if key_a.is_some() { 17. } else { 0. };
+    if let Some(owner) = key_a {
+        more_of::letter(d, v, n, owner, x + w - 6. - mark - 14., y + 7.);
+    }
     stems::sign(d, s.stem.as_ref(), x + w - 6. - stems::SIGN, y + 15.);
     let name = if on { fit_bold } else { fit }(d, &s.name, 11., room);
     let long = if on {
@@ -385,9 +475,10 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         _ => None,
     });
     // A list that is too long keeps its last row to say so.
-    let long = s.inserts.len() > p.inserts;
+    let lines = lines_of(s, p.picture);
+    let long = lines.iter().sum::<usize>() > p.inserts;
     let size = p.inserts.saturating_sub(long as usize);
-    let (first, count, hidden) = page(s.inserts.len(), size, there);
+    let (first, count, hidden) = page(&lines, size, there);
     if hidden > 0 && p.inserts > 0 {
         let next = (first + count) % s.inserts.len();
         let a = part(Part::More(id, false, next as u16));
@@ -398,7 +489,8 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     }
     let shown = s.inserts.iter().enumerate().skip(first).take(count);
     for (k, i) in shown.filter(|_| p.inserts > 0) {
-        let ly = at + (k - first) as f32 * line_h();
+        let ly = at + lines[first..k].iter().sum::<usize>() as f32 * line_h();
+        let high = lines[k] as f32 * line_h();
         let a = part(Part::Insert(id, k as u16));
         // Names inside of others step to the right, as far as there is room.
         let step = (i.depth as f32 * 6.).min(iw * 0.3);
@@ -416,14 +508,27 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             focus(Spot::Insert(k)),
             ink,
         );
+        if let Some(pic) = i.pic.filter(|_| lines[k] > 1) {
+            // The name and the picture are one thing to click.
+            if let Some(h) = d.hits.last_mut() {
+                h.h = high;
+            }
+            let rim = if focus(Spot::Insert(k)) { TEXT } else { mix(RULE, FAINT, heat(v, a)) };
+            let area = (ix, ly + line_h() - 1., iw, high - line_h() - 2.);
+            more_of::pictures::draw(d, v, (n, pic), i.on && !i.off, area, rim);
+        }
         if i.off {
             let long = d.measure(&i.name, 10.).min(iw - 24.);
             rows::struck(d, ix + 18., ly + 7.5, long);
         }
         if carried.is_some_and(|c| c.2 as usize == k) {
             let low = carried.is_some_and(|c| c.2 > c.1);
-            let my = if low { ly + line_h() - 2. } else { ly - 1. };
+            let my = if low { ly + high - 2. } else { ly - 1. };
             d.rect(ix, my, iw, 2., 0., HOT);
+        }
+        // From another strip it goes ahead of this one.
+        if m.borne().is_some_and(|b| (b.2, b.3) == (id, k as u16)) {
+            d.rect(ix, ly - 1., iw, 2., 0., HOT);
         }
         let power = part(Part::Power(id, k as u16));
         let hot = heat(v, power);
@@ -438,7 +543,12 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
                 mix(INSERT_RIM, TEXT, hot)
             },
         );
-        d.hit(power, ix - 2., ly - 1., 15., line_h());
+        d.hit(power, ix - 2., ly - 1., room::or(15., room::LEAST), line_h());
+    }
+    if m.borne().is_some_and(|b| (b.2, b.3) == (id, END)) {
+        let shown = lines[first..first + count].iter().sum::<usize>();
+        let low = shown.min(p.inserts) as f32 * line_h();
+        d.rect(ix, at + low - 1., iw, 2., 0., HOT);
     }
     at += p.inserts as f32 * line_h();
     if p.sends > 0 {
@@ -452,7 +562,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     // The row that adds one comes last. Beside too many it is a small button.
     let all = s.sends.len();
     let long = all + 1 > p.sends;
-    let (first, count, hidden) = page(all, p.sends.saturating_sub(1), there);
+    let (first, count, hidden) = page(&vec![1; all], p.sends.saturating_sub(1), there);
     if p.sends > 0 {
         let row = if long { p.sends - 1 } else { all };
         let ly = at + row as f32 * line_h();
@@ -479,7 +589,10 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             false => name.clone(),
         };
         // The bar is as long as the parameter goes, up to +6 dB.
-        let level = Some(level / 2.);
+        let sign = v.studio.strip_sign(a);
+        let level = sign.and_then(|_| v.studio.value_now(a)).or(Some(level / 2.));
+        let room = if sign.is_some() { iw - 22. } else { iw - 8. };
+        let label = fit(d, &label, 10., room);
         line(
             d,
             v,
@@ -490,24 +603,35 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             focus(Spot::Send(k)),
             TEXT,
         );
+        if let Some((sign, wants)) = sign {
+            more_of::bar_mark(d, ix + 1., ly + 1., iw - 2., line_h() - 4., wants);
+            more_of::lamp(d, ix + iw - 7., ly + (line_h() - 2.) / 2., sign);
+        }
     }
     at += p.sends as f32 * line_h();
+    if p.knobs > 0 {
+        d.rect(ix, at, iw, 1., 0., RULE);
+        at += 3.;
+        let focus = (main.then_some(m.spot), keys);
+        if !s.lane.inner() {
+            more_of::knobs::draw(d, v, (n, s), (ix, at, iw), p.knobs, focus);
+        }
+        at += p.knobs as f32 * line_h();
+    }
     if p.routes {
         d.rect(ix, at, iw, 1., 0., RULE);
         at += 3.;
+        if s.lane.inner() {
+            // They go where their track goes.
+            let text = fit(d, "Into its track", 10., iw - 8.);
+            d.text(ix + 4., at + (line_h() - 2.) / 2., 10., &text, DIM);
+        }
         let out = format!("> {}", s.output);
         let a = part(Part::Output(id));
         let rest = iw - 21.;
-        line(
-            d,
-            v,
-            a,
-            (ix, at, rest),
-            &out,
-            None,
-            focus(Spot::Output),
-            MID,
-        );
+        if !s.lane.inner() {
+            line(d, v, a, (ix, at, rest), &out, None, focus(Spot::Output), MID);
+        }
         // Side of the crossfader.
         let a = part(Part::Side(id));
         let (kx, hot) = (ix + iw - 18., heat(v, a));
@@ -515,9 +639,11 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             Some(side) => (side.name(), HOT, HOT),
             None => ("–", mix(DIM, TEXT, hot * 2.), mix(RULE, FAINT, hot)),
         };
-        d.bezel(kx, at, 18., line_h() - 2., 2., rim, WELL);
-        d.center(kx + 9., at + (line_h() - 2.) / 2., 10., label, ink);
-        d.hit(a, kx, at - 1., 18., line_h());
+        if !s.lane.inner() {
+            d.bezel(kx, at, 18., line_h() - 2., 2., rim, WELL);
+            d.center(kx + 9., at + (line_h() - 2.) / 2., 10., label, ink);
+            d.hit(a, kx, at - 1., 18., line_h());
+        }
         at += line_h();
         if track.is_some() {
             let label = if s.group.is_empty() {
@@ -531,34 +657,66 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         }
         at += line_h() + 1.;
     }
+    if let (true, Some(owner)) = (p.autos, owner) {
+        more_of::autos(d, v, n, owner, (ix, at, iw, line_h() - 2.));
+        at += line_h() + 1.;
+    }
     // Pan, with its value.
+    let (pan_a, gain_a) = match track {
+        Some(i) => (Action::Pan(i), Action::Volume(i)),
+        None => (part(Part::Pan(id)), part(Part::Volume(id))),
+    };
+    let signs = [gain_a, pan_a].map(|a| v.studio.strip_sign(a));
     let gain = match track {
         Some(i) => level_of(v, i),
-        None => [s.gain, s.pan],
+        None => {
+            // A bus follows its curves as a track does.
+            let now = |k: usize, a| signs[k].and_then(|_| v.studio.value_now(a));
+            let gain = now(0, gain_a).map_or(s.gain, |x| s.lane.gain(x));
+            [gain, now(1, pan_a).map_or(s.pan, |x| x as f64 * 2. - 1.)]
+        }
     };
     let py = at + pan_h() / 2. - 1.;
     if focus(Spot::Pan) {
         d.bezel(ix - 2., py - 11., iw + 4., 22., 3., TEXT, PANEL);
     }
     let act = track.map_or(part(Part::Pan(id)), Action::Pan);
-    slider(d, v, act, ix + 4., py, room::or(50., 100.), gain[1] as f32, c);
+    let pw = room::or(50., 100.);
+    slider(d, v, act, ix + 4., py, pw, gain[1] as f32, c);
+    if let Some((sign, wants)) = signs[1] {
+        more_of::pan_mark(d, ix + 4., py + 6., pw, wants);
+        more_of::lamp(d, x + 4., py, sign);
+    }
     d.right(x + w - 8., py, 10., &pan_text(gain[1]), MID);
     at += pan_h();
     // Fader and meters fill what is left, down to the keys.
     let keys_y = y + h - key_h() - 7.;
-    let (fy, fh) = (at + 29., (keys_y - at - 43.).max(24.));
     let level = m.level(s.lane);
-    held(d, v, n, (x + w - 34., at, 28.), level);
+    let (fy, fh) = match p.tall {
+        true => more_of::tall::draw(d, v, n, &level, c, (x, at, w, keys_y - 4.)),
+        false => {
+            held(d, v, n, (x + w - 34., at, 28.), level);
+            let (fy, fh) = (at + 29., (keys_y - at - 43.).max(24.));
+            bars(d, v, x + w - 26., at + 18., fh + 22., level, c);
+            (fy, fh)
+        }
+    };
     let value = db(gain[0]);
     d.text(ix, at + 8., 10., &value, TEXT);
     let act = track.map_or(part(Part::Volume(id)), Action::Volume);
     if focus(Spot::Volume) {
         d.bezel(x + 27., fy - 12., 34., fh + 26., 4., TEXT, PANEL);
     }
-    fader(d, v, act, x + 44., fy, fh, gain[0] as f32, 2., c);
-    bars(d, x + w - 26., at + 18., fh + 22., level, c);
+    let most = s.lane.most();
+    fader(d, v, act, x + 44., fy, fh, gain[0] as f32, most as f32, c);
+    if let Some((sign, wants)) = signs[0] {
+        let wants = (s.lane.gain(wants) / most) as f32;
+        more_of::fader_mark(d, x + 61., fy, fh, wants);
+        more_of::lamp(d, x + 55., at + 8., sign);
+    }
     // Mute, solo, cue and arm.
-    let kw = (iw - 9.) / 4.;
+    let inner = s.lane.inner();
+    let kw = if inner { (iw - 3.) / 2. } else { (iw - 9.) / 4. };
     let armed = track.is_some_and(|i| v.live.armed(i));
     let (mute, solo) = match track {
         Some(i) => (Action::Mute(i), Action::Solo(i)),
@@ -566,14 +724,14 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     };
     for (k, (a, label, lit, accent)) in [
         (mute, "M", s.mute, RED),
-        (solo, "S", v.studio.solo_lit(s.solo, s.cue), AMBER),
+        (solo, "S", if inner { s.solo } else { v.studio.solo_lit(s.solo, s.cue) }, AMBER),
         (part(Part::Cue(id)), "C", s.cue, AMBER),
         (part(Part::Arm(id)), "A", armed, RED),
     ]
     .into_iter()
     .enumerate()
     {
-        if k == 3 && track.is_none() {
+        if k == 3 && track.is_none() || k > 1 && inner {
             continue;
         }
         let kx = ix + k as f32 * (kw + 3.);
@@ -658,7 +816,7 @@ fn desk(d: &mut Draw<'_>, v: &View<'_>, (x, foot, w): (f32, f32, f32), h: f32, k
 fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let m = v.mixer;
     let n = m.strips.len();
-    let keys = !v.arrange.focus && !v.inspector.focus;
+    let keys = v.studio.strips_keys();
     let on = m.at == n;
     plate(d, x, y, MASTER, h, on, on && keys, RED);
     d.hit(Action::Strip(Part::Master), x, y, MASTER, h);
@@ -680,14 +838,38 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
             line(d, v, a, (x + 8., ly, MASTER - 16.), &text, None, false, MID);
         }
     }
-    let (fy, fh) = (y + 58., (h - 78. - foot).max(24.));
+    let tall = v.studio.strips_look().tall;
+    let (fy, fh) = match tall {
+        true => {
+            // The loudness of the whole mix has a line of its own.
+            let ly = y + h - foot - line_h() - 6.;
+            let a = Action::Strip(Part::Loud);
+            let value = match m.loud.integrated {
+                x if x < -99. => "-inf".to_string(),
+                x => format!("{x:.1}"),
+            };
+            let text = format!("Integrated {value} LUFS");
+            line(d, v, a, (x + 8., ly, MASTER - 16.), &text, None, false, TEXT);
+            let place = (x + 14., y + 50., 146., ly - 2.);
+            more_of::tall::draw(d, v, n, &m.master, RED, place)
+        }
+        false => {
+            held(d, v, n, (x + 62., y + 27., 34.), m.master);
+            (y + 58., (h - 78. - foot).max(24.))
+        }
+    };
     d.text(x + 10., y + 35., 10., &db(gain as f64), TEXT);
-    held(d, v, n, (x + 62., y + 27., 34.), m.master);
+    more_of::switch(d, v, x + 98., y + 27.);
     if on && keys {
-        d.bezel(x + 31., fy - 12., 34., fh + 26., 4., TEXT, PANEL);
+        let fx = if tall { x + 41. } else { x + 31. };
+        d.bezel(fx, fy - 12., 34., fh + 26., 4., TEXT, PANEL);
+    }
+    if tall {
+        fader(d, v, Action::Master, x + 58., fy, fh, gain, 1.5, RED);
+        return;
     }
     fader(d, v, Action::Master, x + 48., fy, fh, gain, 1.5, RED);
-    bars(d, x + 74., fy - 6., fh + 12., m.master, RED);
+    bars(d, v, x + 74., fy - 6., fh + 12., m.master, RED);
     // Loudness beside the meters, or as much of it as fits.
     let a = Action::Strip(Part::Loud);
     let (lx, lw) = (x + 98., MASTER - 106.);

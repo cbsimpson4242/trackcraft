@@ -767,7 +767,10 @@ impl Studio {
             Owner::Bus(id) => {
                 let bus = s.routing.bus(id);
                 let sent = |sends: &[audio::routing::Send]| sends.iter().any(|x| x.bus == id);
-                let returns = s.tracks.iter().any(|t| sent(&t.lane.routing.sends));
+                let returns = s
+                    .tracks
+                    .iter()
+                    .any(|t| t.lane.lanes().iter().any(|l| sent(&l.routing.sends)));
                 Track {
                     name: bus.map_or(String::new(), |b| b.name.clone()),
                     color: None,

@@ -7,10 +7,13 @@ use super::{
 };
 pub use crate::session::expression::Lane;
 use crate::{
-    audio::modulation::{
-        kernel::Struck,
-        rush::{Rush, Rushes},
-        voices::{Crew, Guide},
+    audio::{
+        modulation::{
+            kernel::Struck,
+            rush::{Rush, Rushes},
+            voices::{Crew, Guide},
+        },
+        within, BLOCK,
     },
     session::{carried::Carry, expression::Line, notefx::Cue, sequence::Expression, CHANNELS},
 };
@@ -1151,6 +1154,13 @@ impl Voice {
 }
 
 impl Voice {
+    /// The pad that was struck.
+    pub(super) fn pad(&self) -> Option<usize> {
+        match &self.core {
+            Core::Drums(x) => Some(x.pad),
+            _ => None,
+        }
+    }
     /// Pressure and timbre, of the note itself and of its channel.
     fn touch(&self) -> [f32; 2] {
         [Lane::Pressure, Lane::Timbre]
@@ -1316,6 +1326,8 @@ pub struct Host {
     order: Vec<u8>,
     /// Gives each voice movement of its own.
     guide: Option<Box<Guide>>,
+    /// Pads tell what they play while somebody looks.
+    pub(crate) pads: Option<within::Pads>,
 }
 impl Host {
     pub fn new(program: Program) -> Self {
@@ -1325,6 +1337,7 @@ impl Host {
             slots: vec![None; POOL],
             order: Vec::with_capacity(POOL),
             guide: None,
+            pads: None,
         }
     }
     /// Give each voice movement of its own.
@@ -1404,13 +1417,35 @@ impl Host {
     }
     /// Add what all voices play, before `Program::finish`.
     pub fn render(&mut self, out: &mut [[f32; 2]], shape: Option<Shape>) {
+        self.pads.take_if(|p| !p.wanted());
+        let mut desk = self.pads.as_ref().map(|_| within::Desk::new());
         for &i in &self.order {
             if let Some((_, v)) = &mut self.slots[i as usize] {
+                let looked = self.pads.as_mut().zip(desk.as_mut());
+                let looked = looked.filter(|_| out.len() <= BLOCK);
+                if let Some(((pads, desk), pad)) = looked.zip(v.pad()) {
+                    // By itself first, and then into the mix as ever.
+                    let mut own = [[0.; 2]; BLOCK];
+                    let own = &mut own[..out.len()];
+                    match &mut self.guide {
+                        None => v.render(&self.program, own, shape),
+                        Some(g) => guided(v, i as usize, &mut g.crew, &self.program, own, shape),
+                    }
+                    desk.add(pads, pad, own);
+                    for (y, x) in out.iter_mut().zip(own) {
+                        y[0] += x[0];
+                        y[1] += x[1];
+                    }
+                    continue;
+                }
                 match &mut self.guide {
                     None => v.render(&self.program, out, shape),
                     Some(g) => guided(v, i as usize, &mut g.crew, &self.program, out, shape),
                 }
             }
+        }
+        if let Some((pads, desk)) = self.pads.as_mut().zip(desk) {
+            desk.tell(pads);
         }
         self.sweep();
     }

@@ -136,6 +136,12 @@ impl Studio {
 
     /// Where a lane is now, also outside of the view.
     pub fn strand_rect(&self, n: usize) -> Option<(f32, f32, f32, f32)> {
+        if self.arrange.strands.seen.get(n)?.place.cell {
+            // Where it was drawn last, below its strip.
+            let own = Action::Arrange(Spot::Strand(Part::Graph(n as u16)));
+            let h = self.hits.iter().find(|h| h.action == own)?;
+            return Some((h.x, h.y, h.w, h.h));
+        }
         let field = self.field()?;
         let a = &self.arrange;
         let l = &a.strands;
@@ -183,9 +189,11 @@ impl Studio {
         let (low, high) = self.strand_reach(param);
         y + room + (h - 2. * room) * (1. - (v - low) / (high - low))
     }
-    pub(super) fn strand_x(&self, at: u64) -> f32 {
-        let Some(f) = self.field() else { return 0. };
-        f.x + f.w * ((at as f64 - self.start as f64) / self.span.max(1) as f64) as f32
+    pub(super) fn strand_x(&self, n: usize, at: u64) -> f32 {
+        let Some((x, _, w, _)) = self.strand_rect(n) else {
+            return 0.;
+        };
+        x + w * ((at as f64 - self.start as f64) / self.span.max(1) as f64) as f32
     }
     /// The grid, or any frame while Shift makes everything finer.
     pub(super) fn strand_line(&self, frame: f64) -> u64 {
@@ -241,7 +249,7 @@ impl Studio {
             .iter()
             .filter_map(|q| {
                 let (dx, dy) = (
-                    self.strand_x(q.at) - x,
+                    self.strand_x(n, q.at) - x,
                     self.strand_height_of(n, q.value) - y,
                 );
                 let far = dx * dx + dy * dy;
@@ -250,14 +258,22 @@ impl Studio {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|f| f.1)
     }
-    /// The lane at a height of the screen.
+    /// The lane of the arrangement at a height of the screen.
     pub(super) fn strand_at(&self, y: f32) -> Option<usize> {
         let seen = &self.arrange.strands.seen;
         (0..seen.len()).find(|n| {
-            let open = !seen[*n].folded;
+            let open = !seen[*n].folded && !seen[*n].place.cell;
             let r = self.strand_rect(*n).filter(|_| open);
             r.is_some_and(|(_, ry, _, rh)| (ry..ry + rh).contains(&y))
         })
+    }
+    /// The lane that a drag from another one has come to. One below a strip of the
+    /// mixer has its time for itself, so that a drag in it stays there.
+    pub(super) fn strand_aimed(&self, n: usize, y: f32) -> usize {
+        match self.arrange.strands.seen[n].place.cell {
+            true => n,
+            false => self.strand_at(y).unwrap_or(n),
+        }
     }
     /// The value under the pointer is on show while it is over a curve.
     pub(in crate::studio) fn strand_hover(&mut self, x: f32, y: f32) {
@@ -313,14 +329,14 @@ impl Studio {
         });
     }
     pub(in crate::studio) fn strand_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
-        self.arrange.focus = true;
+        self.arrange.focus = !self.row_has(part);
         self.inspector.focus = false;
         match part {
             Part::Open(o) => self.strand_open(o),
             Part::Bar(o) => {
                 self.strand_select(o);
                 let mut seen = self.arrange.strands.seen.iter();
-                if let Some(s) = seen.find(|s| s.place.owner == o) {
+                if let Some(s) = seen.find(|s| s.place.owner == o && !s.place.cell) {
                     let place = s.place.clone();
                     self.strand_give(place);
                     self.strand_say();
@@ -344,6 +360,9 @@ impl Studio {
                 self.strand_select(place.owner);
                 self.strand_give(place.clone());
                 self.strand_say();
+                if place.cell {
+                    return Ok(());
+                }
                 if self.wave.twice() && !place.cover {
                     self.wave_clicks(1);
                     return self.strand_fold(&place);
@@ -597,7 +616,7 @@ impl Studio {
     }
     /// The part of marked time under the pointer.
     pub fn strand_zone(&self, n: usize, (a, b): (u64, u64), x: f32, y: f32) -> Option<Zone> {
-        let (l, r) = (self.strand_x(a), self.strand_x(b));
+        let (l, r) = (self.strand_x(n, a), self.strand_x(n, b));
         let (_, top, _, h) = self.strand_rect(n)?;
         let reach = room::reach(EDGE);
         if x < l - reach || x > r + reach {
@@ -844,7 +863,7 @@ impl Studio {
                     self.say_range();
                     return;
                 }
-                let other = self.strand_at(y).unwrap_or(n);
+                let other = self.strand_aimed(n, y);
                 self.arrange.unmark();
                 let l = &mut self.arrange.strands;
                 (l.mark, l.marked) = (some, all);
@@ -977,7 +996,7 @@ impl Studio {
             }
             How::Cut(from, every) => {
                 let to = self.strand_line(frame);
-                self.strand_cut_over(n, self.strand_at(y).unwrap_or(n));
+                self.strand_cut_over(n, self.strand_aimed(n, y));
                 let span = (from.min(to), from.max(to));
                 let all = &self.arrange.strands.held;
                 let all = all.as_ref().map_or(vec![], |h| h.was.clone());
@@ -1068,9 +1087,15 @@ impl Studio {
             return;
         };
         let tempo = *began == Param::Tempo;
+        let own = self.arrange.strands.held.as_ref().map(|h| h.at.clone());
         let mut found: Vec<Chosen> = keep.to_vec();
         for (n, s) in self.arrange.strands.seen.iter().enumerate() {
             if s.folded || (s.place.param == Param::Tempo) != tempo {
+                continue;
+            }
+            // From a lane of the mixer it is about that one alone.
+            let cell = own.as_ref().is_some_and(|p| p.cell);
+            if s.place.cell != cell || cell && own.as_ref() != Some(&s.place) {
                 continue;
             }
             let Some((_, y, _, h)) = self.strand_rect(n) else {
@@ -1116,12 +1141,20 @@ impl Studio {
             h.how,
             How::Press | How::Order(_) | How::Height(_) | How::Hand | How::Bend(_)
         );
-        let (Some(f), (x, y), true) = (self.field(), h.to, across) else {
+        let (x, y) = h.to;
+        let field = match h.at.cell {
+            true => {
+                let n = self.arrange.strands.seen.iter().position(|s| s.place == h.at);
+                n.and_then(|n| self.strand_rect(n)).map(|r| (r.0, r.2))
+            }
+            false => self.field().map(|f| (f.x, f.w)),
+        };
+        let (Some((left, wide)), true) = (field, across) else {
             return;
         };
         let by = match x {
-            x if x < f.x + 6. => -1,
-            x if x > f.x + f.w - 6. => 1,
+            x if x < left + 6. => -1,
+            x if x > left + wide - 6. => 1,
             _ => return,
         };
         let last = self.arrange.strands.scrolled;
@@ -1137,7 +1170,7 @@ impl Studio {
         // What was taken hold of moves with the view.
         let moved = to as f64 - self.start as f64;
         self.start = to;
-        let shift = (moved / self.span.max(1) as f64) as f32 * f.w;
+        let shift = (moved / self.span.max(1) as f64) as f32 * wide;
         let l = &mut self.arrange.strands;
         l.scrolled = Some(Instant::now());
         if let Some(h) = &mut l.held {
@@ -1271,7 +1304,7 @@ impl Studio {
     }
     /// The right button.
     pub(in crate::studio) fn strand_secondary(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
-        self.arrange.focus = true;
+        self.arrange.focus = !self.row_has(part);
         match part {
             Part::Open(o) | Part::Bar(o) | Part::Add(o) => self.strand_choose(o),
             Part::Mode(o) => {
@@ -1330,6 +1363,9 @@ impl Studio {
     ) -> (Vec<usize>, Vec<(Owner, Param)>) {
         let (top, low) = (from.min(to), from.max(to));
         let seen = &self.arrange.strands.seen;
+        if let Some(p) = began.filter(|p| p.cell) {
+            return (vec![], vec![(p.owner, p.param.clone())]);
+        }
         let tempo = began.is_some_and(|p| p.param == Param::Tempo);
         let mut curves: Vec<(Owner, Param)> = vec![];
         for (n, s) in seen.iter().enumerate() {
@@ -1337,7 +1373,7 @@ impl Studio {
             let over = self.strand_rect(n).is_some_and(|r| r.1 <= low && r.1 + r.3 > top);
             let kind = (s.place.param == Param::Tempo) == tempo;
             let one = (s.place.owner, s.place.param.clone());
-            let on_way = over && !s.place.cover && !s.folded && kind;
+            let on_way = over && !s.place.cover && !s.place.cell && !s.folded && kind;
             if (own || on_way) && !curves.contains(&one) {
                 curves.push(one);
             }
@@ -1379,7 +1415,7 @@ impl Studio {
         let own = self.strand_lane()?;
         let tempo = own.param == Param::Tempo;
         let mut all: Vec<(Owner, Param)> = vec![];
-        for s in seen.iter().filter(|s| !s.folded) {
+        for s in seen.iter().filter(|s| !s.folded && s.place.cell == own.cell) {
             let one = (s.place.owner, s.place.param.clone());
             if (one.1 == Param::Tempo) == tempo && !all.contains(&one) {
                 all.push(one);

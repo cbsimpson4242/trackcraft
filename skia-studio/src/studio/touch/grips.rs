@@ -132,6 +132,7 @@ impl Studio {
                 mixer::Part::Volume(_)
                 | mixer::Part::Pan(_)
                 | mixer::Part::Send(..)
+                | mixer::Part::Knob(..)
                 | mixer::Part::Desk(_),
             ) => Some(Way::Across(w.max(least))),
             Amount(_) | Feedback(_) | Mix(_) => Some(knob()),

@@ -194,6 +194,8 @@ pub struct Place {
     pub param: Param,
     /// Over the clips, not in a lane of its own.
     pub cover: bool,
+    /// Below a strip of the mixer, see `studio/strips/row.rs`.
+    pub cell: bool,
 }
 impl Place {
     pub fn new(owner: Owner, param: Param) -> Self {
@@ -201,6 +203,7 @@ impl Place {
             owner,
             param,
             cover: false,
+            cell: false,
         }
     }
     pub(in crate::studio) fn is(&self, owner: Owner, param: &Param) -> bool {
@@ -447,7 +450,14 @@ impl Lanes {
         let at = self.at.as_ref()?;
         self.seen.iter().position(|s| s.place == *at)
     }
-    fn drop_marks(&mut self) {
+    /// The lane a step from the one at a place, among those of the arrangement or
+    /// among those of the mixer.
+    fn beside(&self, from: usize, d: i32) -> Option<&Seen> {
+        let to = usize::try_from(from as i64 + i64::from(d)).ok()?;
+        let cell = self.seen.get(from)?.place.cell;
+        self.seen.get(to).filter(|s| s.place.cell == cell)
+    }
+    pub(in crate::studio) fn drop_marks(&mut self) {
         self.chosen.clear();
         self.mark = None;
         self.marked.clear();
@@ -523,6 +533,7 @@ impl Lanes {
                         owner,
                         param: param.clone(),
                         cover: true,
+                        cell: false,
                     },
                     row: Some(r),
                     top: cover_top(own[r]),
@@ -637,7 +648,11 @@ impl Studio {
     /// Keys go to a lane.
     pub fn strands_ready(&self) -> bool {
         let l = &self.arrange.strands;
-        self.arrange.focus && l.focus && l.at.is_some()
+        let there = |p: &Place| match p.cell {
+            true => self.mixer_ready(),
+            false => self.arrange.focus,
+        };
+        l.focus && l.at.as_ref().is_some_and(there)
     }
     /// Keep to lanes and points that are there. Called with every change.
     pub(super) fn strand_tidy(&mut self) {
@@ -672,6 +687,7 @@ impl Studio {
         let shown = |p: &Place| {
             let shelf = self.now.session.shelf(p.owner);
             match p.cover {
+                _ if p.cell => self.strip_with(p).is_some(),
                 true => shelf.cover.as_ref() == Some(&p.param),
                 false if p.param == Param::Tempo => self.tempo.shown,
                 false => shelf.shown().iter().any(|r| r.param == p.param),
@@ -779,7 +795,8 @@ impl Studio {
         (self.now.track < s.tracks.len()).then_some(Owner::Track(self.now.track))
     }
     pub(in crate::studio) fn strand_give(&mut self, place: Place) {
-        self.arrange.focus = true;
+        self.arrange.focus = !place.cell;
+        self.strip_follow(&place);
         self.inspector.focus = false;
         self.arrange.lanes_of.focus = false;
         self.midi.roll.tools.focus = false;
@@ -791,7 +808,7 @@ impl Studio {
         l.focus = true;
     }
     /// Select the track of a lane, so that the rest of the program follows.
-    fn strand_select(&mut self, owner: Owner) {
+    pub(in crate::studio) fn strand_select(&mut self, owner: Owner) {
         if let Owner::Track(i) = owner.host() {
             if i != self.now.track && i < self.now.session.tracks.len() {
                 self.finish_write();
@@ -840,7 +857,7 @@ impl Studio {
     pub fn strand_open_here(&mut self) -> Result<()> {
         let owner = self.strand_host().context("Select a track first")?;
         let mut seen = self.arrange.strands.seen.iter();
-        let first = seen.find(|x| x.place.owner == owner);
+        let first = seen.find(|x| x.place.owner == owner && !x.place.cell);
         if let Some(x) = first.filter(|_| !self.strands_ready()) {
             let place = x.place.clone();
             self.strand_give(place);
@@ -874,6 +891,9 @@ impl Studio {
         let name = info.context("This control has no lane")?.label();
         if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
             anyhow::bail!(why);
+        }
+        if self.row_takes(&param) {
+            return self.row_show(owner, param);
         }
         if self.layout.mixing() {
             self.layout_show(layout::Kind::Arrange)?;
@@ -923,6 +943,9 @@ impl Studio {
     }
     /// Take a lane away. Its curve stays.
     fn strand_close(&mut self, place: &Place) -> Result<()> {
+        if place.cell {
+            return self.row_toggle();
+        }
         let (owner, param) = (place.owner, place.param.clone());
         let next = self.strand_beside(place);
         if place.cover {
@@ -942,7 +965,8 @@ impl Studio {
     fn strand_beside(&self, place: &Place) -> Option<Place> {
         let seen = &self.arrange.strands.seen;
         let at = seen.iter().position(|s| s.place == *place)?;
-        let mine = |i: &usize| seen.get(*i).is_some_and(|s| s.place.owner == place.owner);
+        let mine = |s: &Seen| s.place.owner == place.owner && s.place.cell == place.cell;
+        let mine = |i: &usize| seen.get(*i).is_some_and(mine);
         let next = Some(at + 1).filter(mine);
         let next = next.or(at.checked_sub(1).filter(mine))?;
         Some(seen[next].place.clone())
@@ -955,7 +979,7 @@ impl Studio {
             "The master has no clips to show a curve over"
         );
         let lane = self.arrange.strands.at.clone();
-        let lane = lane.filter(|p| self.strands_ready() && p.owner == owner);
+        let lane = lane.filter(|p| self.strands_ready() && p.owner == owner && !p.cell);
         let shelf = self.now.session.shelf(owner);
         let now = shelf.cover.clone();
         let drawn = || self.now.session.drawn(owner).first().cloned();
@@ -979,6 +1003,7 @@ impl Studio {
                     owner,
                     param,
                     cover: true,
+                    cell: false,
                 });
                 self.strand_reveal();
                 self.status = format!("{} • {} lies over the clips", name.0, name.1);
@@ -1336,7 +1361,7 @@ impl Studio {
         self.arrange_refresh();
         let tempo = self.tempo.height();
         let l = &self.arrange.strands;
-        let Some(x) = l.here().map(|n| l.seen[n].clone()) else {
+        let Some(x) = l.here().map(|n| l.seen[n].clone()).filter(|x| !x.place.cell) else {
             return;
         };
         match x.row {
@@ -1392,6 +1417,9 @@ impl Studio {
     /// Another height for a lane.
     fn strand_height(&mut self, place: &Place, to: impl FnOnce(u16) -> u16) -> Result<()> {
         ensure!(!place.cover, "A curve over clips is as high as its track");
+        if place.cell {
+            return self.row_height(to);
+        }
         let param = place.param.clone();
         self.strand_shelf("Height of a lane", place.owner, |f| {
             if param == Param::Tempo && f.at(&param).is_none() {
@@ -1416,6 +1444,7 @@ impl Studio {
     }
     fn strand_fold(&mut self, place: &Place) -> Result<()> {
         ensure!(!place.cover, "Only a lane can be folded");
+        ensure!(!place.cell, ROW);
         let param = place.param.clone();
         let folded = self.strand_shelf("Fold a lane", place.owner, |f| {
             if param == Param::Tempo && f.at(&param).is_none() {
@@ -1438,6 +1467,7 @@ impl Studio {
             !place.cover && place.param != Param::Tempo,
             "This one stays at the top"
         );
+        ensure!(!place.cell, ROW);
         let param = place.param.clone();
         self.strand_shelf("Move a lane", place.owner, |f| {
             let at = f.at(&param)? as i32;
@@ -1448,4 +1478,6 @@ impl Studio {
         Ok(())
     }
 }
+/// Lanes below strips have the order of these.
+pub(super) const ROW: &str = "Lanes in the mixer stay below their strips";
 pub(super) const NOT_HELD: &str = "No setting with a curve is held by hand";

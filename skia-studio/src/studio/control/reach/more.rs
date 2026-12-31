@@ -552,6 +552,8 @@ impl Reach<'_> {
             Spot::Steps(what) => self.read_steps(what, at),
             Spot::Song(what) => self.read_song(what, at),
             Spot::Mover(what) => self.read_mover(what, at),
+            Spot::Layers => Ok(self.layers().len().into()),
+            Spot::Layer(what) => self.read_layer(what, at),
             Spot::User(U::Message) => Ok(self.a.notice().unwrap_or("").into()),
             Spot::User(what) => Self::nth(at, 0).map(|n| match what {
                 _ if n >= user::COUNT => Value::None,
@@ -582,6 +584,7 @@ impl Reach<'_> {
                     a.mover_turn(whose, id, v.yes())
                 });
             }),
+            Spot::Layer(what) => self.write_layer(what, at, v),
             Spot::User(U::Message) => {
                 self.a.control.notice.show(&v.show(), Instant::now());
                 Ok(())

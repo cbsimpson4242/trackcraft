@@ -204,6 +204,7 @@ impl Studio {
                 })?;
                 self.status = format!("{name}   •   All in this color   •   Ctrl+Z to undo");
             }
+            All::Solo if self.solo_ends() => return self.stem_solo_only(of, &members),
             All::Solo | All::Mute => {
                 let on = !self.stem_state(&members, what == All::Solo);
                 let words = match (what, on) {

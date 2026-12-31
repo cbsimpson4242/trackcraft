@@ -187,6 +187,8 @@ impl Studio {
                     S::Group => M::Group(at),
                     S::Send(i) => M::Send(at, i as u16),
                     S::Insert(i) => M::Insert(at, i as u16),
+                    S::Knob(k) => M::Knob(at, k as u8),
+                    S::Page => M::Page(at, super::super::strips::knobs::Leaf::Name),
                     S::Desk(k) => M::Desk(k as u8),
                     S::Law => M::Law,
                 },
@@ -462,6 +464,9 @@ impl Studio {
                 page("guide.stems-view".into())
             }
             Strip(mixer::Part::Cue(_) | mixer::Part::Side(_)) => page("page.cue".into()),
+            Strip(mixer::Part::View(strips::View::Row(_) | strips::View::Edge)) => {
+                page("page.mixer-lanes".into())
+            }
             Master | Strip(_) if commands::action_at(a).is_none() => page("page.mixer".into()),
             Curve => page("page.automation".into()),
             ToggleFx(i) | Amount(i) | Feedback(i) | Mix(i) => {

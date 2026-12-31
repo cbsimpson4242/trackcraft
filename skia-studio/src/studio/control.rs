@@ -143,7 +143,7 @@ pub struct Control {
     pub page: pages::Page,
     /// Pages for kinds of devices, and how often they were changed.
     kinds: remote::Kinds,
-    kinds_at: u64,
+    pub(super) kinds_at: u64,
     /// A place on a page that waits for a control.
     catch: Option<remote::Catch>,
     /// Knobs outside of any device, and a message on the screen.

@@ -73,7 +73,7 @@ impl Studio {
         let slack = room::reach(EDGE / 2.);
         let sides = |i: usize| {
             let b = h.blocks.get(i)?;
-            Some((self.strand_x(b.at), self.strand_x(b.end())))
+            Some((self.strand_x(n, b.at), self.strand_x(n, b.end())))
         };
         let near = |i: usize| {
             let b = h.blocks.get(i)?;
@@ -182,7 +182,7 @@ impl Studio {
         );
         let by = now - began;
         // Several blocks of one lane can go into another one.
-        let other = self.strand_at(y).filter(|k| *k != n);
+        let other = Some(self.strand_aimed(n, y)).filter(|k| *k != n);
         let other = other.map(|k| self.arrange.strands.seen[k].place.clone());
         let other =
             other.filter(|p| !p.cover && p.param != Param::Tempo && lanes_of(&all).len() == 1);

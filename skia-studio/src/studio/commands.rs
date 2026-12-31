@@ -449,6 +449,7 @@ fn build(r: &mut Rows) {
     spread::register(r);
     rows::register(r);
     mixer(r);
+    beside::register(r);
     notes(r);
     note_tools(r);
     launcher(r);
@@ -942,9 +943,11 @@ fn tracks(r: &mut Rows) {
         }));
     r.add("track.mute", &[], "Mute track", "Silence the selected track, or bring it back", Call(|a| a.action(Mute(a.now.track))))
         .when(mixable);
-    r.add("track.solo", &[], "Solo track", "Hear only the selected track and other solos", Call(|a| a.action(Solo(a.now.track))))
+    r.add("track.solo", &[], "Solo track", "Hear only the selected track and other solos, or it alone if the settings say so", Call(|a| a.action(Solo(a.now.track))))
         .when(mixable);
     r.add("track.solo-only", &[], "Solo track alone", "Hear only the selected track, and clear every other solo", Call(Studio::solo_here))
+        .when(mixable);
+    r.add("track.solo-add", &[], "Add track to the solos", "Solo the selected track beside others, or end its solo, whatever the settings say about other solos", Call(Studio::solo_add_here))
         .when(mixable);
     r.add("track.solo-safe", &[], "Solo safe track", "Keep the selected track heard whatever else is soloed", Call(Studio::solo_safe_here))
         .when(changeable);
@@ -1488,9 +1491,9 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.up-fine", &["Shift+Up"], "Raise strip control finely", "Raise the control by a tenth of a step", K(Desk_::Fine(1)));
     r.add("mixer.down-fine", &["Shift+Down"], "Lower strip control finely", "Lower the control by a tenth of a step", K(Desk_::Fine(-1)));
     r.add("mixer.reset", &["0"], "Reset strip control", "Set a fader or send to 0 dB, or a pan to the middle", K(Desk_::Reset));
-    r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud, and measure loudness from now on", K(Desk_::Clear));
+    r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud and their true peaks, and measure loudness from now on", K(Desk_::Clear));
     r.add("mixer.mute", &["M"], "Mute strip", "Silence the track, folder or bus, or bring it back", K(Desk_::Mute));
-    r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos", K(Desk_::Solo));
+    r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos, or it alone if the settings say so", K(Desk_::Solo));
     r.add("mixer.solo-only", &["Shift+O"], "Solo strip alone", "Hear only this strip, and clear every other solo", K(Desk_::SoloOnly));
     r.add("mixer.solo-safe", &["P"], "Solo safe strip", "Keep this strip heard whatever else is soloed, as returns often need", K(Desk_::SoloSafe));
     r.add("mixer.cue", &["C"], "Cue strip", "Hear this strip on the cue. The mix goes on as it is", K(Desk_::Cue));
@@ -1499,10 +1502,10 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.rest", &["Shift+M"], "Deactivate strip", "Take the strip out of the project's work, or bring it back as it was", K(Desk_::RestStrip));
     r.add("mixer.arm", &["E"], "Arm strip", "Let empty launcher slots of this track record", K(Desk_::Arm));
     r.add("mixer.help", &["H"], "List mixer keys", "List the keys of the mixer, and change them", Run::Call(|a| a.show_keys("Mixer")));
-    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder or stem type", K(Desk_::Fold));
+    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder or stem type, or those of the layers or pads of an instrument", K(Desk_::Fold));
     r.add("mixer.bypass", &["B"], "Insert on or off", "Switch the insert with the focus", K(Desk_::Bypass));
     r.add("mixer.rest-insert", &["Shift+B"], "Deactivate insert", "Take the insert with the focus out of the project's work, or bring it back as it was", K(Desk_::Rest));
-    r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus", K(Desk_::Open));
+    r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus, or where the remote controls of the strip are chosen", K(Desk_::Open));
     r.add("mixer.carry-up", &["Alt+Up"], "Move insert up", "Move the insert ahead of the one before it", K(Desk_::Carry(-1)));
     r.add("mixer.carry-down", &["Alt+Down"], "Move insert down", "Move the insert after the next one", K(Desk_::Carry(1)));
     r.add("mixer.add-send", &["N"], "Add strip send", "Send this strip to the next bus, or to a new return", K(Desk_::AddSend));
@@ -2589,11 +2592,11 @@ impl Studio {
             return vec![Context::Events, Context::Arrange, Context::Global];
         }
         if self.blocks_ready() && !self.inspector.focus {
-            let below = [Context::Strands, Context::Arrange, Context::Global];
+            let below = [Context::Strands, self.strand_ground(), Context::Global];
             return [&[Context::Blocks][..], &below].concat();
         }
         if self.strands_ready() && !self.inspector.focus {
-            return vec![Context::Strands, Context::Arrange, Context::Global];
+            return vec![Context::Strands, self.strand_ground(), Context::Global];
         }
         let own = match self.tab {
             _ if self.inspector.focus => Some(Context::Inspector),
@@ -2755,7 +2758,7 @@ impl Studio {
         }
         // Whatever key holds the gesture is still down.
         let escape = chord.key == sdl2::keyboard::Keycode::Escape;
-        if escape && (self.tool_cancel() || self.pull_cancel()) {
+        if escape && (self.tool_cancel() || self.pull_cancel() || self.strips_dismiss()) {
             return Ok(());
         }
         let found = self.resolve(chord);
@@ -3363,6 +3366,7 @@ fn action_of(a: Action) -> Option<usize> {
     };
     let named = match a {
         Strip(M::Stems) => Some("view.stems"),
+        Strip(part @ (M::Auto(..) | M::View(_))) => beside::of(part),
         Action::Window(windows::Part::Panel) => Some("window.panels"),
         Action::Project(projects::Part::New) => Some("file.new"),
         Action::Project(projects::Part::Close(_)) => Some("project.close"),
@@ -3492,6 +3496,8 @@ mod hands;
 mod inside;
 #[path = "touch/keys.rs"]
 mod glass;
+#[path = "strips/keys.rs"]
+mod beside;
 #[path = "commands/lanes.rs"]
 mod lanes;
 #[path = "commands/rows.rs"]

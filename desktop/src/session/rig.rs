@@ -23,6 +23,8 @@ use crate::audio::{
     rig as engine,
 };
 
+#[allow(dead_code)]
+pub mod across;
 mod edits;
 #[allow(dead_code)] // Only the default editor moves devices.
 mod moves;
@@ -181,7 +183,8 @@ impl Cell {
     fn valid(&self) -> bool {
         let l = &self.lane;
         let [low, high, soft, loud] = self.bounds;
-        let bare = l.clips.is_empty()
+        let bare = l.routing.valid()
+            && l.clips.is_empty()
             && l.slots.is_none()
             && l.curves.is_empty()
             && l.automation.is_empty()
@@ -332,6 +335,13 @@ impl Lane {
         walk(self, &mut out);
         out
     }
+    /// The layers of the track's instrument alone, on every level.
+    pub fn layers(&self) -> Vec<&Lane> {
+        match self.rig {
+            Some(_) => self.lanes().split_off(1),
+            None => vec![],
+        }
+    }
     /// The same with the way to each, and whether everything around it is on.
     pub fn walk(&self) -> Vec<(Way, bool, &Lane)> {
         fn walk<'a>(l: &'a Lane, way: Way, on: bool, out: &mut Vec<(Way, bool, &'a Lane)>) {
@@ -464,8 +474,8 @@ pub(crate) fn chained(l: &Lane) -> u64 {
         .fold(0, |all, p| all | 1 << p)
 }
 impl Lane {
-    /// Nothing in here listens to other tracks any more, on any level, as they
-    /// are not known.
+    /// Nothing in here listens to other tracks or sends to buses any more, on
+    /// any level, as they are not known.
     pub fn forget_others(&mut self) {
         self.taps_mut(&mut |t| *t = None);
         self.lanes_mut(&mut |l| {
@@ -473,6 +483,7 @@ impl Lane {
             if let Some(q) = &mut l.sequence {
                 q.fx.relisten(|_| 0);
             }
+            l.routing.sends.clear();
             l.modulation.repoint(|_| None, |_| None);
         });
     }

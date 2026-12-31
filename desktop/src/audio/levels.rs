@@ -5,6 +5,7 @@
 #![allow(dead_code)] // Classic shows peaks only.
 use super::{
     cells::Row,
+    ears::At,
     routing::{Router, MAX_BUSES},
     Frame, RATE,
 };
@@ -16,7 +17,7 @@ use std::sync::{
 use trackcraft_native::{dsp::Meter, mixer::BlockMixer};
 
 /// Time an average level takes to follow, in seconds.
-pub(super) const WINDOW: f32 = 0.3;
+pub(crate) const WINDOW: f32 = 0.3;
 /// Loudness bins of a tenth of a unit, from -70 up.
 const BINS: usize = 900;
 const FLOOR: f64 = -70.;
@@ -31,6 +32,10 @@ pub struct Levels {
     again: AtomicBool,
     /// Of the stem types.
     pub types: super::trim::Meters,
+    /// Of strips with a tall meter.
+    pub ears: super::ears::Ears,
+    /// Of layers and pads whose strips are in view.
+    pub within: super::within::Within,
 }
 impl Levels {
     pub fn new(tracks: usize, buses: usize) -> Self {
@@ -44,6 +49,8 @@ impl Levels {
             peak: none(),
             again: Default::default(),
             types: Default::default(),
+            ears: Default::default(),
+            within: Default::default(),
         }
     }
     /// Another graph is about to have this many.
@@ -147,12 +154,22 @@ impl Tap {
                 }
             }
         }
+        self.out.ears.hear(n, |at| match (at, router) {
+            (At::Track(i), Some(r)) => (i < r.tracks()).then(|| r.stem(i)),
+            (At::Track(i), None) => mixer.stem(i),
+            (At::Bus(i), r) => {
+                let r = r.filter(|r| r.tracks() + i < r.len())?;
+                Some(r.stem(r.tracks() + i))
+            }
+        });
         follow(&self.out.master, square(mix.iter().copied(), n));
         self.mix(mix);
     }
     fn mix(&mut self, mix: &[Frame]) {
         if self.out.again.swap(false, Relaxed) {
-            *self = Self::new(self.out.clone());
+            self.meter = Meter::new(RATE, 2, true);
+            self.seen = 0;
+            self.bins.fill((0., 0));
         }
         self.meter.push(mix.as_flattened());
         let all = self.meter.energies();

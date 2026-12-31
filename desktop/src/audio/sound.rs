@@ -1840,8 +1840,14 @@ impl Proc {
         dry[..buf.len()].copy_from_slice(buf);
         self.core(&dry, buf, at, cue);
         self.blend(buf, &mut dry[..buf.len()], at);
-        if let (Some(tap), Dsp::Device(device)) = (&self.tap, &mut self.dsp) {
-            device.show(tap);
+        if let Some(tap) = &self.tap {
+            match &mut self.dsp {
+                Dsp::Device(device) => device.show(tap),
+                Dsp::Compressor(reduction) => tap.level(0, -*reduction),
+                Dsp::Limiter(gain) => tap.level(0, 20. * gain.max(1e-6).xlog10()),
+                Dsp::Fx(fx) => fx.show(tap, &self.to),
+                _ => {}
+            }
         }
     }
     /// What the device itself does, and all that is inside of it. `dry` is a

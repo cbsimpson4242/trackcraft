@@ -734,13 +734,14 @@ impl Studio {
         self.sheet_set(status, seq, &[]).map(|_| ())
     }
     /// Render the instrument settings that controllers have moved.
-    fn midi_settings(&mut self) -> Result<()> {
+    pub(super) fn midi_settings(&mut self) -> Result<()> {
         let mut all = std::mem::take(&mut self.midi.setting);
         while let Some(track) = all.first().map(|s| s.0) {
             let mut draft = self.now.session.phrased()?;
             for (_, param, v) in all.extract_if(.., |s| s.0 == track) {
                 // It may have gone in the meantime.
                 let _ = auto::write(&mut draft, Owner::Track(track), &param, v);
+                strips::unfold::neat(&mut draft, Owner::Track(track), &param);
             }
             let Some(t) = draft.tracks.get(track) else {
                 continue;
@@ -2061,6 +2062,7 @@ impl Studio {
         let fresh = fresh || self.saved == self.now.id;
         let base = fresh.then(|| self.now.clone());
         auto::write(&mut self.now.session, owner, &param, v)?;
+        strips::unfold::neat(&mut self.now.session, owner, &param);
         if let Some(base) = base {
             self.commit(base);
             self.midi.moved = gesture.map(|g| (self.now.id, g.1, g.2));
@@ -2115,7 +2117,7 @@ impl Studio {
         }
     }
     /// Hand the new value of a sound device or patch module to a running mix.
-    fn param_live(&self, owner: Owner, param: &Param) -> Result<()> {
+    pub(super) fn param_live(&self, owner: Owner, param: &Param) -> Result<()> {
         use audio::routing::Place;
         let Some(play) = self.play.as_ref().filter(|p| !p.done()) else {
             return Ok(());

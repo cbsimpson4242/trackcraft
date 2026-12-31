@@ -68,7 +68,7 @@ pub use pieces::Pick;
 pub use presets::factory;
 pub use worth::VALUES;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
-pub use score::Score;
+pub use score::{PadLine, Score};
 pub use voices::{
     still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_STACK, MAX_VOICES,
 };

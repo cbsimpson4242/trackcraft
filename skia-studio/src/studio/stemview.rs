@@ -119,7 +119,10 @@ impl Studio {
         all.push(None);
         for of in all {
             let mine = |x: &Strip| x.sounds() && x.stem.as_ref().map(|t| &t.0) == of.as_ref();
-            let shown: Vec<usize> = (0..own).filter(|n| mine(&strips[*n])).collect();
+            // Layers and pads stay with their track.
+            let head = |n: usize| (0..=n).rev().find(|n| !strips[*n].lane.inner());
+            let shown = (0..own).filter(|n| head(*n).is_some_and(|n| mine(&strips[n])));
+            let shown: Vec<usize> = shown.collect();
             if of.is_none() && shown.is_empty() {
                 continue;
             }
@@ -287,6 +290,7 @@ impl Studio {
             }
             // Solo buttons that cue go on as they do anywhere.
             (Key::Solo, _) if self.phones.solo => return Ok(false),
+            (Key::Solo, Some(of)) if self.solo_ends() => self.stem_solo_only(of, &group.members)?,
             (Key::Mute, Some(of)) => self.stem_all_of(of, All::Mute)?,
             (Key::Solo, Some(of)) => self.stem_all_of(of, All::Solo)?,
             (Key::SoloOnly, Some(of)) => self.stem_solo_only(of, &group.members)?,
@@ -294,7 +298,7 @@ impl Studio {
         }
         Ok(true)
     }
-    fn stem_solo_only(&mut self, of: &Type, members: &Members) -> Result<()> {
+    pub(super) fn stem_solo_only(&mut self, of: &Type, members: &Members) -> Result<()> {
         ensure!(!members.is_empty(), "Nothing is of the type {}", of.name());
         self.release()?;
         let s = &self.now.session;

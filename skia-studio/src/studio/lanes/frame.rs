@@ -139,7 +139,7 @@ impl Studio {
     pub fn strand_frame(&self, n: usize) -> Option<Frame> {
         let title = self.strand_title(self.arrange.strands.seen.get(n)?);
         let (_, y, _, h) = self.strand_rect(n)?;
-        let (x, up) = (|at| self.strand_x(at), |v| self.strand_height_of(n, v));
+        let (x, up) = (|at| self.strand_x(n, at), |v| self.strand_height_of(n, v));
         self.strand_framed(n, &x, &up, (y + title, y + h))
     }
     /// The same where the lane is drawn just now: the place of a frame and of a
@@ -211,7 +211,7 @@ impl Studio {
         let point = self.strand_near(n, x, y).and_then(|at| {
             let i = points.binary_search_by_key(&at, |p| p.at).ok()?;
             Some(far(
-                self.strand_x(at),
+                self.strand_x(n, at),
                 self.strand_height_of(n, points[i].value),
             ))
         });

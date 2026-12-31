@@ -177,7 +177,7 @@ impl Studio {
         let aim = if self.mixer_ready() && !self.mixer.strips.is_empty() {
             let strip = self.mixer.strips.get(self.mixer.at);
             match strip.context("Select a strip first")?.lane {
-                Lane::Track(_) => (self.chosen().0, vec![]),
+                Lane::Track(_) | Lane::Layer(..) | Lane::Pad(..) => (self.chosen().0, vec![]),
                 Lane::Folder(k, id) => folder(k, id),
                 Lane::Bus(id) => (vec![], vec![id]),
                 Lane::Stem(k) => {

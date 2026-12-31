@@ -254,6 +254,11 @@ impl Graph {
                                 *faults.at(i) = Some(e);
                             }
                             if let Some(stage) = stage {
+                                for s in source.spouts() {
+                                    if let Some(raw) = &mut s.late {
+                                        stage.load_spout(i, s.to, raw.take(frames));
+                                    }
+                                }
                                 stage.load(i, strip.stem(frames));
                                 if let Some(raw) = &mut source.raw {
                                     stage.load_raw(i, raw.take(frames));

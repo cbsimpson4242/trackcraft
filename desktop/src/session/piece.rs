@@ -252,13 +252,14 @@ impl Tracks {
         let mut fed = vec![];
         for t in &self.tracks {
             let mut l = t.lane.clone();
-            fed.extend(out(l.routing.output, &l.routing.sends));
+            fed.extend(out(l.routing.output, &[]));
             key(l.routing.dynamics.key);
             if let takes::Input::Bus(id) = l.record.input {
                 fed.push(id);
             }
             l.taps_mut(&mut |t| key(t.map_or(Key::None, |t| t.key)));
             for l in t.lane.lanes() {
+                fed.extend(l.routing.sends.iter().map(|s| s.bus));
                 fed.extend(l.modulation.sends());
             }
             let curves = t
@@ -267,10 +268,7 @@ impl Tracks {
                 .iter()
                 .chain(t.lane.clips.iter().flat_map(|c| &c.curves));
             let curves = curves.map(|c| &c.param).chain(t.lane.carried());
-            fed.extend(curves.filter_map(|p| match p.base() {
-                Param::Send(id) => Some(*id),
-                _ => None,
-            }));
+            fed.extend(curves.filter_map(Param::sends_to));
         }
         for b in &self.own {
             let mut b = b.clone();

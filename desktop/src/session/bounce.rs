@@ -645,6 +645,18 @@ impl Session {
         );
         Ok(())
     }
+    /// Refuse to print a track if layers of its instrument send for themselves:
+    /// the printed sound has no layers any more.
+    fn layers_on(&self, track: usize) -> Result<()> {
+        let l = &self.tracks[track].lane;
+        let sends = l.layers().iter().any(|l| !l.routing.sends.is_empty());
+        ensure!(
+            !sends,
+            "Layers of {} have sends of their own, so it cannot be bounced alone",
+            l.name
+        );
+        Ok(())
+    }
     /// Refuse to print the fader of a channel into its sound if a send leaves
     /// ahead of it: that would then get what is behind.
     fn sends_on(&self, spot: Spot, point: Point) -> Result<()> {
@@ -727,6 +739,7 @@ impl Session {
         there
             .filter(|i| !self.rests(Spot::Track(*i)))
             .try_for_each(|i| {
+                self.layers_on(i)?;
                 self.sends_on(Spot::Track(i), order.point)?;
                 self.moves_on(i, order.point)
             })
@@ -750,6 +763,7 @@ impl Session {
             "Devices of {} follow its notes. Bounce it before the fader instead",
             l.name
         );
+        self.layers_on(track)?;
         self.sends_on(Spot::Track(track), point)?;
         self.moves_on(track, point)?;
         let others = self.followed(track);
@@ -843,7 +857,9 @@ impl Session {
                 Output::Bus(id) => Some((id, true)),
                 _ => None,
             };
-            let sends = sends.iter().map(|s| (s.bus, !s.pre));
+            let layers = self.tracks.get(i).map_or(vec![], |t| t.lane.layers());
+            let layers = layers.iter().flat_map(|l| &l.routing.sends);
+            let sends = sends.iter().chain(layers).map(|s| (s.bus, !s.pre));
             let all = output.into_iter().chain(sends);
             all.filter_map(|(id, behind)| Some((tracks + self.routing.index(id)?, behind)))
                 .collect()

@@ -310,7 +310,8 @@ impl TrackSound {
         };
         lane.routing.id = 0;
         let r = &lane.routing;
-        let mut used: Vec<u16> = r.sends.iter().map(|x| x.bus).collect();
+        let sends = lane.lanes().into_iter().flat_map(|l| &l.routing.sends);
+        let mut used: Vec<u16> = sends.map(|x| x.bus).collect();
         used.extend(match r.output {
             Output::Bus(id) => Some(id),
             _ => None,

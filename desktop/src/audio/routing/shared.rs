@@ -7,7 +7,7 @@
 //! a node only leaves what it gives, and a bus adds up its inputs once all of
 //! them are there, in just the order in which `run` would have come by.
 use super::{Costs, Desk, Node, Out, Router, Spans, BLOCK, MAX_GAIN};
-use crate::audio::{master, pool::Lent};
+use crate::audio::{master, pool::Lent, rig::sends::To};
 use std::time::Instant;
 
 /// Where a bus finds one of its inputs.
@@ -17,6 +17,8 @@ enum Way {
     /// The signal of the node ahead of its fader, or behind it.
     Pre,
     Post,
+    /// What layers of its instrument send there.
+    Spout(usize),
     /// Behind the crossfader.
     Faded,
     /// A signal of its own, which had to wait or whose level moves.
@@ -136,6 +138,13 @@ impl Stage<'_> {
     pub unsafe fn load_raw(&self, i: usize, raw: &[f32]) {
         (*self.nodes.at(i)).load_raw(raw);
     }
+    /// And what layers of its instrument send, ahead of `load`.
+    ///
+    /// # Safety
+    /// No other unit may reach this node at the same time.
+    pub unsafe fn load_spout(&self, i: usize, to: To, sound: &[f32]) {
+        (*self.nodes.at(i)).load_spout(to, sound);
+    }
     /// As `Router::track`, for tracks that are loaded and not run yet.
     ///
     /// # Safety
@@ -174,6 +183,7 @@ impl Stage<'_> {
                     Way::Closed => continue,
                     Way::Pre => &(&(*from).pre)[..len],
                     Way::Post => &(&(*from).post)[..len],
+                    Way::Spout(k) => &(&(*from).spouts)[k][..len],
                     Way::Faded => &(&(*from).faded)[..len],
                     Way::Own => &gift.own[..len],
                 };
@@ -237,6 +247,10 @@ impl Stage<'_> {
             return;
         }
         let (_, level, early) = n.links.sends[s];
+        if let Some(k) = s.checked_sub(n.links.buses.len()) {
+            (gift.way, gift.level) = (Way::Spout(k), level);
+            return;
+        }
         let line = n.strip.as_mut().and_then(|x| x.sends[s].as_mut());
         let Some(line) = line.filter(|l| !l.still()) else {
             (gift.way, gift.level) = (if early { Way::Pre } else { Way::Post }, level);

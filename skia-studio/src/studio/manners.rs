@@ -21,6 +21,8 @@ pub struct Taps {
 #[derive(Default)]
 pub struct Manners {
     pub taps: Taps,
+    /// A solo joins the others, whatever the setting says.
+    pub adding: bool,
     /// Where playback was started from.
     pub origin: Option<u64>,
 }
@@ -110,14 +112,6 @@ impl Studio {
             return self.cue_only(tracks, bus);
         }
         let s = &self.now.session;
-        let want = |i: usize| tracks.contains(&i);
-        let own = |id: u16| Some(id) == bus;
-        let alone = s
-            .tracks
-            .iter()
-            .enumerate()
-            .all(|(i, t)| t.lane.solo == want(i))
-            && s.routing.buses.iter().all(|b| b.solo == own(b.id));
         let name = match (tracks, bus) {
             (&[i], _) => s.tracks.get(i).map(|t| t.lane.name.clone()),
             (&[_, ..], _) => Some(arrange::count(tracks.len(), "track")),
@@ -125,17 +119,11 @@ impl Studio {
             _ => None,
         }
         .context("Select a strip first")?;
-        self.levels("Solo", |s| {
-            for (i, t) in s.tracks.iter_mut().enumerate() {
-                t.lane.solo = !alone && want(i);
-            }
-            for b in &mut s.routing.buses {
-                b.solo = !alone && own(b.id);
-            }
-        })?;
-        self.status = match alone {
-            true => "Nothing is soloed".into(),
-            false => format!("{name} alone"),
+        let mut on = false;
+        self.levels("Solo", |s| on = solos::only(s, tracks, bus))?;
+        self.status = match on {
+            false => "Nothing is soloed".into(),
+            true => format!("{name} alone"),
         };
         Ok(())
     }

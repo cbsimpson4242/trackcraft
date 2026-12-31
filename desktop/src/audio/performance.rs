@@ -1203,6 +1203,7 @@ impl Source {
         if let Some(raw) = &mut self.raw {
             raw.write(dst);
         }
+        self.spouts().iter_mut().for_each(|s| s.write(dst.len()));
         self.rack.section(section);
         if let Some(notes) = &self.notes {
             self.rack.play(&notes.events);
