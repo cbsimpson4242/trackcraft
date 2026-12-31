@@ -400,7 +400,7 @@ impl Studio {
     pub(in crate::studio) fn row_edge(&self, d: i32) -> Option<&'static str> {
         self.row_next(d).is_none().then_some("No other lane there")
     }
-    pub fn row_refusal(&self) -> Option<&'static str> {
+    pub fn strip_row_refusal(&self) -> Option<&'static str> {
         (!self.row_shown()).then_some(NO_ROW)
     }
     /// The wheel over the lanes: along in time, or nearer and further.

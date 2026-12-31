@@ -10,7 +10,7 @@ const AUTO: Way = |a| a.strip_auto_refusal();
 const HELD: Way = |a| a.strip_back_refusal();
 const DEVICE: Way = |a| a.insert_refusal();
 const KNOBS: Way = |a| a.knobs_refusal();
-const ROW: Way = |a| a.row_refusal();
+const ROW: Way = |a| a.strip_row_refusal();
 
 #[rustfmt::skip]
 pub(super) fn register(r: &mut Rows) {

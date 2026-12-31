@@ -629,6 +629,7 @@ fn drawn() -> String {
     [
         include_str!("../../workspace.rs"),
         include_str!("../panels.rs"),
+        include_str!("../outgoing/page.rs"),
         include_str!("../midi.rs"),
         include_str!("../patch.rs"),
         include_str!("../clip.rs"),

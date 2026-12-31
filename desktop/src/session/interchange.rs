@@ -16,6 +16,7 @@ mod export;
 mod folder;
 mod inflate;
 pub mod multisample;
+pub mod outgoing;
 pub(crate) mod rack;
 mod smf;
 mod song;

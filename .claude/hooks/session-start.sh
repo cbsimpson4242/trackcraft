@@ -14,7 +14,7 @@ git config user.email 'trackcraft@users.noreply.github.com'
 if [ "$(id -u)" = 0 ]; then run=""; else run="sudo -n"; fi
 
 # zip, unzip and gzip: without them some tests pass without testing anything.
-packages="xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev libgl1-mesa-dri libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang zip unzip gzip dbus"
+packages="xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev libgl1-mesa-dri libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang zip unzip gzip dbus sway wayland-protocols libwayland-dev libwayland-bin"
 missing_packages() {
   for package in $packages; do
     [ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" = "install ok installed" ] || printf ' %s' "$package"

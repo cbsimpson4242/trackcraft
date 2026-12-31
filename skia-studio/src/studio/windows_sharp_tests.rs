@@ -103,8 +103,9 @@ fn mixing(a: &mut Studio) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 38] = [
+const SHOWN: [(&str, Way); 39] = [
     ("display system", |a| run(a, "go.display")),
+    ("files out", |a| run(a, "go.files-out")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
     ("plug-ins", |a| run(a, "plugin.page")),
