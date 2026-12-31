@@ -15,6 +15,7 @@ use crate::audio::exact::Exact;
 
 /// Every size of this mode, from the rate alone.
 pub(super) struct Sizes {
+    rate: Rate,
     /// Longest window. The others are a half and a quarter of it.
     long: usize,
     /// Frames between two looks of the long and the middle windows.
@@ -32,11 +33,12 @@ pub(super) struct Sizes {
     /// Shortest cell worth such windows.
     pub least: u64,
 }
-pub(super) fn sizes(rate: u32) -> Sizes {
-    let ms = |x: f64| x * rate as f64 / 1000.;
+pub(super) fn sizes(rate: Rate) -> Sizes {
+    let ms = |x: f64| x * rate.f64() / 1000.;
     // 171 ms at 48 kHz.
     let long = (ms(120.) as usize).next_power_of_two();
     Sizes {
+        rate,
         long,
         hop: long as i64 / 8,
         cross: [(380., 640.), (2800., 4200.)],
@@ -157,7 +159,7 @@ impl Job<'_> {
 impl Register {
     fn new(size: &Sizes, which: usize) -> Self {
         let n = size.long >> which;
-        let bin = RATE as f64 / n as f64;
+        let bin = size.rate.f64() / n as f64;
         // How much of a frequency the registers up to this one take.
         let below = |i: usize, hz: f64| match size.cross.get(i) {
             Some(c) => 1. - ease(hz, c.0, c.1),
@@ -602,11 +604,11 @@ impl Register {
 }
 
 impl Mix {
-    pub fn new() -> Self {
-        let size = sizes(RATE);
+    pub fn new(rate: Rate) -> Self {
+        let size = sizes(rate);
         Self {
             registers: (0..3).map(|i| Register::new(&size, i)).collect(),
-            throat: Box::new(Vocoder::new(size.long / 2)),
+            throat: Box::new(Vocoder::new(size.long / 2, rate)),
             size,
         }
     }
@@ -620,7 +622,7 @@ impl Renderer {
         progress: &Progress,
         mut emit: impl FnMut(&[f32]) -> Result<()>,
     ) -> Result<()> {
-        let mix = self.mix.get_or_insert_with(|| Box::new(Mix::new()));
+        let mix = self.mix.get_or_insert_with(|| Box::new(Mix::new(recipe.rate)));
         let part = cell.part();
         let chart = Chart::new(recipe, cell, mix.size.before, mix.size.after);
         let (span, end) = (part.span() as i64, chart.end());
@@ -706,7 +708,7 @@ impl Renderer {
         // The ends themselves come straight from the source.
         let head = mix.size.after.min((span as f64).min(end) / 3.);
         let (h1, h2) = (head * 0.25, head * 0.5);
-        let (e1, e2) = (32f64.min(h1), mix.size.fade * 4.);
+        let (e1, e2) = ((recipe.rate.of(32) as f64).min(h1), mix.size.fade * 4.);
         let room = h2.max(e2).ceil() as i64 + sinc.half + 2;
         let (first, last);
         let (first, last) = if formants {

@@ -70,10 +70,15 @@ pub(super) struct Outs(Vec<Out>);
 impl Outs {
     /// The levels get their address on the track of the container, whose other
     /// lines they stand with.
-    pub fn new(cell: &session::rig::Cell, spouts: &[Spout], lines: &mut Vec<Line>) -> Self {
+    pub fn new(
+        cell: &session::rig::Cell,
+        spouts: &[Spout],
+        lines: &mut Vec<Line>,
+        rate: Rate,
+    ) -> Self {
         let at = |to: To| spouts.iter().position(|s| s.to == to);
         let own = cell.lane.routing.sends.iter().filter_map(|s| {
-            let mut level = automation::one(lines, Param::Send(s.bus), s.level / MAX_GAIN);
+            let mut level = automation::one(lines, Param::Send(s.bus), s.level / MAX_GAIN, rate);
             level.param = Param::Within {
                 cell: cell.id,
                 param: Box::new(Param::Send(s.bus)),

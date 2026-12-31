@@ -532,8 +532,8 @@ fn a_loop_goes_on_from_its_end_as_it_does_live() -> Result<()> {
         // What a later round is live, with the way to the loop ahead of it.
         // Where a round is no whole number of frames, their lengths differ, and
         // with them every echo of the round before.
-        let motion = Motion::new(&clip, bpm);
-        let rounds = 2 + SETTLE / (len - a);
+        let motion = Motion::new(&clip, bpm, Rate::FILE);
+        let rounds = 2 + SETTLE * RATE as u64 / (len - a);
         let frames = motion.plays(0, rounds);
         let mut there = heard_at(&s, Spot::Track(0), Point::Devices)?;
         there.markers.clear();

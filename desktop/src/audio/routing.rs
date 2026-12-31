@@ -15,7 +15,7 @@
 #![allow(dead_code)] // Classic loads and plays routings but has no editor.
 use super::{
     before::{self, Heard},
-    automation::{self, follow, Curve, Line, Owner, Param, Visit, SOFT, TICK},
+    automation::{self, crossing, follow, Curve, Line, Owner, Param, Visit, TICK},
     load::Costs,
     master,
     modulation::{
@@ -26,7 +26,7 @@ use super::{
     sound, trim, BLOCK,
 };
 use crate::audio::exact::Exact;
-use crate::session::{Bpm, Section, Session, RATE};
+use crate::session::{Bpm, Rate, Section, Session};
 use anyhow::{ensure, Context, Result};
 #[allow(unused_imports)] // Classic has no crossfader.
 pub use master::{Law, Master, Side};
@@ -610,8 +610,10 @@ struct Strip {
     volume: Line,
     pan: Line,
     mute: Option<Line>,
-    /// How far open the strip is while mute moves.
+    /// How far open the strip is while mute moves, and how much of that is one
+    /// frame.
     gate: Option<f32>,
+    step: f32,
     room: Option<Hall>,
     /// Aligned with the node's sends.
     sends: Vec<Option<Line>>,
@@ -627,7 +629,13 @@ struct Hall {
     wet: Vec<f32>,
 }
 impl Strip {
-    fn new(links: &Links, c: Controls, lines: &mut Vec<Line>, kernel: &mut Option<Kern>) -> Self {
+    fn new(
+        links: &Links,
+        c: Controls,
+        lines: &mut Vec<Line>,
+        kernel: &mut Option<Kern>,
+        r: Rate,
+    ) -> Self {
         let rest = |v: f64, min: f64, max: f64| ((v - min) / (max - min)) as f32;
         let mut find = |param: Param| {
             let at = lines.iter().position(|l| l.param == param)?;
@@ -636,15 +644,16 @@ impl Strip {
         let volume = rest(c.volume, 0., 2.);
         let pan = rest(c.pan, -1., 1.);
         Self {
-            volume: find(Param::Volume).unwrap_or_else(|| Line::fixed(Param::Volume, volume)),
-            pan: find(Param::Balance).unwrap_or_else(|| Line::fixed(Param::Balance, pan)),
+            volume: find(Param::Volume).unwrap_or_else(|| Line::fixed(Param::Volume, volume, r)),
+            pan: find(Param::Balance).unwrap_or_else(|| Line::fixed(Param::Balance, pan, r)),
             mute: find(Param::Mute),
             gate: None,
+            step: 1. / crossing(r) as f32,
             room: find(Param::Room).map(|send| Hall {
                 send,
                 room: Room::new(
                     kernel
-                        .get_or_insert_with(|| Kernel::new(RATE, BLOCK))
+                        .get_or_insert_with(|| Kernel::new(r.hz(), BLOCK))
                         .clone(),
                 ),
                 wet: vec![0.; BLOCK * 2],
@@ -686,7 +695,7 @@ impl Strip {
         };
         turn(line, now);
         let to = if line.hard(now.0) >= 0.5 { 0. } else { 1. };
-        let step = 1. / SOFT as f32;
+        let step = self.step;
         let gate = self.gate.map_or(to, |g| g + (to - g).clamp(-step, step));
         self.gate = Some(gate);
         gate
@@ -716,6 +725,7 @@ fn read(line: &mut Line, now: Now) -> f32 {
 }
 
 struct Node {
+    rate: Rate,
     /// Bus identifier, zero for a track.
     id: u16,
     strip: Option<Box<Strip>>,
@@ -1029,7 +1039,8 @@ impl Node {
         let mut d = self.dynamics;
         let mut reduction = self.reduction;
         let mut worst = 0f32;
-        let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).xexp();
+        let rate = self.rate.f32();
+        let pole = |ms: f32| 1. - (-1000. / (ms * rate)).xexp();
         // Attack is the reaction to a key, so it opens a gate.
         let poles = |d: &Dynamics| match d.mode {
             Mode::Compress => (pole(d.attack_ms), pole(d.release_ms)),
@@ -1280,9 +1291,11 @@ impl Router {
                     Some((b.effects.clone(), rack)),
                 )
             };
-            let strip = strips(&lines[i])
-                .then(|| Box::new(Strip::new(&links, controls, &mut lines[i], &mut kernel)));
+            let own = &mut lines[i];
+            let strip = strips(own)
+                .then(|| Box::new(Strip::new(&links, controls, own, &mut kernel, s.rate)));
             nodes.push(Node {
+                rate: s.rate,
                 strip,
                 id: i.checked_sub(tracks).map_or(0, |b| s.routing.buses[b].id),
                 open: true,
@@ -1859,24 +1872,24 @@ impl Meters {
     pub(super) fn grow(&self, buses: usize) {
         self.buses.grow(buses);
     }
-    fn hold(cell: &AtomicU32, value: f32) {
-        let fall = (-(BLOCK as f32) / (RATE as f32 * 0.25)).xexp();
+    fn hold(cell: &AtomicU32, value: f32, rate: Rate) {
+        let fall = (-(BLOCK as f32) / (rate.f32() * 0.25)).xexp();
         let held = f32::from_bits(cell.load(Relaxed)) * fall;
         let next = if held < 1e-5 { value } else { value.max(held) };
         cell.store(next.to_bits(), Relaxed);
     }
-    pub(super) fn publish(&self, router: Option<&Router>) {
+    pub(super) fn publish(&self, router: Option<&Router>, rate: Rate) {
         let tracks = router.map_or(0, Router::tracks);
         for (i, cell) in self.tracks.iter().enumerate() {
             let on = router.filter(|_| i < tracks);
-            Self::hold(cell, on.map_or(0., |r| r.reduction(i)));
+            Self::hold(cell, on.map_or(0., |r| r.reduction(i)), rate);
         }
         for (i, cells) in self.buses.iter().enumerate() {
             let on = router.filter(|r| tracks + i < r.len());
             let [l, r] = on.map_or([0.; 2], |r| r.level(tracks + i));
             let gr = on.map_or(0., |r| r.reduction(tracks + i));
             for (cell, v) in cells.iter().zip([l, r, gr]) {
-                Self::hold(cell, v);
+                Self::hold(cell, v, rate);
             }
         }
     }
@@ -2295,7 +2308,7 @@ mod tests {
         for _ in 0..400 {
             assert_eq!(graph.block(&mut block)?, BLOCK);
             assert!(block.iter().flatten().all(|x| x.is_finite()));
-            meters.publish(graph.router.as_ref());
+            meters.publish(graph.router.as_ref(), Rate::FILE);
         }
         for i in 0..3 {
             assert!(meters.bus(i)[0] > 0.001 && meters.bus(i)[1] > 0.001);
@@ -2304,7 +2317,7 @@ mod tests {
         assert_eq!(meters.track(0), 0.);
         assert_eq!((meters.bus(3), meters.bus(99)), ([0.; 3], [0.; 3]));
         let held = meters.bus(0)[0];
-        meters.publish(None);
+        meters.publish(None, Rate::FILE);
         assert!(meters.bus(0)[0] > 0.9 * held && meters.bus(0)[0] < held);
         Ok(())
     }

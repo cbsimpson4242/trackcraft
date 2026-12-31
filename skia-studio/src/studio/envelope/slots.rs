@@ -52,7 +52,7 @@ impl Studio {
     pub(in crate::studio) fn curve_whole(&self) -> Option<Whole> {
         let (rail, j) = self.curve_slot()?;
         let s = &self.now.session;
-        let clip = s.sweep(rail, j)?.clip(s.bpm);
+        let clip = s.sweep(rail, j)?.clip((s.bpm, s.rate));
         let row = rail.number();
         let heard = self.live.progress(row);
         let heard = heard.filter(|_| self.live.sounding(row) == Some(j));

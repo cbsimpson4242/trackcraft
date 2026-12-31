@@ -6,7 +6,7 @@
 //! rate before it is queued, and takes are converted by their writers, so the
 //! callbacks carry device frames. Only software monitoring converts inside a
 //! callback, from the input's rate straight to the output's.
-use crate::session::{self, rest, rig::Way, tempo, Bpm, Fx, Session, MAX_FRAMES, MAX_MEDIA, RATE};
+use crate::session::{self, rest, rig::Way, tempo, Bpm, Fx, Rate, Session, MAX_FRAMES};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -164,6 +164,9 @@ pub use handover::{Begin, BLEND};
 pub use hosted::Sent;
 pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
+/// The tests hear the engine at the rate of files.
+#[cfg(test)]
+pub use crate::session::RATE;
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use tests::Listener;
@@ -205,6 +208,7 @@ impl Raw {
     }
 }
 struct Source {
+    rate: Rate,
     synth: modular::Engine,
     instrument: bool,
     /// An instrument outside of the computer plays the notes instead.
@@ -326,10 +330,10 @@ impl Source {
             .plugin
             .as_ref()
             .filter(|_| !lane.bypass)
-            .map(|p| plugins::Host::for_mix(p, further))
+            .map(|p| plugins::Host::for_mix(p, further, s.rate))
             .transpose()?;
         let players = hosted::Player::all(s, lane, &mut lines)?;
-        let heard = hosted::Heard::new(i, lane, &mut lines);
+        let heard = hosted::Heard::new(i, lane, &mut lines, s.rate);
         if let (Some(host), Some(plugin)) = (&mut host, &lane.plugin) {
             use automation::Param::Plugin;
             host.bind(
@@ -341,7 +345,7 @@ impl Source {
         let sides = sides.filter(|(_, p)| p.instrument());
         let sides = sides.map(|(host, p)| before::Asides::new(s, p, host));
         ensure!(
-            host.as_ref().is_none_or(|p| p.latency() <= RATE * 2),
+            host.as_ref().is_none_or(|p| p.latency() <= s.rate.hz() * 2),
             "Plugin latency exceeds two seconds"
         );
         let instrument = !lane.bypass
@@ -358,7 +362,7 @@ impl Source {
             );
         }
         let out = lane.midi.output.as_ref().filter(|_| t.sequence().is_ok());
-        let outboard = midiout::Tap::outboard(i, t);
+        let outboard = midiout::Tap::outboard(i, t, s.rate);
         // Note effects hand their notes to a plug-in or a patch.
         let hollow = lane.hollow();
         let hosted = instrument || rigged || out.is_some() || hollow || !outboard.is_empty();
@@ -374,7 +378,7 @@ impl Source {
         let live = performance::moving(s, i, hosted, &mut notes, &mut lines)?;
         let external = out.map(|o| {
             let control = |p: &automation::Param| matches!(p, automation::Param::Control(_));
-            midiout::Tap::new(i, o, automation::take(&mut lines, control))
+            midiout::Tap::new(i, o, automation::take(&mut lines, control), s.rate)
         });
         let outside = external.is_some() || !outboard.is_empty();
         if let Some(notes) = notes.as_mut().filter(|_| outside) {
@@ -384,7 +388,7 @@ impl Source {
             notes.ends = sound::volts::score::asked(&lane.sound).then(|| Vec::with_capacity(1024));
         }
         let envelope = automation::Envelope::new(s, i, &mut lines);
-        let mut synth = modular::Engine::wide(&lane.modular, s.bpm, crate::session::Rate::FILE, patching::pans(t))?;
+        let mut synth = modular::Engine::wide(&lane.modular, s.bpm, s.rate, patching::pans(t))?;
         let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
         synth.bind(automation::take(&mut lines, node));
         synth.keyed(s.tonal.line());
@@ -392,6 +396,7 @@ impl Source {
         let mut rack = sound::Rack::at(&lane.sound, s.bpm, s.rate)?;
         rack.bind(lines);
         Ok(Box::new(Source {
+            rate: s.rate,
             players,
             outs: host.as_ref().and_then(|h| hosted::Outs::new(h, further)),
             feed: s.feeder(i).filter(|_| !inner).map(hosted::Feed::new),
@@ -561,6 +566,7 @@ pub(crate) fn swayed(s: &Session) -> Result<usize> {
 }
 
 pub struct Graph {
+    rate: Rate,
     router: Option<routing::Router>,
     spans: Vec<routing::Stretch>,
     sections: Vec<session::Section>,
@@ -570,6 +576,8 @@ pub struct Graph {
     now: u64,
     /// The numbered groups in use, so unused ones cost nothing per sample.
     groups: Vec<Group>,
+    /// How far they follow with every frame, up and down.
+    ease: [f32; 2],
     routed: bool,
     mixer: BlockMixer,
     cursor: Transport,
@@ -615,11 +623,11 @@ impl Group {
         envelope: 0.,
     };
     /// Turn the ducked tracks down while the group is loud.
-    fn follow(&mut self, frames: usize) {
+    fn follow(&mut self, frames: usize, [up, down]: [f32; 2]) {
         let envelope = &mut self.envelope;
         for (sum, duck) in self.sum[..frames].iter().zip(&mut self.duck) {
             let peak = sum[0].abs().max(sum[1].abs());
-            let rate = if peak > *envelope { 0.01 } else { 0.0002 };
+            let rate = if peak > *envelope { up } else { down };
             *envelope += rate * (peak - *envelope);
             *duck = 1. / (1. + 6. * *envelope);
         }
@@ -648,6 +656,7 @@ impl Source {
 fn group_gains<'a>(
     sources: &mut [Source],
     groups: &mut [Group],
+    ease: [f32; 2],
     frames: usize,
     stem: impl Fn(usize) -> &'a [f32],
 ) {
@@ -657,7 +666,7 @@ fn group_gains<'a>(
     for (j, source) in sources.iter().enumerate().filter(|(_, s)| s.bus) {
         source.add_to(groups, &stem(j)[..frames * 2]);
     }
-    groups.iter_mut().for_each(|g| g.follow(frames));
+    groups.iter_mut().for_each(|g| g.follow(frames, ease));
     for source in sources.iter_mut() {
         source.take_gain(groups, frames);
     }
@@ -672,8 +681,9 @@ impl Graph {
             return;
         }
         // Delayed parts may still ask for what was some seconds ago.
+        let while_ago = 8 * last.rate.u64();
         self.sections
-            .retain(|s| s.end + 8 * RATE as u64 > at && s.frame < at);
+            .retain(|s| s.end + while_ago > at && s.frame < at);
         if let Some(s) = self.sections.last_mut() {
             s.end = at;
         }
@@ -900,7 +910,7 @@ impl Graph {
                 ids.push((id, device.fx));
             }
             let effects = || {
-                let made = devices.iter().map(|d| Effect::new(d, RATE, s.bpm.f64(), 2));
+                let made = devices.iter().map(|d| Effect::new(d, s.rate.hz(), s.bpm.f64(), 2));
                 ids.iter().zip(made).map(|(d, e)| (d.0, d.1, e)).collect()
             };
             // A project in the older form keeps the delays that it was heard
@@ -942,13 +952,14 @@ impl Graph {
             sources: vec![],
             tracks,
             warnings: vec![],
-            sample_rate: Some(RATE),
+            sample_rate: Some(s.rate.hz()),
             channels: Some(2),
             normalize_lufs: None,
             ceiling_db: None,
             range: None,
         };
-        let mut mixer = BlockMixer::prepare(&p, RATE, BLOCK, &vec![2; s.tracks.len()], 2, 1.)?;
+        let channels = vec![2; s.tracks.len()];
+        let mut mixer = BlockMixer::prepare(&p, s.rate.hz(), BLOCK, &channels, 2, 1.)?;
         // Others may have to wait for a track that cannot be read ahead.
         let tied = |s: &Source| s.tied() && s.rack.latency() > 0 || s.tardy().1 > 0 || s.prompts();
         let fed = |s: &Source| s.feed.is_some();
@@ -982,6 +993,7 @@ impl Graph {
         }
         let late = router.as_ref().map_or(0, |r| r.lead);
         let mut graph = Self {
+            rate: s.rate,
             desk: master::Desk::new(s, late),
             cue: Box::new([[0.; 2]; BLOCK]),
             scenes: scenes::Scenes::new(s),
@@ -997,6 +1009,7 @@ impl Graph {
             now: start,
             sections: s.sections(),
             groups: vec![Group::EMPTY; numbers.len()],
+            ease: [0.01, 0.0002].map(|k| s.rate.ease(k)),
             routed: sources.iter().any(|s| s.bus),
             mixer,
             cursor,
@@ -1067,7 +1080,7 @@ impl Graph {
                 }
             }
             if self.routed {
-                group_gains(sources, &mut self.groups, frames, |i| router.track(i));
+                group_gains(sources, &mut self.groups, self.ease, frames, |i| router.track(i));
                 for (i, source) in sources.iter().enumerate() {
                     router.scale(i, &source.post);
                 }
@@ -1100,7 +1113,7 @@ impl Graph {
         }
         // Post-fader key sums and gains are shared with the stem writer.
         let mixer = &self.mixer;
-        group_gains(sources, &mut self.groups, frames, |i| {
+        group_gains(sources, &mut self.groups, self.ease, frames, |i| {
             mixer.stem(i).unwrap()
         });
         for (i, dst) in out.iter_mut().take(frames).enumerate() {
@@ -1385,7 +1398,7 @@ impl Speaker {
             keys: None,
             guest: None,
             convert: None,
-            steer: steer::Steer::new(width),
+            steer: steer::Steer::new(width, Rate::default()),
             drained: false,
             cue: 0,
             holes: vec![],
@@ -1575,6 +1588,9 @@ enum Update {
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
     rate: u32,
+    /// The rate of the engine, at which the timeline and the performance are
+    /// counted here.
+    own: Rate,
     pub cue: audition::Cue,
     /// What is listened to while the song plays.
     #[allow(dead_code)] // Classic has no previews.
@@ -1706,7 +1722,8 @@ impl Playback {
         // Gear cannot be asked to play sooner once it plays, so a plug-in that
         // gets later under it needs time that is there already.
         let shifts = desk.bound() && !s.awake().seats().is_empty();
-        let spare = if shifts { io::bay::SPARE } else { 0 };
+        let own = s.rate;
+        let spare = if shifts { io::bay::SPARE * own.fold() } else { 0 };
         let mut graph = Graph::leading(s, start, cycle, (0, spare))?;
         drop((on_stage, bay));
         let lead = graph.lead();
@@ -1716,7 +1733,7 @@ impl Playback {
         let mut strands = desk.strands(rate);
         setup.apart = strands.apart();
         let width = desk.feeds.len();
-        let mut convert = Resampler::new(RATE, rate);
+        let mut convert = Resampler::new(own.hz(), rate);
         let room = convert.as_ref().map_or(BLOCK, |r| r.most(BLOCK)) * width;
         let queue = desk.room(rate, buffer) * width;
         let (mut tx, rx) = RingBuffer::new(queue);
@@ -1740,8 +1757,8 @@ impl Playback {
         let meters = peaks.clone();
         let routing = Arc::new(routing::Meters::new(s.tracks.len(), s.routing.buses.len()));
         let routes = routing.clone();
-        let levels = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len()));
-        let mut tap = levels::Tap::new(levels.clone());
+        let levels = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len(), own));
+        let mut tap = levels::Tap::new(levels.clone(), own);
         let scope = Arc::new(modulation::Scope::default());
         let shown = scope.clone();
         graph.show(&shown);
@@ -1898,9 +1915,9 @@ impl Playback {
                     for (i, peak) in meters.iter().enumerate() {
                         peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
                     }
-                    routes.publish(graph.router.as_ref());
+                    routes.publish(graph.router.as_ref(), own);
                     tap.hear(&graph.mixer, graph.router.as_ref(), &buf[..n]);
-                    tap.out.within.hear(&mut graph.sources, n);
+                    tap.out.within.hear(&mut graph.sources, n, own);
                     graph.desk.trims.hear(graph.router.as_ref(), &tap.out.types);
                 }
                 if !count {
@@ -1952,10 +1969,11 @@ impl Playback {
             Ok(())
         })?;
         crew.raise(&worker);
-        let (cue, keys) = audition::Cue::pair(rate);
+        let (cue, keys) = audition::Cue::pair(rate, own);
         let (preview, port) = preview::Booth::pair(rate);
         let mut p = Self {
             rate,
+            own,
             cue,
             preview,
             patches,
@@ -1997,6 +2015,7 @@ impl Playback {
             bail!("Could not prime playback");
         }
         let mut speaker = Speaker::new(rx, p.stats.clone(), width);
+        speaker.steer.at(s.rate);
         speaker.keys = Some(keys);
         speaker.guest = Some(port);
         speaker.gate = begin.map(handover::Gate::new);
@@ -2122,7 +2141,7 @@ impl Playback {
     }
     /// Performance frames that have been played, from where it began.
     fn begun(&self) -> u64 {
-        let played = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        let played = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
         self.start + played.saturating_sub(self.intro)
     }
     /// Play this much faster than written, or slower, to stay with another
@@ -2135,14 +2154,14 @@ impl Playback {
     /// Timeline frames of the count-in that are still to come.
     #[allow(dead_code)]
     pub fn counting(&self) -> u64 {
-        let played = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        let played = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
         self.intro.saturating_sub(played)
     }
     /// Timeline frames between a frame leaving the program and being heard, as
     /// the device tells.
     #[allow(dead_code)]
     pub fn latency(&self) -> f64 {
-        self.stats.late.load(Relaxed) as f64 * RATE as f64 / self.rate as f64
+        self.stats.late.load(Relaxed) as f64 * self.own.f64() / self.rate as f64
     }
     /// Record parts of the mix from the next block on, or stop doing so.
     #[allow(dead_code)]
@@ -2280,6 +2299,7 @@ impl Capture {
 const FLUSH: u64 = 2048;
 struct TakeFile<'a> {
     file: &'a File,
+    rate: Rate,
     wav: session::wave::Writer,
     /// Most frames to keep.
     limit: u64,
@@ -2298,7 +2318,7 @@ impl TakeFile<'_> {
             // The launcher may already be playing the start of this take.
             self.wav.flush()?;
         }
-        if self.wav.frames().is_multiple_of(RATE.into()) {
+        if self.wav.frames().is_multiple_of(self.rate.u64()) {
             self.wav.flush()?;
             self.file.sync_data()?;
         }
@@ -2313,9 +2333,11 @@ fn write_take(
     stats: &Stats,
     mut convert: Option<Resampler>,
     limit: u64,
+    rate: Rate,
 ) -> Result<()> {
     let mut out = TakeFile {
         limit,
+        rate,
         wav: session::wave::Writer::steady(file.try_clone()?)?,
         file: &file,
         stats,
@@ -2351,18 +2373,19 @@ struct Monitor {
     /// Conversion delay in timeline frames.
     delay: u64,
 }
-/// The path from an input at rate `from` to an output at rate `to`.
-fn monitor(from: u32, to: u32) -> (Producer<Frame>, Speaker, u64) {
+/// The path from an input at rate `from` to an output at rate `to`. The delay is
+/// counted at the rate `own` of the timeline.
+fn monitor(from: u32, to: u32, own: Rate) -> (Producer<Frame>, Speaker, u64) {
     let (tx, rx) = RingBuffer::new(2048 * speed(from));
     let mut speaker = Speaker::new(rx, Default::default(), 1);
     speaker.convert = Resampler::new(from, to);
     let delay = speaker.convert.as_ref().map_or(0, Resampler::delay) as u64;
-    (tx, speaker, (delay * RATE as u64).div_ceil(from as u64))
+    (tx, speaker, (delay * own.u64()).div_ceil(from as u64))
 }
 impl Monitor {
-    fn open(config: &AudioConfig, from: u32) -> Result<(Self, Producer<Frame>)> {
+    fn open(config: &AudioConfig, from: u32, own: Rate) -> Result<(Self, Producer<Frame>)> {
         let (d, c, format) = device(false, config)?;
-        let (tx, speaker, delay) = monitor(from, c.sample_rate.0);
+        let (tx, speaker, delay) = monitor(from, c.sample_rate.0, own);
         let stats = speaker.stats.clone();
         let stream = speaker
             .open(&d, &c, format)
@@ -2380,6 +2403,8 @@ impl Monitor {
 pub struct Recording {
     /// Device rate. `stats` counts frames of it.
     rate: u32,
+    /// The rate of the timeline and of the files.
+    own: Rate,
     monitor: Option<Monitor>,
     pub start: u64,
     pub path: PathBuf,
@@ -2389,14 +2414,21 @@ pub struct Recording {
     stats: Arc<Stats>,
 }
 impl Recording {
-    pub fn start(dir: &Path, start: u64, listen: bool) -> Result<Self> {
-        Self::configured(dir, start, listen, &AudioConfig::default())
+    pub fn start(dir: &Path, start: u64, listen: bool, own: Rate) -> Result<Self> {
+        Self::configured(dir, start, listen, &AudioConfig::default(), own)
     }
-    pub fn configured(dir: &Path, start: u64, listen: bool, config: &AudioConfig) -> Result<Self> {
+    /// Files are written at the rate `own` of the timeline.
+    pub fn configured(
+        dir: &Path,
+        start: u64,
+        listen: bool,
+        config: &AudioConfig,
+        own: Rate,
+    ) -> Result<Self> {
         let (d, c, format) = device(true, config)?;
         let rate = c.sample_rate.0;
         let (monitor, feed) = if listen {
-            let (m, tx) = Monitor::open(config, rate)?;
+            let (m, tx) = Monitor::open(config, rate, own)?;
             (Some(m), Some(tx))
         } else {
             (None, None)
@@ -2405,9 +2437,10 @@ impl Recording {
         let stats = capture.stats.clone();
         let stream = capture.open(&d, &c, format)?;
         std::fs::create_dir_all(dir)?;
-        let (paths, workers) = Self::write(dir, receivers, rate, &stats)?;
+        let (paths, workers) = Self::write(dir, receivers, (rate, own), &stats)?;
         let take = Self {
             rate,
+            own,
             monitor,
             start,
             path: paths[0].clone(),
@@ -2425,10 +2458,10 @@ impl Recording {
     /// Only pass an input on to the output, `only` one channel of it or the
     /// first pair. Nothing is written.
     #[allow(dead_code)]
-    pub fn listen(config: &AudioConfig, only: Option<usize>) -> Result<Self> {
+    pub fn listen(config: &AudioConfig, only: Option<usize>, own: Rate) -> Result<Self> {
         let (d, c, format) = device(true, config)?;
         let rate = c.sample_rate.0;
-        let (monitor, feed) = Monitor::open(config, rate)?;
+        let (monitor, feed) = Monitor::open(config, rate, own)?;
         let (mut capture, _) = Self::capture(rate, 0, c.channels as usize, Some(feed));
         capture.tx.clear();
         capture.only = only;
@@ -2438,6 +2471,7 @@ impl Recording {
         stream.play()?;
         Ok(Self {
             rate,
+            own,
             monitor: Some(monitor),
             start: 0,
             path: PathBuf::new(),
@@ -2469,7 +2503,7 @@ impl Recording {
     fn write(
         dir: &Path,
         receivers: Vec<Consumer<Frame>>,
-        rate: u32,
+        (rate, own): (u32, Rate),
         stats: &Arc<Stats>,
     ) -> Result<(Vec<PathBuf>, Vec<JoinHandle<Result<()>>>)> {
         let files = (0..receivers.len())
@@ -2487,7 +2521,7 @@ impl Recording {
             paths.push(path);
             let state = stats.clone();
             workers.push(thread::spawn(move || {
-                write_take(file, rx, &state, Resampler::new(rate, RATE), MAX_MEDIA)
+                write_take(file, rx, &state, Resampler::new(rate, own.hz()), own.most(), own)
             }));
         }
         Ok((paths, workers))
@@ -2504,8 +2538,8 @@ impl Recording {
         self.monitor.as_ref().map_or(0, |m| m.delay)
     }
     pub fn position(&self) -> u64 {
-        let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
-        self.start + taken.min(MAX_MEDIA)
+        let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
+        self.start + taken.min(self.own.most())
     }
     pub fn peak(&self) -> f32 {
         f32::from_bits(self.stats.peak.swap(0, Relaxed))

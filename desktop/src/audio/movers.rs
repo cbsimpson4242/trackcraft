@@ -54,7 +54,7 @@ pub(super) fn moved(s: &Session, rail: Rail) -> Vec<Param> {
 
 pub(super) type Slots = Vec<Option<Arc<session::Clip>>>;
 pub(super) fn slots(s: &Session, rail: Rail) -> Slots {
-    let clip = |x: &session::launcher::Sweep| Arc::new(x.clip(s.bpm));
+    let clip = |x: &session::launcher::Sweep| Arc::new(x.clip((s.bpm, s.rate)));
     let all = s.sweeps(rail).iter();
     all.map(|x| x.as_ref().map(clip)).collect()
 }

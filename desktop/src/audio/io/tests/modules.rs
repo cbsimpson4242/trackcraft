@@ -208,7 +208,7 @@ fn a_patch_hears_what_is_outside() -> Result<()> {
     // As late as anything that comes back, but for the way through the device.
     let late = turn - STEP;
     assert!(
-        (bay::latency(0)..bay::latency(0) + 1024).contains(&late),
+        (bay::latency(0, Rate::FILE)..bay::latency(0, Rate::FILE) + 1024).contains(&late),
         "{late}"
     );
     for n in turn..80_000 {

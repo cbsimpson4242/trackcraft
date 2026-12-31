@@ -45,7 +45,7 @@ fn sequence(drums: bool) -> Sequence {
 }
 /// The same part, played on keys.
 fn played(t: &session::Track, drums: bool, rate: u32) -> Result<Vec<Frame>> {
-    let (mut cue, mut keys) = Cue::pair(rate);
+    let (mut cue, mut keys) = Cue::pair(rate, Rate::FILE);
     let mut t = t.clone();
     (t.lane.volume, t.lane.pan) = (1., 0.);
     assert!(cue.voice(Some(&t), 1.)?);
@@ -157,7 +157,7 @@ fn bends_pressure_brightness_and_pedal_reach_the_instrument() -> Result<()> {
             }
             None => sequence_track("A".into(), seq, session::Voice::Sine, 0, &[])?,
         };
-        let (mut cue, mut keys) = Cue::pair(RATE);
+        let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
         assert!(cue.voice(Some(&t), 1.)?);
         cue.send(on(69, 100))?;
         messages.iter().try_for_each(|m| cue.send(*m))?;
@@ -218,7 +218,7 @@ fn bends_pressure_brightness_and_pedal_reach_the_instrument() -> Result<()> {
 
 #[test]
 fn tracks_the_callback_cannot_play_get_the_tone() -> Result<()> {
-    let (mut cue, mut keys) = Cue::pair(RATE);
+    let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
     let mut tone = |t: Option<&session::Track>| -> Result<(bool, usize)> {
         let own = cue.voice(t, 1.)?;
         cue.send(on(60, 100))?;
@@ -252,7 +252,7 @@ fn a_turned_knob_keeps_notes_sounding_and_frees_nothing_here() -> Result<()> {
     let patch = Patch::new(Kind::Polysynth).with(&[("amp_env.sustain", 100.)]);
     seq.play_with(patch.clone());
     let mut t = instrument_track("A".into(), seq, 0, vec![])?;
-    let (mut cue, mut keys) = Cue::pair(RATE);
+    let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
     cue.voice(Some(&t), 1.)?;
     cue.send(on(60, 100))?;
     keys.drain();
@@ -346,7 +346,7 @@ fn turned_knobs_of_a_sampler_free_nothing_here_either() -> Result<()> {
     // Without optimization there is only time for one round.
     let rounds = if cfg!(debug_assertions) { 1 } else { 2 };
     for moving in [false, true] {
-        let (mut cue, mut keys) = Cue::pair(RATE);
+        let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
         for round in 0..all.len() * rounds {
             let s = build(all[round % all.len()], moving)?;
             cue.voice(Some(&s.tracks[0]), 1.)?;
@@ -382,7 +382,7 @@ fn notes_of_a_zone_bend_apart_while_they_are_played() -> Result<()> {
     let mut plain = sequence_track("B".into(), sequence(false), session::Voice::Sine, 0, &[])?;
     for t in [&mut collected, &mut plain] {
         (t.lane.volume, t.lane.pan) = (1., 0.);
-        let (mut cue, mut keys) = Cue::pair(RATE);
+        let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
         assert!(cue.voice(Some(t), 1.)?);
         // The same key on two channels of the second port in use.
         for channel in [17, 18] {
@@ -468,7 +468,7 @@ fn modulators_follow_fingers_note_by_note_without_allocating() -> Result<()> {
         value,
     };
     let hear = |t: &session::Track, part: &[(usize, LiveMidi)]| -> Result<Vec<Frame>> {
-        let (mut cue, mut keys) = Cue::pair(RATE);
+        let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
         assert!(cue.voice(Some(t), 1.)?);
         let mut out = vec![];
         for block in 0..150 {
@@ -533,7 +533,7 @@ fn modulators_follow_fingers_note_by_note_without_allocating() -> Result<()> {
     );
     assert!(after < before * 0.01, "{before} {after}");
     // Settings of the instrument and of modulators are changed under it.
-    let (mut cue, mut keys) = Cue::pair(RATE);
+    let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
     let mut t = build(&[(new(Mover::Pressure), Param::Voice(Place::Gain), -0.4)])?;
     assert!(cue.voice(Some(&t), 1.)?);
     cue.send(on(1))?;
@@ -580,7 +580,7 @@ fn the_speed_of_a_key_that_comes_up_is_heard() -> Result<()> {
     // A fast one leaves nothing of the note.
     assign(&mut s, owner, id, 0, &Param::Voice(Place::Gain), -0.5)?;
     let tail = |speeds: [Option<u8>; 2]| -> Result<f32> {
-        let (mut cue, mut keys) = Cue::pair(RATE);
+        let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
         assert!(cue.voice(Some(&s.tracks[0]), 1.)?);
         for key in [48, 60] {
             cue.send(on(key, 100))?;
@@ -644,7 +644,7 @@ fn channels_counts_and_the_projects_knobs_reach_notes_that_are_played() -> Resul
     };
     // One key after another, each on a channel of its own, all of them held.
     let hear = |t: &session::Track, knob: f32, only: Option<u8>| -> Result<Vec<Frame>> {
-        let (mut cue, mut keys) = Cue::pair(RATE);
+        let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
         let mut globals = session::globals::Globals::default();
         globals.knob_mut(3).unwrap().value = knob;
         cue.turn(&globals);
@@ -778,7 +778,7 @@ fn keys_play_the_layers_of_a_container() -> Result<()> {
         up.put(0, 12);
         c.lane.sequence.as_mut().unwrap().fx.0.push(up);
     });
-    let (mut cue, mut keys) = Cue::pair(RATE);
+    let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
     assert!(cue.voice(Some(&t), 1.)?);
     for (key, want) in [(40, [1, 0]), (60, [1, 1])] {
         cue.play(on(key, 100))?;
@@ -817,7 +817,7 @@ fn stacks_in_layers_are_counted_in_full() -> Result<()> {
         rig.add(l);
     }
     t.lane.rig = Some(Box::new(rig));
-    let (mut cue, mut keys) = Cue::pair(RATE);
+    let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
     assert!(cue.voice(Some(&t), 1.)?);
     for (n, key) in [48, 55, 60].into_iter().enumerate() {
         cue.play(on(key, 100))?;

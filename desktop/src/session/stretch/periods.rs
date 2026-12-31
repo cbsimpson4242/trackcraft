@@ -22,6 +22,8 @@ struct Sizes {
     before: f64,
     after: f64,
     lead: f64,
+    /// What a period reaches at least.
+    room: f64,
     pub least: u64,
 }
 fn sizes(rate: u32) -> Sizes {
@@ -30,6 +32,7 @@ fn sizes(rate: u32) -> Sizes {
         before: ms(1.),
         after: ms(20.),
         lead: ms(1.),
+        room: ms(1. / 6.),
         least: ms(50.) as u64,
     }
 }
@@ -80,6 +83,7 @@ struct Planner<'a> {
     zero: f64,
     /// Resonances are moved somewhere in this cell.
     shaped: bool,
+    room: f64,
     out: Vec<Grain>,
 }
 impl Planner<'_> {
@@ -138,8 +142,8 @@ impl Planner<'_> {
             // How far the period reaches either way, at the speed it is read.
             let far = near.period / rate.min(1.);
             let back = last.map_or(far, |l| t - l).min(far);
-            let back = back.min((near.at - least).max(8.) / rate);
-            let on = step.min(far).min((most - near.at).max(8.) / rate);
+            let back = back.min((near.at - least).max(self.room) / rate);
+            let on = step.min(far).min((most - near.at).max(self.room) / rate);
             sung.push(Grain {
                 source: near.at,
                 at: t,
@@ -175,7 +179,7 @@ impl Renderer {
         progress: &Progress,
         mut emit: impl FnMut(&[f32]) -> Result<()>,
     ) -> Result<()> {
-        let size = sizes(RATE);
+        let size = sizes(recipe.rate.hz());
         let part = cell.part();
         let (span, zero) = (part.span() as f64, part.s.0 as f64);
         // Pitch does not change how fast the source goes by.
@@ -193,7 +197,7 @@ impl Renderer {
         };
         let sinc = self.sincs.get(fastest);
         let mut tape = Tape::new(&mut self.feed, &part, sinc);
-        let light = similar::sizes(RATE);
+        let light = similar::sizes(recipe.rate.hz());
         let mut finder = Finder::new(&chart, light);
 
         let mut plan = Planner {
@@ -201,6 +205,7 @@ impl Renderer {
             chart: &chart,
             zero,
             shaped,
+            room: size.room,
             out: vec![],
         };
         let lead = size.lead;

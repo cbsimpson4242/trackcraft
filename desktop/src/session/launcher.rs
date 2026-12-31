@@ -26,7 +26,8 @@ pub use sweeps::{Ending, Rail, Sweep};
 /// Scenes a project shows until some are added or removed.
 pub const SCENES: usize = 16;
 pub const MAX_SCENES: usize = 512;
-/// Frames over which one clip hands over to the next. Under three milliseconds.
+/// Frames over which one clip hands over to the next, at the rate of files.
+/// Under three milliseconds.
 pub const BLEND: u64 = 128;
 /// Clips one captured performance may print.
 const MAX_PRINTED: usize = 65_536;
@@ -34,7 +35,9 @@ const MAX_NAME: usize = 80;
 /// Colours a clip or scene may choose. Zero follows the track.
 pub const MAX_COLOR: u8 = 12;
 /// Timeline frames in a sixteenth note, times the tempo.
-const SIXTEENTH: u64 = RATE as u64 * 15;
+const fn sixteenth(rate: Rate) -> u64 {
+    rate.u64() * 15
+}
 
 /// Where a launch waits for. Bars follow the meter of the current section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,15 +272,23 @@ impl Default for Cue {
 pub struct Edge {
     pub at: i64,
     pub out: bool,
+    /// Of the frames of the clip, which are those of files in a project.
+    #[serde(skip)]
+    pub rate: Rate,
 }
 impl Edge {
+    pub fn new(at: i64, out: bool) -> Self {
+        let rate = Rate::FILE;
+        Self { at, out, rate }
+    }
     /// Equal power: the squares of both halves always add up to one.
     pub fn gain(self, frame: u64) -> f32 {
         let k = frame as i64 - self.at;
+        let blend = self.rate.long(BLEND);
         let (rise, fall) = match k {
             ..0 => (0., 1.),
-            k if k >= BLEND as i64 => (1., 0.),
-            k => ((k as f32 + 0.5) / BLEND as f32 * std::f32::consts::FRAC_PI_2).xsin_cos(),
+            k if k >= blend as i64 => (1., 0.),
+            k => ((k as f32 + 0.5) / blend as f32 * std::f32::consts::FRAC_PI_2).xsin_cos(),
         };
         if self.out {
             fall
@@ -377,7 +388,7 @@ pub struct Motion {
 }
 impl Motion {
     /// `bpm` is the tempo where the clip was launched. Zero keeps no tempo.
-    pub fn new(c: &Clip, bpm: impl Into<Bpm>) -> Self {
+    pub fn new(c: &Clip, bpm: impl Into<Bpm>, rate: Rate) -> Self {
         let cue = c.cue();
         let (a, b) = c.loop_range();
         let entry = cue
@@ -385,8 +396,9 @@ impl Motion {
             .min(if cue.looped { b } else { c.len }.saturating_sub(1));
         // Fractions that both have in common only make the numbers larger.
         let bpm = bpm.into().micros();
-        let by = gcd(bpm, SIXTEENTH * 1_000_000).max(1);
-        let (bpm, sixteenth) = (bpm / by, SIXTEENTH * 1_000_000 / by);
+        let sixteenth = sixteenth(rate) * 1_000_000;
+        let by = gcd(bpm, sixteenth).max(1);
+        let (bpm, sixteenth) = (bpm / by, sixteenth / by);
         let cycle = (b - a) * bpm;
         let whole = (cycle + sixteenth / 2) / sixteenth * sixteenth;
         Self {
@@ -599,10 +611,8 @@ impl Clip {
     /// This clip's part of one hand-over that began `age` frames before it.
     fn blended(mut self, age: u64, out: bool) -> Self {
         if age < BLEND {
-            self.blend.push(Edge {
-                at: self.offset as i64 - age as i64,
-                out,
-            });
+            let at = self.offset as i64 - age as i64;
+            self.blend.push(Edge::new(at, out));
         }
         self
     }
@@ -616,12 +626,12 @@ fn gcd(a: u64, b: u64) -> u64 {
 }
 /// Grid point strictly after `at`, counting sixteenths from a section start.
 /// Exact for tempos whose beats are not whole frames.
-pub fn grid_after(at: u64, bpm: impl Into<Bpm>, sixteenths: u64) -> u64 {
+pub fn grid_after(at: u64, bpm: impl Into<Bpm>, sixteenths: u64, rate: Rate) -> u64 {
     if sixteenths == 0 {
         return at;
     }
     let bpm = bpm.into().micros() as u128;
-    let step = (SIXTEENTH * sixteenths) as u128 * 1_000_000;
+    let step = (sixteenth(rate) * sixteenths) as u128 * 1_000_000;
     (((((at as u128 * bpm + (bpm - 1) / 2) / step) + 1) * step + bpm / 2) / bpm) as u64
 }
 /// Part of the timeline that playback repeats. What lies before it is played
@@ -658,7 +668,7 @@ pub fn boundary(map: &[Section], at: u64, q: Quantum) -> u64 {
     }
     // One tempo from a whole frame on is counted in whole numbers.
     if s.plain() && map.get(i + 1).is_none_or(|n| n.lead == 0.) {
-        let next = grid_after(at - s.frame, s.bpm, q.sixteenths(s.meter));
+        let next = grid_after(at - s.frame, s.bpm, q.sixteenths(s.meter), s.rate);
         return (s.frame + next).min(s.end.max(at));
     }
     tempo::next_line(map, at, |s| q.quarters(s))
@@ -1083,7 +1093,7 @@ impl Session {
     /// Write one pass of a slot into the arrangement, over what is there.
     /// Returns where it ends.
     pub fn arrange_slot(&mut self, track: usize, slot: usize, at: u64) -> Result<u64> {
-        let bpm = self.bpm_at(at);
+        let (bpm, rate) = (self.bpm_at(at), self.rate);
         let scenes = self.scene_count();
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         let c = t.lane.launched(slot).context("This slot is empty")?;
@@ -1092,7 +1102,7 @@ impl Session {
         if keys && t.lane.phrased() || !keys && c.launch.is_some() && c.whole_loop() {
             return self.arrange_clip(track, &c, at);
         }
-        let motion = Motion::new(&c, bpm);
+        let motion = Motion::new(&c, bpm, rate);
         let len = if c.cue().looped {
             let (a, b) = c.loop_range();
             // The way into the loop, and one whole cycle. Notes must not begin
@@ -1161,10 +1171,7 @@ fn pieces(
         let mut place = None;
         if keys && step.held {
             // Heard in full, but none of its notes are struck again.
-            clip.blend.push(Edge {
-                at: clip.offset as i64 + 1,
-                out: true,
-            });
+            clip.blend.push(Edge::new(clip.offset as i64 + 1, true));
         } else if keys {
             place = Some(Place::of_round(
                 c,
@@ -1370,7 +1377,7 @@ impl Score {
 fn mark(clips: &mut [Clip], heard: &[Option<Place>]) {
     // One mark changes how the clips after it count.
     for round in 0..5 {
-        let (parts, places) = Plan::places(clips);
+        let (parts, places) = Plan::places(clips, Rate::FILE);
         let mut done = true;
         for (i, (place, part)) in heard.iter().zip(places).enumerate() {
             let Some(place) = place else { continue };
@@ -1408,7 +1415,7 @@ impl Heard {
             Some(c) => c.as_ref(),
             None => &lane.launched(slot).context("Missing launch clip")?,
         };
-        let motion = Motion::new(clip, e.bpm);
+        let motion = Motion::new(clip, e.bpm, e.rate);
         let from = (e.from, e.open, e.cycle);
         Ok(Self::Clip(Box::new(clip.clone()), motion, from, e.bpm, e.first))
     }
@@ -1522,7 +1529,7 @@ impl Session {
             let mut score = Score::new(self, i, (laps > 1).then_some(lap))?;
             // Which play of its notes each clip of the arrangement is.
             let places: Vec<Option<Place>> = if score.is_some() {
-                let (parts, places) = Plan::places(&own);
+                let (parts, places) = Plan::places(&own, self.rate);
                 let place = |p: Option<usize>| p.map(|p| Place::of(&parts[p]));
                 places.into_iter().map(place).collect()
             } else {
@@ -1686,7 +1693,7 @@ impl Session {
     /// Tempo sections for a loop written out, unless plain bars line up.
     fn lap_markers(&self, lap: Lap, laps: u64, end: u64) -> Result<Vec<Marker>> {
         let even = |at: u64| {
-            let bar = |at| grid_after(at, self.bpm, 4 * self.meter as u64);
+            let bar = |at| grid_after(at, self.bpm, 4 * self.meter as u64, self.rate);
             at == 0 || bar(at - 1).abs_diff(at) <= 1
         };
         if self.markers.is_empty() && even(lap.from) && even(lap.to) {
@@ -1788,7 +1795,7 @@ mod tests {
                     c.looped = looped;
                     c.entry = entry;
                 });
-                let m = Motion::new(&c, bpm);
+                let m = Motion::new(&c, bpm, Rate::FILE);
                 let from = m.entry();
                 // Follow the reported runs, and count how far a cycle is off.
                 let (mut age, mut expect, mut cycles) = (0, Some(from), 0u64);
@@ -1835,7 +1842,7 @@ mod tests {
     #[test]
     fn hand_overs_keep_their_power_and_cues_stay_inside_their_clip() {
         for k in 0..BLEND + 40 {
-            let gain = |out| Edge { at: 0, out }.gain(k);
+            let gain = |out| Edge::new(0, out).gain(k);
             let power = gain(false).powi(2) + gain(true).powi(2);
             assert!((power - 1.).abs() < 1e-6);
         }
@@ -1847,8 +1854,8 @@ mod tests {
             c.entry = 5_000;
         });
         assert_eq!(c.loop_range(), (900, 1_000));
-        assert_eq!(Motion::new(&c, 120).entry(), 999);
-        assert_eq!(Motion::new(&c, 120).adopt(1_730), 930);
+        assert_eq!(Motion::new(&c, 120, Rate::FILE).entry(), 999);
+        assert_eq!(Motion::new(&c, 120, Rate::FILE).adopt(1_730), 930);
         // Back to plain settings leaves nothing behind in the project.
         c.set_cue(|c| *c = Cue::default());
         assert!(c.launch.is_none());

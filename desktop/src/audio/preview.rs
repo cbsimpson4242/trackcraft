@@ -33,8 +33,9 @@ pub enum Phase {
 }
 /// Frames that a preview takes to fall silent when it is stopped.
 const FADE: f32 = 256.;
-/// A session with less than this of a beat left before it waits for the next.
-const AHEAD: u64 = RATE as u64 / 25;
+/// A session with less than this part of a second left before a beat waits for
+/// the next.
+const AHEAD: u64 = 25;
 /// Beats that are looked up ahead. They need not be equally far apart.
 const BEATS: usize = 8;
 
@@ -293,7 +294,7 @@ impl Drop for Booth {
 /// that they are right while its tempo or meter changes.
 fn beat(c: &Clock) -> (u64, [u64; BEATS], u64) {
     let played = c.performed();
-    let from = played.max(c.start) + if played < c.start { 0 } else { AHEAD };
+    let from = played.max(c.start) + if played < c.start { 0 } else { c.own().u64() / AHEAD };
     let next = |from| line_after(&c.sections, c.lap, from, Quantum::Quarter);
     let mut at = match played < c.start {
         // The song is still being counted in.
@@ -322,7 +323,9 @@ fn render(
     enter: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let mut graph = Graph::new(&show.session, show.from, false)?;
-    let mut convert = Resampler::new(RATE, rate);
+    let own = show.session.rate;
+    let mut convert = Resampler::new(own.hz(), rate);
+    let end = own.long(2400);
     let room = convert.as_ref().map_or(BLOCK, |r| r.most(BLOCK));
     let mut enter = Some(enter);
     let mut buf = [[0.; 2]; BLOCK];
@@ -339,8 +342,8 @@ fn render(
         // It is cut off gently.
         for (i, f) in buf[..n].iter_mut().enumerate() {
             let rest = left - i as u64;
-            if rest < 2400 && show.frames > 2400 {
-                *f = f.map(|x| x * rest as f32 / 2400.);
+            if rest < end && show.frames > end {
+                *f = f.map(|x| x * rest as f32 / end as f32);
             }
         }
         left -= n as u64;

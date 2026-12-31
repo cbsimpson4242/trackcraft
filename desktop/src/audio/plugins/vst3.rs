@@ -5,7 +5,7 @@ use super::{
     editor::{self, View},
     helper::{
         fits, in_order, Block, Bus, Clock, Effect, Library, Midi, News, Note, Opened, Output,
-        Wanted, LAYOUT, MAX_BUSES, RATE,
+        Wanted, LAYOUT, MAX_BUSES,
     },
     long::Long,
     offers::{Item, Offers, Purpose, Tell},
@@ -1199,7 +1199,7 @@ fn placed(at: u16, kind: u16, data: EventData, clock: &Clock) -> Event {
     Event {
         bus: 0,
         offset: at.into(),
-        beats: clock.beats() + f64::from(at) * clock.bpm / (60. * RATE),
+        beats: clock.beats() + f64::from(at) * clock.bpm / (60. * clock.rate.f64()),
         flags: 0,
         kind,
         data,
@@ -1697,7 +1697,11 @@ impl Vst3 {
                 program: None,
             }),
             instrument: false,
-            wanted: Cell::default(),
+            // The rest of it comes with `arrange`.
+            wanted: Cell::new(Wanted {
+                rate: request.wanted.rate,
+                ..Wanted::default()
+            }),
             late: AtomicU32::new(0),
             rings: AtomicU32::new(0),
             behind: Mutex::new(HashMap::with_capacity(1024)),
@@ -1963,11 +1967,12 @@ impl Vst3 {
                 mode: if wanted.offline { 2 } else { 0 },
                 sample_size: voice.doubles.into(),
                 max_frames: MAX_FRAMES as i32,
-                rate: RATE,
+                rate: wanted.rate.f64(),
             };
             ensure!(
                 (p.v().setup)(p.0, &mut setup) == OK,
-                "The plugin cannot run at 48 kHz"
+                "The plugin cannot run at {}",
+                wanted.rate.name()
             );
             for (direction, list) in buses.iter().enumerate() {
                 // The main bus, and whichever of the others is connected.
@@ -2255,7 +2260,7 @@ impl Effect for Vst3 {
                 | u32::from(clock.cycle.is_some()) << 12
                 | 1 << 13
                 | 1 << 17,
-            rate: RATE,
+            rate: clock.rate.f64(),
             project_frame: clock.frame as i64,
             steady_frame: clock.steady,
             beats: clock.beats(),

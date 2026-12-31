@@ -42,7 +42,7 @@ impl Turn {
     fn of(e: &Launch, slot: usize, clip: Arc<Region>) -> Self {
         Self {
             slot,
-            motion: Motion::new(&clip, e.bpm),
+            motion: Motion::new(&clip, e.bpm, e.rate),
             clip,
             wait: Wait {
                 at: e.frame,
@@ -134,8 +134,8 @@ impl Live {
             let Some(clip) = sweeps::played(base, i, t.slot) else {
                 continue;
             };
-            let motion = Motion::new(&clip, 120);
-            let old = Motion::new(&t.clip, 120);
+            let motion = Motion::new(&clip, 120, base.rate);
+            let old = Motion::new(&t.clip, 120, base.rate);
             if (clip.offset, clip.len) != (t.clip.offset, t.clip.len) || motion != old {
                 // The engine reports this as a launch of its own.
                 continue;

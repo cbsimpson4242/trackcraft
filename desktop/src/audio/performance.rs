@@ -156,7 +156,7 @@ impl Bank {
         let (s, new) = (&*s.awake(), &*new.awake());
         let kept = old.is_some_and(|t| t.same_audio(new));
         let plugin = new.lane.plugin.as_ref().filter(|_| !new.lane.bypass);
-        let outside = !midiout::Tap::outboard(track, new).is_empty();
+        let outside = !midiout::Tap::outboard(track, new, s.rate).is_empty();
         let external = new.lane.midi.output.is_some() || outside;
         let plays = plugin.is_some_and(plugins::Plugin::instrument);
         let rigged = new.lane.rig_played().is_some_and(|r| !r.kind.beside());
@@ -235,9 +235,9 @@ pub(super) fn moving(
             // Playing notes must not be the first to use one.
             instruments::warm();
         }
-        Moving::dials(dials, crate::session::Rate::FILE)
+        Moving::dials(dials, s.rate)
     } else {
-        Moving::new(automation::tone_lines(s, track, &mut mine), crate::session::Rate::FILE)
+        Moving::new(automation::tone_lines(s, track, &mut mine), s.rate)
     };
     match notes.as_mut().filter(|n| n.turns()) {
         Some(notes) => {
@@ -491,6 +491,7 @@ impl Playback {
     /// A handle on the running clock for other threads.
     pub fn clock(&self) -> Clock {
         Clock {
+            own: self.own,
             stats: self.stats.clone(),
             board: self.board.clone(),
             sections: self.sections.clone().into(),
@@ -528,6 +529,8 @@ pub struct Clock {
     pub board: Arc<Board>,
     pub sections: Arc<[Section]>,
     rate: u32,
+    /// The rate at which the performance is counted.
+    own: Rate,
     pub start: u64,
     intro: u64,
     pub end: u64,
@@ -538,7 +541,7 @@ impl Clock {
     /// callback. The frame keeps its fraction at any device rate.
     pub fn read(&self) -> Option<(f64, std::time::Instant)> {
         let (frames, at) = self.stats.pulse.read()?;
-        let frames = frames as f64 * RATE as f64 / self.rate as f64;
+        let frames = frames as f64 * self.own.f64() / self.rate as f64;
         // Before the start during a count-in.
         Some((self.start as f64 + frames - self.intro as f64, at))
     }
@@ -546,14 +549,14 @@ impl Clock {
     /// the playback is on one.
     pub(super) fn beside(&self, at: i64, rate: u32) -> Option<f64> {
         let zero = self.stats.zero().filter(|_| self.rate == rate)?;
-        let frames = (at - zero) as f64 * RATE as f64 / rate as f64;
+        let frames = (at - zero) as f64 * self.own.f64() / rate as f64;
         Some(self.start as f64 + frames - self.intro as f64)
     }
     /// The same frame, and when it is at the speakers, as the device tells.
     #[allow(dead_code)]
     pub fn heard(&self) -> Option<Heard> {
         let (frames, at, call) = self.stats.pulse.read_call()?;
-        let (rate, own) = (self.rate as f64, RATE as f64);
+        let (rate, own) = (self.rate as f64, self.own.f64());
         let since = at.saturating_duration_since(call.at).as_secs_f64();
         Some(Heard {
             frame: self.start as f64 + frames as f64 * own / rate - self.intro as f64,
@@ -573,7 +576,7 @@ impl Clock {
         let (frame, then) = self.read()?;
         let ahead = at.saturating_duration_since(then).as_secs_f64();
         let behind = then.saturating_duration_since(at).as_secs_f64();
-        Some(frame + (ahead.min(0.25) - behind) * RATE as f64)
+        Some(frame + (ahead.min(0.25) - behind) * self.own.f64())
     }
     /// The performance frame at some moment near now.
     pub fn frame_at(&self, at: std::time::Instant) -> Option<f64> {
@@ -581,7 +584,7 @@ impl Clock {
         let ahead = at.saturating_duration_since(then).as_secs_f64();
         let behind = then.saturating_duration_since(at).as_secs_f64();
         // A device that stopped asking does not run on for long.
-        Some((frame + (ahead.min(0.25) - behind) * RATE as f64).max(self.start as f64))
+        Some((frame + (ahead.min(0.25) - behind) * self.own.f64()).max(self.start as f64))
     }
     pub fn done(&self) -> bool {
         self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)
@@ -589,16 +592,19 @@ impl Clock {
     /// Performance frames that the device has taken. Before the start during a
     /// count-in, as far as that can be told.
     pub(super) fn performed(&self) -> u64 {
-        let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
+        let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
         (self.start + taken).saturating_sub(self.intro)
     }
     pub(super) fn rate(&self) -> u32 {
         self.rate
     }
+    pub(super) fn own(&self) -> Rate {
+        self.own
+    }
     /// The frame of the output at which a performance frame is heard.
     pub(super) fn output_frame(&self, frame: u64) -> u64 {
         let ahead = frame.saturating_sub(self.start) + self.intro;
-        let (from, to) = (u128::from(RATE), u128::from(self.rate));
+        let (from, to) = (u128::from(self.own.hz()), u128::from(self.rate));
         (u128::from(ahead) * to).div_ceil(from) as u64
     }
     /// Timeline frame of a performance frame.
@@ -611,7 +617,8 @@ impl Recording {
     pub fn taken_at(&self, at: std::time::Instant) -> Option<f64> {
         let (frames, then) = self.stats.pulse.read()?;
         let ahead = at.saturating_duration_since(then).as_secs_f64().min(0.25);
-        Some(frames as f64 * RATE as f64 / self.rate as f64 + ahead * RATE as f64)
+        let own = self.own.f64();
+        Some(frames as f64 * own / self.rate as f64 + ahead * own)
     }
 }
 
@@ -1256,7 +1263,7 @@ impl Source {
             rig.play(span.clone(), shift, dst, self.notes.as_ref())?;
         }
         if let Some(notes) = &self.notes {
-            self.cut.run(&notes.cuts, dst);
+            self.cut.run(&notes.cuts, dst, self.rate);
         }
         if !effect && !patched {
             self.come_in(dst);
@@ -1286,11 +1293,11 @@ impl Source {
         // Whoever listens to a side input hears that alone, without the clips of
         // audio of the track.
         if let (Some(over), Some(sides)) = (&mut self.over, &self.sides) {
-            sides.show(over, dst);
+            sides.show(over, self.rate, dst);
         }
         for p in &mut self.players {
             if let Some(over) = &mut p.over {
-                p.sides.show(over, dst);
+                p.sides.show(over, self.rate, dst);
             }
         }
         self.hear(Tap::Patched, dst);
@@ -1361,8 +1368,8 @@ mod tests {
         for bpm in 30..=300 {
             for n in [1, 2, 7, 100, 10000] {
                 let beat = |i: u64| (i * 60 * RATE as u64 + bpm as u64 / 2) / bpm as u64;
-                assert_eq!(grid_after(beat(n) - 1, bpm, 4), beat(n));
-                assert_eq!(grid_after(beat(n), bpm, 4), beat(n + 1));
+                assert_eq!(grid_after(beat(n) - 1, bpm, 4, Rate::FILE), beat(n));
+                assert_eq!(grid_after(beat(n), bpm, 4, Rate::FILE), beat(n + 1));
             }
         }
     }

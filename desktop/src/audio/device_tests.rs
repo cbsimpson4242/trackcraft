@@ -267,9 +267,10 @@ fn underruns_and_draining_are_told_apart() {
 fn recording(dir: &Path, rate: u32, split: u16, channels: usize) -> Result<(Recording, Capture)> {
     let (capture, receivers) = Recording::capture(rate, split, channels, None);
     let stats = capture.stats.clone();
-    let (paths, workers) = Recording::write(dir, receivers, rate, &stats)?;
+    let (paths, workers) = Recording::write(dir, receivers, (rate, Rate::FILE), &stats)?;
     let take = Recording {
         rate,
+        own: Rate::FILE,
         monitor: None,
         start: 1_000,
         path: paths[0].clone(),
@@ -374,6 +375,7 @@ fn an_overrun_fails_and_a_full_file_does_not() -> Result<()> {
         &stats,
         Resampler::new(96_000, RATE),
         1_500,
+        Rate::FILE,
     )?;
     assert!(stats.full.load(Relaxed) && !stats.failed.load(Relaxed));
     assert_eq!(read(&path)?.len(), 1_500);
@@ -384,7 +386,7 @@ fn an_overrun_fails_and_a_full_file_does_not() -> Result<()> {
 fn monitoring_crosses_device_rates_with_the_reported_delay() {
     for from in resample::RATES {
         for to in resample::RATES {
-            let (mut tx, mut speaker, delay) = monitor(from, to);
+            let (mut tx, mut speaker, delay) = monitor(from, to, Rate::FILE);
             let click = from as u64 / 20;
             let (mut sent, mut out) = (0, vec![]);
             // Both devices keep time. Each output frame sees the input so far.
@@ -422,7 +424,7 @@ fn live_note_effects_run_in_the_callback_without_allocating() -> Result<()> {
         Device::new(Kind::Humanize),
         Device::new(Kind::Repeats).with(0, 0),
     ];
-    let (mut cue, keys) = audition::Cue::pair(RATE);
+    let (mut cue, keys) = audition::Cue::pair(RATE, Rate::FILE);
     let (_tx, rx) = RingBuffer::new(8);
     let mut speaker = Speaker::new(rx, Default::default(), 1);
     speaker.keys = Some(keys);
@@ -463,7 +465,7 @@ fn the_cue_keeps_pitch_level_and_release_at_every_rate() -> Result<()> {
         velocity,
     };
     for rate in resample::RATES {
-        let (mut cue, mut keys) = audition::Cue::pair(rate);
+        let (mut cue, mut keys) = audition::Cue::pair(rate, Rate::FILE);
         cue.send(on(100))?;
         keys.drain();
         let mut second = || (0..rate).map(|_| keys.sample()).collect::<Vec<_>>();
@@ -942,7 +944,7 @@ fn listening_passes_on_one_input_or_the_first_pair() {
         (Some(2), [0.3; 2]),
         (Some(9), [0.1, 0.2]),
     ] {
-        let (tx, mut speaker, _) = monitor(RATE, RATE);
+        let (tx, mut speaker, _) = monitor(RATE, RATE, Rate::FILE);
         let (mut capture, _) = Recording::capture(RATE, 0, 4, Some(tx));
         capture.tx.clear();
         capture.only = only;

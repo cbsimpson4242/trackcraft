@@ -1051,7 +1051,7 @@ impl Studio {
         let t = self.now.session.tracks.get(self.now.track);
         let sent = t.is_some_and(|t| t.lane.midi.output.is_some());
         let own = self.lane().map(|l| &l.sound);
-        let all = own.map(|p| bay::within(owner, self.way(), p));
+        let all = own.map(|p| bay::within(owner, self.way(), p, self.now.session.rate));
         sent || all.is_some_and(|all| all.iter().any(|s| s.notes.is_some()))
     }
     /// Why the instrument cannot become a patch now.

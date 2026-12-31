@@ -1000,8 +1000,9 @@ impl Warp {
         Ok(new)
     }
 
-    fn recipe(&self) -> Recipe {
+    fn recipe(&self, media: &Media) -> Recipe {
         Recipe {
+            rate: media.rate,
             region: (self.anchors[0].0, self.anchors[self.anchors.len() - 1].0),
             mirror: self.mirror,
             style: self.style,
@@ -1571,7 +1572,7 @@ impl Session {
         rendered: &mut u64,
     ) -> Result<Arc<Media>> {
         let mut out = media::Build::new(&t.media, keep);
-        let mut recipe = new.recipe();
+        let mut recipe = new.recipe(&t.media);
         let mut work: Vec<(Part, media::Slot)> = vec![];
         if new.style.mode == Mode::Grain {
             let whole = recipe.parts(&new.anchors, &[])[0];
@@ -1585,7 +1586,7 @@ impl Session {
                 .filter(|w| w.engine == ENGINE && w.style == new.style && !w.untouched());
             let old = match before {
                 Some(w) => {
-                    let mut recipe = w.recipe();
+                    let mut recipe = w.recipe(&t.media);
                     let parts = w.cuts(&mut recipe, &t.media, progress)?;
                     Some((recipe, parts, w.cache))
                 }
@@ -1627,7 +1628,7 @@ impl Session {
                         Ok(())
                     };
                     if new.style.mode == Mode::Grain {
-                        renderer.grains(&new.anchors, new.cents, progress, emit)?;
+                        renderer.grains(&new.anchors, (new.cents, recipe.rate), progress, emit)?;
                     } else {
                         renderer.render(&recipe, part, progress, emit)?;
                     }

@@ -52,7 +52,7 @@ fn off(s: &Session, block: u64) -> Vec<f64> {
     let map: Arc<[Section]> = s.sections().into();
     let t = &s.tracks[0];
     let plan = Plan::always(s, t, map.clone()).unwrap();
-    let part = &Plan::parts(&t.laid())[0];
+    let part = &Plan::parts(&t.laid(), Rate::FILE)[0];
     let mut pass = plan.pass_over(part.span(0), part.flow(), part.rings());
     let mut on = vec![];
     let mut now = 0;

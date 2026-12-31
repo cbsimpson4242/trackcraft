@@ -10,7 +10,9 @@ use super::*;
 use crate::audio::exact::Exact;
 
 /// Length of one click, and the two pitches of the first sound.
-const LEN: u64 = RATE as u64 / 25;
+fn length(rate: Rate) -> u64 {
+    rate.u64() / 25
+}
 const HIGH: f64 = 1_760.;
 const LOW: f64 = 1_174.7;
 /// The largest meter.
@@ -41,13 +43,14 @@ impl Sound {
         }
     }
     /// So many frames after the beat, on a high or a low pitch. Exactly nothing
-    /// from `LEN` on.
-    fn at(self, since: u64, high: bool) -> f64 {
-        if since >= LEN {
+    /// from its length on.
+    fn at(self, since: u64, high: bool, rate: Rate) -> f64 {
+        let long = length(rate);
+        if since >= long {
             return 0.;
         }
-        let t = since as f64 / RATE as f64;
-        let left = 1. - since as f64 / LEN as f64;
+        let t = since as f64 / rate.f64();
+        let left = 1. - since as f64 / long as f64;
         let wave = |hertz: f64| (t * hertz * std::f64::consts::TAU).xsin();
         let by = |low: f64, up: f64| if high { up } else { low };
         match self {
@@ -64,9 +67,15 @@ impl Sound {
                     let x = (x ^ x >> 15).wrapping_mul(0x85EB_CA77);
                     f64::from(x >> 8) / f64::from(1u32 << 23) - 1.
                 };
-                let n = since;
-                let mix = by(1., -1.) * hiss(n.saturating_sub(1));
-                0.8 * (hiss(n) + mix) * left.powi(12)
+                let mixed = |n: u64| hiss(n) + by(1., -1.) * hiss(n.saturating_sub(1));
+                // The noise is that of the rate of files, between its frames.
+                let at = since as f64 / rate.times();
+                let (n, part) = (at as u64, at.fract());
+                let x = match part > 0. {
+                    true => mixed(n) * (1. - part) + mixed(n + 1) * part,
+                    false => mixed(n),
+                };
+                0.8 * x * left.powi(12)
             }
             Self::Ping => {
                 let f = by(2_093., 3_136.);
@@ -207,6 +216,7 @@ impl Style {
 
 pub(super) struct Click {
     pub on: bool,
+    rate: Rate,
     style: Style,
     gain: f64,
     sections: Arc<[session::Section]>,
@@ -217,6 +227,7 @@ impl Click {
         let (from, to) = s.cycle_range();
         Self {
             on: false,
+            rate: s.rate,
             style: Style::default(),
             gain: 1.,
             sections: s.sections().into(),
@@ -240,7 +251,7 @@ impl Click {
         let frame = self.lap.map_or(start, |lap| lap.timeline(start));
         // At the tempo and in the meter that it leads up to.
         let s = tempo::at(&self.sections, frame);
-        let length = RATE as f64 * 60. / s.speed(frame as f64) * s.unit();
+        let length = self.rate.f64() * 60. / s.speed(frame as f64) * s.unit();
         for (i, y) in out[..n].iter_mut().enumerate() {
             let left = left - i as u64;
             // Whole beats to go, and the frames since the last of them.
@@ -260,7 +271,7 @@ impl Click {
     fn sound(&self, since: u64, accent: Accent) -> f32 {
         let style = &self.style;
         let (sound, high, level) = match accent {
-            _ if since >= LEN => return 0.,
+            _ if since >= length(self.rate) => return 0.,
             Accent::Silent => return 0.,
             // Another sound is told by itself, and needs no other pitch.
             Accent::First => match style.first {
@@ -270,7 +281,7 @@ impl Click {
             Accent::Strong => (style.sound, false, 0.35),
             Accent::Plain => (style.sound, false, 0.22),
         };
-        (sound.at(since, high) * level * self.gain) as f32
+        (sound.at(since, high, self.rate) * level * self.gain) as f32
     }
     /// `at` is the performance frame of the first one.
     pub fn add(&self, at: u64, out: &mut [Frame]) {
@@ -310,11 +321,11 @@ pub fn render(
     style: Style,
     progress: &mastering::Progress,
 ) -> Result<mastering::Report> {
-    ensure!(from < to && to <= MAX_FRAMES, "Choose a range inside the song");
+    ensure!(from < to && to <= s.rate.most(), "Choose a range inside the song");
     let mut click = Click::new(s, false);
     click.dress(style);
     click.on = true;
-    mastering::write(path, spec, to - from, progress, |out| {
+    mastering::write(path, spec, (to - from, s.rate), progress, |out| {
         let mut at = from;
         while at < to {
             let mut buf = [[0.; 2]; BLOCK];
@@ -380,6 +391,9 @@ mod tests {
         assert!(out.iter().any(|y| y[0] > 0.1));
     }
 
+    /// Frames of the first sound.
+    const LEN: u64 = RATE as u64 / 25;
+
     /// The first sound as it was before there were others.
     fn before(since: u64, first: bool) -> f32 {
         if since >= LEN {
@@ -407,7 +421,7 @@ mod tests {
     fn every_sound_is_heard_begins_softly_enough_and_ends_at_nothing() {
         for sound in Sound::ALL {
             for high in [false, true] {
-                let all: Vec<f64> = (0..LEN + 100).map(|n| sound.at(n, high)).collect();
+                let all: Vec<f64> = (0..LEN + 100).map(|n| sound.at(n, high, Rate::FILE)).collect();
                 let peak = all.iter().fold(0f64, |m, x| m.max(x.abs()));
                 let what = format!("{} {high}: {peak}", sound.name());
                 assert!((0.4..1.7).contains(&peak), "{what}");
@@ -416,7 +430,7 @@ mod tests {
                 assert!(all[LEN as usize - 1].abs() < 1e-3, "{what}");
             }
             // The two pitches can be told apart.
-            let differs = |n| sound.at(n, true) != sound.at(n, false);
+            let differs = |n| sound.at(n, true, Rate::FILE) != sound.at(n, false, Rate::FILE);
             assert!((1..200).filter(|n| differs(*n)).count() > 150);
         }
     }
@@ -453,9 +467,9 @@ mod tests {
         for (beat, letter) in bar.chars().enumerate() {
             for n in 0..24_000 {
                 let want = match letter {
-                    '1' => Sound::Ping.at(n, false) * 0.35 * gain,
-                    '+' => Sound::Wood.at(n, false) * 0.35 * gain,
-                    '.' => Sound::Wood.at(n, false) * 0.22 * gain,
+                    '1' => Sound::Ping.at(n, false, Rate::FILE) * 0.35 * gain,
+                    '+' => Sound::Wood.at(n, false, Rate::FILE) * 0.35 * gain,
+                    '.' => Sound::Wood.at(n, false, Rate::FILE) * 0.22 * gain,
                     _ => 0.,
                 } as f32;
                 let got = out[beat * 24_000 + n as usize];
@@ -466,7 +480,7 @@ mod tests {
         let mut lead = vec![[0f32; 2]; 3 * 24_000];
         assert_eq!(c.count(14 * 24_000, 3 * 24_000, &mut lead), 3 * 24_000);
         for (beat, sound, level) in [(0, Sound::Ping, 0.35), (1, Sound::Wood, 0.22)] {
-            let want = (sound.at(100, false) * level * gain) as f32;
+            let want = (sound.at(100, false, Rate::FILE) * level * gain) as f32;
             assert_eq!(lead[beat * 24_000 + 100], [want; 2]);
         }
         Ok(())

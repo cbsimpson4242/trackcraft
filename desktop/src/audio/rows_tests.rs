@@ -173,7 +173,7 @@ fn rows_take_no_memory_while_they_run() -> Result<()> {
     let s = song(false)?;
     for (i, t) in s.tracks.iter().enumerate() {
         let plan = session::notefx::Plan::always(&s, t, sections.clone())?;
-        let part = &session::notefx::Plan::parts(&t.laid())[0];
+        let part = &session::notefx::Plan::parts(&t.laid(), Rate::FILE)[0];
         let mut pass = plan.pass_over(part.span(0), part.flow(), part.rings());
         let mut count = 0;
         for block in 1..800u64 {
@@ -195,7 +195,7 @@ fn rows_take_no_memory_while_they_run() -> Result<()> {
             };
         }
     }
-    let mut engine = session::notefx::Engine::live(&Chain(vec![d]), 1, 120.into());
+    let mut engine = session::notefx::Engine::live(&Chain(vec![d]), 1, 120.into(), Rate::FILE);
     use session::notefx::Event;
     let keys: Vec<Event> = (0..40)
         .map(|k| Event::on(k * 60, k as u64, 30 + k as u8, 90, 0))

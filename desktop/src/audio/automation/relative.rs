@@ -305,7 +305,7 @@ impl Overlay {
             // Together with the seed that its ranges are thrown with.
             let mut data = Data::of(s, owner, &over);
             let above = data.clips.take();
-            let line = |data| Line::new(over.clone(), data, layer.neutral());
+            let line = |data| Line::new(over.clone(), data, layer.neutral(), s.rate);
             if track || swept {
                 out.parts.push(Part {
                     layer,

@@ -317,7 +317,7 @@ fn endless_echoes_go_on_until_they_are_stopped() {
         device: 0,
         what: What::Setting(echo::ENDLESS as u16),
     }]);
-    let mut e = Engine::moving(&chain, 1, 120.into(), &moving, None);
+    let mut e = Engine::moving(&chain, 1, (120.into(), Rate::FILE), &moving, None);
     let turn = |_: usize, t: Time| if t < 1000 * SUB { 1. } else { 0. };
     let input = events(&[(0, 100, 60, 100)], false);
     let out = e.run_with(&input, 9000 * SUB, Some(&turn)).to_vec();
@@ -613,7 +613,7 @@ fn told(s: &crate::session::Session) -> Vec<(u64, u64)> {
     let t = &s.tracks[0];
     assert!(t.flows());
     let plan = Plan::of(s, t, s.sections().into()).unwrap();
-    let parts = Plan::parts(&t.lane.clips);
+    let parts = Plan::parts(&t.lane.clips, Rate::FILE);
     let part = &parts[0];
     let mut pass = plan.pass_along(part.span(SHIFT), part.flow());
     let (mut out, mut open) = (vec![], Vec::<(u64, u64)>::new());
@@ -695,7 +695,7 @@ fn live_keys_keep_their_times_as_the_tempo_moves() {
     let step = new(Arpeggiator).with(arp::TIMING, 1).with(arp::TIME, 100);
     let again = new(Repeats).with(repeats::TIMING, 1);
     for d in [step, again.with(repeats::TIME, 100)] {
-        let mut e = Engine::live(&Chain(vec![d]), 7, 90.into());
+        let mut e = Engine::live(&Chain(vec![d]), 7, 90.into(), Rate::FILE);
         let (mut now, mut frames, mut ons) = (0, 0., vec![]);
         for i in 0..400u32 {
             // Another tempo with every block of ten milliseconds, up and down.

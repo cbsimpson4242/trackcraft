@@ -55,9 +55,9 @@ pub fn delay(kind: Kind) -> Option<usize> {
     let specs = kind.specs().iter();
     bay::hardware(kind).then(|| specs.len() - 1)
 }
-pub(super) fn latency(p: &[f32], _rate: Rate) -> usize {
+pub(super) fn latency(p: &[f32], rate: Rate) -> usize {
     // Both kinds have it at the end.
-    bay::latency(p[p.len() - 1].round().max(0.) as usize)
+    bay::latency(p[p.len() - 1].round().max(0.) as usize, rate)
 }
 
 pub(super) struct Outboard {

@@ -187,10 +187,7 @@ impl<'a> Path<'a> {
                 let mut rest = out[out.len() - 1].clone();
                 (rest.start, rest.offset, rest.len) = (end, last, 1);
                 rest.along = to - 1 - last;
-                rest.blend.push(launcher::Edge {
-                    at: last as i64 + 1,
-                    out: true,
-                });
+                rest.blend.push(launcher::Edge::new(last as i64 + 1, true));
                 out.push(rest);
             }
         }

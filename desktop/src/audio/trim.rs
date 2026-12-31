@@ -19,10 +19,10 @@ use super::{
     automation::{follow, Line, Owner, Param, Scene, Visit},
     modulation::run::Engine,
     routing::{Router, Stretch},
-    Frame, BLOCK, RATE,
+    Frame, BLOCK,
 };
 use crate::audio::exact::Exact;
-use crate::session::{stemtypes::Type, Session};
+use crate::session::{stemtypes::Type, Rate, Session};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -251,6 +251,7 @@ struct Way {
 }
 /// All of them.
 pub(super) struct Bank {
+    rate: Rate,
     ways: Vec<Way>,
     lead: usize,
     /// Frames worked out, and those of them in the last block.
@@ -269,7 +270,7 @@ impl Bank {
             let param = Param::Trim(of.clone());
             let line = match lines.iter().position(|l| l.param == param) {
                 Some(at) => lines.remove(at),
-                None => Line::fixed(param, gain / MOST),
+                None => Line::fixed(param, gain / MOST, s.rate),
             };
             Way {
                 of,
@@ -281,6 +282,7 @@ impl Bank {
             }
         });
         Self {
+            rate: s.rate,
             ways: ways.collect(),
             lead,
             made: 0,
@@ -407,7 +409,7 @@ impl Bank {
                 squares = [squares[0] + f[0] * f[0], squares[1] + f[1] * f[1]];
             }
             let square = squares[0].max(squares[1]) / frames.max(1) as f32;
-            out.tell(n, peak, square, frames);
+            out.tell(n, peak, square, (frames, self.rate));
         }
         out.end(self.ways.len());
     }
@@ -428,12 +430,12 @@ impl Default for Meters {
     }
 }
 impl Meters {
-    fn tell(&self, n: usize, peak: f32, square: f32, frames: usize) {
+    fn tell(&self, n: usize, peak: f32, square: f32, (frames, rate): (usize, Rate)) {
         let (Some(p), Some(s)) = (self.peaks.get(n), self.squares.get(n)) else {
             return;
         };
         let read = |c: &AtomicU32| f32::from_bits(c.load(Relaxed));
-        let past = |time: f32| (-(frames as f32) / (RATE as f32 * time)).xexp();
+        let past = |time: f32| (-(frames as f32) / (rate.f32() * time)).xexp();
         let held = read(p) * past(0.25);
         let next = if held < 1e-5 { peak } else { peak.max(held) };
         p.store(next.to_bits(), Relaxed);

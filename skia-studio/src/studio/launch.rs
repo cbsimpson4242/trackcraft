@@ -434,7 +434,7 @@ impl Live {
         let e = self.heard.get(&track)?;
         let clip = e.clip.as_ref()?;
         let age = self.now.saturating_sub(e.frame);
-        Motion::new(clip, e.bpm).at(e.from, age).map(|s| s.pos)
+        Motion::new(clip, e.bpm, e.rate).at(e.from, age).map(|s| s.pos)
     }
     /// How much of a take is recorded, in frames.
     pub fn recorded(&self) -> u64 {
@@ -1249,7 +1249,7 @@ impl Studio {
         let named = |n: &str| if n.is_empty() { "-".into() } else { n.into() };
         let swept = self.sweep_shown();
         let clip = match swept {
-            Some((_, x)) => Some(std::borrow::Cow::Owned(x.clip(s.bpm))),
+            Some((_, x)) => Some(std::borrow::Cow::Owned(x.clip((s.bpm, s.rate)))),
             None if live.head => None,
             None => s.tracks.get(i).and_then(|t| t.lane.launched(j)),
         };

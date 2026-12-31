@@ -818,7 +818,7 @@ fn sung(s: &Session, t: &Track, effects: bool) -> Result<Vec<Sung>> {
     };
     let look = foreseen.as_ref().map(|_| &look as notefx::Look);
     let mut out: Vec<Sung> = vec![];
-    for part in Plan::parts(&t.laid()).iter().filter(|p| !p.silent) {
+    for part in Plan::parts(&t.laid(), Rate::FILE).iter().filter(|p| !p.silent) {
         let span = part.span(SHIFT);
         let (begin, end) = (part.begin + SHIFT, part.end + SHIFT);
         let mut pass = plan.pass_over(span, part.flow(), part.rings());

@@ -910,7 +910,7 @@ fn open(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted) -> Result<Talk> {
         plugin.label
     );
     ensure!(
-        has.latency <= crate::session::RATE * 2,
+        has.latency <= wanted.rate.hz() * 2,
         "Plugin latency exceeds two seconds"
     );
     let rank = Rank::new(link.request(helper::LIVE, &[], OPEN_TIMEOUT)?);

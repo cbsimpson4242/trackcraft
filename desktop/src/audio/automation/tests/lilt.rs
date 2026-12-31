@@ -52,7 +52,7 @@ fn attacks(s: &Session, ahead: u64) -> Vec<Cue> {
         return vec![];
     };
     let mut out = vec![];
-    for p in Plan::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
+    for p in Plan::parts(&t.lane.clips, Rate::FILE).iter().filter(|p| !p.silent) {
         let mut span = p.span(0);
         span.spot = span.spot.ahead(ahead);
         let mut pass = plan.pass_over(span, p.flow(), p.rings());
@@ -303,7 +303,7 @@ fn a_clip_that_was_launched_reads_the_groove_where_the_song_is() -> Result<()> {
     assert!(third(3 * bar as i64, 2 * bar).abs_diff(late) <= 1);
     assert_eq!(third(3 * bar as i64, bar), straight);
     // The arrangement does the same with a copy of the clip.
-    let parts: Vec<Part> = Plan::parts(&s.tracks[0].lane.clips);
+    let parts: Vec<Part> = Plan::parts(&s.tracks[0].lane.clips, Rate::FILE);
     assert_eq!(parts[0].span(0).spot, Spot::at(0));
     Ok(())
 }

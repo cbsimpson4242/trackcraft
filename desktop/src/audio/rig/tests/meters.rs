@@ -19,10 +19,10 @@ fn watched(s: &Session, all: &[Inner], frames: usize) -> Result<Heard> {
     let (mut mix, mut out) = (vec![], [[0.; 2]; BLOCK]);
     let mut seen = vec![(0f32, 0f32); all.len()];
     // What came before anybody looked is not told.
-    told.hear(&mut g.sources, 0);
+    told.hear(&mut g.sources, 0, Rate::FILE);
     while mix.len() < frames * 2 {
         let n = g.block(&mut out)?;
-        told.hear(&mut g.sources, n);
+        told.hear(&mut g.sources, n, Rate::FILE);
         for (to, who) in seen.iter_mut().zip(all) {
             let (peak, mean) = told.told(*who).context("nothing told")?;
             *to = (to.0.max(peak), mean);
@@ -94,13 +94,13 @@ fn only_those_in_view_are_told() {
         .map(|i| inner(&[i + 1], None))
         .collect();
     w.want(&many);
-    w.hear(&mut [], BLOCK);
+    w.hear(&mut [], BLOCK, Rate::FILE);
     let heard = |all: &[Inner]| all.iter().filter(|a| w.told(**a).is_some()).count();
     assert_eq!(heard(&many), INNER);
     // Whoever stays goes on, and the others begin.
     w.want(&many[INNER - 1..INNER + 1]);
     assert_eq!((heard(&many), heard(&many[INNER - 1..INNER])), (1, 1));
-    w.hear(&mut [], BLOCK);
+    w.hear(&mut [], BLOCK, Rate::FILE);
     assert_eq!(heard(&many), 2);
     w.want(&[]);
     assert_eq!(heard(&many), 0);
@@ -119,7 +119,7 @@ fn looking_allocates_nothing() -> Result<()> {
     for i in 0..40 {
         let taken = allocations(|| {
             g.block(&mut out).unwrap();
-            told.hear(&mut g.sources, BLOCK);
+            told.hear(&mut g.sources, BLOCK, Rate::FILE);
         });
         assert_eq!(taken, 0, "block {i}");
     }

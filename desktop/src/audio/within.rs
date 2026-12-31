@@ -5,8 +5,8 @@
 //! There may be very many of them, so only those that a window shows are told.
 //! What they play is found on the way as it is: the peak of a layer is worked
 //! out anyway, and of the rest nothing is done unless somebody looks.
-use super::{exact::Exact, instruments::PADS, levels::WINDOW, Source, BLOCK, RATE};
-use crate::session::{notefx::nest::DEEP, rig::Way};
+use super::{exact::Exact, instruments::PADS, levels::WINDOW, Source, BLOCK};
+use crate::session::{notefx::nest::DEEP, rig::Way, Rate};
 use std::sync::atomic::{
     AtomicU16, AtomicU32, AtomicU8,
     Ordering::{Acquire, Relaxed, Release},
@@ -114,8 +114,8 @@ impl Within {
         })
     }
     /// The renderer passes on what was played in a block of `n` frames.
-    pub(super) fn hear(&self, sources: &mut [Source], n: usize) {
-        let k = 1. - (-(n as f32) / (RATE as f32 * WINDOW)).xexp();
+    pub(super) fn hear(&self, sources: &mut [Source], n: usize, rate: Rate) {
+        let k = 1. - (-(n as f32) / (rate.f32() * WINDOW)).xexp();
         for s in &self.slots {
             let Some((serial, who)) = s.who() else {
                 continue;

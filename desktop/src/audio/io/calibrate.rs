@@ -99,7 +99,7 @@ impl Calibration {
                 shape.channels
             );
         }
-        let mut line = takes::Line::through(rig, task.back.last() + 1)?;
+        let mut line = takes::Line::through(rig, task.back.last() + 1, Rate::FILE)?;
         ensure!(
             line.rate == shape.rate,
             "Input and output run at different rates"
@@ -172,8 +172,8 @@ impl Calibration {
         let parts: Vec<_> = (0..self.row.len()).map(part).collect();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let mut finder = Finder::new(LOOK, crate::session::Rate::FILE);
-            let scale = rate as f32 / RATE as f32;
+            let mut finder = Finder::new(LOOK, Rate::FILE);
+            let scale = rate as f32 / Rate::FILE.f32();
             let one = |x: Option<Vec<f32>>| {
                 let x = x?;
                 let found = finder.find(|i| x[i], LOW / scale, HIGH / scale)?;

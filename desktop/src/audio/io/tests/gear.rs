@@ -514,7 +514,7 @@ fn a_voltage_that_comes_in_moves_a_setting() -> Result<()> {
         let before = 0.25 + offset * 0.5;
         // It moves once the queue to the speakers has run dry of what was made
         // before, give or take the block that a curve is laid over.
-        let turn = STEP + bay::latency(0);
+        let turn = STEP + bay::latency(0, Rate::FILE);
         for (n, &got) in volts[..80_000].iter().enumerate().skip(from + BLOCK) {
             if n + BLOCK < turn {
                 assert!((got - before).abs() < 1e-3, "{n} {got} {before}");

@@ -66,7 +66,7 @@ impl Double {
         Self(Arc::new(Mutex::new(Bench {
             outs,
             ins,
-            rate: RATE,
+            rate: Rate::FILE.hz(),
             block: 128,
             late_out: 0,
             late_in: 0,

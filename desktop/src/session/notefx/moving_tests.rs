@@ -235,7 +235,7 @@ fn turning_settings_takes_no_memory() {
         let d = device(kind);
         let moving = Moving(dials(&d, 0));
         let chain = Chain(vec![d]);
-        let mut engine = Engine::moving(&chain, 1, 120.into(), &moving, None);
+        let mut engine = Engine::moving(&chain, 1, (120.into(), Rate::FILE), &moving, None);
         let mut input = vec![];
         for n in tune() {
             let (a, len) = (n.tick as Time * SUB, n.len as Time * SUB);

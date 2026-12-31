@@ -33,11 +33,17 @@ use std::{
 /// speakers, a few blocks of the largest buffer, and the filters of a device
 /// that runs at another rate.
 pub const HEAD: usize = 8192;
+/// Like the numbers below it is meant for 44.1 and 48 kHz, and a timeline with
+/// more frames in a second has as many times more of them.
+pub fn head(rate: Rate) -> usize {
+    HEAD * rate.fold()
+}
 /// Frames that a mix with hardware is further behind than it has to be if it has
 /// plug-ins, so that these can take so much longer while it plays.
 pub const SPARE: usize = 4096;
-/// Longest delay that can be made up for, in frames of the timeline.
-pub const LATEST: usize = RATE as usize;
+/// Longest delay that can be made up for, as a project counts it: in frames at
+/// the rate of files.
+pub const LATEST: usize = Rate::FILE.usize();
 /// Frames of the timeline that the queue to the speakers may hold.
 pub const QUEUE: usize = 4096;
 /// Most frames of one callback that this leaves room for.
@@ -72,9 +78,9 @@ pub struct Spot {
     /// Where it sends its input, if it does.
     pub to: Option<Jack>,
     pub from: Option<Jack>,
-    /// Frames of the timeline from a send to its return.
+    /// Frames from a send to its return, at the rate of files.
     pub late: usize,
-    /// Frames that it is late with what comes back.
+    /// Frames of the timeline that it is late with what comes back.
     lead: usize,
     /// Where the notes of its track go.
     pub notes: Option<Output>,
@@ -91,7 +97,7 @@ fn setting(m: &Module, name: &str) -> f32 {
     at.and_then(|i| m.params.get(i)).copied().unwrap_or(0.)
 }
 impl Spot {
-    pub fn of(owner: Owner, way: Way, m: &Module) -> Self {
+    pub fn of(owner: Owner, way: Way, m: &Module, rate: Rate) -> Self {
         let notes = (m.kind == Kind::HardwareSynth).then(|| Output {
             port: m.port.clone().unwrap_or_default(),
             channel: (setting(m, "Channel").round() as u8).clamp(1, 16) - 1,
@@ -106,13 +112,14 @@ impl Spot {
             to: Jack::of_code(setting(m, "Send to")),
             from: Jack::of_code(setting(m, "Return")),
             late,
-            lead: latency(late),
+            lead: latency(late, rate),
             notes,
         }
     }
 }
 /// Those among some modulators that read a voltage.
-fn gauges(all: &mut Vec<Spot>, owner: Owner, way: Way, list: &modulation::Modulators) {
+fn gauges(all: &mut Vec<Spot>, at: (Owner, Way), list: &modulation::Modulators, rate: Rate) {
+    let (owner, way) = at;
     let mine = list.list.iter().filter(|m| m.on);
     for m in mine.filter(|m| m.kind == modulation::Kind::VoltIn) {
         all.push(Spot {
@@ -123,7 +130,7 @@ fn gauges(all: &mut Vec<Spot>, owner: Owner, way: Way, list: &modulation::Modula
             to: None,
             from: Jack::of_code(m.param(modulation::volts::INPUT)),
             late: 0,
-            lead: latency(0),
+            lead: latency(0, rate),
             notes: None,
         });
     }
@@ -155,6 +162,7 @@ fn keys(
     (owner, way): (Owner, Way),
     patch: &sound::Patch,
     others: impl Iterator<Item = plugins::Tap>,
+    rate: Rate,
 ) {
     let mut jacks: Vec<Jack> = sound::ear::jacks(patch).collect();
     for jack in others.filter_map(|t| t.jack()) {
@@ -171,7 +179,7 @@ fn keys(
             to: None,
             from: Some(jack),
             late: 0,
-            lead: latency(0),
+            lead: latency(0, rate),
             notes: None,
         });
     }
@@ -229,34 +237,35 @@ pub fn each(s: &Session, f: Each) {
         patched(Owner::Bus(b.id), Way::default(), &b.effects, f);
     }
 }
-fn spot(all: &mut Vec<Spot>) -> impl FnMut(Owner, Way, &Module) + '_ {
-    |owner, way, m| {
+fn spot(all: &mut Vec<Spot>, rate: Rate) -> impl FnMut(Owner, Way, &Module) + '_ {
+    move |owner, way, m| {
         if hardware(m.kind) {
-            all.push(Spot::of(owner, way, m));
+            all.push(Spot::of(owner, way, m, rate));
         }
     }
 }
 /// Hardware devices of a patch.
-pub fn within(owner: Owner, way: Way, patch: &sound::Patch) -> Vec<Spot> {
+pub fn within(owner: Owner, way: Way, patch: &sound::Patch, rate: Rate) -> Vec<Spot> {
     let mut all = vec![];
-    patched(owner, way, patch, &mut spot(&mut all));
+    patched(owner, way, patch, &mut spot(&mut all, rate));
     all
 }
 /// Those of a track.
-pub fn on_track(track: usize, lane: &session::Lane) -> Vec<Spot> {
+pub fn on_track(track: usize, lane: &session::Lane, rate: Rate) -> Vec<Spot> {
     let mut all = vec![];
-    tracked(track, lane, &mut spot(&mut all));
+    tracked(track, lane, &mut spot(&mut all, rate));
     all
 }
 /// Those of a whole project, and behind them everything else that hears gear.
 pub fn spots(s: &Session) -> Vec<Spot> {
-    let mut all = vec![];
-    each(s, &mut spot(&mut all));
+    let (mut all, rate) = (vec![], s.rate);
+    each(s, &mut spot(&mut all, rate));
     let tracks = s.tracks.iter().enumerate();
     for (i, t) in tracks.filter(|(_, t)| !t.lane.rest.track) {
         chains(&t.lane, &mut |way, l| {
-            gauges(&mut all, Owner::Track(i), way, &l.modulation);
-            keys(&mut all, (Owner::Track(i), way), &l.sound, before::chain(l));
+            let own = (Owner::Track(i), way);
+            gauges(&mut all, own, &l.modulation, rate);
+            keys(&mut all, own, &l.sound, before::chain(l), rate);
         });
     }
     nodes(s, &mut |owner, way, n, jack| {
@@ -268,20 +277,20 @@ pub fn spots(s: &Session) -> Vec<Spot> {
             to: None,
             from: Some(jack),
             late: 0,
-            lead: latency(0),
+            lead: latency(0, rate),
             notes: None,
         }));
     });
     let buses = s.routing.buses.iter().filter(|b| !b.off);
     for b in buses {
-        gauges(&mut all, Owner::Bus(b.id), Way::default(), &b.modulation);
         let own = (Owner::Bus(b.id), Way::default());
-        keys(&mut all, own, &b.effects, before::list(&b.modulation));
+        gauges(&mut all, own, &b.modulation, rate);
+        keys(&mut all, own, &b.effects, before::list(&b.modulation), rate);
     }
     let master = &s.routing.master.modulation;
-    gauges(&mut all, Owner::PROJECT, Way::default(), master);
     let own = (Owner::PROJECT, Way::default());
-    keys(&mut all, own, &Default::default(), before::list(master));
+    gauges(&mut all, own, master, rate);
+    keys(&mut all, own, &Default::default(), before::list(master), rate);
     all
 }
 /// What the user calls a track or a bus.
@@ -365,19 +374,21 @@ impl Loop {
     pub fn hear(&self, at: u64) -> Frame {
         match at.checked_sub(self.lead) {
             Some(from) if from >= self.origin.load(Relaxed) => {
-                unpack(self.back[from as usize % RING].load(Relaxed))
+                unpack(self.back[from as usize % self.back.len()].load(Relaxed))
             }
             _ => [0.; 2],
         }
     }
 }
-/// Frames that a device with these settings is late.
-pub fn latency(late: usize) -> usize {
-    (late.min(LATEST) + HEAD).next_multiple_of(16)
+/// Frames of the timeline that a device is late whose return takes `late` of
+/// them at the rate of files.
+pub fn latency(late: usize, rate: Rate) -> usize {
+    (rate.of(late.min(LATEST)) + head(rate)).next_multiple_of(16)
 }
 
 /// All hardware of one playback.
 pub struct Bay {
+    rate: Rate,
     loops: Vec<Arc<Loop>>,
     pub volts: volts::Volts,
     now: Arc<AtomicU64>,
@@ -397,11 +408,12 @@ impl Bay {
                 back_by: AtomicU64::new(0),
                 mark: AtomicU64::new(0),
                 sent: ring(BLOCK * 2),
-                back: ring(RING),
+                back: ring(RING * s.rate.fold()),
                 spot,
             })
         };
         Arc::new(Self {
+            rate: s.rate,
             loops: spots(s).into_iter().map(make).collect(),
             volts: volts::Volts::new(s, &now),
             now,
@@ -513,7 +525,7 @@ struct Back {
 }
 impl Back {
     fn put(&mut self, x: Frame) {
-        self.of.back[self.got as usize % RING].store(pack(x), Relaxed);
+        self.of.back[self.got as usize % self.of.back.len()].store(pack(x), Relaxed);
         if let Some(file) = self.keep.as_mut().filter(|_| self.got >= self.of.first()) {
             let bytes = x.map(f32::to_le_bytes);
             // A full disk shows in the length of the file.
@@ -574,7 +586,7 @@ impl Crane {
             let b = &mut self.backs[i];
             // Everything there is, but never more than the ring can hold.
             b.pump(match b.supply {
-                Supply::Queue { .. } => wants + (RING / 2) as u64,
+                Supply::Queue { .. } => wants + (b.of.back.len() / 2) as u64,
                 _ => wants,
             });
             all &= b.got >= wants;
@@ -589,7 +601,7 @@ impl Crane {
         self.missed.fetch_add(1, Relaxed);
         for b in &self.backs {
             for at in b.got..self.wants(&b.of) {
-                b.of.back[at as usize % RING].store(0, Relaxed);
+                b.of.back[at as usize % b.of.back.len()].store(0, Relaxed);
             }
         }
     }
@@ -634,6 +646,7 @@ impl Drop for Crane {
 /// Returns that a pass in real time has kept, in the order of `spots`.
 pub struct Print {
     files: Vec<(Spot, File)>,
+    rate: Rate,
     trouble: Arc<AtomicU64>,
 }
 impl Print {
@@ -642,6 +655,7 @@ impl Print {
         let file = |spot| Ok((spot, tempfile::tempfile_in(dir)?));
         Ok(Self {
             files: spots(s).into_iter().map(file).collect::<Result<_>>()?,
+            rate: s.rate,
             trouble: Default::default(),
         })
     }
@@ -655,7 +669,7 @@ impl Print {
     pub fn rings(&self) -> bool {
         let loud = |file: &File| -> std::io::Result<bool> {
             let end = file.metadata()?.len();
-            let mut last = vec![0; end.min(RATE as u64 / 10 * 8) as usize];
+            let mut last = vec![0; end.min(self.rate.u64() / 10 * 8) as usize];
             let from = end - last.len() as u64;
             std::os::unix::fs::FileExt::read_exact_at(file, &mut last, from)?;
             let mut all = last.as_chunks::<4>().0.iter();
@@ -666,7 +680,7 @@ impl Print {
     pub fn fits(&self, s: &Session) -> bool {
         let all = spots(s);
         let own = self.files.iter().map(|f| &f.0);
-        all.len() == self.files.len() && own.eq(&all)
+        self.rate == s.rate && all.len() == self.files.len() && own.eq(&all)
     }
     /// What one track has got, for a project with only that on it.
     pub fn part(&self, from: Owner, to: Owner) -> Result<Self> {
@@ -683,6 +697,7 @@ impl Print {
         };
         Ok(Self {
             files: mine.map(copy).collect::<Result<_>>()?,
+            rate: self.rate,
             trouble: self.trouble.clone(),
         })
     }
@@ -766,19 +781,20 @@ pub(in crate::audio) fn connect(
         let supply = match l.spot.from.filter(|j| j.there(channels)) {
             None => Supply::None,
             Some(jack) => {
-                let scale = |n: usize| (n as u64 * rate as u64).div_ceil(RATE as u64) as usize;
-                let late = l.spot.late as f64 * rate as f64 / RATE as f64;
+                let own = bay.rate.u64();
+                let scale = |n: usize| (n as u64 * rate as u64).div_ceil(own) as usize;
+                let late = l.spot.late as f64 * rate as f64 / Rate::FILE.f64();
                 let (plug, rx, tell) = rig.give_back(
                     [jack.first(), jack.last()],
                     late.round() as usize,
-                    scale(RING),
+                    scale(l.back.len()),
                     player,
                     lost.clone(),
                 )?;
                 holes.push(tell);
                 Supply::Queue {
                     rx,
-                    convert: Resampler::new(rate, RATE),
+                    convert: Resampler::new(rate, bay.rate.hz()),
                     _plug: plug,
                 }
             }

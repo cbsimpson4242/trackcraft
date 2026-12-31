@@ -9,6 +9,7 @@ use super::{
     sides::{Sides, MAX_SIDES},
     *,
 };
+use crate::session::rate::Rate;
 use std::sync::atomic::Ordering::SeqCst;
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
@@ -79,8 +80,6 @@ pub const TAKE: u8 = 30;
 pub const WINDOW: u8 = 31;
 /// The number of the other connection, for `LIVE`.
 pub const SECOND: &str = "TRACKCRAFT_PLUGIN_SOCKET";
-/// The engine's rate, whatever the audio device runs at.
-pub const RATE: f64 = crate::session::RATE as f64;
 
 extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
@@ -167,6 +166,8 @@ pub struct Clock {
     pub rise: f64,
     /// Never jumps, unlike `frame`.
     pub steady: i64,
+    /// The engine's rate, whatever the audio device runs at.
+    pub rate: Rate,
 }
 impl Default for Clock {
     fn default() -> Self {
@@ -184,6 +185,7 @@ impl Default for Clock {
             zero: 0.,
             rise: 0.,
             steady: 0,
+            rate: Rate::default(),
         }
     }
 }
@@ -193,7 +195,7 @@ impl Clock {
         self.steady += frames as i64;
     }
     pub fn beats(&self) -> f64 {
-        self.offset + (self.frame - self.start) as f64 * self.bpm / (60. * RATE)
+        self.offset + (self.frame - self.start) as f64 * self.bpm / (60. * self.rate.f64())
     }
     pub fn bar(&self) -> f64 {
         ((self.beats() - self.zero) / self.measure()).floor()
@@ -678,7 +680,7 @@ impl Player {
             heard: &self.heard,
             latency: effect.latency(),
             tail: effect.tail(),
-            load: (took * RATE / frames.max(1) as f64) as f32,
+            load: (took * self.clock.rate.f64() / frames.max(1) as f64) as f32,
             ended: numbered.then_some(&self.ended),
         };
         back.write(reply);
@@ -809,7 +811,7 @@ impl Player {
             pcm.iter().chain(&self.outs).all(|x| x.is_finite()),
             "The plugin produced invalid audio"
         );
-        effect.room().veil.draw([pcm, &mut self.outs], frames);
+        effect.room().veil.draw([pcm, &mut self.outs], frames, self.clock.rate);
         self.clock.advance(frames as u64);
         for x in pcm.iter() {
             reply.extend_from_slice(&x.to_ne_bytes());
@@ -858,7 +860,7 @@ impl Player {
     }
     pub fn locate(&mut self, effect: &dyn Effect, data: &[u8]) -> Result<()> {
         ensure!(
-            matches!(data.len(), 16 | 42 | 59),
+            matches!(data.len(), 16 | 42 | 63),
             "Invalid plugin position"
         );
         let frame = u64::from_ne_bytes(data[..8].try_into()?);
@@ -881,13 +883,17 @@ impl Player {
         self.clock.start = start;
         self.clock.first_bar = bar;
         (self.clock.under, self.clock.zero, self.clock.rise) = match data.len() {
-            59 => (
+            63 => (
                 data[42].max(1),
                 f64::from_ne_bytes(data[43..51].try_into()?),
-                f64::from_ne_bytes(data[51..].try_into()?),
+                f64::from_ne_bytes(data[51..59].try_into()?),
             ),
             _ => (4, offset, 0.),
         };
+        if let Some(rate) = data.get(59..) {
+            let rate = u32::from_ne_bytes(rate.try_into()?);
+            self.clock.rate = Rate::try_from(rate).map_err(|why| anyhow!(why))?;
+        }
         if reset {
             effect.room().veil.anew();
             effect.reset()?;

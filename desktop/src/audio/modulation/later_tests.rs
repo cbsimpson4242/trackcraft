@@ -5,7 +5,7 @@ use super::{
     kinds::*,
     *,
 };
-use crate::{audio::automation::ease, session::RATE};
+use crate::{audio::automation::ease, session::{Rate, RATE}};
 
 /// 120 beats a minute.
 const TEMPO: f64 = 2. / RATE as f64;
@@ -395,7 +395,7 @@ fn a_swinging_lfo_is_late_on_every_second_part() {
     let three = even.clone().with(&[("Repeats", 2.)]);
     reads(&three, BEAT / 4, false, 0.);
     // It is the swing that notes have.
-    let track = crate::session::notefx::Timing::new(120, 60, None);
+    let track = crate::session::notefx::Timing::new(120, 60, None, Rate::FILE);
     let late = track.frame(crate::session::STEP as i64 * crate::session::notefx::SUB);
     let same = m(&[("Swing", 0.6), ("Swung", 0.), ("Length", 5.)]);
     reads(&same, late + 1, false, -1. + 2. / 2400.);

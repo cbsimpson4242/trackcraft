@@ -167,7 +167,8 @@ impl Session {
             return None;
         }
         let bpm = t.lane.sequence.as_ref().map_or(self.bpm, |s| s.bpm);
-        let lean = Lean::new(self.play.groove, Lilt::of(self).as_ref(), Timing::pace(bpm))?;
+        let scale = Timing::pace(bpm, self.rate);
+        let lean = Lean::new(self.play.groove, Lilt::of(self).as_ref(), scale)?;
         let from = Spot::at(c.start as i64);
         Some(lean.along(c.flow.as_ref()).on(c.offset, from))
     }

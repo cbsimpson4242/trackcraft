@@ -138,7 +138,7 @@ fn blend(rate: u32) -> usize {
 /// The same in frames of the timeline. What takes over begins so much before
 /// the moment it is meant for, so that nothing of that is faded.
 #[allow(dead_code)]
-pub const BLEND: u64 = RATE as u64 / 100;
+pub const BLEND: u64 = Rate::FILE.u64() / 100;
 
 impl Speaker {
     /// Let others follow this one on its device.
@@ -378,7 +378,7 @@ impl Playback {
     #[allow(dead_code)]
     fn device_frame(&self, count: f64) -> u64 {
         let frames = count - self.start as f64 + self.intro as f64;
-        (frames.max(0.) * self.rate as f64 / RATE as f64).round() as u64
+        (frames.max(0.) * self.rate as f64 / self.own.f64()).round() as u64
     }
     /// Another playback of `s`, that goes on in place of this one when this
     /// one reaches the performance frame `count`. `start` is where it begins

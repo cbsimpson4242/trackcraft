@@ -126,8 +126,15 @@ impl std::fmt::Display for Progress {
     }
 }
 
+/// What turns the engine's frames into those of a file, where they differ.
+pub(super) fn converter(own: Rate, rate: u32) -> Result<Option<Arc<rate::Kernel>>> {
+    (rate != own.hz())
+        .then(|| rate::Kernel::new(own.hz(), rate))
+        .transpose()
+}
 /// The requested frames and the converter they pass through, if any.
 pub(super) struct Plan {
+    own: Rate,
     from: u64,
     to: u64,
     kernel: Option<Arc<rate::Kernel>>,
@@ -136,9 +143,7 @@ impl Plan {
     pub fn new(s: &Session, opts: &Options) -> Result<Self> {
         opts.spec.check()?;
         let rate = opts.spec.rate;
-        let kernel = (rate != RATE)
-            .then(|| rate::Kernel::new(RATE, rate))
-            .transpose()?;
+        let kernel = converter(s.rate, rate)?;
         Self::with(s, opts, kernel)
     }
     /// The same with a converter that others use as well.
@@ -157,16 +162,22 @@ impl Plan {
             true => super::hosted::longest(&s.awake(), false),
             false => 0,
         };
-        let to = to + (RATE as u64 * opts.tail as u64).max(rings);
-        ensure!(to <= MAX_FRAMES, "Render exceeds the session length limit");
-        Ok(Self { from, to, kernel })
+        let to = to + (s.rate.u64() * opts.tail as u64).max(rings);
+        ensure!(to <= s.rate.most(), "Render exceeds the session length limit");
+        let own = s.rate;
+        Ok(Self {
+            own,
+            from,
+            to,
+            kernel,
+        })
     }
     /// The song frames that a file is made from: the first, and the one behind.
     fn first(&self) -> u64 {
         self.from - self.context().min(self.from)
     }
     fn last(&self) -> u64 {
-        (self.to + self.context()).min(MAX_FRAMES)
+        (self.to + self.context()).min(self.own.most())
     }
     /// Song frames either side of the range that shape its converted edges.
     fn context(&self) -> u64 {
@@ -391,13 +402,13 @@ fn render_with(
     File::open(dir)?.sync_all()?;
     Ok(report)
 }
-/// Write `frames` finished frames, which `each` offers at 48 kHz, as a new
-/// file of any format. The rules for files are those of `render`.
+/// Write finished frames, which `each` offers, as a new file of any format:
+/// so many of them, at this rate. The rules for files are those of `render`.
 #[allow(dead_code)] // Classic writes mixes only.
 pub(super) fn write(
     path: &Path,
     spec: Spec,
-    frames: u64,
+    (frames, own): (u64, Rate),
     progress: &Progress,
     each: impl FnOnce(&mut dyn FnMut(&[f32]) -> Result<()>) -> Result<()>,
 ) -> Result<Report> {
@@ -414,9 +425,7 @@ pub(super) fn write(
     ensure!(!path.try_exists()?, "Choose a new file name");
     let dir = parent(path);
     let temp = NamedTempFile::new_in(dir)?;
-    let kernel = (spec.rate != RATE)
-        .then(|| rate::Kernel::new(RATE, spec.rate))
-        .transpose()?;
+    let kernel = converter(own, spec.rate)?;
     let mut feed = Feed {
         convert: kernel.map(|k| rate::Converter::new(k, frames, 0)),
         pcm: vec![],
@@ -455,7 +464,7 @@ pub fn analyze(s: &Session, scratch: &Path, opts: Options, progress: &Progress) 
 pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
     ensure!(
-        s.end() <= session::MAX_MEDIA,
+        s.end() <= s.rate.long(session::MAX_MEDIA),
         "A bounce holds up to 24 hours"
     );
     let src = s.tracks.get(i).context("Select a track")?;
@@ -498,6 +507,7 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
         markers: s.markers.clone(),
         tempo: s.tempo.clone(),
         play: s.play,
+        rate: s.rate,
         ..Default::default()
     };
     let crane = io::bay::solo(i, || io::bay::offline(&song))??;

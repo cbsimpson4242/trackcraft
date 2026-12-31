@@ -53,9 +53,7 @@ pub fn render_parts(
             "Two files would be called {name}. Choose other names"
         );
     }
-    let kernel = (opts.spec.rate != RATE)
-        .then(|| rate::Kernel::new(RATE, opts.spec.rate))
-        .transpose()?;
+    let kernel = converter(s.rate, opts.spec.rate)?;
     let plan = |p: &Part| {
         let opts = Options {
             range: Some((p.from, p.to)),
@@ -67,7 +65,12 @@ pub fn render_parts(
     let plans = parts.iter().map(plan).collect::<Result<Vec<_>>>()?;
     let from = plans.iter().map(|p| p.from).min().unwrap_or(0);
     let to = plans.iter().map(|p| p.to).max().unwrap_or(0);
-    let whole = Plan { from, to, kernel };
+    let whole = Plan {
+        own: s.rate,
+        from,
+        to,
+        kernel,
+    };
     let dir = |p: &Part| parent(&p.path).to_owned();
     // Closed until they are written to, as there may be hundreds.
     let temps = parts

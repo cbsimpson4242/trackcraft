@@ -7,7 +7,8 @@
 //! the averages, and has no other part in it. A thread of its own listens to
 //! the rings, and so does whoever reads the meters, so that nothing is missed
 //! while a window has other things to do.
-use super::{BLOCK, RATE};
+use super::BLOCK;
+use crate::session::Rate;
 use std::sync::{
     atomic::{
         AtomicBool, AtomicU32, AtomicUsize,
@@ -141,12 +142,14 @@ impl Room {
 }
 /// What windows see of them.
 pub struct Ears {
+    rate: Rate,
     room: Arc<Room>,
     begun: Once,
 }
-impl Default for Ears {
-    fn default() -> Self {
+impl Ears {
+    pub fn new(rate: Rate) -> Self {
         Self {
+            rate,
             room: Arc::new(Room {
                 cells: std::array::from_fn(|_| Cell::default()),
                 rings: OnceLock::new(),
@@ -209,7 +212,7 @@ impl Ears {
     /// there.
     fn begin(&self) {
         let new = || Listener {
-            ear: Ear::new(RATE),
+            ear: Ear::new(self.rate.hz()),
             of: (0, 0),
             at: 0,
         };
@@ -260,7 +263,7 @@ impl Ears {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{exact::Exact, Frame};
+    use crate::audio::{exact::Exact, Frame, RATE};
 
     impl Ears {
         /// Every strip that is wanted plays this.
@@ -280,7 +283,7 @@ mod tests {
     }
     #[test]
     fn an_ear_belongs_to_one_strip_until_nobody_looks() {
-        let out = Ears::default();
+        let out = Ears::new(Rate::FILE);
         let (a, b) = (At::Track(7), At::Bus(7));
         assert!(out.told(a).is_none());
         out.want(&[a]);
@@ -324,7 +327,7 @@ mod tests {
             .map(|_| tone(0.5, &mut at))
             .collect();
         for count in [0, 1, 16, EARS] {
-            let out = Ears::default();
+            let out = Ears::new(Rate::FILE);
             out.want(&(0..count).map(At::Track).collect::<Vec<_>>());
             let (mut made, mut heard) = (0., 0.);
             for (k, b) in blocks.iter().enumerate() {

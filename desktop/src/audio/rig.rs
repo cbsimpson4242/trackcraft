@@ -36,7 +36,7 @@ use std::borrow::Cow;
 
 mod replace;
 pub(super) mod sends;
-use replace::{Replacer, LOOK};
+use replace::{look, Replacer};
 
 const WHOLE: Grid = Grid {
     coarse: 1.,
@@ -353,13 +353,17 @@ pub(super) struct Cut {
     way: f32,
 }
 impl Cut {
-    pub const FALL: u64 = 96;
+    /// Frames in which it falls silent.
+    pub fn fall(rate: Rate) -> u64 {
+        rate.long(96)
+    }
     /// Close and open where the gate has said so.
-    pub fn run(&mut self, cuts: &[(u16, bool)], dst: &mut [f32]) {
+    pub fn run(&mut self, cuts: &[(u16, bool)], dst: &mut [f32], rate: Rate) {
         if cuts.is_empty() && !self.shut {
             return;
         }
         let mut next = cuts.iter().peekable();
+        let step = 1. / Self::fall(rate) as f32;
         for (i, f) in dst.chunks_exact_mut(2).enumerate() {
             while let Some((_, shut)) = next.next_if(|c| c.0 as usize <= i) {
                 self.shut = *shut;
@@ -368,15 +372,15 @@ impl Cut {
                 }
             }
             if self.shut {
-                self.way = (self.way + 1. / Self::FALL as f32).min(1.);
+                self.way = (self.way + step).min(1.);
                 f.iter_mut().for_each(|x| *x *= 1. - self.way);
             }
         }
     }
 }
 
-/// Frames in which a mute opens or closes, as on a track.
-const SOFT: f32 = 240.;
+/// Frames in which a mute opens or closes, as on a track, at the rate of files.
+const SOFT: usize = 240;
 fn turned(l: &mut Line, at: u64, shift: u64) -> f32 {
     l.enter(at + shift, shift, &automation::Scene::Arrangement);
     l.at(at)
@@ -389,17 +393,20 @@ pub(super) struct Strip {
     /// Another chain is on its own.
     hushed: bool,
     gate: Option<f32>,
+    step: f32,
     side: f64,
     sides: [f64; 4],
 }
 impl Strip {
-    fn new(l: &session::Lane, hushed: bool, lines: &mut Vec<Line>) -> Self {
+    fn new(l: &session::Lane, hushed: bool, lines: &mut Vec<Line>, rate: Rate) -> Self {
+        let mute = if l.mute { 1. } else { 0. };
         Self {
-            volume: automation::one(lines, Param::Volume, (l.volume / 2.) as f32),
-            pan: automation::one(lines, Param::Balance, ((l.pan + 1.) / 2.) as f32),
-            mute: automation::one(lines, Param::Mute, if l.mute { 1. } else { 0. }),
+            volume: automation::one(lines, Param::Volume, (l.volume / 2.) as f32, rate),
+            pan: automation::one(lines, Param::Balance, ((l.pan + 1.) / 2.) as f32, rate),
+            mute: automation::one(lines, Param::Mute, mute, rate),
             hushed,
             gate: None,
+            step: 1. / rate.of(SOFT) as f32,
             side: f64::NAN,
             sides: [0.; 4],
         }
@@ -428,7 +435,7 @@ impl Strip {
             .enter(at + shift, shift, &automation::Scene::Arrangement);
         let muted = self.hushed || self.mute.hard(at) >= 0.5;
         let to = if muted { 0. } else { 1. };
-        let step = 1. / SOFT;
+        let step = self.step;
         let gate = self.gate.map_or(to, |g| g + (to - g).clamp(-step, step));
         self.gate = Some(gate);
         gate
@@ -491,9 +498,9 @@ impl Engine {
             return Ok(None);
         };
         let rest = |k: usize| rig.specs()[k].norm(rig.params[k]);
-        let gain = automation::one(lines, Param::Rig(0), rest(0));
+        let gain = automation::one(lines, Param::Rig(0), rest(0), s.rate);
         let corners = rig.kind == Kind::Corners;
-        let mut across = |k: u8| automation::one(lines, Param::Rig(k), rest(k.into()));
+        let mut across = |k: u8| automation::one(lines, Param::Rig(k), rest(k.into()), s.rate);
         let point = corners.then(|| [across(1), across(2)]);
         let mut out = Self {
             cells: vec![],
@@ -512,7 +519,7 @@ impl Engine {
             return Ok(Some(out));
         }
         if rig.kind == Kind::Replacer {
-            out.replacer = Some(Box::new(Replacer::new(rig, lines)));
+            out.replacer = Some(Box::new(Replacer::new(rig, lines, s.rate)));
         }
         let solo = rig.cells.iter().any(|c| c.on && c.lane.solo);
         let mut own = s.clone();
@@ -524,8 +531,8 @@ impl Engine {
                 let mut lines = automation::lines(&own, owner);
                 let modulation = modulation::run::Engine::new(&own, owner, &mut lines);
                 let lane = &own.tracks[track].lane;
-                let strip = Strip::new(lane, solo && !lane.solo, &mut lines);
-                let outs = sends::Outs::new(c, &out.spouts, &mut lines);
+                let strip = Strip::new(lane, solo && !lane.solo, &mut lines, s.rate);
+                let outs = sends::Outs::new(c, &out.spouts, &mut lines, s.rate);
                 let source = Source::made(&own, track, when, map, (lines, modulation), true)?;
                 Ok(Cell {
                     id: c.id,
@@ -550,10 +557,11 @@ impl Engine {
                 !cells.any(|c| c.source.listens() || c.source.eared()),
                 "Devices in a replacer cannot listen to another track"
             );
-            let late = prompt(&mut out.cells, LOOK);
-            r.late(LOOK + late);
-            out.gain.behind(LOOK + late);
-            out.late = LOOK + late;
+            let own = look(s.rate);
+            let late = own + prompt(&mut out.cells, own);
+            r.late(late);
+            out.gain.behind(late);
+            out.late = late;
         }
         Ok(Some(out))
     }

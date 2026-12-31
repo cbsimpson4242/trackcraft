@@ -216,7 +216,7 @@ pub struct Lane {
 /// Files of one track.
 pub struct Files {
     pub original: PathBuf,
-    /// The same at the rate of the timeline, in stereo.
+    /// The same at the rate of the engine, in stereo.
     pub tape: session::takes::Tape,
 }
 /// How recordings are kept.
@@ -230,6 +230,8 @@ pub struct Keep {
 /// A recording under way, or a finished one.
 pub struct Reel {
     pub rate: u32,
+    /// The rate of the timeline that it counts and keeps its tapes at.
+    pub own: Rate,
     pub files: Vec<Files>,
     health: Arc<Health>,
     worker: Option<JoinHandle<Result<()>>>,
@@ -237,7 +239,7 @@ pub struct Reel {
 impl Reel {
     /// Open the files and start to write what comes out of a queue. `picks` are
     /// the channels in it, by their place at the source.
-    fn start(keep: &Keep, rate: u32, lanes: &[Lane]) -> Result<(Pipe, Self)> {
+    fn start(keep: &Keep, rate: u32, lanes: &[Lane], own: Rate) -> Result<(Pipe, Self)> {
         let mut picks: Vec<usize> = lanes.iter().flat_map(|l| l.picks.clone()).collect();
         picks.sort_unstable();
         picks.dedup();
@@ -256,9 +258,10 @@ impl Reel {
             writers.push(Writer {
                 original,
                 out: BufWriter::with_capacity(1 << 16, tape.file()?),
-                convert: Resampler::new(rate, RATE),
+                convert: Resampler::new(rate, own.hz()),
                 columns,
                 frames: 0,
+                most: own.long(session::MAX_MEDIA),
             });
             files.push(Files {
                 original: path,
@@ -280,6 +283,7 @@ impl Reel {
             pipe,
             Self {
                 rate,
+                own,
                 files,
                 health,
                 worker: Some(worker),
@@ -296,7 +300,7 @@ impl Reel {
     }
     /// Timeline frames that have come so far.
     pub fn received(&self) -> u64 {
-        elapsed(self.health.offered.load(Relaxed), self.rate, RATE)
+        elapsed(self.health.offered.load(Relaxed), self.rate, self.own.hz())
     }
     /// Frames that were lost because the disk was too slow, and how often.
     pub fn lost(&self) -> (u64, u64) {
@@ -336,12 +340,13 @@ struct Writer {
     out: BufWriter<File>,
     convert: Option<Resampler>,
     columns: Vec<usize>,
-    /// Timeline frames written.
+    /// Timeline frames written, and how many there may be.
     frames: u64,
+    most: u64,
 }
 impl Writer {
     fn put(&mut self, frame: Frame, health: &Health) -> Result<()> {
-        if self.frames >= MAX_MEDIA {
+        if self.frames >= self.most {
             health.full.store(true, Relaxed);
             return Ok(());
         }
@@ -539,6 +544,8 @@ pub struct Line {
     plug: Option<(io::rig::Plug, io::Rig)>,
     stats: Arc<Stats>,
     pub rate: u32,
+    /// The rate of the timeline that it is recorded and heard for.
+    own: Rate,
     pub channels: usize,
     news: Producer<Swap>,
     spent: Consumer<Box<Pipe>>,
@@ -546,9 +553,9 @@ pub struct Line {
 }
 impl Line {
     /// Open the input device with at least so many channels.
-    pub fn open(config: &AudioConfig, channels: usize) -> Result<Self> {
+    pub fn open(config: &AudioConfig, channels: usize, own: Rate) -> Result<Self> {
         let (d, c, format) = inlet(config, channels)?;
-        let (mut line, ear) = Self::new(c.sample_rate.0, c.channels as usize);
+        let (mut line, ear) = Self::new(c.sample_rate.0, c.channels as usize, own);
         let stream = match format {
             SampleFormat::F32 => ear.build::<f32>(&d, &c),
             SampleFormat::I16 => ear.build::<i16>(&d, &c),
@@ -559,14 +566,14 @@ impl Line {
         Ok(line)
     }
     /// Listen to all channels of a shared device, which has at least so many.
-    pub fn through(rig: &io::Rig, channels: usize) -> Result<Self> {
+    pub fn through(rig: &io::Rig, channels: usize, own: Rate) -> Result<Self> {
         let shape = rig.input()?;
         ensure!(
             shape.channels >= channels.max(1),
             "Input {channels} is not there. This device has {}",
             shape.channels
         );
-        let (mut line, ear) = Self::new(shape.rate, shape.channels);
+        let (mut line, ear) = Self::new(shape.rate, shape.channels, own);
         line.plug = Some((rig.hear(ear)?, rig.clone()));
         Ok(line)
     }
@@ -580,7 +587,7 @@ impl Line {
         self.swap(TAPE, Some(pipe))?;
         Ok(drain)
     }
-    pub(super) fn new(rate: u32, channels: usize) -> (Self, Ear) {
+    pub(super) fn new(rate: u32, channels: usize, own: Rate) -> (Self, Ear) {
         let (news, inbox) = RingBuffer::new(8);
         let (outbox, spent) = RingBuffer::new(8);
         let stats: Arc<Stats> = Default::default();
@@ -598,6 +605,7 @@ impl Line {
             plug: None,
             stats,
             rate,
+            own,
             channels,
             news,
             spent,
@@ -620,7 +628,7 @@ impl Line {
             "Input {most} is not there. This device has {}",
             self.channels
         );
-        let (pipe, reel) = Reel::start(keep, self.rate, lanes)?;
+        let (pipe, reel) = Reel::start(keep, self.rate, lanes, self.own)?;
         self.swap(TAPE, Some(pipe))?;
         Ok(reel)
     }
@@ -640,7 +648,11 @@ impl Line {
     /// Timeline frames between a sound at the input and its arrival here,
     /// beyond the block it arrives in.
     pub fn latency(&self) -> f64 {
-        self.stats.late.load(Relaxed) as f64 * RATE as f64 / self.rate as f64
+        self.scaled(self.stats.late.load(Relaxed) as f64)
+    }
+    /// Frames of the device as frames of the timeline.
+    fn scaled(&self, frames: f64) -> f64 {
+        frames * self.own.f64() / self.rate as f64
     }
     /// Device frames that had come at some moment near now.
     pub fn received_at(&self, at: Instant) -> Option<f64> {
@@ -705,8 +717,7 @@ impl Watch {
             return;
         }
         if let (Some(played), Some(heard)) = (clock.count_at(now), line.received_at(now)) {
-            self.seen
-                .push(played - heard * RATE as f64 / line.rate as f64);
+            self.seen.push(played - line.scaled(heard));
         }
     }
     /// The performance frame that was heard when frame `began` of the input was
@@ -716,7 +727,7 @@ impl Watch {
         let mut all = self.seen.clone();
         all.sort_by(f64::total_cmp);
         let gap = self.exact.or_else(|| all.get(all.len() / 2).copied())?;
-        let at = began as f64 * RATE as f64 / line.rate as f64 + gap;
+        let at = line.scaled(began as f64) + gap;
         Some((at - line.latency() - output).round() as i64 - offset)
     }
 }
@@ -776,7 +787,7 @@ impl Tap {
             name: name.into(),
             picks: vec![0, 1],
         };
-        let (pipe, reel) = Reel::start(keep, RATE, &[lane])?;
+        let (pipe, reel) = Reel::start(keep, s.rate.hz(), &[lane], s.rate)?;
         Ok((Self { point, pipe }, reel))
     }
     /// Take over a finished block, which begins with performance frame `at`.

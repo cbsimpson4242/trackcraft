@@ -10,6 +10,7 @@ use super::{
     pool::Pool,
     *,
 };
+use crate::session::rate::Rate;
 use std::{
     cell::Cell,
     ffi::c_void,
@@ -99,8 +100,8 @@ pub struct Room {
     pub pool: OnceLock<Pool>,
     pub fx: AtomicPtr<c_void>,
 }
-/// Frames of a fade.
-const FADE: u32 = 256;
+/// Frames of a fade at the rate of files.
+const FADE: usize = 256;
 const OPEN: u8 = 0;
 const CLOSING: u8 = 1;
 const CLOSED: u8 = 2;
@@ -151,7 +152,8 @@ fn now() -> u64 {
 }
 impl Veil {
     /// Over one block of the plugin, on the thread for audio.
-    pub fn draw(&self, buses: [&mut [f32]; 2], frames: usize) {
+    pub fn draw(&self, buses: [&mut [f32]; 2], frames: usize, rate: Rate) {
+        let fade = rate.of(FADE) as u32;
         self.last.store(now().max(1), SeqCst);
         let state = self.state.load(SeqCst);
         let gone = self.gone.load(SeqCst);
@@ -172,7 +174,7 @@ impl Veil {
             CLOSED => (0., 0.),
             _ => {
                 let past = gone.saturating_add(i as u32);
-                let part = |n: u32| (n as f32 / FADE as f32).min(1.);
+                let part = |n: u32| (n as f32 / fade as f32).min(1.);
                 let gain = past.checked_sub(hold).map_or(0., part);
                 (gain, 1. - part(past.saturating_add(1)))
             }
@@ -201,7 +203,7 @@ impl Veil {
         } else if state == OPENING {
             let gone = gone.saturating_add(frames as u32);
             self.gone.store(gone, SeqCst);
-            if gone >= hold.saturating_add(FADE) {
+            if gone >= hold.saturating_add(fade) {
                 let _ = self.state.compare_exchange(OPENING, OPEN, SeqCst, SeqCst);
             }
         }
@@ -359,7 +361,7 @@ mod veil_tests {
         for n in 0..blocks {
             ahead(v, n);
             let mut pcm = [0.5; 512];
-            v.draw([&mut pcm, &mut []], 256);
+            v.draw([&mut pcm, &mut []], 256, Rate::FILE);
             all.extend(pcm.iter().step_by(2));
         }
         all

@@ -35,7 +35,7 @@ pub(super) fn follow_of(s: &Session, number: usize) -> u8 {
 /// What plays from a slot under a number.
 pub(super) fn played(s: &Session, number: usize, slot: usize) -> Option<Region> {
     match Rail::numbered(number) {
-        Some(rail) => Some(s.sweep(rail, slot)?.clip(s.bpm)),
+        Some(rail) => Some(s.sweep(rail, slot)?.clip((s.bpm, s.rate))),
         None => Some(s.tracks.get(number)?.lane.launched(slot)?.into_owned()),
     }
 }
@@ -56,7 +56,7 @@ fn long(s: &Session, len: u64) -> String {
         len,
         ..Sweep::new(1)
     };
-    span_text(frames.frames(at.bpm), at.bpm, at.measure())
+    span_text(frames.frames((at.bpm, at.rate)), at.bpm, at.measure())
 }
 
 /// A setting that automation clips move, or have left somewhere.

@@ -214,7 +214,7 @@ fn scene(e: &Launch) -> Scene {
     match (&e.clip, e.stop) {
         (Some(clip), _) => Scene::Clip {
             clip: clip.clone(),
-            motion: Motion::new(clip, e.bpm),
+            motion: Motion::new(clip, e.bpm, e.rate),
             at: e.frame,
             entry: e.from,
         },
@@ -381,7 +381,7 @@ impl Line {
         let cover = self.cover.as_ref().filter(|c| !c.is_empty())?;
         let at = at.max(0) as u64;
         let part = cover.part(at);
-        let far = part.from == 0 || at - part.from >= SOFT;
+        let far = part.from == 0 || at - part.from >= self.soft_over();
         if matches!(part.what, Read::Open) && (far || hard) {
             return None;
         }
@@ -395,16 +395,17 @@ impl Line {
             return now;
         }
         let mut rest = 0.;
+        let soft = self.soft_over();
         loop {
             rest += self.steps(&part, at);
             let since = at - part.from;
-            if part.from == 0 || since >= SOFT {
+            if part.from == 0 || since >= soft {
                 return now + rest;
             }
             let before = cover.part(part.from - 1);
             let step = self.plain(&before, part.from - 1) - self.plain(&part, part.from);
             if step.abs() > STEP {
-                rest += step * left(since);
+                rest += step * unfinished(since, soft);
             }
             part = before;
         }
@@ -428,11 +429,11 @@ impl Line {
     }
     /// What is left at `at` of the steps inside of a part.
     fn steps(&self, part: &Part, at: u64) -> f32 {
-        let high = at.min(part.to - 1);
+        let (high, soft) = (at.min(part.to - 1), self.soft_over());
         match part.what {
             Read::Flat(_) => 0.,
             Read::Points(p, off, pass) => {
-                within(p, off, (part.from, high), at, self.cover_throw(pass))
+                within(p, off, (part.from, high), at, self.cover_throw(pass), soft)
             }
             Read::Open if self.runs.is_empty() => {
                 // The loop of the song may have started over in between.
@@ -444,7 +445,7 @@ impl Line {
                 };
                 let off = self.timeline(high as i64) as i64 - high as i64;
                 let t = self.at_lap(high as i64);
-                rest += within(&self.data.points, off, (part.from, high), at, t);
+                rest += within(&self.data.points, off, (part.from, high), at, t, soft);
                 rest
             }
             Read::Open => {
@@ -453,15 +454,16 @@ impl Line {
                 loop {
                     let s = self.stretch(high);
                     let from = s.from.max(part.from);
-                    rest += within(self.read(&s), s.off, (from, high), at, self.throw(s.pass));
-                    if s.from <= part.from || at - s.from >= SOFT {
+                    let t = self.throw(s.pass);
+                    rest += within(self.read(&s), s.off, (from, high), at, t, soft);
+                    if s.from <= part.from || at - s.from >= soft {
                         return rest;
                     }
                     high = s.from - 1;
                     let before = self.plainly(&self.stretch(high), high);
                     let step = before - self.plainly(&s, s.from);
                     if step.abs() > STEP {
-                        rest += step * left(at - s.from);
+                        rest += step * unfinished(at - s.from, soft);
                     }
                 }
             }
@@ -543,7 +545,7 @@ fn print(
             ..Data::default()
         };
     }
-    let mut line = Line::new(param.clone(), data, rest).covered(Some(s.play.throws()));
+    let mut line = Line::new(param.clone(), data, rest, s.rate).covered(Some(s.play.throws()));
     line.cover.iter_mut().for_each(|c| c.whole = true);
     let mut ends: Vec<u64> = hands.iter().map(|h| h.1).collect();
     ends.sort_unstable();
@@ -659,21 +661,19 @@ fn splice(all: &mut Vec<Point>, (from, to): (u64, u64), new: &[Point]) {
 fn frame(at: u64, off: i64) -> u64 {
     (at as i64 + off).max(0) as u64
 }
-fn left(since: u64) -> f32 {
-    (SOFT - 1 - since) as f32 / SOFT as f32
-}
+
 /// What is left at `at` of the held steps between two performance frames, the
 /// first one not counted. The frame of the curve is `off` more.
-fn within(p: &[Point], off: i64, (from, to): (u64, u64), at: u64, t: Throw) -> f32 {
+fn within(p: &[Point], off: i64, (from, to): (u64, u64), at: u64, t: Throw, soft: u64) -> f32 {
     let i = p.partition_point(|p| p.at <= frame(to, off));
     let mut rest = 0.;
     for j in (1..i).rev() {
         let since = (at as i64 + off - p[j].at as i64) as u64;
-        if p[j].at <= frame(from, off) || since >= SOFT {
+        if p[j].at <= frame(from, off) || since >= soft {
             break;
         }
         if p[j - 1].shape == Shape::Hold {
-            rest += (p[j - 1].thrown(t) - p[j].thrown(t)) * left(since);
+            rest += (p[j - 1].thrown(t) - p[j].thrown(t)) * unfinished(since, soft);
         }
     }
     rest

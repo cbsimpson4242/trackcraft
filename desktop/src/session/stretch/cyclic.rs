@@ -72,7 +72,7 @@ impl Renderer {
         cell: &Cell,
         emit: impl FnMut(&[f32]) -> Result<()>,
     ) -> Result<()> {
-        let (before, after, lead) = sizes(RATE);
+        let (before, after, lead) = sizes(recipe.rate.hz());
         let set = recipe.style.cycle;
         let part = cell.part();
         let chart = Chart::new(recipe, cell, before, after);
@@ -84,7 +84,7 @@ impl Renderer {
             let s = part.s.0 as f64 + chart.source(u);
             2f64.xpowf(recipe.cents_at(s) / 1200.)
         };
-        let base = set.frames(RATE);
+        let base = set.frames(recipe.rate.hz());
         let next = |tape: &mut Tape, now: &Piece| -> Result<Option<Piece>> {
             if now.to >= end {
                 return Ok(None);

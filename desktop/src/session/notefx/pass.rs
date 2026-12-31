@@ -18,6 +18,7 @@ pub(super) struct Setup {
     pub moving: Moving,
     pub seed: u64,
     pub bpm: Bpm,
+    pub rate: Rate,
     /// How the clip runs along the tempo map.
     pub flow: Option<Flow>,
     pub chords: Vec<(u16, Vec<(Time, u16)>)>,
@@ -41,7 +42,8 @@ impl Setup {
     }
     fn engine(&self) -> Engine {
         let flow = self.flow.as_ref();
-        let engine = Engine::moving(&self.fx, self.seed, self.bpm, &self.moving, flow);
+        let pace = (self.bpm, self.rate);
+        let engine = Engine::moving(&self.fx, self.seed, pace, &self.moving, flow);
         let mut engine = engine.keyed(self.keys.clone());
         for (track, list) in &self.chords {
             engine.chords(*track, list);

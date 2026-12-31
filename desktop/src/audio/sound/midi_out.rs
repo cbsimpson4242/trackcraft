@@ -41,8 +41,8 @@ pub fn transport(kind: Kind) -> Option<usize> {
     let find = || kind.specs().iter().position(|s| s.name == "Transport");
     sends(kind).then(find).flatten()
 }
-pub(super) fn latency(p: &[f32], _rate: Rate) -> usize {
-    let late = super::super::io::volts::frames(p[clock::OFFSET_AT]);
+pub(super) fn latency(p: &[f32], rate: Rate) -> usize {
+    let late = super::super::io::volts::frames(p[clock::OFFSET_AT], rate);
     kit::whole((-late).max(0) as usize)
 }
 

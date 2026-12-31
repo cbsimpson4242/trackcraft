@@ -126,7 +126,7 @@ fn told(kind: Kind) -> u64 {
                 (1500 * SUB, None),
             ]),
         };
-        let mut engine = Engine::moving(&chain, 1000 + seed, bpm, &moving, None).keyed(keys);
+        let mut engine = Engine::moving(&chain, 1000 + seed, (bpm, Rate::FILE), &moving, None).keyed(keys);
         let live = seed % 7 == 6;
         if live {
             let board = Arc::new(Board::default());

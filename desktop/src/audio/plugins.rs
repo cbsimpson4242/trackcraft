@@ -12,11 +12,11 @@
 //! approval list, written by [`Plugin::approve`] after an explicit user action,
 //! holds that path and the binary is unchanged since then.
 //!
-//! Plugins run at 48 kHz, the rate of the whole engine, in blocks of 1 to 256
-//! frames, whatever the audio device does: its rate is made from the finished
-//! mix. Notes, controllers and automated parameters arrive on their frame. An
-//! instrument may have further outputs, and any plugin another input to listen
-//! with. Buses wider than stereo are folded, see `helper::fold`.
+//! Plugins run at the rate of the engine, in blocks of 1 to 256 frames, whatever
+//! the audio device does: its rate is made from the finished mix. Notes,
+//! controllers and automated parameters arrive on their frame. An instrument may
+//! have further outputs, and any plugin another input to listen with. Buses wider
+//! than stereo are folded, see `helper::fold`.
 //!
 //! There are two ways to run one. An export or a check opens an instance of its
 //! own, waits for every block and stops with an error. Playback shares one
@@ -37,6 +37,7 @@ use super::{
     },
     notes::Touch,
 };
+use crate::session::rate::Rate;
 use crate::session::{control::Book, expression::Lane};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -441,9 +442,9 @@ impl Plugin {
     pub fn latency(&self) -> u32 {
         self.has.latency
     }
-    /// Frames that it rings on for, as far as it may.
-    pub fn rings(&self) -> u64 {
-        let most = u64::from(self.ring) * u64::from(super::RATE);
+    /// Frames of this rate that it rings on for, as far as it may.
+    pub fn rings(&self, rate: Rate) -> u64 {
+        let most = u64::from(self.ring) * rate.u64();
         u64::from(self.has.tail).min(most)
     }
     pub fn state(&self) -> &State {
@@ -463,7 +464,7 @@ impl Plugin {
             && self.params.iter().all(known)
             && self.remotes.valid()
             && self.valid_sides()
-            && self.has.latency <= super::RATE * 2
+            && self.has.latency <= crate::session::RATE * 2
             && self.scale.is_none_or(|s| (50..=800).contains(&s))
             && self.ring <= MAX_RING
             && self.stack as usize <= super::instruments::MAX_STACK
@@ -927,6 +928,7 @@ pub struct Feed<'a> {
 pub struct Host {
     link: Option<Link>,
     live: Option<live::Lease>,
+    rate: Rate,
     latency: u32,
     instrument: bool,
     has: Opened,
@@ -936,7 +938,7 @@ pub struct Host {
     dials: Vec<Dial>,
     outs: usize,
     /// What goes along with the next block.
-    place: Option<[u8; 59]>,
+    place: Option<[u8; 63]>,
     transport: Option<wire::Transport>,
     sets: Vec<(u32, f64)>,
     /// What came with the last one.
@@ -960,11 +962,12 @@ impl Host {
     }
     /// For a mix. One that plays shares its instances with the mix before it
     /// and goes on without those that fail; any other has its own.
-    pub(super) fn for_mix(plugin: &Plugin, outs: usize) -> Result<Self> {
+    pub(super) fn for_mix(plugin: &Plugin, outs: usize, rate: Rate) -> Result<Self> {
         let wanted = Wanted {
             sides: plugin.side_bits(),
             outs: outs.min(plugin.has.outs.len()) as u8,
             offline: false,
+            rate,
         };
         if let Some(lease) = live::lease(plugin, wanted) {
             let has = lease.has(plugin);
@@ -1024,6 +1027,7 @@ impl Host {
         Self {
             link,
             live,
+            rate: wanted.rate,
             latency,
             instrument: has.instrument,
             has,
@@ -1062,7 +1066,7 @@ impl Host {
     pub(super) fn bind(&mut self, lines: impl IntoIterator<Item = Line>, plugin: &Plugin) {
         self.params.clone_from(&plugin.params);
         self.stack = plugin.stack;
-        self.guests = Guests::new(None, &self.has, &self.params, self.stack, crate::session::Rate::FILE);
+        self.guests = Guests::new(None, &self.has, &self.params, self.stack, self.rate);
         self.numbered();
         lines.into_iter().for_each(|l| self.bind_line(l));
     }
@@ -1074,7 +1078,7 @@ impl Host {
             None => voiced.as_ref().is_none_or(|v| !v.0.hosts()),
         };
         if !same {
-            self.guests = Guests::new(voiced, &self.has, &self.params, self.stack, crate::session::Rate::FILE);
+            self.guests = Guests::new(voiced, &self.has, &self.params, self.stack, self.rate);
             self.numbered();
         }
     }
@@ -1356,7 +1360,7 @@ impl Host {
         let section = crate::session::Section {
             bpm,
             to: bpm,
-            ..Default::default()
+            ..crate::session::Section::begin(self.rate)
         };
         self.stand(frame, section, true);
         Ok(())
@@ -1369,7 +1373,7 @@ impl Host {
         let zero = s.beats - s.lead;
         let rise = s.speed(at as f64 + 1.) - s.speed(at as f64);
         let s = s.here(at);
-        let mut data = [0; 59];
+        let mut data = [0; 63];
         data[..8].copy_from_slice(&at.to_ne_bytes());
         data[8..16].copy_from_slice(&s.bpm.f64().to_ne_bytes());
         data[16..24].copy_from_slice(&s.frame.min(at).to_ne_bytes());
@@ -1378,7 +1382,8 @@ impl Host {
         (data[40], data[41]) = (s.meter, reset.into());
         data[42] = s.under;
         data[43..51].copy_from_slice(&zero.to_ne_bytes());
-        data[51..].copy_from_slice(&rise.to_ne_bytes());
+        data[51..59].copy_from_slice(&rise.to_ne_bytes());
+        data[59..].copy_from_slice(&s.rate.hz().to_ne_bytes());
         self.place = Some(data);
     }
 

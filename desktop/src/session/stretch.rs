@@ -497,6 +497,7 @@ struct Late {
 }
 
 struct Vocoder {
+    rate: Rate,
     n: usize,
     fft: Fft,
     window: Vec<f32>,
@@ -525,8 +526,9 @@ fn times(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 }
 impl Vocoder {
-    fn new(n: usize) -> Self {
+    fn new(n: usize, rate: Rate) -> Self {
         Self {
+            rate,
             n,
             fft: Fft::new(n),
             window: (0..n)
@@ -662,14 +664,15 @@ impl Vocoder {
         // Low-quefrency smoothing, pushed up until it rests on the partials.
         // It must stay below the period of the voice, which shows as a peak
         // between 2.5 and 17 milliseconds. Without one, assume a high voice.
-        let mut keep = RATE as usize / 500;
+        let rate = self.rate.usize();
+        let mut keep = rate / 500;
         self.smooth.copy_from_slice(&self.log);
         for pass in 0..PASSES {
             self.re.copy_from_slice(&self.smooth);
             self.im.fill(0.);
             self.fft.run(&mut self.re, &mut self.im);
             if pass == 0 {
-                let range = RATE as usize / 400..(RATE as usize / 60).min(half);
+                let range = rate / 400..(rate / 60).min(half);
                 let period = &self.re[range.clone()];
                 let mean = period.iter().map(|x| x.abs()).sum::<f32>() / period.len().max(1) as f32;
                 let top = range.max_by(|a, b| self.re[*a].total_cmp(&self.re[*b]));
@@ -912,6 +915,8 @@ impl CeilDiv for i64 {
 }
 
 // ------------------------------------------------------------------- parts
+// Numbers of frames here are for the rate of files. At others they are made to
+// take as long, or as many times longer as windows are.
 
 /// Longest part, in source or on the timeline. Bounds memory and work lost to
 /// a small edit.
@@ -943,6 +948,8 @@ impl Part {
 /// Everything but the parts that decides how a clip sounds.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Recipe {
+    /// The rate of the source and of what is made.
+    pub rate: Rate,
     /// Source frames the clip may use, seen through `mirror`.
     pub region: (u64, u64),
     pub mirror: Option<u64>,
@@ -1035,10 +1042,11 @@ impl Recipe {
     }
     /// Whether `part` sounds the same as `other` did under `old`.
     pub fn same(&self, part: &Part, old: &Self, other: &Part) -> bool {
+        let reach = REACH * self.rate.fold() as u64;
         let near = |r: &Self, p: &Part| {
             (
-                r.region.0.max(p.s.0.saturating_sub(REACH)),
-                r.region.1.min(p.s.1 + REACH),
+                r.region.0.max(p.s.0.saturating_sub(reach)),
+                r.region.1.min(p.s.1 + reach),
             )
         };
         let bends = |r: &Self, p: &Part| {
@@ -1080,6 +1088,7 @@ impl Recipe {
             strong: &strong,
             any: &any,
             paced,
+            near: self.rate.long(SHORTEST),
         };
         let sliced = matches!(self.style.mode, Mode::Cycle | Mode::Hits);
         let pins = cells::pins(anchors, &heard, sliced);
@@ -1096,9 +1105,9 @@ impl Recipe {
             anywhere: mix,
             at_markers: mix,
             least: match self.style.mode {
-                Mode::Voice => periods::least(RATE),
-                Mode::Light => similar::sizes(RATE).least,
-                _ => vocoder::sizes(RATE).least,
+                Mode::Voice => periods::least(self.rate.hz()),
+                Mode::Light => similar::sizes(self.rate.hz()).least,
+                _ => vocoder::sizes(self.rate).least,
             },
         }
     }
@@ -1127,8 +1136,9 @@ impl Recipe {
             next += onsets[next..].partition_point(|o| *o <= a.0);
             let slice = self.style.mode == Mode::Slice;
             if self.style.mode != Mode::Raw && (slice || !self.plain(&whole)) {
+                let least = self.rate.long(SHORTEST);
                 let clear =
-                    |p: (u64, u64), q: (u64, u64)| p.0 + SHORTEST <= q.0 && p.1 + SHORTEST <= q.1;
+                    |p: (u64, u64), q: (u64, u64)| p.0 + least <= q.0 && p.1 + least <= q.1;
                 while let Some(&s) = onsets.get(next).filter(|s| **s < b.0) {
                     next += 1;
                     let pin = (s, a.1 + ((s - a.0) as f64 * speed).round() as u64);
@@ -1293,7 +1303,7 @@ impl Renderer {
             Mode::Stretch => self.stretch(recipe, part, emit),
             Mode::Mix => {
                 let cell = recipe.cell(part).context("Missing cell")?;
-                let least = vocoder::sizes(RATE).least;
+                let least = vocoder::sizes(recipe.rate).least;
                 if part.span().min(part.len()) >= least {
                     return self.mix(recipe, cell, progress, emit);
                 }
@@ -1356,11 +1366,13 @@ impl Renderer {
         };
         let loops = recipe.style.tail != Tail::Silent;
         let close = if loops { len as f64 } else { out_at };
-        let fade = (recipe.style.fade as f64 * RATE as f64 / 1000.).clamp(48., close);
+        let fade = recipe.style.fade as f64 * recipe.rate.f64() / 1000.;
+        let fade = fade.clamp(recipe.rate.of(48) as f64, close);
+        let ahead = recipe.rate.of(LEAD as usize) as i64;
         let whole = clock.end() == span;
         // The repeated part, and the overlap that joins its ends.
         let back = span * 0.5;
-        let cross = (back * 0.25).min(480.);
+        let cross = (back * 0.25).min(recipe.rate.of(480) as f64);
         // Source position, and a second one with its share while looping.
         let place = |t: i64| -> (f64, Option<(f64, f32)>) {
             let u = clock.at(t as f64);
@@ -1381,8 +1393,8 @@ impl Renderer {
                 (back + x, None)
             }
         };
-        let (mut data, mut more, mut lead) = (vec![], vec![], vec![0.; LEAD as usize * 2]);
-        self.feed.read(part.s.1 as i64 - LEAD, &mut lead)?;
+        let (mut data, mut more, mut lead) = (vec![], vec![], vec![0.; ahead as usize * 2]);
+        self.feed.read(part.s.1 as i64 - ahead, &mut lead)?;
         let mut out = vec![];
         for t in (0..len).step_by(CHUNK) {
             let n = (len - t).min(CHUNK as i64);
@@ -1413,9 +1425,9 @@ impl Renderer {
                 }
                 // Lead into the next slice, which starts at full level.
                 let to = len - t;
-                if to <= LEAD && !whole {
-                    let i = (LEAD - to) as usize * 2;
-                    let w = ease((LEAD - to) as f64, 0., LEAD as f64);
+                if to <= ahead && !whole {
+                    let i = (ahead - to) as usize * 2;
+                    let w = ease((ahead - to) as f64, 0., ahead as f64);
                     y = [y[0] + lead[i] * w, y[1] + lead[i + 1] * w];
                 }
                 out.extend(y);
@@ -1435,12 +1447,12 @@ impl Renderer {
         let (span, end) = (part.span() as i64, clock.end());
         let small = (span as f64).min(end);
         // The longest window that still tells the two ends apart.
-        let slot = [4096., 2048., 1024.]
-            .iter()
-            .position(|n| small >= n * 1.5)
+        let long = 4096 * recipe.rate.fold() as i64;
+        let slot = (0..3)
+            .position(|i| small >= (long >> i) as f64 * 1.5)
             .unwrap_or(3);
-        let n = 4096i64 >> slot;
-        let v = self.vocoders[slot].get_or_insert_with(|| Box::new(Vocoder::new(n as usize)));
+        let n = long >> slot;
+        let v = self.vocoders[slot].get_or_insert_with(|| Box::new(Vocoder::new(n as usize, recipe.rate)));
         let sinc = self.sincs.get(clock.fastest());
         let pad = 3 * n + sinc.half;
         let mut data = vec![0.; (span + 2 * pad) as usize * 2];
@@ -1481,7 +1493,7 @@ impl Renderer {
         let half = n / 2;
         // The ends themselves come straight from the source.
         let (h1, h2) = (head as f64 * 0.25, head as f64 * 0.5);
-        let (e1, e2) = (32f64.min(h1), (n / 16) as f64);
+        let (e1, e2) = ((recipe.rate.of(32) as f64).min(h1), (n / 16) as f64);
         let e2 = e2.min(head as f64 * 0.5).max(e1 + 1.);
         let room = h2.max(e2).ceil() as i64 + sinc.half + 2;
         let (first, last);
@@ -1535,7 +1547,8 @@ impl Renderer {
 // ------------------------------------------------------------------- grain
 
 // Waveform-similarity overlap-add. Windows are HOP apart in an intermediate
-// signal that is `pitch` times too long, which is then resampled to length.
+// signal that is `pitch` times too long, which is then resampled to length. Both
+// numbers are for 44.1 and 48 kHz.
 const HOP: i64 = 1024;
 const SEARCH: i64 = 512;
 
@@ -1581,9 +1594,9 @@ fn similarity(a: &[f32], b: &[f32]) -> f32 {
     }
     dot.iter().sum::<f32>() / (energy.iter().sum::<f32>() + 1e-9).sqrt()
 }
-/// Every fourth frame.
-fn thin(x: &[f32]) -> Vec<f32> {
-    x.chunks_exact(2).step_by(4).flatten().copied().collect()
+/// Every so many frames one.
+fn thin(x: &[f32], step: usize) -> Vec<f32> {
+    x.chunks_exact(2).step_by(step).flatten().copied().collect()
 }
 
 /// Piecewise linear. The end segments continue past the ends.
@@ -1596,6 +1609,10 @@ pub(super) fn at(points: &[(f64, f64)], x: f64) -> f64 {
 }
 
 struct Stretcher<'a> {
+    /// `HOP`, `SEARCH`, and the frames per frame of a thinned copy.
+    hop: i64,
+    search: i64,
+    step: i64,
     source: Source<'a>,
     /// (intermediate frame, source frame)
     map: Vec<(f64, f64)>,
@@ -1606,13 +1623,18 @@ struct Stretcher<'a> {
     fade: Vec<f32>,
 }
 impl<'a> Stretcher<'a> {
-    fn new(feed: &'a mut Feed, anchors: &[(u64, u64)], pitch: f64) -> Self {
+    fn new(feed: &'a mut Feed, anchors: &[(u64, u64)], pitch: f64, rate: Rate) -> Self {
+        let fold = rate.fold() as i64;
+        let hop = HOP * fold;
         let map: Vec<_> = anchors
             .iter()
             .map(|a| (a.1 as f64 * pitch, a.0 as f64))
             .collect();
         let first = anchors[0].0 as i64;
         Self {
+            hop,
+            search: SEARCH * fold,
+            step: 4 * fold,
             source: Source {
                 feed,
                 base: first,
@@ -1625,26 +1647,27 @@ impl<'a> Stretcher<'a> {
             map,
             centre: 0,
             from: first,
-            fade: (0..HOP)
-                .map(|i| 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / HOP as f32).xcos())
+            fade: (0..hop)
+                .map(|i| 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / hop as f32).xcos())
                 .collect(),
         }
     }
     /// Choose the source position of the window centred at `centre`.
     fn pick(&mut self, centre: i64) -> Result<i64> {
+        let (hop, search, step) = (self.hop, self.search, self.step);
         // Both windows over an anchor use its exact position, so a transient
         // under the anchor lands on its frame without a ghost.
         let i = self.pins.partition_point(|p| p.0 < centre);
         if let Some(p) = self.pins[i.saturating_sub(1)..(i + 1).min(self.pins.len())]
             .iter()
             .min_by_key(|p| (p.0 - centre).abs())
-            .filter(|p| (p.0 - centre).abs() < HOP)
+            .filter(|p| (p.0 - centre).abs() < hop)
         {
             return Ok(p.1 + centre - p.0);
         }
         let (lo, hi) = self.source.feed.region;
-        let (lo, hi) = (lo + HOP, hi - HOP);
-        let natural = self.from + HOP;
+        let (lo, hi) = (lo + hop, hi - hop);
+        let natural = self.from + hop;
         let mut ideal = at(&self.map, centre as f64).round() as i64;
         if lo > hi {
             return Ok(ideal);
@@ -1653,23 +1676,23 @@ impl<'a> Stretcher<'a> {
         if (natural - ideal).abs() <= 1 {
             return Ok(natural);
         }
-        let (a, b) = ((ideal - SEARCH).max(lo), (ideal + SEARCH).min(hi));
+        let (a, b) = ((ideal - search).max(lo), (ideal + search).min(hi));
         self.source
-            .load(natural.min(a) - HOP, natural.max(b) + HOP)?;
-        let target = self.source.get(natural - HOP, HOP);
+            .load(natural.min(a) - hop, natural.max(b) + hop)?;
+        let target = self.source.get(natural - hop, hop);
         // Coarse pass on every fourth position and frame, then a full one near it.
-        let first = ideal - (ideal - a) / 4 * 4;
+        let first = ideal - (ideal - a) / step * step;
         let (coarse, wide) = (
-            thin(target),
-            thin(self.source.get(first - HOP, b - first + HOP)),
+            thin(target, step as usize),
+            thin(self.source.get(first - hop, b - first + hop), step as usize),
         );
         let rough = |at: i64| {
-            let i = (at - first) as usize / 4 * 2;
+            let i = (at - first) as usize / step as usize * 2;
             similarity(&coarse, &wide[i..i + coarse.len()])
         };
-        let score = |at: i64| similarity(target, self.source.get(at - HOP, HOP));
+        let score = |at: i64| similarity(target, self.source.get(at - hop, hop));
         let mut best = (rough(ideal), ideal);
-        for at in (first..=b).step_by(4) {
+        for at in (first..=b).step_by(step as usize) {
             let s = rough(at);
             if s > best.0 {
                 best = (s, at);
@@ -1677,7 +1700,7 @@ impl<'a> Stretcher<'a> {
         }
         let near = best.1;
         best.0 = score(near);
-        for at in (near - 3).max(a)..=(near + 3).min(b) {
+        for at in (near - step + 1).max(a)..=(near + step - 1).min(b) {
             let s = score(at);
             if s > best.0 {
                 best = (s, at);
@@ -1685,15 +1708,16 @@ impl<'a> Stretcher<'a> {
         }
         Ok(best.1)
     }
-    /// Append the HOP frames between this window's centre and the next.
+    /// Append the frames between this window's centre and the next.
     fn advance(&mut self, out: &mut Vec<f32>) -> Result<()> {
-        let centre = self.centre + HOP;
+        let hop = self.hop;
+        let centre = self.centre + hop;
         let to = self.pick(centre)?;
         self.source
-            .load(self.from.min(to - HOP), (self.from + HOP).max(to))?;
-        let a = self.source.get(self.from, HOP);
-        let b = self.source.get(to - HOP, HOP);
-        if self.from == to - HOP {
+            .load(self.from.min(to - hop), (self.from + hop).max(to))?;
+        let a = self.source.get(self.from, hop);
+        let b = self.source.get(to - hop, hop);
+        if self.from == to - hop {
             out.extend_from_slice(a);
         } else {
             for (i, (x, y)) in a.chunks_exact(2).zip(b.chunks_exact(2)).enumerate() {
@@ -1713,7 +1737,7 @@ impl Renderer {
     pub fn grains(
         &mut self,
         anchors: &[(u64, u64)],
-        cents: i32,
+        (cents, rate): (i32, Rate),
         progress: &Progress,
         mut emit: impl FnMut(&[f32]) -> Result<()>,
     ) -> Result<()> {
@@ -1723,14 +1747,14 @@ impl Renderer {
         };
         let pitch = 2f64.xpowf(cents as f64 / 1200.);
         let frames = anchors[anchors.len() - 1].1;
-        let mut s = Stretcher::new(&mut self.feed, anchors, pitch);
+        let mut s = Stretcher::new(&mut self.feed, anchors, pitch, rate);
         let mut mid: Vec<f32> = vec![];
         if cents == 0 {
             let mut left = frames as usize;
             while left > 0 {
                 mid.clear();
                 s.advance(&mut mid)?;
-                let n = left.min(HOP as usize);
+                let n = left.min(s.hop as usize);
                 emit(&mid[..n * 2])?;
                 left -= n;
             }

@@ -276,9 +276,7 @@ pub fn meeting(d: &Device, bpm: impl Into<Bpm>) -> [Vec<Hit>; 2] {
     let bpm = bpm.into();
     let clock = Clock {
         unit: unit(bpm),
-        flow: None,
-        live: None,
-        late: 0,
+        ..Clock::default()
     };
     let mut table = Table {
         rules: Rules::new(d, 0),

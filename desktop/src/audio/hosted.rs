@@ -43,7 +43,7 @@ impl Player {
         let players = lane.players.iter().enumerate().filter(|(_, p)| p.on);
         players
             .map(|(i, p)| {
-                let mut host = Host::for_mix(&p.plugin, 0)?;
+                let mut host = Host::for_mix(&p.plugin, 0, s.rate)?;
                 let mine = |p: &Param| matches!(p, Param::Player { at, .. } if *at as usize == i);
                 host.bind(automation::take(lines, mine), &p.plugin);
                 Ok(Self {
@@ -228,7 +228,7 @@ pub(super) struct Heard {
     sent: Vec<Sent>,
 }
 impl Heard {
-    pub fn new(track: usize, lane: &Lane, lines: &mut Vec<Line>) -> Self {
+    pub fn new(track: usize, lane: &Lane, lines: &mut Vec<Line>, rate: Rate) -> Self {
         let own = lane.instrument().filter(|_| lane.midi.output.is_none());
         let controls = own.map_or(&[][..], |p| &p.controls);
         let knobs = controls.iter().map(|&(cc, value)| {
@@ -237,7 +237,7 @@ impl Heard {
             let rest = value as f32 / 127.;
             Knob {
                 cc,
-                line: at.map_or_else(|| Line::fixed(param, rest), |i| lines.swap_remove(i)),
+                line: at.map_or_else(|| Line::fixed(param, rest, rate), |i| lines.swap_remove(i)),
                 last: None,
             }
         });
@@ -357,12 +357,13 @@ impl Source {
 impl Graph {
     /// Tell every plug-in what repeats.
     pub(super) fn tell_transport(&mut self, s: &Session, cycle: bool) {
+        let rate = self.rate.f64();
         let range = cycle.then(|| {
             let (from, to) = s.cycle_range();
             let moment = |frame: u64| {
                 let x = session::tempo::at(&self.sections, frame).here(frame);
-                let beats = (frame - x.frame) as f64 * x.bpm.f64() / (60. * RATE as f64);
-                (x.beats + beats, frame as f64 / RATE as f64)
+                let beats = (frame - x.frame) as f64 * x.bpm.f64() / (60. * rate);
+                (x.beats + beats, frame as f64 / rate)
             };
             (moment(from), moment(to))
         });
@@ -435,10 +436,10 @@ pub(super) fn longest(s: &Session, cycle: bool) -> u64 {
         return 0;
     }
     let all = s.seats().into_iter().filter(|x| x.1);
-    let most = all.map(|(_, _, p)| p.rings()).max().unwrap_or(0);
+    let most = all.map(|(_, _, p)| p.rings(s.rate)).max().unwrap_or(0);
     // Notes may ring on behind the last clip.
     let held = s.tracks.iter().map(|t| t.overhang()).max().unwrap_or(0);
-    (most + held).min(MAX_FRAMES.saturating_sub(s.end()))
+    (most + held).min(s.rate.most().saturating_sub(s.end()))
 }
 /// Tell which plug-ins are on the same track, for those that share a process
 /// with their neighbours.
@@ -467,6 +468,7 @@ pub(super) fn load(s: &Session) -> Vec<Arc<live::Instance>> {
             sides: p.side_bits(),
             outs: outs as u8,
             offline: false,
+            rate: s.rate,
         };
         (p, wanted)
     }))

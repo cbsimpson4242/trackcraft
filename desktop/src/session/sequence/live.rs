@@ -203,7 +203,7 @@ impl Moving {
     }
     /// For an instrument of the collection.
     pub fn dials(lines: Vec<(Line, Spot)>, rate: Rate) -> Self {
-        let rest = |t| Line::fixed(crate::audio::automation::Param::Instrument(t), 0.);
+        let rest = |t| Line::fixed(crate::audio::automation::Param::Instrument(t), 0., rate);
         let tones = [
             rest(Setting::Attack),
             rest(Setting::Release),

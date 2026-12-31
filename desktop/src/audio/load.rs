@@ -3,7 +3,7 @@
 //! lasts, and which tracks and buses it goes to. The threads that mix only
 //! read a clock and add to atomics. The window reads others whenever it likes.
 use super::{cells::Row, routing::MAX_BUSES, BLOCK};
-use crate::session::RATE;
+use crate::session::Rate;
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
@@ -13,8 +13,8 @@ use std::{
 };
 
 /// How long one block lasts.
-pub fn block() -> Duration {
-    Duration::from_secs_f64(BLOCK as f64 / RATE as f64)
+fn block(rate: Rate) -> Duration {
+    Duration::from_secs_f64(BLOCK as f64 / rate.f64())
 }
 /// The highest load stays on show this long.
 const HOLD: Duration = Duration::from_secs(3);
@@ -46,6 +46,7 @@ impl Costs {
 
 /// The readings. One is always the whole time that a block lasts.
 pub struct Load {
+    lasts: Duration,
     now: AtomicU32,
     peak: AtomicU32,
     late: AtomicU64,
@@ -56,8 +57,9 @@ pub struct Load {
     buses: Row<AtomicU32>,
 }
 impl Load {
-    pub fn new(tracks: usize, buses: usize) -> Self {
+    pub fn new(tracks: usize, buses: usize, rate: Rate) -> Self {
         Self {
+            lasts: block(rate),
             now: AtomicU32::new(0),
             peak: AtomicU32::new(0),
             late: AtomicU64::new(0),
@@ -79,6 +81,8 @@ pub struct Reading {
     /// Blocks that took longer than they last.
     pub late: u64,
     pub threads: usize,
+    /// How long one lasts.
+    pub lasts: Duration,
 }
 fn get(cell: &AtomicU32) -> f32 {
     f32::from_bits(cell.load(Relaxed))
@@ -90,6 +94,7 @@ impl Load {
             peak: get(&self.peak),
             late: self.late.load(Relaxed),
             threads: self.threads.load(Relaxed) as usize,
+            lasts: self.lasts,
         }
     }
     /// Processor time of a track, of which there can be more than one block
@@ -126,7 +131,7 @@ impl Gauge {
     }
     /// One block is done. `tracks` says where the buses begin in the costs.
     pub fn block(&mut self, took: Duration, costs: Option<&Costs>, tracks: usize, threads: usize) {
-        let lasts = self::block();
+        let lasts = self.load.lasts;
         let nanos = lasts.as_nanos() as f32;
         let load = took.as_nanos() as f32 / nanos;
         let ease = 1. - (-lasts.as_secs_f32() / EASE).exp();
@@ -163,11 +168,11 @@ mod tests {
     use super::*;
     #[test]
     fn the_peak_is_held_and_late_blocks_are_counted() {
-        let load = Arc::new(Load::new(2, 1));
+        let load = Arc::new(Load::new(2, 1, Rate::FILE));
         let mut g = Gauge::new(load.clone());
-        let lasts = block();
+        let lasts = block(Rate::FILE);
         let costs = Costs::new(2, 1);
-        let second = RATE as usize / BLOCK;
+        let second = Rate::FILE.usize() / BLOCK;
         for _ in 0..second * 3 {
             costs.count(0, lasts / 4);
             costs.count(2, lasts / 2);

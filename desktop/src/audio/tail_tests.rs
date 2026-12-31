@@ -18,7 +18,7 @@ use super::{
     },
     sound::{self, Module, Rack, Route, Source},
 };
-use crate::session::RATE;
+use crate::session::{Rate, RATE};
 use trackcraft_native::{
     dsp::{Effect, Meter},
     project::Device,
@@ -919,7 +919,7 @@ fn around(n: Node) -> Option<(modular::Patch, u16)> {
 fn every_patch_module_comes_to_rest() {
     let mut all = Report::default();
     let mut one = |name: String, p: &modular::Patch, turn: Option<(u16, modular::Kind)>| {
-        if Engine::wide(p, 120, crate::session::Rate::FILE, false).is_err() {
+        if Engine::wide(p, 120, Rate::FILE, false).is_err() {
             return;
         }
         let course = Course {
@@ -929,7 +929,7 @@ fn every_patch_module_comes_to_rest() {
             moved: turn.is_some(),
         };
         let wrong = course.judge(|| {
-            let mut engine = Engine::wide(p, 120, crate::session::Rate::FILE, false).unwrap();
+            let mut engine = Engine::wide(p, 120, Rate::FILE, false).unwrap();
             move |i, y: &mut [f32]| {
                 if i < 50 {
                     hiss(i, y);

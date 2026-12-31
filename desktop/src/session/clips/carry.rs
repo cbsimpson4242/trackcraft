@@ -241,7 +241,7 @@ impl Lane {
             return events::Reel::for_lane(c);
         }
         let mut out = c.clone().unprinted();
-        let motion = Motion::new(c, 0u32);
+        let motion = Motion::new(c, 0u32, Rate::FILE);
         let entry = motion.entry();
         let (a, b) = c.loop_range();
         out.offset += entry;

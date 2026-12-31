@@ -46,12 +46,14 @@ struct Bank {
 }
 impl Bank {
     fn new(rate: u32) -> Self {
-        // Tuned per timeline frame. Keep the same time at any rate.
+        // Tuned for each frame at the rate of files. Keep the same time at any
+        // rate that a device may have.
+        const OWN: Rate = Rate::FILE;
         let pole = |x: f32| {
-            if rate == RATE {
+            if rate == OWN.hz() {
                 x
             } else {
-                -(f32::xln_1p(-x) * RATE as f32 / rate as f32).xexp_m1()
+                -(f32::xln_1p(-x) * OWN.f32() / rate as f32).xexp_m1()
             }
         };
         Self {
@@ -235,7 +237,7 @@ struct Effects {
 impl Effects {
     fn new(chain: &Chain, seed: u64, tempo: Tempo, rate: u32, board: Arc<Board>) -> Self {
         let bpm = told(&tempo).unwrap_or(Bpm::whole(120));
-        let mut engine = Engine::live(chain, seed, bpm);
+        let mut engine = Engine::live(chain, seed, bpm, Rate::FILE);
         engine.listen(board);
         Self {
             chain: chain.clone(),
@@ -473,6 +475,8 @@ pub struct Cue {
     /// Messages, and whether they pass through the note effects.
     tx: Producer<(LiveMidi, bool)>,
     rate: u32,
+    /// The rate that instruments are played at, that of the engine.
+    own: Rate,
     chain: Producer<Option<Box<Effects>>>,
     /// Effects the callback no longer uses, freed here.
     used: Consumer<Option<Box<Effects>>>,
@@ -641,8 +645,8 @@ impl Reader {
     }
 }
 impl Cue {
-    /// `rate` is the output device's.
-    pub(crate) fn pair(rate: u32) -> (Self, Reader) {
+    /// `rate` is the output device's, and `own` that of the engine.
+    pub(crate) fn pair(rate: u32, own: Rate) -> (Self, Reader) {
         let (tx, rx) = RingBuffer::new(512);
         let reset = Arc::new(AtomicBool::new(false));
         let (chain, chains) = RingBuffer::new(4);
@@ -654,6 +658,7 @@ impl Cue {
             Self {
                 tx,
                 rate,
+                own,
                 chain,
                 used: freed,
                 current: Default::default(),
@@ -725,7 +730,7 @@ impl Cue {
             let player = match (&next, t) {
                 (Some(v), Some(t)) => {
                     let shared = (self.knobs.clone(), self.tempo.clone());
-                    Some(Box::new(v.player(t, self.rate, shared, &self.board)?))
+                    Some(Box::new(v.player(t, (self.rate, self.own), shared, &self.board)?))
                 }
                 _ => None,
             };
@@ -766,8 +771,8 @@ impl Cue {
     }
     /// Play on a shared device, where its cue is heard.
     #[allow(dead_code)] // Classic opens a stream of its own.
-    pub fn through(rig: &io::Rig) -> Result<Self> {
-        let (mut cue, keys) = Self::pair(rig.output()?.rate);
+    pub fn through(rig: &io::Rig, own: Rate) -> Result<Self> {
+        let (mut cue, keys) = Self::pair(rig.output()?.rate, own);
         // Nothing comes out of the queue, only the keys are heard.
         let (_, rx) = RingBuffer::new(1);
         let mut speaker = Speaker::new(rx, Default::default(), 1);
@@ -778,9 +783,9 @@ impl Cue {
         Ok(cue)
     }
     #[allow(dead_code)] // The Studio shares one device.
-    pub fn open(config: &AudioConfig) -> Result<Self> {
+    pub fn open(config: &AudioConfig, own: Rate) -> Result<Self> {
         let (d, c, fmt) = device(false, config)?;
-        let (mut cue, keys) = Self::pair(c.sample_rate.0);
+        let (mut cue, keys) = Self::pair(c.sample_rate.0, own);
         fn build<T: SizedSample + FromSample<f32>>(
             d: &Device,
             c: &StreamConfig,
@@ -820,7 +825,7 @@ mod tests {
     use super::*;
     #[test]
     fn pedal_pitch_release_and_overflow() -> Result<()> {
-        let (mut cue, mut r) = Cue::pair(RATE);
+        let (mut cue, mut r) = Cue::pair(RATE, Rate::FILE);
         let event = On {
             channel: 4,
             key: 69,
@@ -1032,7 +1037,7 @@ mod tests {
 
     #[test]
     fn effects_change_under_held_keys_without_hanging_notes() -> Result<()> {
-        let (mut cue, mut r) = Cue::pair(RATE);
+        let (mut cue, mut r) = Cue::pair(RATE, Rate::FILE);
         let arp = Chain(vec![Fx::new(Kind::Arpeggiator)]);
         let run = |r: &mut Reader, frames: usize| {
             for _ in 0..frames / 256 {
@@ -1197,7 +1202,7 @@ mod tests {
             patch: Some(session::notefx::Program::new(p)?),
             ..Fx::new(Kind::Patch)
         }]);
-        let (mut cue, mut r) = Cue::pair(RATE);
+        let (mut cue, mut r) = Cue::pair(RATE, Rate::FILE);
         cue.effects(&chain, 0, 120);
         let on = |key| On {
             channel: 0,

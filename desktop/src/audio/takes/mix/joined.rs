@@ -183,7 +183,8 @@ pub fn join(
     }
     let kept = all[0].mix.path().to_owned();
     let path = name.path(kept.parent().unwrap_or(Path::new(".")), &spec)?;
-    let report = mastering::write(&path, spec, frames - skipped, progress, |out| {
+    let own = all[0].mix.reel.own;
+    let report = mastering::write(&path, spec, (frames - skipped, own), progress, |out| {
         let mut skip = skipped as usize * 2;
         play(&all, |pcm| {
             let from = skip.min(pcm.len());

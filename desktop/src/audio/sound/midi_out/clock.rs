@@ -62,7 +62,7 @@ impl MidiClock {
         let rate = rate(&m.params);
         Self {
             wait: Wait::new(latency(&m.params, own)),
-            shift: super::super::super::io::volts::frames(m.params[OFFSET_AT]) as i64,
+            shift: super::super::super::io::volts::frames(m.params[OFFSET_AT], own) as i64,
             rate,
             pace: plain((1, rate)),
             carrier: Carrier::new(grid(rate)),

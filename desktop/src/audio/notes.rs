@@ -236,7 +236,7 @@ impl Notes {
             || t.lane.sound.follows()
             || modulation::listens(&t.lane)
             || modulation::overheard(s, t.lane.routing.id);
-        Ok(wanted.then(|| Self::new(t)))
+        Ok(wanted.then(|| Self::new(t, s.rate)))
     }
     /// The notes of a track for another one that takes them. Nothing sounds.
     pub fn telling(
@@ -372,10 +372,10 @@ impl Notes {
             ..Self::default()
         }
     }
-    fn new(t: &session::Track) -> Self {
+    fn new(t: &session::Track, rate: Rate) -> Self {
         let mut out = Self::roomy(ROOM);
         if let Ok(seq) = t.sequence() {
-            let at = |tick| seq.frame(tick, t.lane.swing);
+            let at = |tick| seq.frame_at(tick, t.lane.swing, rate);
             for n in &seq.notes {
                 let start = at(n.tick);
                 out.notes
@@ -629,7 +629,7 @@ impl Notes {
 
 /// Distance of the clock used below from the performance. A clip that takes
 /// over a position may play a round that began before the performance did.
-const EPOCH: u64 = 2 * MAX_FRAMES;
+const EPOCH: u64 = 8 * MAX_FRAMES;
 
 struct Voice {
     id: u64,
@@ -690,6 +690,7 @@ impl Source {
     }
 }
 struct Running {
+    rate: Rate,
     /// None once it is only fading out.
     pass: Option<Pass>,
     /// None once something else was launched in its place.
@@ -723,6 +724,7 @@ struct Running {
 }
 /// Built-in instrument for notes played live.
 struct Player {
+    rate: Rate,
     seq: Sequence,
     voice: session::Voice,
     source: Vec<f32>,
@@ -748,7 +750,7 @@ impl Player {
     }
     /// Notes count from `place` on the timeline.
     fn tone<'a>(&'a self, moving: Option<&'a Moving>, place: i64) -> Tone<'a> {
-        Tone::new(&self.seq, self.voice, &self.source, crate::session::Rate::FILE).moving(moving, place)
+        Tone::new(&self.seq, self.voice, &self.source, self.rate).moving(moving, place)
     }
 }
 /// Voices of one instrument of the collection, which the passes on it share:
@@ -926,20 +928,21 @@ struct Entry {
 }
 impl Live {
     fn new(plan: Plan, t: &session::Track, hosted: bool) -> Result<Self> {
-        let seq = t.sequence()?;
+        let (seq, rate) = (t.sequence()?, plan.rate());
         let source = match seq.sample.filter(|_| !hosted) {
-            Some(x) => t.media.samples(seq.frames(), x.len)?,
+            Some(x) => t.media.samples(seq.frames_at(rate), x.len)?,
             None => vec![],
         };
         let program = match hosted {
             true => None,
-            false => seq.program(&t.bank, crate::session::Rate::FILE)?,
+            false => seq.program(&t.bank, rate)?,
         };
         let program = program.map(|mut p| {
             p.chain(session::rig::chained(&t.lane));
             p
         });
         let player = Player {
+            rate,
             voice: t.lane.voice,
             seq,
             source,
@@ -951,7 +954,7 @@ impl Live {
             Some(p) => p.tail(),
             None => player.tone(None, 0).ring(),
         };
-        let parts = Plan::parts(&t.laid());
+        let parts = Plan::parts(&t.laid(), rate);
         let mut index = HashMap::new();
         for (i, p) in parts.iter().enumerate().filter(|(_, p)| !p.silent) {
             for c in &p.clips {
@@ -1101,6 +1104,7 @@ impl Live {
         let zero = self.shift + EPOCH;
         let stage = self.stage(Source::Open, at, false);
         self.running.push(Running {
+            rate: self.plan.rate(),
             pass: Some(self.plan.open(zero, at)),
             source: Some(Source::Open),
             old: false,
@@ -1108,7 +1112,7 @@ impl Live {
             material: Span {
                 start: zero,
                 from: 0,
-                to: 2 * MAX_FRAMES,
+                to: 2 * self.plan.rate().most(),
                 cycle: 0,
                 straight: true,
                 song: Song::default(),
@@ -1290,7 +1294,8 @@ impl Live {
         span.pass = self.passes(span.pass, shift);
         span.spot = span.spot.ahead(shift - EPOCH);
         let hush = p.turn.hush.map(|h| span.start + h);
-        if hush.is_some_and(|h| h + BLEND <= at) || self.playing(source) {
+        let blend = self.plan.rate().long(BLEND);
+        if hush.is_some_and(|h| h + blend <= at) || self.playing(source) {
             return;
         }
         // Printed from the middle of a play, it came in over what was there.
@@ -1445,6 +1450,7 @@ impl Live {
         let stage = self.stage(e.source, at, begun);
         let mute = self.hosted || stage.is_some();
         let mut r = Running {
+            rate: self.plan.rate(),
             pass: Some(pass),
             source: Some(e.source),
             old: false,
@@ -1479,7 +1485,7 @@ impl Live {
             let mut to = e.span.start;
             let mut past = vec![];
             while to < last {
-                to = (to + RATE as u64 / 8).min(last);
+                to = (to + r.rate.u64() / 8).min(last);
                 r.advance(to, &tone, look, None, Some(&mut past));
                 r.settle(at);
                 r.voices.retain(|v| v.held || (!mute && v.strike.stop > at));
@@ -1667,7 +1673,7 @@ impl Live {
         }
         let stages = &self.stages;
         self.running.retain(|r| {
-            let gone = |f: (u64, bool)| self.hosted || f.0 + BLEND <= end;
+            let gone = |f: (u64, bool)| self.hosted || f.0 + r.rate.long(BLEND) <= end;
             let over = r.source.is_none() || r.end <= end;
             let done = r.pass.as_ref().is_none_or(Pass::done);
             let mut stages = stages.iter().filter(|s| Some(s.id) == r.stage);
@@ -1821,7 +1827,7 @@ impl Running {
                     });
                 }
                 for v in voices.iter_mut() {
-                    v.strike.stop = v.strike.stop.min(a.frame + super::rig::Cut::FALL);
+                    v.strike.stop = v.strike.stop.min(a.frame + super::rig::Cut::fall(self.rate));
                 }
             }
             let Some((lane, value)) = a.event.moved() else {
@@ -1870,7 +1876,7 @@ impl Running {
     fn drop(&self, at: u64) -> instruments::Event {
         instruments::Event {
             at,
-            act: Act::Drop((BLEND + last(crate::session::Rate::FILE)) as u32),
+            act: Act::Drop((self.rate.long(BLEND) + last(self.rate)) as u32),
             channel: 0,
             tag: self.serial,
             id: 0,
@@ -1878,7 +1884,7 @@ impl Running {
     }
     /// Its gain for a block, unless that is one all the way.
     fn levels(&self, base: u64, len: usize) -> Option<[[f32; 2]; BLOCK]> {
-        let rising = self.rise.is_some_and(|r| r.0 + BLEND > base);
+        let rising = self.rise.is_some_and(|r| r.0 + self.rate.long(BLEND) > base);
         (rising || self.fall.is_some() || !self.shapes.is_empty()).then(|| {
             let mut out = [[1.; 2]; BLOCK];
             for (i, x) in out[..len].iter_mut().enumerate() {
@@ -1898,7 +1904,10 @@ impl Running {
                 // A voice from before the hand-over is already there.
                 None if !out => return [0.; 2],
                 None => {}
-                Some(age) => gain *= Ramp { age, out, even }.gain(0),
+                Some(age) => {
+                    let rate = self.rate;
+                    gain *= Ramp { age, out, even, rate }.gain(0)
+                }
             }
         }
         let at = at - self.origin.min(at);

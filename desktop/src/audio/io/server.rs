@@ -177,13 +177,13 @@ impl System for Server {
         let link = locked(&self.link);
         let client = link.as_ref()?;
         let (rolls, frame) = client.transport();
-        Some((rolls, elapsed(frame as u64, client.rate, RATE)))
+        Some((rolls, elapsed(frame as u64, client.rate, Rate::FILE.hz())))
     }
     fn roll(&self, on: bool, at: Option<u64>) {
         let link = locked(&self.link);
         let Some(client) = link.as_ref() else { return };
         if let Some(at) = at {
-            let frame = at as f64 * client.rate as f64 / RATE as f64;
+            let frame = at as f64 * client.rate as f64 / Rate::FILE.f64();
             client.locate(frame.round().min(u32::MAX as f64) as u32);
         }
         client.roll(on);

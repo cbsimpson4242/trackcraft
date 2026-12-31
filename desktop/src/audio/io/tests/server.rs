@@ -333,7 +333,7 @@ fn a_client_with_named_ports_plays_and_records_at_the_servers_pace() -> Result<(
     b.lane.routing.output = Output::Port(Pair(2));
     let s = song(vec![track("A", 30_000, |n| noise(n as usize)), b]);
     let p = play(&d.rig, &s)?;
-    let mut line = takes::Line::through(&d.rig, 6)?;
+    let mut line = takes::Line::through(&d.rig, 6, Rate::FILE)?;
     let dir = tempdir()?;
     let keep = takes::Keep {
         dir: dir.path().into(),

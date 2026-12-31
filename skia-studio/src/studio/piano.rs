@@ -449,7 +449,7 @@ impl Studio {
         if shut || self.play.is_some() || self.midi.idle_cue.is_some() {
             return;
         }
-        match audio::audition::Cue::through(&self.rig()) {
+        match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
             Ok(cue) => self.midi.idle_cue = Some(cue),
             Err(e) => {
                 self.playing.mute = true;

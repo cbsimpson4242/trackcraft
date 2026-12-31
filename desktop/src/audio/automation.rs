@@ -29,10 +29,12 @@ use super::{
     plugins, rig, routing, sound, BLOCK,
 };
 use crate::audio::exact::Exact;
+#[cfg(test)]
+use crate::session::RATE;
 use crate::session::{
     launcher::{Lap, Motion, Rail},
     notefx::{self, Dial as NoteDial, Moving, What as Moves},
-    tempo, Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE,
+    tempo, Clip, Fx, Instrument, Lane, Rate, Section, Session, MAX_FRAMES,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -62,15 +64,21 @@ pub use relative::Layer;
 pub const MAX_CURVES: usize = 4096;
 /// Processors with their own ramps read a line once in this many frames.
 pub const TICK: u64 = 16;
-/// Frames over which a held step or a jump in time is crossed.
+/// Frames over which a held step or a jump in time is crossed, at the rate of
+/// files.
 pub const SOFT: u64 = 64;
 /// The same at the rate of an engine. It is a whole number of ticks.
-pub const fn crossing(rate: crate::session::Rate) -> u64 {
+pub const fn crossing(rate: Rate) -> u64 {
     SOFT * rate.fold() as u64
+}
+/// How much of a step is left `since` frames after it, of those that it takes.
+fn unfinished(since: u64, soft: u64) -> f32 {
+    (soft - 1 - since) as f32 / soft as f32
 }
 /// Smaller steps than this between two curves are not crossed.
 const STEP: f32 = 1. / SOFT as f32 / 4.;
-/// Frames over which a control being moved reaches its new value.
+/// Frames over which a control being moved reaches its new value, at the rate
+/// of files.
 const GLIDE: u64 = 480;
 
 // ------------------------------------------------------------------- curves
@@ -1146,7 +1154,7 @@ pub(super) fn note_lines(s: &Session, track: usize, lines: &mut Vec<Line>) -> Ve
             .iter()
             .position(|x| note_dial(l, &ids, &x.param) == Some(*d));
         // One that is there for sure stands still at worst.
-        at.map_or_else(|| Line::fixed(Param::Gain, 0.), |i| mine.swap_remove(i))
+        at.map_or_else(|| Line::fixed(Param::Gain, 0., s.rate), |i| mine.swap_remove(i))
     };
     note_dials(l).0.iter().map(line).collect()
 }
@@ -2523,7 +2531,7 @@ pub fn home(s: &Session, owner: Owner, at: u64) -> u64 {
 /// The first and the last place for points of a clip that repeats.
 pub fn bounds(s: &Session, owner: Owner) -> Option<(u64, u64)> {
     if let Owner::Slot(rail, j) = owner {
-        return Some((0, s.sweep(rail, j)?.frames(s.bpm)));
+        return Some((0, s.sweep(rail, j)?.frames((s.bpm, s.rate))));
     }
     let Owner::Clip(i, j) = owner else {
         return None;
@@ -2597,7 +2605,7 @@ fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
 /// has its gain and pan envelopes. Times are on the timeline, whoever has it.
 pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
     if let Owner::Slot(rail, j) = owner {
-        return s.sweep(rail, j)?.points(param, s.bpm);
+        return s.sweep(rail, j)?.points(param, (s.bpm, s.rate));
     }
     if let Owner::Clip(i, j) = owner {
         let l = &s.tracks.get(i)?.lane;
@@ -2653,7 +2661,7 @@ pub(crate) fn store_whole(
     }
     if let Owner::Slot(rail, j) = owner {
         let sweep = s.sweep(rail, j).context("Select an automation clip")?;
-        points = sweep.kept(param, points, s.bpm);
+        points = sweep.kept(param, points, (s.bpm, s.rate));
     }
     if let Owner::Clip(i, j) = owner {
         ensure!(!param.strip(), "The mixer's curves belong to the track");
@@ -3073,6 +3081,8 @@ const RUNS: usize = 64;
 /// A parameter on the audio side: its curve, unless a hand is on it.
 pub struct Line {
     pub param: Param,
+    /// That of the engine which reads it.
+    rate: Rate,
     data: Data,
     /// Used while there are no points.
     rest: f32,
@@ -3108,9 +3118,10 @@ pub struct Line {
     cover: Option<Box<cover::Cover>>,
 }
 impl Line {
-    pub fn new(param: Param, data: Data, rest: f32) -> Self {
+    pub fn new(param: Param, data: Data, rest: f32, rate: Rate) -> Self {
         Self {
             param,
+            rate,
             data,
             rest,
             touch: None,
@@ -3133,7 +3144,7 @@ impl Line {
     }
     /// A line in the place of one that is taken out.
     pub(super) fn blank(&self) -> Self {
-        Self::fixed(Param::Gain, self.rest)
+        Self::fixed(Param::Gain, self.rest, self.rate)
     }
     /// Make room, so that a performance takes nothing from the heap.
     fn ready(mut self) -> Self {
@@ -3143,8 +3154,12 @@ impl Line {
         self
     }
     /// A control without a curve, which may still move.
-    pub fn fixed(param: Param, rest: f32) -> Self {
-        Self::new(param, Data::default(), rest)
+    pub fn fixed(param: Param, rest: f32, rate: Rate) -> Self {
+        Self::new(param, Data::default(), rest, rate)
+    }
+    /// Frames over which it crosses a step.
+    fn soft_over(&self) -> u64 {
+        crossing(self.rate)
     }
     /// The line for a parameter that may or may not have a curve.
     pub(super) fn of(s: &Session, owner: Owner, param: Param) -> Self {
@@ -3158,7 +3173,7 @@ impl Line {
         };
         Self {
             over,
-            ..Self::new(param, data, rest).covered(swept.then(|| s.play.throws()))
+            ..Self::new(param, data, rest, s.rate).covered(swept.then(|| s.play.throws()))
         }
     }
     /// Neither moving nor able to move by itself.
@@ -3397,7 +3412,8 @@ impl Line {
         if hard {
             return now;
         }
-        let left = |since: u64| (SOFT - 1 - since) as f32 / SOFT as f32;
+        let soft = self.soft_over();
+        let left = |since: u64| unfinished(since, soft);
         let mut rest = 0.;
         loop {
             let p = self.read(&s);
@@ -3406,7 +3422,7 @@ impl Line {
             let i = p.partition_point(|p| p.at <= s.frame(at.min(s.to - 1)));
             for j in (1..i).rev() {
                 let since = (at as i64 + s.off - p[j].at as i64) as u64;
-                if p[j].at <= first || since >= SOFT {
+                if p[j].at <= first || since >= soft {
                     break;
                 }
                 if p[j - 1].shape == Shape::Hold {
@@ -3414,7 +3430,7 @@ impl Line {
                 }
             }
             let since = at - s.from;
-            if s.from == 0 || since >= SOFT {
+            if s.from == 0 || since >= soft {
                 return now + rest;
             }
             let before = self.stretch(s.from - 1);
@@ -3547,14 +3563,14 @@ impl Line {
         }
         // What is left of every step taken a moment ago.
         let mut rest = self.around(at);
+        let soft = self.soft_over();
         for j in (1..i).rev() {
             let since = frame - p[j].at;
-            if since >= SOFT {
+            if since >= soft {
                 break;
             }
             if p[j - 1].shape == Shape::Hold {
-                let left = (SOFT - 1 - since) as f32 / SOFT as f32;
-                rest += (p[j - 1].thrown(t) - p[j].thrown(t)) * left;
+                rest += (p[j - 1].thrown(t) - p[j].thrown(t)) * unfinished(since, soft);
             }
         }
         now + rest
@@ -3565,7 +3581,8 @@ impl Line {
             return 0.;
         };
         let since = now.wrapping_sub(at as i64) as u64;
-        if since >= SOFT || self.data.points.is_empty() {
+        let soft = self.soft_over();
+        if since >= soft || self.data.points.is_empty() {
             return 0.;
         }
         let read = |frame, shift| {
@@ -3574,7 +3591,7 @@ impl Line {
         };
         let step = read((at - 1).saturating_sub(old), old) - read(at - self.shift, self.shift);
         if step.abs() > STEP {
-            step * (SOFT - 1 - since) as f32 / SOFT as f32
+            step * (soft - 1 - since) as f32 / soft as f32
         } else {
             0.
         }
@@ -3714,11 +3731,13 @@ impl Line {
         }
         if self.moved {
             self.moved = false;
-            (self.gap, self.left, self.total) = (value - goal, GLIDE, GLIDE);
+            let glide = self.rate.long(GLIDE);
+            (self.gap, self.left, self.total) = (value - goal, glide, glide);
         } else if step > BLOCK as u64 {
             // The older envelopes always jumped with the transport.
-            let soft = if self.data.plain || hard { 0 } else { SOFT };
-            (self.gap, self.left, self.total) = (value - goal, soft, SOFT);
+            let all = self.soft_over();
+            let soft = if self.data.plain || hard { 0 } else { all };
+            (self.gap, self.left, self.total) = (value - goal, soft, all);
         } else {
             self.left = self.left.saturating_sub(step);
         }
@@ -3890,12 +3909,12 @@ pub fn ring(s: &Session, track: usize) -> Result<Option<u64>> {
     }
     let t = &s.tracks[track];
     let seq = t.sequence()?;
-    Ok(Some(match seq.program(&t.bank, crate::session::Rate::FILE)? {
+    Ok(Some(match seq.program(&t.bank, s.rate)? {
         Some(p) => {
             let spots = dials(s, track, lines(s, Owner::Track(track)));
             p.longest(&spots.iter().map(|d| d.1).collect::<Vec<_>>())
         }
-        None => seq.reach(crate::session::Rate::FILE),
+        None => seq.reach(s.rate),
     }))
 }
 /// Take the lines one processor is responsible for.
@@ -3912,9 +3931,9 @@ pub(super) fn take(lines: &mut Vec<Line>, mut wanted: impl FnMut(&Param) -> bool
     out
 }
 /// The line for one parameter, standing still if it has no curve.
-pub(super) fn one(lines: &mut Vec<Line>, param: Param, rest: f32) -> Line {
+pub(super) fn one(lines: &mut Vec<Line>, param: Param, rest: f32, rate: Rate) -> Line {
     let at = lines.iter().position(|l| l.param == param);
-    at.map_or_else(|| Line::fixed(param, rest), |i| lines.remove(i))
+    at.map_or_else(|| Line::fixed(param, rest, rate), |i| lines.remove(i))
 }
 /// The settings of a track's own instrument, in the order of `Tone`.
 pub(super) fn tone_lines(s: &Session, track: usize, lines: &mut Vec<Line>) -> [Line; 5] {
@@ -3931,7 +3950,7 @@ pub(super) fn tone_lines(s: &Session, track: usize, lines: &mut Vec<Line>) -> [L
             // Not used by this instrument, but never a surprise.
             tone_scale(t).1.norm(0.)
         });
-        one(lines, param, rest)
+        one(lines, param, rest, s.rate)
     })
 }
 /// The moving settings of an instrument of the collection, with the places they
@@ -3978,8 +3997,8 @@ impl Envelope {
         Self {
             gain: Line::of(s, owner, Param::Gain),
             pan: Line::of(s, owner, Param::Pan),
-            tremolo: one(lines, Param::Tremolo, l.depth),
-            sweep: one(lines, Param::AutoPan, l.pan_depth),
+            tremolo: one(lines, Param::Tremolo, l.depth, s.rate),
+            sweep: one(lines, Param::AutoPan, l.pan_depth, s.rate),
             radians_per_beat: std::f64::consts::TAU / l.period as f64,
             lag: 0,
         }
@@ -4018,7 +4037,7 @@ impl Envelope {
                 // Absolute phase keeps seeks and loop wraps locked to the song.
                 let here = frame as f64 - (section.frame + self.lag) as f64;
                 let beats = match plain {
-                    true => section.beats + here * section.bpm.f64() / (60. * RATE as f64),
+                    true => section.beats + here * section.bpm.f64() / (60. * section.rate.f64()),
                     false => section.beat_at(frame as f64 - self.lag as f64),
                 };
                 let wave = (beats * self.radians_per_beat).xsin() as f32;
@@ -4064,6 +4083,9 @@ impl<const N: usize> Ramp<N> {
 /// The filters, drives and delays of a track whose settings move. They leave
 /// the mixer and run just ahead of it, with the same processing.
 struct Insert {
+    rate: Rate,
+    /// How far the delay time glides with every frame.
+    glide: f64,
     effect: Effect,
     knobs: [Line; 3],
     scales: [Option<Scale>; 3],
@@ -4086,7 +4108,7 @@ impl Insert {
         }
         match &self.effect {
             Effect::Filter { .. } => {
-                let (b, a) = lowpass(v[0], 1., RATE as f64);
+                let (b, a) = lowpass(v[0], 1., self.rate.f64());
                 [b[0], b[1], b[2], a[0], a[1]]
             }
             Effect::Drive { .. } => [10f64.xpowf(v[0] / 20.), 0., 0., 0., 0.],
@@ -4094,7 +4116,7 @@ impl Insert {
                 if let Some(map) = &self.map {
                     self.beat = 60. / tempo::at(map, frame).speed(frame as f64);
                 }
-                self.goal = ((v[0] * self.beat).min(DELAY as f64) * RATE as f64).max(128.);
+                self.goal = ((v[0] * self.beat).min(DELAY as f64) * self.rate.f64()).max(self.rate.of(128) as f64);
                 [v[1], v[2], 0., 0., 0.]
             }
         }
@@ -4134,7 +4156,7 @@ impl Insert {
                         *delay = self.goal;
                     }
                     // Time changes glide, as moving a tape head would.
-                    *delay += (self.goal - *delay) * 0.001;
+                    *delay += (self.goal - *delay) * self.glide;
                     if (self.goal - *delay).abs() < 1e-3 {
                         *delay = self.goal;
                     }
@@ -4159,6 +4181,7 @@ impl Inserts {
         // The mixer keeps every delay at one tempo.
         let steady = map.iter().all(|s| s.steady() && s.bpm == map[0].bpm);
         let beat = 60. / map[0].bpm.f64();
+        let rate = map[0].rate;
         let map: Option<Arc<[Section]>> = (!steady).then(|| map.into());
         let delays = lane.chain.iter().any(|d| d.enabled && d.fx == Fx::Delay);
         let delays = delays || lane.fx == Fx::Delay;
@@ -4183,13 +4206,15 @@ impl Inserts {
                     fx,
                     knob: knobs[k],
                 };
-                one(&mut mine, param, scales[k].map_or(0., |s| s.norm(plain[k])))
+                one(&mut mine, param, scales[k].map_or(0., |s| s.norm(plain[k])), rate)
             });
             if let Effect::Delay { buf, .. } = &mut effect {
                 // Room for any time a curve may ask for, now or later.
-                buf.fill(vec![0.; RATE as usize * DELAY as usize + 4]);
+                buf.fill(vec![0.; rate.usize() * DELAY as usize + 4]);
             }
             Insert {
+                rate,
+                glide: rate.eased(0.001),
                 effect,
                 knobs,
                 scales,

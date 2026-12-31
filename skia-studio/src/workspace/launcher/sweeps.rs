@@ -124,7 +124,7 @@ pub(super) fn cell(
     }
     if live.sounding(row) == Some(j) {
         if let Some(pos) = live.progress(row) {
-            let whole = x.frames(s.bpm) as f64;
+            let whole = x.frames((s.bpm, s.rate)) as f64;
             let pos = (pos as f64 / whole * x.len as f64) as u64;
             let from = if looped && pos >= a { a } else { 0 };
             d.rect(at(from), rail_y, at(pos) - at(from), 2., 0., ink);

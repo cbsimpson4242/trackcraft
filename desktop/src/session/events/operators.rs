@@ -537,7 +537,7 @@ impl Session {
         let mut out = vec![None; clips.len()];
         let mut order: Vec<usize> = (0..clips.len()).collect();
         order.sort_by_key(|&i| (clips[i].start, clips[i].offset));
-        let mut tally: Tally<Content> = Tally::new();
+        let mut tally: Tally<Content> = Tally::new(self.rate);
         // The clip before, with the number of its first pass.
         let mut last: Option<(&Clip, &Reel, u32)> = None;
         for i in order {

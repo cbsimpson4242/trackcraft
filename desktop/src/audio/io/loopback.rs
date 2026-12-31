@@ -96,7 +96,7 @@ pub struct Found {
 }
 impl Found {
     fn timeline(&self, frames: i64) -> i64 {
-        (frames as f64 * RATE as f64 / self.rate as f64).round() as i64
+        (frames as f64 * Rate::FILE.f64() / self.rate as f64).round() as i64
     }
     /// Frames of the timeline, as hardware devices want it.
     pub fn round_trip(&self) -> i64 {
@@ -136,7 +136,7 @@ impl Probe {
             out.label(),
             shape.channels
         );
-        let mut line = takes::Line::through(rig, input.last() + 1)?;
+        let mut line = takes::Line::through(rig, input.last() + 1, Rate::FILE)?;
         ensure!(
             line.rate == shape.rate,
             "Input and output run at different rates"

@@ -7,8 +7,9 @@ use super::{
     cells::Row,
     ears::At,
     routing::{Router, MAX_BUSES},
-    Frame, RATE,
+    Frame,
 };
+use crate::session::Rate;
 use crate::audio::exact::Exact;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
@@ -38,7 +39,7 @@ pub struct Levels {
     pub within: super::within::Within,
 }
 impl Levels {
-    pub fn new(tracks: usize, buses: usize) -> Self {
+    pub fn new(tracks: usize, buses: usize, rate: Rate) -> Self {
         let none = || AtomicU32::new(f32::NEG_INFINITY.to_bits());
         Self {
             tracks: Row::new(tracks, tracks),
@@ -49,7 +50,7 @@ impl Levels {
             peak: none(),
             again: Default::default(),
             types: Default::default(),
-            ears: Default::default(),
+            ears: super::ears::Ears::new(rate),
             within: Default::default(),
         }
     }
@@ -104,6 +105,7 @@ impl Levels {
 /// The renderer's side.
 pub(super) struct Tap {
     pub out: Arc<Levels>,
+    rate: Rate,
     meter: Meter,
     /// Tenths of a second of the meter that were counted.
     seen: usize,
@@ -122,17 +124,18 @@ fn square(samples: impl Iterator<Item = [f32; 2]>, n: usize) -> f32 {
     sum[0].max(sum[1]) / n.max(1) as f32
 }
 impl Tap {
-    pub fn new(out: Arc<Levels>) -> Self {
+    pub fn new(out: Arc<Levels>, rate: Rate) -> Self {
         Self {
             out,
-            meter: Meter::new(RATE, 2, true),
+            rate,
+            meter: Meter::new(rate.hz(), 2, true),
             seen: 0,
             bins: vec![(0., 0); BINS],
         }
     }
     pub fn hear(&mut self, mixer: &BlockMixer, router: Option<&Router>, mix: &[Frame]) {
         let n = mix.len();
-        let k = 1. - (-(n as f32) / (RATE as f32 * WINDOW)).xexp();
+        let k = 1. - (-(n as f32) / (self.rate.f32() * WINDOW)).xexp();
         let follow = |cell: &AtomicU32, now: f32| {
             let old = f32::from_bits(cell.load(Relaxed));
             let next = old + (now - old) * k;
@@ -167,7 +170,7 @@ impl Tap {
     }
     fn mix(&mut self, mix: &[Frame]) {
         if self.out.again.swap(false, Relaxed) {
-            self.meter = Meter::new(RATE, 2, true);
+            self.meter = Meter::new(self.rate.hz(), 2, true);
             self.seen = 0;
             self.bins.fill((0., 0));
         }
@@ -230,8 +233,8 @@ mod tests {
     }
     fn hear(s: &Session) -> Result<(Arc<Levels>, Vec<Frame>)> {
         let mut graph = Graph::new(s, 0, false)?;
-        let out = Arc::new(Levels::new(2, 1));
-        let mut tap = Tap::new(out.clone());
+        let out = Arc::new(Levels::new(2, 1, Rate::FILE));
+        let mut tap = Tap::new(out.clone(), Rate::FILE);
         let mut buf = [[0.; 2]; BLOCK];
         let mut all = vec![];
         loop {
@@ -276,8 +279,8 @@ mod tests {
     }
     #[test]
     fn quiet_parts_do_not_count_and_the_measure_starts_again() {
-        let l = Arc::new(Levels::new(2, 1));
-        let mut tap = Tap::new(l.clone());
+        let l = Arc::new(Levels::new(2, 1, Rate::FILE));
+        let mut tap = Tap::new(l.clone(), Rate::FILE);
         let mut play = |level: f32, blocks: usize| {
             let mut n = 0u32;
             for _ in 0..blocks {

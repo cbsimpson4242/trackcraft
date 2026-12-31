@@ -245,7 +245,7 @@ fn others_are_moved_as_a_whole_as_before() -> Result<()> {
     multi.stack = 8;
     let part = [(0, 60, 400, 127), (100, 60 + 12, 200, 40)];
     let s = song(&multi, &part)?;
-    let host = Host::for_mix(s.tracks[0].lane.plugin.as_ref().unwrap(), 0)?;
+    let host = Host::for_mix(s.tracks[0].lane.plugin.as_ref().unwrap(), 0, Rate::FILE)?;
     assert!(host.guests.is_none());
     let s = moved(&s, make(Kind::Velocity, &[]), 1000, 0.5)?;
     let mix = render(&s)?;

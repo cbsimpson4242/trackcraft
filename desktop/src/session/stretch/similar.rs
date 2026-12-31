@@ -29,6 +29,8 @@ pub(super) struct Sizes {
     /// Blend that leads into a start, and how much of one is not repeated.
     pub lead: f64,
     guard: f64,
+    /// Shortest blend.
+    short: f64,
     pub least: u64,
 }
 pub(super) fn sizes(rate: u32) -> Sizes {
@@ -43,6 +45,7 @@ pub(super) fn sizes(rate: u32) -> Sizes {
         after: ms(25.),
         lead: ms(1.),
         guard: ms(12.),
+        short: ms(1. / 3.),
         least: ms(50.) as u64,
     }
 }
@@ -104,7 +107,7 @@ impl<'a> Finder<'a> {
                 false => (u - half, u + half),
             };
             // The last change before a start leaves its blend some room.
-            if to - from < 16. || !forced && to + lead * 2. >= pin.0 {
+            if to - from < self.size.short || !forced && to + lead * 2. >= pin.0 {
                 break;
             }
             let ideal = self.chart.source(to) - to;
@@ -210,7 +213,7 @@ impl Renderer {
         cell: &Cell,
         emit: impl FnMut(&[f32]) -> Result<()>,
     ) -> Result<()> {
-        let size = sizes(RATE);
+        let size = sizes(recipe.rate.hz());
         let chart = Chart::new(recipe, cell, size.before, size.after);
         let part = cell.part();
         let sinc = self.sincs.get(chart.clock.fastest());

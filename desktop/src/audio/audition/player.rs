@@ -46,7 +46,12 @@ impl Movers {
     /// Modulation is worked out this far ahead of the voices.
     const AHEAD: u64 = CHUNK as u64;
     const MOST: usize = 256;
-    fn new(t: &Track, bpm: Bpm, program: &Program, knobs: Knobs) -> Option<(Self, Box<Guide>)> {
+    fn new(
+        t: &Track,
+        (bpm, rate): (Bpm, Rate),
+        program: &Program,
+        knobs: Knobs,
+    ) -> Option<(Self, Box<Guide>)> {
         let mut lane = t.lane.clone();
         // Neither notes nor clips have anything to do with it.
         if let Some(seq) = &mut lane.sequence {
@@ -55,6 +60,7 @@ impl Movers {
         let source = lane.modulation.clone();
         let t = Track { lane, ..t.clone() };
         let s = Session {
+            rate,
             bpm,
             tracks: vec![t],
             ..Session::default()
@@ -150,6 +156,8 @@ impl Movers {
 pub struct Player {
     host: Host,
     movers: Option<Movers>,
+    /// That of the instruments.
+    rate: Rate,
     /// Set when the device runs at another rate than the instruments.
     convert: Option<resample::Resampler>,
     chunk: [Frame; CHUNK],
@@ -181,11 +189,12 @@ struct Part {
     wait: u32,
 }
 impl Player {
-    fn new(program: Program, rate: u32) -> Self {
+    fn new(program: Program, rate: (u32, Rate)) -> Self {
         Self {
             host: Host::new(program),
             movers: None,
-            convert: resample::Resampler::new(RATE, rate),
+            rate: rate.1,
+            convert: resample::Resampler::new(rate.1.hz(), rate.0),
             chunk: [[0.; 2]; CHUNK],
             at: CHUNK,
             now: 0,
@@ -426,7 +435,7 @@ impl Player {
                 let curve = Curve {
                     from: 0.,
                     to: value as f32 / 127.,
-                    frames: 240,
+                    frames: self.rate.of(240) as u32,
                     path: None,
                 };
                 for i in 0..self.keys.len() {
@@ -631,7 +640,7 @@ impl Voicing {
     pub fn player(
         &self,
         t: &Track,
-        rate: u32,
+        rate: (u32, Rate),
         shared: (Knobs, Tempo),
         board: &Arc<Board>,
     ) -> Result<Player> {
@@ -660,7 +669,7 @@ impl Voicing {
             let seed = self.seq.seed.into();
             let tempo = shared.1.clone();
             parts.push(Part {
-                effects: Effects::new(&chain.unwrap_or_default(), seed, tempo, rate, board.clone()),
+                effects: Effects::new(&chain.unwrap_or_default(), seed, tempo, rate.0, board.clone()),
                 player: own.player(&track, rate, shared.clone(), board)?,
                 level: [level[0] * sides[0], level[1] * sides[1]],
                 wait: 0,
@@ -670,12 +679,17 @@ impl Voicing {
         player.parts = parts;
         Ok(player)
     }
-    fn own(&self, t: &Track, rate: u32, (knobs, tempo): (Knobs, Tempo)) -> Result<Player> {
+    fn own(
+        &self,
+        t: &Track,
+        rate: (u32, Rate),
+        (knobs, tempo): (Knobs, Tempo),
+    ) -> Result<Player> {
         let seq = &self.seq;
         let program = match seq.patch.as_deref() {
             Some(patch) => {
                 let waves = t.bank.iter().map(|m| m.live()).collect::<Result<_>>()?;
-                Program::at_rate(patch, waves, seq.seed, seq.bpm, crate::session::Rate::FILE)?
+                Program::at_rate(patch, waves, seq.seed, seq.bpm, rate.1)?
             }
             None => {
                 let source = match seq.sample {
@@ -684,14 +698,14 @@ impl Voicing {
                     }
                     _ => vec![],
                 };
-                Program::classic(seq, self.voice, Wave::Memory(source.into()), crate::session::Rate::FILE)
+                Program::classic(seq, self.voice, Wave::Memory(source.into()), rate.1)
             }
         };
         let mut program = program;
         program.chain(session::rig::chained(&t.lane));
         let movers = match self.modulation.list.is_empty() {
             true => None,
-            false => Movers::new(t, seq.bpm, &program, knobs),
+            false => Movers::new(t, (seq.bpm, rate.1), &program, knobs),
         };
         let mut player = Player::new(program, rate);
         player.tempo = tempo;

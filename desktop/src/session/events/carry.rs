@@ -51,7 +51,7 @@ impl Reel {
     /// through its loop, which it can be drawn out to repeat.
     pub(in crate::session) fn for_lane(c: &Clip) -> Clip {
         let mut out = c.clone().unprinted();
-        let entry = Motion::new(c, 0u32).entry();
+        let entry = Motion::new(c, 0u32, Rate::FILE).entry();
         let (a, b) = c.loop_range();
         out.offset += entry;
         out.len = match c.cue().looped {

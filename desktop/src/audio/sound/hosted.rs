@@ -132,7 +132,7 @@ impl Desk {
         let mut patch = patch.clone();
         let mut slots = vec![];
         open(&mut patch.modules, &mut |id, plugin| {
-            let host = Host::for_mix(plugin, 0)?;
+            let host = Host::for_mix(plugin, 0, rate)?;
             anyhow::ensure!(
                 host.latency() <= rate.hz() * 2,
                 "Plugin latency exceeds two seconds"

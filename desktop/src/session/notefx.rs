@@ -1844,6 +1844,8 @@ pub(super) struct Clock {
     live: Option<Arc<AtomicU64>>,
     /// How late notes are when they get to the device.
     late: Time,
+    /// Of the frames that patches count.
+    rate: Rate,
 }
 impl Clock {
     /// The same behind something that holds notes back.
@@ -1890,7 +1892,7 @@ impl Clock {
         match &self.flow {
             Some(f) => {
                 let from = self.tick(at);
-                let to = f.tick(f.place(from) + ms * RATE as f64 / 1000.);
+                let to = f.tick(f.place(from) + ms * f.rate().f64() / 1000.);
                 ((to - from) * SUB as f64) as Time
             }
             None => (ms * self.here()) as Time,
@@ -1901,7 +1903,7 @@ impl Clock {
         match &self.flow {
             Some(f) => {
                 let from = self.tick(at);
-                (f.place(from + len / SUB as f64) - f.place(from)) * 1000. / RATE as f64
+                (f.place(from + len / SUB as f64) - f.place(from)) * 1000. / f.rate().f64()
             }
             None => len / self.here(),
         }
@@ -1928,13 +1930,17 @@ pub struct Engine {
     live: Option<Arc<AtomicU64>>,
 }
 impl Engine {
+    #[cfg(test)]
     pub fn new(chain: &Chain, seed: u64, bpm: impl Into<Bpm>) -> Self {
-        Self::moving(chain, seed, bpm.into(), &Moving::default(), None)
+        let pace = (bpm.into(), Rate::FILE);
+        Self::moving(chain, seed, pace, &Moving::default(), None)
     }
-    /// The same for live keys, under a tempo that `pace` changes at any time.
-    pub fn live(chain: &Chain, seed: u64, bpm: Bpm) -> Self {
+    /// For live keys, under a tempo that `pace` changes at any time. Patches
+    /// count frames at this rate.
+    pub fn live(chain: &Chain, seed: u64, bpm: Bpm, rate: Rate) -> Self {
         let live = Arc::new(AtomicU64::new(unit(bpm).to_bits()));
-        Self::built(chain, seed, bpm, &Moving::default(), (None, Some(live)))
+        let pace = (bpm, rate);
+        Self::built(chain, seed, pace, &Moving::default(), (None, Some(live)))
     }
     /// Live keys go on at another tempo. Allocates nothing.
     pub fn pace(&mut self, bpm: Bpm) {
@@ -1948,16 +1954,16 @@ impl Engine {
     pub(super) fn moving(
         chain: &Chain,
         seed: u64,
-        bpm: Bpm,
+        pace: (Bpm, Rate),
         moving: &Moving,
         flow: Option<&Flow>,
     ) -> Self {
-        Self::built(chain, seed, bpm, moving, (flow, None))
+        Self::built(chain, seed, pace, moving, (flow, None))
     }
     fn built(
         chain: &Chain,
         seed: u64,
-        bpm: Bpm,
+        (bpm, rate): (Bpm, Rate),
         moving: &Moving,
         (flow, live): (Option<&Flow>, Option<Arc<AtomicU64>>),
     ) -> Self {
@@ -1966,6 +1972,7 @@ impl Engine {
             flow: flow.cloned(),
             live: live.clone(),
             late: 0,
+            rate,
         };
         Self {
             wait: chain.wait_at(0, moving, clock.most()),
@@ -2064,17 +2071,17 @@ pub struct Timing {
     flow: Option<Flow>,
 }
 impl Timing {
-    pub fn new(bpm: impl Into<Bpm>, swing: u8, groove: Option<Lean>) -> Self {
+    pub fn new(bpm: impl Into<Bpm>, swing: u8, groove: Option<Lean>, rate: Rate) -> Self {
         Self {
-            scale: Self::pace(bpm.into()),
+            scale: Self::pace(bpm.into(), rate),
             swing: swing as f64 / 100.,
             groove: groove.filter(|g| g.shuffles()),
             flow: None,
         }
     }
     /// Frames in one tick.
-    fn pace(bpm: Bpm) -> f64 {
-        RATE as f64 * 60. / (bpm.f64() * PPQ as f64)
+    fn pace(bpm: Bpm, rate: Rate) -> f64 {
+        rate.f64() * 60. / (bpm.f64() * PPQ as f64)
     }
     /// The same for a clip that runs along the tempo map.
     pub fn along(&self, flow: Option<&Flow>) -> Self {
@@ -2283,21 +2290,23 @@ impl Turn {
 /// start. What follows without a gap counts on. `K` tells material apart that
 /// has the same frames.
 pub(super) struct Tally<K> {
+    /// Frames that are not a gap yet.
+    gap: u64,
     /// Source ranges played since the last gap, with their count.
     seen: Vec<(K, (u64, u64), u32)>,
     end: u64,
 }
 impl<K: PartialEq> Tally<K> {
-    const GAP: u64 = RATE as u64 / 100;
-    pub fn new() -> Self {
+    pub fn new(rate: Rate) -> Self {
         Self {
+            gap: rate.u64() / 100,
             seen: vec![],
             end: 0,
         }
     }
     /// The next clip lies here.
     pub fn at(&mut self, c: &Clip) {
-        if c.start > self.end + Self::GAP {
+        if c.start > self.end + self.gap {
             self.seen.clear();
         }
         self.end = self.end.max(c.end());
@@ -2472,7 +2481,8 @@ impl Plan {
         (play, lilt): (Play, Option<Arc<Lilt>>),
         sections: Arc<[Section]>,
     ) -> Self {
-        let lean = Lean::new(play.groove, lilt.as_ref(), Timing::pace(seq.bpm));
+        let rate = sections.first().map_or(Rate::FILE, |s| s.rate);
+        let lean = Lean::new(play.groove, lilt.as_ref(), Timing::pace(seq.bpm, rate));
         let lean = lean.filter(|_| !seq.straight);
         // Which knobs move them outside is nothing that can be heard.
         if seq.fx.active() {
@@ -2493,8 +2503,10 @@ impl Plan {
             sections,
             seed: hash(play.seed as u64, seq.seed as u64),
             bpm: seq.bpm,
-            straight: Timing::new(seq.bpm, swing, None),
-            groovy: lean.as_ref().map(|g| Timing::new(seq.bpm, swing, Some(g.clone()))),
+            straight: Timing::new(seq.bpm, swing, None, rate),
+            groovy: lean
+                .as_ref()
+                .map(|g| Timing::new(seq.bpm, swing, Some(g.clone()), rate)),
             lilt: lilt.filter(|_| lean.is_some()),
             lean,
             range: None,
@@ -2506,6 +2518,10 @@ impl Plan {
         };
         plan.early = plan.look_ahead();
         plan
+    }
+    /// The rate that its frames are counted at.
+    pub fn rate(&self) -> Rate {
+        self.sections.first().map_or(Rate::FILE, |s| s.rate)
     }
     /// The project's keys by the frame from which they hold, if anything in it
     /// follows them.
@@ -2595,19 +2611,19 @@ impl Plan {
     /// Groups the clips of a lane into passes. A split clip stays one pass.
     /// Repeats that follow each other without a gap count up, and printed clips
     /// say for themselves which play they are.
-    pub fn parts(clips: &[Clip]) -> Vec<Part> {
-        Self::places(clips).0
+    pub fn parts(clips: &[Clip], rate: Rate) -> Vec<Part> {
+        Self::places(clips, rate).0
     }
     /// The same, with the part of each clip. Silent clips keep their turn. The
     /// end of a printed hand-over has no notes and belongs to no part.
-    pub fn places(clips: &[Clip]) -> (Vec<Part>, Vec<Option<usize>>) {
+    pub fn places(clips: &[Clip], rate: Rate) -> (Vec<Part>, Vec<Option<usize>>) {
         let mut order: Vec<_> = (0..clips.len())
             .filter(|&i| clips[i].sounds_notes())
             .collect();
         order.sort_by_key(|&i| (clips[i].start, clips[i].offset));
         let mut out: Vec<Part> = vec![];
         let mut places = vec![None; clips.len()];
-        let mut tally = Tally::new();
+        let mut tally = Tally::new(rate);
         for i in order {
             let c = &clips[i];
             tally.at(c);
@@ -2813,6 +2829,7 @@ impl Plan {
             moving: self.moving.clone(),
             seed: hash(seed, 0xF0),
             bpm: self.bpm,
+            rate: self.rate(),
             flow: flow.cloned(),
             chords: chords.collect(),
             keys: self.keys(&span, &timing),
@@ -2839,6 +2856,7 @@ mod more_tests;
 mod meet_tests;
 #[cfg(test)]
 mod moving_tests;
+#[cfg(test)]
 mod nest_tests;
 #[cfg(test)]
 mod same_tests;
@@ -3455,7 +3473,7 @@ mod tests {
         };
         let groove = Lean::new(groove, None, 1.);
         for (bpm, swing, groove) in [(30, 0, None), (127, 45, None), (300, 13, groove)] {
-            let t = Timing::new(bpm, swing, groove);
+            let t = Timing::new(bpm, swing, groove, Rate::FILE);
             for frame in (0..200_000).step_by(37) {
                 let at = t.time(frame);
                 assert!(t.frame(at) >= frame);
@@ -3473,7 +3491,7 @@ mod tests {
             ..Clip::default()
         };
         let list = |clips: &[Clip]| -> Vec<_> {
-            let all = Plan::parts(clips);
+            let all = Plan::parts(clips, Rate::FILE);
             all.iter()
                 .filter(|p| !p.silent)
                 .map(|p| (p.start, p.end, p.turn.cycle))

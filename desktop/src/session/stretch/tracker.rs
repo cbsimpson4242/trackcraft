@@ -23,6 +23,8 @@ pub(in crate::session) struct Voice {
 
 /// Every size of the analysis, from the rate alone.
 struct Sizes {
+    /// Frames in a second.
+    rate: f64,
     /// Frames per frame of the thinned copy.
     thin: i64,
     /// Between two looks, and what one compares, in thinned frames.
@@ -35,6 +37,7 @@ fn sizes(rate: u32) -> Sizes {
     let thin = (rate / 16_000).max(1);
     let own = rate as f64 / thin as f64;
     Sizes {
+        rate: rate as f64,
         thin: thin as i64,
         stride: (own * 0.01).round() as i64,
         window: (own * 0.022).round() as i64 / 4 * 4,
@@ -97,7 +100,7 @@ pub(in crate::session) fn listen(
 }
 
 fn find(media: &Media, region: (u64, u64), progress: &Progress) -> Result<Voice> {
-    let size = sizes(RATE);
+    let size = sizes(media.rate.hz());
     let hop = (size.stride * size.thin) as u64;
     let count = ((region.1 - region.0) / hop + 1) as usize;
     let chunks = count.div_ceil(LOOKS);
@@ -168,6 +171,7 @@ fn guesses(
     size: &Sizes,
 ) -> Result<Vec<[Guess; GUESSES]>> {
     let Sizes {
+        rate,
         thin,
         stride,
         window,
@@ -198,7 +202,7 @@ fn guesses(
     // A rumble or an offset would look like a pitch.
     let mut slow = [0f32; 2];
     let mut flat = x.clone();
-    let ease = 1. - (-(TAU * 40.) * thin as f64 / RATE as f64).xexp() as f32;
+    let ease = 1. - (-(TAU * 40.) * thin as f64 / rate).xexp() as f32;
     for f in flat.chunks_exact_mut(2) {
         for c in 0..2 {
             slow[c] += (f[c] - slow[c]) * ease;

@@ -91,14 +91,16 @@ pub struct Sweep {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<Curve>,
 }
+/// A tempo, and the rate at which frames are counted.
+type Pace = (Bpm, Rate);
 /// The frame of a place at a tempo, and the place of a frame.
-fn frames(at: u64, bpm: Bpm) -> u64 {
+fn frames(at: u64, (bpm, rate): Pace) -> u64 {
     let below = u128::from(bpm.micros().max(1)) * u128::from(QUARTER);
-    let all = u128::from(at) * u128::from(RATE) * 60_000_000;
+    let all = u128::from(at) * u128::from(rate.hz()) * 60_000_000;
     ((all + below / 2) / below) as u64
 }
-fn place(frame: u64, bpm: Bpm) -> u64 {
-    let below = u128::from(RATE) * 60_000_000;
+fn place(frame: u64, (bpm, rate): Pace) -> u64 {
+    let below = u128::from(rate.hz()) * 60_000_000;
     let all = u128::from(frame) * u128::from(bpm.micros()) * u128::from(QUARTER);
     ((all + below / 2) / below) as u64
 }
@@ -151,8 +153,8 @@ impl Sweep {
             && self.curves.iter().all(|c| !c.param.project())
     }
     /// It at a tempo, as a clip that has only curves and counts frames.
-    pub fn clip(&self, bpm: Bpm) -> Clip {
-        let at = |x: u64| frames(x, bpm);
+    pub fn clip(&self, pace: Pace) -> Clip {
+        let at = |x: u64| frames(x, pace);
         let mut cue = self.cue().clone();
         let end = cue.loop_start + cue.loop_len;
         (cue.loop_start, cue.entry) = (at(cue.loop_start), at(cue.entry));
@@ -177,29 +179,29 @@ impl Sweep {
         }
     }
     /// Its length at a tempo, in frames.
-    pub fn frames(&self, bpm: Bpm) -> u64 {
-        frames(self.len, bpm).max(1)
+    pub fn frames(&self, pace: Pace) -> u64 {
+        frames(self.len, pace).max(1)
     }
     /// The points of a curve in frames of the clip.
-    pub fn points(&self, param: &Param, bpm: Bpm) -> Option<Vec<Point>> {
+    pub fn points(&self, param: &Param, pace: Pace) -> Option<Vec<Point>> {
         let c = self.curves.iter().find(|c| c.param == *param)?;
         let mut points = c.points.clone();
-        points.iter_mut().for_each(|p| p.at = frames(p.at, bpm));
+        points.iter_mut().for_each(|p| p.at = frames(p.at, pace));
         auto::unmet(&mut points);
         Some(points)
     }
     /// Points in frames of the clip as they are kept here. Those that nobody
     /// moved stay exactly where they are, and so do those behind the end.
-    pub fn kept(&self, param: &Param, mut points: Vec<Point>, bpm: Bpm) -> Vec<Point> {
+    pub fn kept(&self, param: &Param, mut points: Vec<Point>, pace: Pace) -> Vec<Point> {
         let old = self.curves.iter().find(|c| c.param == *param);
         let old = old.map_or(&[][..], |c| &c.points);
-        let last = frames(self.len, bpm);
+        let last = frames(self.len, pace);
         points.retain(|p| p.at <= last);
         for p in &mut points {
-            let i = old.partition_point(|o| frames(o.at, bpm) < p.at);
-            p.at = match old.get(i).filter(|o| frames(o.at, bpm) == p.at) {
+            let i = old.partition_point(|o| frames(o.at, pace) < p.at);
+            p.at = match old.get(i).filter(|o| frames(o.at, pace) == p.at) {
                 Some(o) => o.at,
-                None => place(p.at, bpm).min(self.len),
+                None => place(p.at, pace).min(self.len),
             };
         }
         points.extend(old.iter().filter(|o| o.at > self.len));

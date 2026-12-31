@@ -238,7 +238,7 @@ fn a_change_between_two_late_blocks_does_not_click() {
         let _turn = room.turn();
         let mut pcm = [if sound { 0.5 } else { 0. }; 1024];
         let mut outs = [if sound { -0.25 } else { 0. }; 2048];
-        room.veil.draw([&mut pcm, &mut outs], 512);
+        room.veil.draw([&mut pcm, &mut outs], 512, Rate::FILE);
         for (x, y) in pcm.iter().zip(&outs[1024..]) {
             assert!((x / -2. - y).abs() < 1e-6);
         }

@@ -106,7 +106,7 @@ fn with(c: Clip, change: impl FnOnce(&mut Cue)) -> Clip {
 }
 /// The rising half of a hand-over, `k` frames after it began.
 fn rise(k: u64) -> f32 {
-    session::launcher::Edge { at: 0, out: false }.gain(k)
+    session::launcher::Edge::new(0, false).gain(k)
 }
 
 #[test]

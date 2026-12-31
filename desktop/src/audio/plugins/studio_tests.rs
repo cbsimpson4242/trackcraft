@@ -676,7 +676,7 @@ fn large_states_travel_with_the_project() -> Result<()> {
 fn tails_ring_out_behind_the_song() -> Result<()> {
     let _dir = setup();
     let ring = studio("ring");
-    assert_eq!((ring.has().tail, ring.rings()), (24_000, 24_000));
+    assert_eq!((ring.has().tail, ring.rings(Rate::FILE)), (24_000, 24_000));
     let mut s = song(1, 5000)?;
     let seat = put(&mut s, track(0), &ring)?;
     let whole = render(&s)?;
@@ -699,7 +699,7 @@ fn tails_ring_out_behind_the_song() -> Result<()> {
     p.ring = 1;
     p.set(1000, 480_000.)?;
     let long = p.refresh()?;
-    assert_eq!(long.rings(), 48_000);
+    assert_eq!(long.rings(Rate::FILE), 48_000);
     // One that is switched off asks for nothing.
     *s.plugin_mut(seat).unwrap() = long;
     assert_eq!(render(&s)?.len(), 53_000 * 2);
@@ -771,7 +771,7 @@ fn projects_from_before_open_and_sound_the_same() -> Result<()> {
     assert_eq!(open.tracks[0].lane.sound, s.tracks[0].lane.sound);
     let p = open.tracks[0].lane.plugin.as_ref().unwrap();
     assert_eq!(
-        (p.params(), p.state(), p.rings()),
+        (p.params(), p.state(), p.rings(Rate::FILE)),
         (old.params(), old.state(), 0)
     );
     let mix = render(&open)?;

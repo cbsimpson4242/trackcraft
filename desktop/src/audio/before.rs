@@ -17,7 +17,7 @@ use super::{
     sound::{self, overheard::Over},
     BLOCK,
 };
-use crate::session::{rest::Marks, rig::Way, Lane, Session};
+use crate::session::{rate::Rate, rest::Marks, rig::Way, Lane, Session};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
@@ -184,11 +184,11 @@ impl Asides {
 }
 impl Asides {
     /// The frames that were taken last, for whoever looks at one of the inputs.
-    pub fn show(&self, over: &mut Over, dst: &mut [f32]) {
+    pub fn show(&self, over: &mut Over, rate: Rate, dst: &mut [f32]) {
         let n = dst.len();
         let at = self.all.iter().position(|a| a.at == over.side());
         let key = at.and_then(|at| self.pcm.get(at * n..(at + 1) * n));
-        over.run(crate::session::Rate::FILE, dst, |i| key.map_or([0.; 2], |k| [k[i * 2], k[i * 2 + 1]]));
+        over.run(rate, dst, |i| key.map_or([0.; 2], |k| [k[i * 2], k[i * 2 + 1]]));
     }
 }
 /// The sources of everything in a chain of a track that hears the block before.

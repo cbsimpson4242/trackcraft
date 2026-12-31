@@ -242,6 +242,7 @@ fn capture_drains_final_frames_and_freezes_take() -> Result<()> {
         &Stats::default(),
         None,
         session::MAX_MEDIA,
+        Rate::FILE,
     )?;
     let take = session::Track::take(&path, 375)?;
     fs::write(&path, b"external modification")?;

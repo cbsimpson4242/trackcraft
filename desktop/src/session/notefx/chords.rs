@@ -211,7 +211,7 @@ impl Plan {
     /// Every change of the notes a track holds along the timeline. A track that
     /// is muted still says its chords, so a guide need not be heard.
     pub fn held(s: &Session, t: &Track, sections: &Arc<[Section]>) -> Chords {
-        const SHIFT: u64 = RATE as u64 * 600;
+        let (rate, ahead) = (s.rate, s.rate.u64() * 600);
         let Ok(mut seq) = t.sequence() else {
             return Arc::new([]);
         };
@@ -224,7 +224,7 @@ impl Plan {
         let clips = &*t.laid();
         let foreseen = Foreseen::new(s, t);
         let look = |k: usize, frame: u64| {
-            let at = frame.saturating_sub(SHIFT);
+            let at = frame.saturating_sub(ahead);
             foreseen.as_ref().map_or(0., |f| f.at(k, at))
         };
         let look = foreseen.as_ref().map(|_| &look as Look);
@@ -241,9 +241,9 @@ impl Plan {
             }
         }
         let mut moves: Vec<(u64, i8, u8)> = vec![];
-        for part in Self::parts(clips).iter().filter(|p| !p.silent) {
-            let span = part.span(SHIFT);
-            let (begin, end) = (part.begin + SHIFT, part.end + SHIFT);
+        for part in Self::parts(clips, rate).iter().filter(|p| !p.silent) {
+            let span = part.span(ahead);
+            let (begin, end) = (part.begin + ahead, part.end + ahead);
             let last = if part.rings() { u64::MAX } else { end };
             let mut pass = plan.pass_over(span, part.flow(), part.rings());
             let mut held: Vec<(u64, u64, u8)> = vec![];
@@ -279,7 +279,7 @@ impl Plan {
             }
             let chord = (0..12).filter(|c| count[*c] > 0).map(|c| 1 << c).sum();
             if out.last().map_or(0, |o| o.1) != chord {
-                out.push((at.saturating_sub(SHIFT), chord));
+                out.push((at.saturating_sub(ahead), chord));
             }
         }
         let out: Chords = out.into();
@@ -295,10 +295,10 @@ impl Plan {
     /// Chords of the timeline on the clock of one pass, which may lie in a loop
     /// or play at another place than it was written for.
     pub(super) fn chords(&self, list: &Chords, span: &Span, timing: &Timing) -> Vec<(Time, u16)> {
-        /// Echoes may ask for a while after the end.
-        const AFTER: i64 = RATE as i64 * 20;
+        // Echoes may ask for a while after the end.
+        let after = self.rate().u64() as i64 * 20;
         let mut out: Vec<(Time, u16)> = vec![];
-        let end = (span.to - span.from) as i64 + AFTER;
+        let end = (span.to - span.from) as i64 + after;
         let song = span.song;
         let mut p = 0i64;
         while p < end && out.len() < 200_000 {

@@ -3,6 +3,7 @@
 //! of data travel. Numbers have the byte order of the computer, since both ends
 //! are on the same one.
 use super::{helper::Moment, sides::Sides, *};
+use crate::session::rate::Rate;
 use serde::de::DeserializeOwned;
 
 /// A MIDI message of up to three bytes, at a frame of a block.
@@ -112,6 +113,7 @@ pub struct Wanted {
     pub outs: u8,
     /// Nobody waits for the sound, as in an export.
     pub offline: bool,
+    pub rate: Rate,
 }
 
 pub type Transport = (bool, bool, Option<(Moment, Moment)>);

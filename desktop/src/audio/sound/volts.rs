@@ -34,7 +34,7 @@ pub(super) fn latency(kind: Kind, p: &[f32], rate: Rate) -> usize {
     match kind {
         Kind::VoltSynth => synth::latency(p, rate),
         Kind::VoltClock => {
-            let late = super::super::io::volts::frames(p[clock::OFFSET_AT]);
+            let late = super::super::io::volts::frames(p[clock::OFFSET_AT], rate);
             kit::whole((-late).max(0) as usize)
         }
         _ => 0,

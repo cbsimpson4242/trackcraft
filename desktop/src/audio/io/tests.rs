@@ -125,7 +125,7 @@ fn every_channel_of_the_device_plays_and_records() -> Result<()> {
     let s = song(tracks);
     let p = play(&rig, &s)?;
     let dir = tempdir()?;
-    let mut line = takes::Line::through(&rig, 64)?;
+    let mut line = takes::Line::through(&rig, 64, Rate::FILE)?;
     let keep = takes::Keep {
         dir: dir.path().into(),
         depth: takes::Depth::Float,
@@ -195,7 +195,7 @@ fn four_tracks_from_four_ports_lie_where_they_were_played() -> Result<()> {
         section.phones.jack = Pair(6);
         (section.second.on, section.phones.on) = (true, true);
         rig.wire(section);
-        let mut line = takes::Line::through(&rig, 8)?;
+        let mut line = takes::Line::through(&rig, 8, Rate::FILE)?;
         let p = play(&rig, &s)?;
         let mut watch = takes::Watch::default();
         d.run(4_000);
@@ -390,7 +390,7 @@ fn the_round_trip_is_exact_or_not_told() -> Result<()> {
     let (_, rx) = RingBuffer::<Frame>::new(8);
     let one = Speaker::new(rx, Default::default(), 1);
     let _player = rig.play(one, vec![Feed::Send(Pair(0))], false, vec![])?;
-    let _line = takes::Line::through(&rig, 1)?;
+    let _line = takes::Line::through(&rig, 1, Rate::FILE)?;
     for _ in 0..2 {
         (0..20).for_each(|_| drop(d.turn()));
         d.fail();
@@ -648,7 +648,7 @@ fn a_device_that_vanishes_ends_playback_and_keeps_the_take() -> Result<()> {
     d.bench().air = Some(Box::new(|at, _| noise(at as usize)));
     let rig = d.rig();
     let mut p = play(&rig, &s)?;
-    let mut line = takes::Line::through(&rig, 2)?;
+    let mut line = takes::Line::through(&rig, 2, Rate::FILE)?;
     let dir = tempdir()?;
     let keep = takes::Keep {
         dir: dir.path().into(),
@@ -879,7 +879,7 @@ fn keys_that_are_played_are_heard_on_the_cue() -> Result<()> {
     };
     rig.wire(section);
     assert!(rig.input().is_err());
-    let mut cue = audition::Cue::through(&rig)?;
+    let mut cue = audition::Cue::through(&rig, Rate::FILE)?;
     cue.send(session::LiveMidi::On {
         channel: 0,
         key: 60,

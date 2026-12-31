@@ -419,7 +419,7 @@ fn two_drifting_cards_stay_in_step() -> Result<()> {
     }));
     let rig = bench.rig();
     let mut e = Engine::new(&bench, &rig, sends(2))?;
-    let mut line = takes::Line::through(&rig, 4)?;
+    let mut line = takes::Line::through(&rig, 4, Rate::FILE)?;
     e.run(SETTLED + 1., 2, |_| {});
     let mut drain = line.overhear(vec![0, 1, 2, 3], 1 << 16)?;
     let mut heard = vec![];

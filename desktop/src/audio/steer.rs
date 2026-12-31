@@ -9,14 +9,13 @@
 //! Until it is first asked for, frames pass untouched. Tables are made before
 //! playback starts. Nothing after that allocates, locks or fails.
 use super::Frame;
-use crate::audio::exact::Exact;
+use crate::{audio::exact::Exact, session::rate::Rate};
 use rtrb::Consumer;
 use std::sync::OnceLock;
 
 /// The most it departs from the speed of the mix: under seven cents.
 pub const MOST: f64 = 0.004;
-/// Change of speed per frame. It takes about a second to the most there is.
-const SLEW: f64 = MOST / crate::session::RATE as f64;
+
 const TAPS: usize = 32;
 const HALF: usize = TAPS / 2;
 const PHASES: usize = 256;
@@ -64,6 +63,8 @@ pub struct Steer {
     /// It has been asked for, so frames go through the filter from now on.
     on: bool,
     speed: f64,
+    /// Change of speed per frame. It takes about a second to the most there is.
+    slew: f64,
     /// Part of a frame that the next output is past a whole one.
     part: f64,
     /// Frames to take in before the next output.
@@ -74,8 +75,9 @@ pub struct Steer {
 impl Steer {
     /// For a queue in which so many strands lie side by side. All of them stay
     /// in step.
-    pub fn new(width: usize) -> Self {
+    pub fn new(width: usize, rate: Rate) -> Self {
         Self {
+            slew: MOST / rate.f64(),
             table: table(),
             past: vec![[[0.; TAPS * 2]; 2]; width],
             head: 0,
@@ -85,6 +87,10 @@ impl Steer {
             need: 0,
             after: 0,
         }
+    }
+    /// Go as slowly in a mix at another rate.
+    pub fn at(&mut self, rate: Rate) {
+        self.slew = MOST / rate.f64();
     }
     /// Strands side by side.
     pub fn width(&self) -> usize {
@@ -153,7 +159,7 @@ impl Steer {
             });
         }
         let to = to.clamp(-MOST, MOST);
-        self.speed += (to - self.speed).clamp(-SLEW, SLEW);
+        self.speed += (to - self.speed).clamp(-self.slew, self.slew);
         self.part += 1. + self.speed;
         self.need = self.part as usize;
         self.part -= self.need as f64;
@@ -169,7 +175,7 @@ mod tests {
         let (mut tx, mut rx) = rtrb::RingBuffer::new(input.len());
         input.iter().for_each(|f| tx.push(*f).unwrap());
         drop(tx);
-        let (mut steer, mut out, mut moved) = (Steer::new(1), vec![], 0);
+        let (mut steer, mut out, mut moved) = (Steer::new(1, Rate::FILE), vec![], 0);
         let mut frame = [[0.; 2]];
         while let Some(n) = steer.next(speed(out.len()), &mut rx, &mut frame) {
             moved += n;
@@ -199,7 +205,7 @@ mod tests {
         let input = tone(9_000, 997.);
         let other = |i: usize| input[i].map(|x| x * -0.5);
         let queue = rtrb::RingBuffer::<Frame>::new(input.len() * 2);
-        let ((mut tx, mut rx), mut steer) = (queue, Steer::new(2));
+        let ((mut tx, mut rx), mut steer) = (queue, Steer::new(2, Rate::FILE));
         let (mut sent, mut out) = (0, 0);
         let mut one = [[0.; 2]; 2];
         while out < 8_000 {

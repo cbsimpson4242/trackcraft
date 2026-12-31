@@ -231,7 +231,7 @@ impl Plan {
         let span = Span {
             start: zero,
             from: 0,
-            to: 2 * MAX_FRAMES,
+            to: 2 * self.rate().most(),
             cycle: 0,
             straight: true,
             song: Song::default(),
@@ -246,6 +246,7 @@ impl Plan {
             moving: self.moving.clone(),
             seed: hash(self.seed, 0x0FE2),
             bpm: self.bpm,
+            rate: self.rate(),
             flow,
             chords: chords.collect(),
             keys: self.keys(&span, &timing),

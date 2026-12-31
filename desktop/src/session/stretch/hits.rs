@@ -86,7 +86,7 @@ impl Renderer {
         part: &Part,
         mut emit: impl FnMut(&[f32]) -> Result<()>,
     ) -> Result<()> {
-        let size = sizes(RATE);
+        let size = sizes(recipe.rate.hz());
         let set = recipe.style.cutting;
         let clock = Clock::new(recipe, part);
         let sinc = self.sincs.get(clock.fastest());
@@ -95,7 +95,7 @@ impl Renderer {
         let kept = (span * set.keep as f64 / 100.).max(size.least.min(span));
         let whole = end == span && kept >= span;
         let fills = set.after != After::Fade && kept < end;
-        let fade = recipe.style.fade as f64 * RATE as f64 / 1000.;
+        let fade = recipe.style.fade as f64 * recipe.rate.f64() / 1000.;
         let fade = fade.max(size.lead as f64 * 2.);
         // Frames of the output over which the sound goes.
         let (from, to) = if set.after == After::Fade {

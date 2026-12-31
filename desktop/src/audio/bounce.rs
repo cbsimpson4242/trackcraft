@@ -17,14 +17,14 @@ use std::io::{Read, Seek, SeekFrom, Write};
 
 /// Quieter than -100 dB counts as silence behind the end.
 const SILENCE: f32 = 1e-5;
-/// Echoes may lie this far apart before a tail is taken to be over.
-const HOLD: u64 = 4 * RATE as u64;
-/// The longest tail, unless a plug-in asks for more.
-pub const CEILING: u64 = 30 * RATE as u64;
+/// Echoes may lie so many seconds apart before a tail is taken to be over.
+const HOLD: u64 = 4;
+/// The longest tail in frames of a project, unless a plug-in asks for more.
+pub const CEILING: u64 = 30 * session::RATE as u64;
 /// Two rounds of a loop that differ by less sound the same.
 const SAME: f32 = 1. / 131_072.;
-/// How long a loop has to settle that never repeats itself.
-const SETTLE: u64 = 20 * RATE as u64;
+/// How many seconds a loop has to settle that never repeats itself.
+const SETTLE: u64 = 20;
 
 /// A slot has no place in the song, which is all that hardware has played.
 pub const NO_SLOTS: &str = "Hardware plays the song in real time, but not a slot. Bounce the slot \
@@ -102,6 +102,7 @@ impl Print {
     }
 }
 pub struct Printed {
+    pub own: Rate,
     pub tape: Tape,
     pub prints: Vec<Print>,
 }
@@ -660,9 +661,10 @@ impl<'a> Hand<'a> {
         }
         Ok(())
     }
-    fn finish(mut self) -> Result<Printed> {
+    fn finish(mut self, own: Rate) -> Result<Printed> {
         self.out.flush()?;
         Ok(Printed {
+            own,
             tape: self.tape,
             prints: self.prints,
         })
@@ -698,7 +700,7 @@ pub fn take(
     progress.step(Stage::Render, share.done, share.total)?;
     let mut s = s.awake().into_owned();
     open(&mut s, taps);
-    let hold = HOLD.max(hosted::longest(&s, false));
+    let hold = (HOLD * s.rate.u64()).max(hosted::longest(&s, false));
     let hands = taps.iter().map(|t| Hand::new(&t.cuts, dir, hold));
     let mut hands = hands.collect::<Result<Vec<_>>>()?;
     let wired = taps.iter().map(|t| wired(&s, t));
@@ -716,7 +718,7 @@ pub fn take(
     let ports = taps.iter().map(|t| Port::new(&mut g, &s, t));
     let mut ports = ports.collect::<Result<Vec<_>>>()?;
     // Everything late has to come out as well, and most tails end earlier.
-    let end = (length(taps) + g.behind()).min(MAX_FRAMES);
+    let end = (length(taps) + g.behind()).min(s.rate.most());
     g.cursor = Transport::new(0..end as i64).map_err(|_| anyhow!("Invalid bounce length"))?;
     let mut buf = [[0.; 2]; BLOCK];
     let mut pcm = Vec::with_capacity(BLOCK * 2);
@@ -737,7 +739,7 @@ pub fn take(
             hand.take(first, &pcm)?;
         }
     }
-    hands.into_iter().map(Hand::finish).collect()
+    hands.into_iter().map(|h| h.finish(s.rate)).collect()
 }
 impl Graph {
     /// More frames than anything in it is late by.
@@ -786,7 +788,7 @@ pub fn take_slot(
     ensure!(wired(&s, &tap)?.is_empty(), NO_SLOTS);
     let clip = s.tracks[track].lane.slot(slot).cloned();
     let clip = clip.context("Choose a slot with a clip")?;
-    let motion = session::launcher::Motion::new(&clip, s.bpm_at(0));
+    let motion = session::launcher::Motion::new(&clip, s.bpm_at(0), s.rate);
     let (a, b) = clip.loop_range();
     let looped = clip.cue().looped;
     let entry = motion.entry();
@@ -794,13 +796,13 @@ pub fn take_slot(
     // Raw sound of a loop is the same every time round, unless notes ring.
     let limit = match (looped, tail) {
         (true, Some(_)) => {
-            let rounds = (2..=4096).find(|&n| turns(n) >= SETTLE).unwrap_or(4096);
+            let rounds = (2..=4096).find(|&n| turns(n) >= SETTLE * s.rate.u64()).unwrap_or(4096);
             turns(rounds.max(3))
         }
         (true, None) => turns(if entry > a { 2 } else { 1 }),
         (false, tail) => clip.len - entry + tail.unwrap_or(0).max(1),
     };
-    let limit = limit.min(MAX_FRAMES);
+    let limit = limit.min(s.rate.most());
     let cut = Cut {
         from: 0,
         to: if looped { limit } else { clip.len - entry },
@@ -816,7 +818,7 @@ pub fn take_slot(
     } else {
         cut
     }];
-    let hold = HOLD.max(hosted::longest(&s, false));
+    let hold = (HOLD * s.rate.u64()).max(hosted::longest(&s, false));
     let mut hand = Hand::new(&cuts, dir, hold)?;
     let mut g = Graph::new(&s, 0, false)?;
     g.pool = pool::Pool::offline(pool::threads());
@@ -824,7 +826,7 @@ pub fn take_slot(
     g.open_with(Some((Some(track), slot)), &tx);
     let mut port = Port::new(&mut g, &s, &tap)?;
     // Its tail may reach further than the song.
-    g.end = g.end.max(limit + g.behind()).min(MAX_FRAMES);
+    g.end = g.end.max(limit + g.behind()).min(s.rate.most());
     let mut buf = [[0.; 2]; BLOCK];
     let mut pcm = Vec::with_capacity(BLOCK * 2);
     let mut rounds = 1;
@@ -852,7 +854,7 @@ pub fn take_slot(
     hand.out.flush()?;
     let tape = hand.tape.clone();
     if !looped {
-        let mut out = hand.finish()?;
+        let mut out = hand.finish(s.rate)?;
         let print = out.prints.first_mut().context("Nothing was played")?;
         if entry > 0 {
             // What comes before the entry is never heard.
@@ -901,10 +903,11 @@ pub fn take_slot(
         let last = read(&tape, start + have - 1, 1)?;
         parts.push(append(&tape, &last)?);
     }
-    if !steady && tail.is_some() && rounds > 1 && size > 2 * BLEND && start >= BLEND {
+    let blend = s.rate.long(BLEND);
+    if !steady && tail.is_some() && rounds > 1 && size > 2 * blend && start >= blend {
         // It never repeats itself. Its end turns into what came before its
         // beginning, so that the seam is as smooth as live play.
-        let n = BLEND.min(have);
+        let n = blend.min(have);
         let mut end = read(&tape, start + have - n, n)?;
         let before = read(&tape, start - n, n)?;
         for (k, (x, y)) in end
@@ -924,6 +927,7 @@ pub fn take_slot(
     }
     parts.retain(|p| p.1 > 0);
     Ok(Printed {
+        own: s.rate,
         tape,
         prints: vec![Print {
             from: 0,
@@ -976,7 +980,7 @@ pub fn save(
     spec: mastering::Spec,
     progress: &Progress,
 ) -> Result<mastering::Report> {
-    mastering::write(path, spec, print.len(), progress, |out| {
+    mastering::write(path, spec, (print.len(), printed.own), progress, |out| {
         printed.each(print, |pcm| out(pcm))
     })
 }

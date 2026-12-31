@@ -27,7 +27,9 @@ use std::sync::OnceLock;
 /// Most connectors of one device.
 pub const SLOTS: usize = 4;
 /// Longest time that a voltage can be sent sooner or later, in frames.
-pub const SHIFT: usize = RATE as usize / 10;
+pub fn most(rate: Rate) -> usize {
+    rate.usize() / 10
+}
 
 /// Settings of a device that say which channels its voltages go to, in the
 /// order of its slots.
@@ -49,18 +51,18 @@ pub fn sends(kind: Kind) -> bool {
     !outlets(kind).is_empty()
 }
 /// Frames that the voltages of a device are to be later than the mix.
-fn shift(m: &Module) -> i32 {
+fn shift(m: &Module, rate: Rate) -> i32 {
     match m.kind {
-        Kind::VoltClock => frames(m.params[clock::OFFSET_AT]),
+        Kind::VoltClock => frames(m.params[clock::OFFSET_AT], rate),
         // It writes everything that much behind the notes.
-        Kind::VoltSynth => -(synth::gap(&m.params, crate::session::Rate::FILE) as i32),
+        Kind::VoltSynth => -(synth::gap(&m.params, rate) as i32),
         _ => 0,
     }
 }
 /// An offset in milliseconds as whole frames.
-pub fn frames(ms: f32) -> i32 {
-    let most = SHIFT as f32;
-    (ms * RATE as f32 / 1000.).round().clamp(-most, most) as i32
+pub fn frames(ms: f32, rate: Rate) -> i32 {
+    let most = most(rate) as f32;
+    (ms * rate.f32() / 1000.).round().clamp(-most, most) as i32
 }
 
 /// One voltage that leaves the computer.
@@ -97,7 +99,7 @@ pub fn leads(s: &Session) -> Vec<Lead> {
                 slot: slot as u8,
                 param: at.unwrap_or(0),
                 jack,
-                shift: shift(m),
+                shift: shift(m, s.rate),
                 ahead: m.kind == Kind::VoltSynth && synth::hears(&m.params),
                 sound: false,
             }));
@@ -151,6 +153,7 @@ struct Wire {
 /// What a device that makes voltages shares with the thread that makes the mix.
 /// It outlives the device when an edit builds that again.
 pub struct Hub {
+    rate: Rate,
     owner: Owner,
     way: Way,
     seat: Seat,
@@ -197,7 +200,7 @@ impl Hub {
             };
             // With room for a plug-in that takes longer from now on.
             let ring = w.ring.get_or_init(|| {
-                let n = (lead + SHIFT + bay::HEAD).next_power_of_two();
+                let n = (lead + most(self.rate) + bay::head(self.rate)).next_power_of_two();
                 (0..n).map(|_| AtomicU32::new(0)).collect()
             });
             let most = ring.len() - 2 * BLOCK;
@@ -283,6 +286,7 @@ impl Volts {
                 Some(i) => &mut hubs[i],
                 None => {
                     hubs.push(Hub {
+                        rate: s.rate,
                         owner: l.owner,
                         way: l.way,
                         seat: l.seat,
@@ -361,6 +365,7 @@ mod tests {
     #[test]
     fn a_voltage_waits_for_the_mix_and_leaves_nothing_behind() {
         let hub = Hub {
+            rate: Rate::FILE,
             owner: Owner::Track(0),
             way: Way::default(),
             seat: Seat::Device,

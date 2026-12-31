@@ -220,7 +220,7 @@ impl Graph {
         );
         desk.run(&self.spans, frames);
         let desk = &*desk;
-        let solo = mixer.soloed();
+        let (solo, ease) = (mixer.soloed(), self.ease);
         let strips = mixer.strips().context("This mix cannot be shared")?;
         {
             let stage = router
@@ -277,7 +277,7 @@ impl Graph {
                                 Some(stage) => stage.track(i),
                                 None => (*strips.at(i)).stem(frames),
                             };
-                            add_groups(&tracks, members, &mut *groups.at(0), frames, stem);
+                            add_groups(&tracks, members, (&mut *groups.at(0), ease), frames, stem);
                         }
                         Unit::Rest(i) => {
                             if let Some(stage) = stage {
@@ -389,7 +389,7 @@ fn render(
 unsafe fn add_groups<'a>(
     tracks: &Lent<'_, Source>,
     members: &[usize],
-    groups: &mut [Group],
+    (groups, ease): (&mut [Group], [f32; 2]),
     frames: usize,
     stem: impl Fn(usize) -> &'a [f32],
 ) {
@@ -402,7 +402,7 @@ unsafe fn add_groups<'a>(
             s.add_to(groups, &stem(i)[..frames * 2]);
         }
     }
-    groups.iter_mut().for_each(|g| g.follow(frames));
+    groups.iter_mut().for_each(|g| g.follow(frames, ease));
     for &i in members {
         (*tracks.at(i)).take_gain(groups, frames);
     }

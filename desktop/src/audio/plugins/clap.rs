@@ -4,7 +4,7 @@ use super::{
     editor::{self, View},
     helper::{
         fits, in_order, text, Block, Bus, Clock, Effect, Library, Midi, News, Note, Nudge, Opened,
-        Output, Wanted, LAYOUT, MAX_BUSES, RATE,
+        Output, Wanted, LAYOUT, MAX_BUSES,
     },
     long::Long,
     offers::{Item, Mark as Shown, Offers, Purpose, Tell},
@@ -1082,8 +1082,9 @@ impl Clap {
         unsafe {
             self.room.restart.store(false, SeqCst);
             self.try_ports();
-            voice.active = ((*self.fx).activate)(self.fx, RATE, 1, MAX_FRAMES as u32) != 0;
-            ensure!(voice.active, "The plugin cannot run at 48 kHz");
+            let rate = self.wanted.get().rate;
+            voice.active = ((*self.fx).activate)(self.fx, rate.f64(), 1, MAX_FRAMES as u32) != 0;
+            ensure!(voice.active, "The plugin cannot run at {}", rate.name());
             AUDIO.set(true);
             voice.running = ((*self.fx).start)(self.fx) != 0;
             AUDIO.set(false);
@@ -1384,7 +1385,10 @@ impl Effect for Clap {
         if let Some(mode) = self.extension::<RenderMode>(c"clap.render") {
             unsafe { ((*mode).set)(self.fx, wanted.offline.into()) };
         }
-        self.wanted.set(wanted);
+        let was = self.wanted.replace(wanted);
+        if was.rate != wanted.rate {
+            return self.rested(|| Ok(()));
+        }
         match self.ports_differ(wanted) {
             Some(true) => self.rested(|| Ok(()))?,
             Some(false) => {
@@ -1503,7 +1507,7 @@ impl Effect for Clap {
                 | u32::from(clock.recording) << 5
                 | u32::from(clock.cycle.is_some()) << 6,
             beats: time(clock.beats()),
-            seconds: time(clock.frame as f64 / RATE),
+            seconds: time(clock.frame as f64 / clock.rate.f64()),
             tempo: clock.bpm,
             tempo_inc: clock.rise,
             loop_start_beats: time(from.0),

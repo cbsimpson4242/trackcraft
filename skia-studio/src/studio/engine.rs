@@ -50,7 +50,7 @@ impl Engine {
         if total <= 0. {
             return ("–".into(), 0.);
         }
-        let micros = load * audio::load::block().as_secs_f32() * 1e6;
+        let micros = load * self.last.lasts.as_secs_f32() * 1e6;
         let share = load / total;
         (format!("{:.0}% • {micros:.0} µs", share * 100.), share)
     }

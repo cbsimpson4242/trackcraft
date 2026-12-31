@@ -1866,7 +1866,7 @@ mod tests {
         assert_eq!((value(&a), a.undo.len()), (name, undo + 1));
         // Its chords are held out to live keys.
         a.cursor = 0;
-        a.midi.idle_cue = Some(audio::audition::Cue::pair(RATE).0);
+        a.midi.idle_cue = Some(audio::audition::Cue::pair(RATE, session::Rate::FILE).0);
         a.fx_board();
         let list = a.midi.fx.chords.as_ref().unwrap().2.clone();
         assert!(!list.is_empty());

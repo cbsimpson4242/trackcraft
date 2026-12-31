@@ -37,6 +37,8 @@ fn wired(s: &Session) -> bool {
 }
 
 pub(in crate::audio) struct Desk {
+    /// Of the mix.
+    rate: Rate,
     pub feeds: Vec<Feed>,
     pub stats: Arc<Stats>,
     ports: Vec<Jack>,
@@ -50,6 +52,7 @@ impl Desk {
     /// For a device with nothing but one stereo output.
     pub fn plain(s: &Session) -> Self {
         Self {
+            rate: s.rate,
             feeds: vec![Feed::Master],
             stats: Default::default(),
             ports: ports(s),
@@ -62,6 +65,7 @@ impl Desk {
     /// The same for another playback that goes on in the same queue, if it can.
     pub fn twin(&self, s: &Session) -> Option<Self> {
         (!self.bound() && self.fits(s)).then(|| Self {
+            rate: s.rate,
             feeds: self.feeds.clone(),
             stats: Default::default(),
             ports: self.ports.clone(),
@@ -127,7 +131,7 @@ impl Desk {
         };
         let lead = graph.lead() as u64;
         // A note at the very start has to get to its port before it is due.
-        let early = if crane.bay.plays() { NOTICE } else { 0 };
+        let early = if crane.bay.plays() { self.rate.long(NOTICE) } else { 0 };
         // Nor is a voltage lost that a late plug-in has made ahead of it.
         let wired = graph.sources.iter().filter(|s| !s.hubs.is_empty());
         let ahead = wired.map(|s| s.ahead()).max().unwrap_or(0);
@@ -147,9 +151,10 @@ impl Desk {
     }
     pub fn strands(&self, rate: u32) -> Strands {
         let feeds = self.feeds[1..].to_vec();
+        let own = self.rate.hz();
         Strands {
             bufs: vec![[[0.; 2]; BLOCK]; feeds.len()],
-            convert: feeds.iter().map(|_| Resampler::new(RATE, rate)).collect(),
+            convert: feeds.iter().map(|_| Resampler::new(own, rate)).collect(),
             fold: if self.fold {
                 self.ports.clone()
             } else {

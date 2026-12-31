@@ -36,6 +36,8 @@ pub struct Launch {
     /// Where the clip starts to play, and the tempo it keeps.
     pub from: u64,
     pub bpm: Bpm,
+    /// At which its frames are counted.
+    pub rate: Rate,
     /// Where in the clip the current play of its notes began, and the plays
     /// before that one. A launch starts to count from nothing.
     pub open: u64,
@@ -61,7 +63,7 @@ impl Launch {
     /// Start from another place in the clip.
     fn seek(&mut self, from: u64) {
         let Some(clip) = &self.clip else { return };
-        let motion = Motion::new(clip, self.bpm);
+        let motion = Motion::new(clip, self.bpm, self.rate);
         self.from = motion.adopt(from);
         self.open = motion.open(self.from, 0);
         (self.cycle, self.joins, self.sought) = (0, false, true);
@@ -192,6 +194,7 @@ pub(super) struct Ramp {
     pub out: bool,
     /// For two versions of the same sound, which add up in amplitude.
     pub even: bool,
+    pub rate: Rate,
 }
 type Ramps = [Option<Ramp>; 2];
 impl Ramp {
@@ -201,10 +204,11 @@ impl Ramp {
             return Edge {
                 at: 0,
                 out: self.out,
+                rate: self.rate,
             }
             .gain(frame);
         }
-        let x = ((frame as f32 + 0.5) / BLEND as f32).min(1.);
+        let x = ((frame as f32 + 0.5) / self.rate.long(BLEND) as f32).min(1.);
         if self.out {
             1. - x
         } else {
@@ -369,6 +373,7 @@ struct Tail {
 
 pub(super) struct Deck {
     track: usize,
+    rate: Rate,
     /// Performance frames minus timeline frames.
     pub shift: u64,
     /// Everything before this frame has been decided.
@@ -430,6 +435,7 @@ impl Deck {
     ) -> Self {
         Self {
             track,
+            rate: s.rate,
             shift: 0,
             time: start,
             begin: start,
@@ -542,7 +548,7 @@ impl Deck {
     /// Where the clip that plays at `frame` has got to by then.
     fn position(&self, frame: u64) -> Option<At> {
         if let Some(e) = self.pending.iter().rev().find(|e| e.frame < frame) {
-            let motion = Motion::new(e.clip.as_ref()?, e.bpm);
+            let motion = Motion::new(e.clip.as_ref()?, e.bpm, e.rate);
             return reached(&motion, e.turn(), frame - e.frame);
         }
         match &self.state {
@@ -562,11 +568,12 @@ impl Deck {
             first: frame,
             stop,
             bpm,
+            rate: self.rate,
             hard: frame <= self.begin,
             ..Launch::default()
         };
         if let Some(c) = &clip {
-            let motion = Motion::new(c, bpm);
+            let motion = Motion::new(c, bpm, self.rate);
             e.from = motion.entry();
             e.open = e.from;
             if let Some(at) = replaced.filter(|_| c.cue().legato) {
@@ -647,7 +654,7 @@ impl Deck {
             comment: String::new(),
             ..c.clone()
         };
-        let motion = Motion::new(new, v.bpm);
+        let motion = Motion::new(new, v.bpm, self.rate);
         if motion == v.motion && bare(new) == bare(&v.clip) {
             return None;
         }
@@ -771,7 +778,7 @@ impl Deck {
         }
         let was = (e.turn(), e.frame, e.first);
         if let Some(c) = e.clip.clone().filter(|_| e.slot.is_some()) {
-            let motion = Motion::new(&c, e.bpm);
+            let motion = Motion::new(&c, e.bpm, e.rate);
             let entry = motion.entry();
             if c.cue().legato && !e.sought {
                 // A next action may have come between queueing and now.
@@ -814,7 +821,7 @@ impl Deck {
         self.past.push_back((e.frame, self.state.clone()));
         self.state = match (e.slot, e.clip) {
             (Some(slot), Some(clip)) => {
-                let motion = Motion::new(&clip, e.bpm);
+                let motion = Motion::new(&clip, e.bpm, e.rate);
                 let mut v = Voice {
                     slot,
                     motion,
@@ -1013,7 +1020,8 @@ impl Deck {
             let at = self.time;
             self.time = self.advance(at, end, None).max(at + 1);
         }
-        self.tails.retain(|t| t.since + BLEND > end);
+        let blend = self.rate.long(BLEND);
+        self.tails.retain(|t| t.since + blend > end);
     }
     /// Add frames `from..to` to `dst`. No transition lies between them.
     #[allow(clippy::too_many_arguments)]
@@ -1031,16 +1039,18 @@ impl Deck {
         let state = back.map_or(&self.state, |p| &p.1);
         let rise = self.rise.map(|at| (at, self.even));
         let rise = rise.filter(|r| r.0 <= from);
-        if rise.is_some_and(|(at, _)| at + BLEND <= from) {
+        let (rate, blend) = (self.rate, self.rate.long(BLEND));
+        if rise.is_some_and(|(at, _)| at + blend <= from) {
             self.rise = None;
         }
         let ramps = |at: u64| -> Ramps {
-            let ramp = rise.filter(|(since, _)| at < since + BLEND);
+            let ramp = rise.filter(|(since, _)| at < since + blend);
             [
                 ramp.map(|(since, even)| Ramp {
                     age: at.saturating_sub(since),
                     out: false,
                     even,
+                    rate,
                 }),
                 None,
             ]
@@ -1061,7 +1071,7 @@ impl Deck {
         };
         span.lay(state, notes, ramps)?;
         for tail in &mut self.tails {
-            let end = (tail.since + BLEND).min(to);
+            let end = (tail.since + blend).min(to);
             let yet = tail.since > from;
             if end <= from || yet || matches!(tail.state, State::Stopped) {
                 continue;
@@ -1072,11 +1082,13 @@ impl Deck {
                         age: at.saturating_sub(since),
                         out: false,
                         even: false,
+                        rate,
                     }),
                     Some(Ramp {
                         age: at.saturating_sub(tail.since),
                         out: true,
                         even: tail.even,
+                        rate,
                     }),
                 ]
             };
@@ -1097,7 +1109,7 @@ impl Deck {
             }
             .lay(&tail.state, None, ramps)?;
         }
-        self.tails.retain(|t| t.since + BLEND > to);
+        self.tails.retain(|t| t.since + blend > to);
         Ok(())
     }
 
@@ -1248,7 +1260,7 @@ impl Deck {
             let at = self.timeline(v.at);
             tempo::at(&self.sections, at).bpm_at(at)
         };
-        let motion = Motion::new(&clip, bpm);
+        let motion = Motion::new(&clip, bpm, self.rate);
         if self.waited == Some(true) {
             return self.renew_round(clip, motion, bpm, old);
         }

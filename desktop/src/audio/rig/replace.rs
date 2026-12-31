@@ -3,13 +3,15 @@
 //! track plays by itself comes over a threshold, on that very frame.
 //!
 //! How loud a stroke is shows only a moment later, so the detector looks on for
-//! `LOOK` frames before it says so. The track reads that much further ahead,
+//! some frames before it says so. The track reads that much further ahead,
 //! together with the latency of the chains, and everything is in time again.
 use super::*;
 use session::notefx::{hash, Told};
 
-/// Frames in which a stroke shows how loud it is.
-pub(super) const LOOK: usize = 128;
+/// Frames in which a stroke shows how loud it is, in whole ticks.
+pub(super) fn look(rate: Rate) -> usize {
+    rate.of(128).next_multiple_of(automation::TICK as usize)
+}
 /// Settings behind the gain.
 pub(super) const MIX: usize = 1;
 const THRESHOLD: usize = 2;
@@ -56,6 +58,7 @@ impl Poles {
     }
 }
 pub(super) struct Replacer {
+    rate: Rate,
     lines: Vec<Line>,
     values: [f32; COUNT],
     state: State,
@@ -69,13 +72,14 @@ pub(super) struct Replacer {
     pub told: Vec<Told>,
 }
 impl Replacer {
-    pub fn new(rig: &Rig, lines: &mut Vec<Line>) -> Self {
+    pub fn new(rig: &Rig, lines: &mut Vec<Line>, rate: Rate) -> Self {
         let specs = rig.specs();
         let line = |k: usize| {
             let rest = specs[k].norm(rig.params[k]);
-            automation::one(lines, Param::Rig(k as u8), rest)
+            automation::one(lines, Param::Rig(k as u8), rest, rate)
         };
         Self {
+            rate,
             lines: (MIX..COUNT).map(line).collect(),
             values: std::array::from_fn(|k| rig.params[k]),
             state: State::Rest,
@@ -106,8 +110,10 @@ impl Replacer {
     /// Listen to some frames of the timeline and note who is struck.
     pub fn listen(&mut self, start: u64, shift: u64, pcm: &[f32]) {
         self.told.clear();
-        let fall = (-1. / (0.012 * RATE as f32)).xexp();
-        let pole = |hz: f32| 1. - (-std::f32::consts::TAU * hz / RATE as f32).xexp();
+        let rate = self.rate.f32();
+        let fall = (-1. / (0.012 * rate)).xexp();
+        let pole = |hz: f32| 1. - (-std::f32::consts::TAU * hz / rate).xexp();
+        let look = look(self.rate) as u64;
         let mut next = start;
         let [mut over, mut low, mut high, mut hold] = [0.; 4];
         for (i, f) in pcm.chunks_exact(2).enumerate() {
@@ -124,7 +130,7 @@ impl Replacer {
                     hz if hz >= 19_900. => 1.,
                     hz => pole(hz),
                 };
-                hold = (self.values[HOLD] * RATE as f32 / 1_000.).round();
+                hold = (self.values[HOLD] * rate / 1_000.).round();
             }
             let mut now = 0f32;
             for (side, x) in f.iter().enumerate() {
@@ -147,7 +153,7 @@ impl Replacer {
                 State::Struck(since, peak) => {
                     let peak = peak.max(now);
                     self.state = State::Struck(since, peak);
-                    if frame >= since + LOOK as u64 {
+                    if frame >= since + look {
                         let id = hash(0x5E9A, frame);
                         self.tell(frame, id, Some(peak));
                         self.state = State::Held(frame, id);

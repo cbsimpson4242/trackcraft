@@ -35,7 +35,7 @@ impl Playback {
             },
             ..roll
         };
-        Self::simulated_roll(s, start, cycle, RATE, None, roll)
+        Self::simulated_roll(s, start, cycle, s.rate.hz(), None, roll)
     }
     pub fn simulated(s: &Session, start: u64, cycle: bool, rate: u32) -> Result<(Self, Output)> {
         Self::simulated_with(s, start, cycle, rate, None)
@@ -77,7 +77,7 @@ impl Playback {
 pub struct Mouth(takes::Ear);
 impl takes::Line {
     pub fn simulated(rate: u32, channels: usize) -> (Self, Mouth) {
-        let (line, ear) = Self::new(rate, channels);
+        let (line, ear) = Self::new(rate, channels, Rate::FILE);
         (line, Mouth(ear))
     }
 }
@@ -203,9 +203,10 @@ impl Recording {
     pub fn simulated(dir: &Path, rate: u32) -> Result<(Self, Input)> {
         let (capture, receivers) = Self::capture(rate, 0, 2, None);
         let stats = capture.stats.clone();
-        let (paths, workers) = Self::write(dir, receivers, rate, &stats)?;
+        let (paths, workers) = Self::write(dir, receivers, (rate, Rate::FILE), &stats)?;
         let take = Self {
             rate,
+            own: Rate::FILE,
             monitor: None,
             start: 0,
             path: paths[0].clone(),

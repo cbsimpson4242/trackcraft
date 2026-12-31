@@ -179,7 +179,8 @@ struct Gains {
     cue: f32,
     blend: f32,
 }
-/// Frames over which another curve of the crossfader takes over.
+/// Frames over which another curve of the crossfader takes over, at the rate of
+/// files.
 const TURN: u32 = 480;
 
 /// The same while the graph runs.
@@ -188,6 +189,7 @@ pub(super) struct Desk {
     law: Law,
     /// The curve before this one, and how long it is still heard.
     was: (Law, u32),
+    turn: u32,
     pub engine: Option<Box<Engine>>,
     /// Gains of the last frames, by how many have come before them.
     past: Box<[Gains]>,
@@ -208,7 +210,7 @@ impl Desk {
             let param = Master::PARAMS[i].clone();
             match lines.iter().position(|l| l.param == param) {
                 Some(at) => lines.remove(at),
-                None => Line::fixed(param, rest[i]),
+                None => Line::fixed(param, rest[i], s.rate),
             }
         };
         let gains = Gains {
@@ -218,6 +220,7 @@ impl Desk {
         };
         let own = [find(0), find(1), find(2)];
         let mut desk = Self {
+            turn: s.rate.of(TURN as usize) as u32,
             trims: Bank::new(s, lead, &mut lines),
             lines: own,
             law,
@@ -253,7 +256,7 @@ impl Desk {
         self.was = if self.law == old.law {
             old.was
         } else {
-            (old.law, TURN)
+            (old.law, self.turn)
         };
         self.made = old.made;
         for back in 1..=self.past.len() {
@@ -270,7 +273,7 @@ impl Desk {
             }
         }
         if self.law != law {
-            self.was = (self.law, TURN);
+            self.was = (self.law, self.turn);
             self.law = law;
         }
     }
@@ -297,7 +300,7 @@ impl Desk {
                         let [fade, cue, blend] = [read(0), read(1) * 2., read(2)];
                         let mut sides = self.law.gains(fade);
                         if self.was.1 > 0 {
-                            let t = self.was.1 as f32 / TURN as f32;
+                            let t = self.was.1 as f32 / self.turn as f32;
                             let old = self.was.0.gains(fade);
                             sides = [0, 1].map(|i| sides[i] + (old[i] - sides[i]) * t);
                             self.was.1 -= 1;

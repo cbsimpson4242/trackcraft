@@ -592,7 +592,7 @@ impl Studio {
         } else {
             None
         };
-        match Recording::start(&dir, self.cursor, self.tools.monitor) {
+        match Recording::start(&dir, self.cursor, self.tools.monitor, self.session.rate) {
             Ok(r) => {
                 self.playback = backing;
                 self.message(format!("Recording • {}", r.path.display()));

@@ -109,8 +109,8 @@ struct Pace {
     flow: Option<Flow>,
 }
 impl Pace {
-    fn per(bpm: Bpm) -> f64 {
-        bpm.f64() * PPQ_TIME as f64 / (60. * RATE as f64)
+    fn per(bpm: Bpm, rate: Rate) -> f64 {
+        bpm.f64() * PPQ_TIME as f64 / (60. * rate.f64())
     }
     /// The time at a frame, and the frame at a time, between whole ones.
     fn time(&self, frame: f64) -> f64 {
@@ -143,6 +143,7 @@ impl Pace {
 /// A patch at work.
 pub(super) struct Speaker {
     engine: modular::Engine,
+    rate: Rate,
     place: u64,
     /// How late notes are when they get here. The patch itself knows nothing
     /// of it: its frames are those of the clip.
@@ -188,17 +189,19 @@ impl Speaker {
         if !p.speaks() {
             return None;
         }
-        let mut engine = modular::Engine::speaking(p, bpm, crate::session::Rate::FILE).ok()?;
+        let rate = clock.rate;
+        let mut engine = modular::Engine::speaking(p, bpm, rate).ok()?;
         engine.vary(seed);
         let flow = clock.flow.clone();
         Some(Self {
             engine,
+            rate,
             place,
             late: clock.late,
             map: flow.as_ref().map_or(vec![], Flow::own),
             section: usize::MAX,
             pace: Pace {
-                per: Pace::per(bpm),
+                per: Pace::per(bpm, rate),
                 from: (0., 0.),
                 flow,
             },
@@ -252,7 +255,7 @@ impl Speaker {
     }
     /// Playback goes on from here, so only the last seconds before it count.
     pub fn skip(&mut self, to: Time) {
-        let warm = (WARM * RATE as f64) as u64;
+        let warm = (WARM * self.rate.f64()) as u64;
         self.skip = self.frame_of(to).saturating_sub(warm);
     }
     pub fn dial(&mut self, e: Event) {
@@ -291,7 +294,7 @@ impl Speaker {
     pub fn pace(&mut self, bpm: Bpm) {
         let frame = self.frame as f64;
         self.pace.from = (frame, self.pace.time(frame));
-        self.pace.per = Pace::per(bpm);
+        self.pace.per = Pace::per(bpm, self.rate);
         let beats = self.pace.from.1 / PPQ_TIME as f64;
         self.engine.section(Section {
             beats,
@@ -300,7 +303,7 @@ impl Speaker {
             exact: frame,
             bpm,
             to: bpm,
-            ..Section::default()
+            ..Section::begin(self.rate)
         });
     }
     /// The frame that a time falls on, rounded as `Timing::frame` does.

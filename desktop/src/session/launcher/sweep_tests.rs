@@ -244,19 +244,19 @@ fn what_a_row_cannot_do_is_left_out() -> Result<()> {
 
 #[test]
 fn points_that_nobody_moved_stay_where_they_are() {
-    let bpm = Bpm::near(133.7);
+    let at = (Bpm::near(133.7), Rate::FILE);
     let mut x = moving(Param::Volume);
     x.curves[0].points = (0..9u64)
         .map(|k| Point::new(k * QUARTER / 3 + k, 0.5, Shape::Linear))
         .collect();
-    let shown = x.points(&Param::Volume, bpm).unwrap();
-    assert_eq!(x.kept(&Param::Volume, shown.clone(), bpm), x.curves[0].points);
+    let shown = x.points(&Param::Volume, at).unwrap();
+    assert_eq!(x.kept(&Param::Volume, shown.clone(), at), x.curves[0].points);
     // What lies behind a clip that was made shorter comes back with it.
     x.len = QUARTER;
-    let mut shown = x.points(&Param::Volume, bpm).unwrap();
-    shown.retain(|p| p.at <= x.frames(bpm));
+    let mut shown = x.points(&Param::Volume, at).unwrap();
+    shown.retain(|p| p.at <= x.frames(at));
     shown[1].value = 0.1;
-    let kept = x.kept(&Param::Volume, shown, bpm);
+    let kept = x.kept(&Param::Volume, shown, at);
     assert_eq!(kept.len(), 9);
     assert_eq!(kept[1].value, 0.1);
     assert!(kept.iter().zip(&x.curves[0].points).all(|(a, b)| a.at == b.at));

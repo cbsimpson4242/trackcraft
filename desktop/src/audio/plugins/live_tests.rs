@@ -593,7 +593,7 @@ fn vst3_plugins_do_all_of_this_as_well() -> Result<()> {
     drop((play, out));
 
     // Its own hand on its knob, a new state, and another latency.
-    assert_eq!(hand.rings(), u64::from(RATE) * 10);
+    assert_eq!(hand.rings(Rate::FILE), u64::from(RATE) * 10);
     let mut s = song(1, 300_000)?;
     let own = left(&render(&s)?);
     let seat = put(&mut s, track(0), &hand)?;

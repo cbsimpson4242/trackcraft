@@ -4,7 +4,7 @@
 //! what is shown is what will be heard without the engine having to say more
 //! than that a clip was launched.
 use super::{boundary, settle, Cue, Lap, Motion, Quantum};
-use crate::session::{follow, tempo, Section};
+use crate::session::{follow, tempo, Rate, Section};
 
 /// Waits that a changed setting is followed through at most.
 const PASSED: usize = 1024;
@@ -203,7 +203,7 @@ mod tests {
             c.next = Some(After::Next);
         });
         for (c, of) in [(grid, 4), (free, 3)] {
-            let motion = Motion::new(&c, 120);
+            let motion = Motion::new(&c, 120, Rate::FILE);
             let w = Wait {
                 at: 96_000,
                 since: 96_000,
@@ -223,7 +223,7 @@ mod tests {
                 c.beats = beats;
                 c.next = (beats > 0).then_some(After::Next);
             });
-            let motion = Motion::new(&c, 120);
+            let motion = Motion::new(&c, 120, Rate::FILE);
             let w = Wait::default();
             let due = ways.due(c.cue(), &motion, w);
             let got = w.count(c.cue(), &motion, due, 5 * 24_000 + 7);
@@ -243,7 +243,7 @@ mod tests {
             (c.plays, c.chance) = (4, 50);
             c.next = Some(After::Stop);
         });
-        let motion = Motion::new(&c, 120);
+        let motion = Motion::new(&c, 120, Rate::FILE);
         let mut w = Wait::default();
         let mut due = ways.due(c.cue(), &motion, w);
         for k in 1..20 {

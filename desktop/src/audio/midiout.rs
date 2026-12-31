@@ -14,7 +14,7 @@ use session::{control::Output, expression::Lane, rig::Way};
 
 pub mod letters;
 
-/// Frames between two looks at a controller that moves.
+/// Frames between two looks at a controller that moves, at the rate of files.
 const LOOK: u64 = 240;
 /// Pulses kept for a track that nobody collects from.
 const MOST: usize = 65_536;
@@ -73,6 +73,7 @@ pub(super) struct Tap {
     pub way: Way,
     /// Frames that the notes have to leave earlier.
     pub early: i64,
+    look: u64,
     dials: Vec<Dial>,
     out: Vec<Pulse>,
     /// Played in this block, and in the one before. A muted track is not.
@@ -82,14 +83,17 @@ pub(super) struct Tap {
     pub adopted: bool,
 }
 impl Tap {
-    pub fn new(track: usize, o: &Output, mut lines: Vec<Line>) -> Self {
+    pub fn new(track: usize, o: &Output, mut lines: Vec<Line>, rate: Rate) -> Self {
         let dials = o.controls.iter().map(|&(cc, value)| {
             let param = Param::Control(cc);
             let at = lines.iter().position(|l| l.param == param);
             let rest = value as f32 / 127.;
             Dial {
                 cc,
-                line: at.map_or_else(|| Line::fixed(param, rest), |i| lines.swap_remove(i)),
+                line: at.map_or_else(
+                    || Line::fixed(param, rest, rate),
+                    |i| lines.swap_remove(i),
+                ),
                 last: None,
             }
         });
@@ -99,6 +103,7 @@ impl Tap {
             device: 0,
             way: Way::default(),
             early: 0,
+            look: rate.long(LOOK),
             out: Vec::with_capacity(1024),
             pulled: false,
             silent: true,
@@ -106,17 +111,17 @@ impl Tap {
         }
     }
     /// One for each hardware instrument among the devices of a track.
-    pub fn outboard(track: usize, t: &session::Track) -> Vec<Self> {
+    pub fn outboard(track: usize, t: &session::Track, rate: Rate) -> Vec<Self> {
         if t.sequence().is_err() {
             return vec![];
         }
         // Each chain of a container has its own, and is told its way later.
         let way = Way::default();
-        let all = io::bay::within(automation::Owner::Track(track), way, &t.lane.sound);
+        let all = io::bay::within(automation::Owner::Track(track), way, &t.lane.sound, rate);
         let all = all.into_iter().filter(|s| s.notes.is_some());
         all.map(|spot| Self {
             device: spot.module as u32 + 1,
-            ..Self::new(track, &Output::default(), vec![])
+            ..Self::new(track, &Output::default(), vec![], rate)
         })
         .collect()
     }
@@ -163,7 +168,7 @@ impl Tap {
                     self.push(at, What::Control { cc, value });
                 }
             }
-            at = (at / LOOK + 1) * LOOK;
+            at = (at / self.look + 1) * self.look;
         }
         // Those of a note patch come on top.
         for &(at, cc, value) in &notes.controls {

@@ -477,7 +477,7 @@ fn any_rows_end_whatever_they_play_in_blocks_of_any_size() {
         let moving = Moving(all);
         let turn = |k: usize, t: Time| (hash(seed + k as u64, t as u64 / 9000) % 100) as f32 / 99.;
         let run = |step: Time| {
-            let mut engine = Engine::moving(&chain, seed, 120.into(), &moving, None);
+            let mut engine = Engine::moving(&chain, seed, (120.into(), Rate::FILE), &moving, None);
             engine.open(0);
             let mut input = events(&notes, true);
             input.push(Event::close(BAR_T * 2 * SUB));

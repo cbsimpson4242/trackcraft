@@ -102,7 +102,7 @@ impl Take {
 fn timing(s: &Session, t: &Track, clip: &Region, (from, spot): (u64, Spot)) -> Result<Timing> {
     let bpm = t.sequence()?.bpm;
     let lean = s.lean(t, clip).map(|g| g.on(from, spot));
-    Ok(Timing::new(bpm, t.lane.swing, lean))
+    Ok(Timing::new(bpm, t.lane.swing, lean, s.rate))
 }
 /// Swing and groove delay offbeats when notes are played. Move recorded ones
 /// the other way first, so they sound where they were played.
@@ -916,7 +916,7 @@ impl Studio {
             let Some((e, clip, slot)) = known else {
                 continue;
             };
-            let motion = Motion::new(clip, e.bpm);
+            let motion = Motion::new(clip, e.bpm, e.rate);
             let Some(step) = motion.at(e.from, from - e.frame) else {
                 continue;
             };

@@ -526,8 +526,8 @@ impl Sequence {
         self.frame_at(tick, swing, Rate::FILE)
     }
     /// The same in frames of another rate.
-    pub(crate) fn frame_at(&self, tick: u32, swing: u8, _rate: Rate) -> u64 {
-        let timing = notefx::Timing::new(self.bpm, swing, None);
+    pub(crate) fn frame_at(&self, tick: u32, swing: u8, rate: Rate) -> u64 {
+        let timing = notefx::Timing::new(self.bpm, swing, None, rate);
         timing.frame(tick as notefx::Time * notefx::SUB)
     }
     /// The inverse of `frame`, between ticks.

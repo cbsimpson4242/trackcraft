@@ -8,12 +8,12 @@
 //! this and never has it in it. Sends and buses belong to the mix, and the
 //! monitor goes to the output without them.
 use super::*;
-use session::{Bpm, Clip, Session, MAX_FRAMES};
+use session::{Bpm, Clip, Session};
 
 /// Blocks that may wait for the output. More than that is only delay.
 const AHEAD: usize = 4;
-/// How long a change of a gate takes, in frames.
-const FADE: f32 = 240.;
+/// How long a change of a gate takes, in frames at the rate of files.
+const FADE: usize = 240;
 
 /// A track that is listened to: the channels it takes, and whether they are
 /// heard now.
@@ -56,7 +56,7 @@ fn alone(s: &Session, track: usize) -> Result<Session> {
     let mut t = t.clone();
     t.lane = session::Lane {
         clips: vec![Clip {
-            start: MAX_FRAMES - 1,
+            start: s.rate.most() - 1,
             ..Clip::blank()
         }],
         slots: None,
@@ -86,6 +86,7 @@ fn alone(s: &Session, track: usize) -> Result<Session> {
             ..Default::default()
         },
         master: s.master,
+        rate: s.rate,
         ..Session::default()
     })
 }
@@ -168,10 +169,11 @@ impl Thru {
             known.push(own);
         }
         let (pipe, drain) = Pipe::new(picks, line.rate as usize / 4);
-        let (tx, speaker, _) = monitor(RATE, rate);
+        let own = line.own;
+        let (tx, speaker, _) = monitor(own.hz(), rate, own);
         let halt = Arc::new(AtomicBool::new(false));
         let (changes, news) = mpsc::channel();
-        let (from, stop) = (line.rate, halt.clone());
+        let (from, stop) = ((line.rate, own), halt.clone());
         let thread = thread::Builder::new().name("monitor".into());
         let worker = thread.spawn(move || run(drain, tx, all, news, from, stop))?;
         line.swap(THRU, Some(pipe))?;
@@ -251,13 +253,14 @@ fn run(
     mut tx: Producer<Frame>,
     mut all: Vec<Channel>,
     news: mpsc::Receiver<News>,
-    rate: u32,
+    (rate, own): (u32, Rate),
     halt: Arc<AtomicBool>,
 ) {
     let width = drain.width;
+    let step = 1. / own.of(FADE) as f32;
     // One converter for each two columns, as they come.
     let mut convert: Vec<Option<Resampler>> = (0..width.div_ceil(2))
-        .map(|_| Resampler::new(rate, RATE))
+        .map(|_| Resampler::new(rate, own.hz()))
         .collect();
     let mut heard = vec![];
     // Input at the rate of the timeline, by column.
@@ -303,7 +306,7 @@ fn run(
                 let goal = if c.gate.load(Relaxed) { 1. } else { 0. };
                 if let Some(feed) = &mut c.graph.sources[0].outside {
                     for (i, y) in feed.iter_mut().enumerate() {
-                        c.level += (goal - c.level).clamp(-1. / FADE, 1. / FADE);
+                        c.level += (goal - c.level).clamp(-step, step);
                         *y = c.columns.map(|k| waiting[k][i] * c.level);
                     }
                 }

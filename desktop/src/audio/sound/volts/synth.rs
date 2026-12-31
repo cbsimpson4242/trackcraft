@@ -83,7 +83,7 @@ pub fn gap(p: &[f32], rate: Rate) -> usize {
 }
 pub(in crate::audio::sound) fn latency(p: &[f32], rate: Rate) -> usize {
     let back = match hears(p) {
-        true => bay::latency(p[DELAY].round().max(0.) as usize),
+        true => bay::latency(p[DELAY].round().max(0.) as usize, rate),
         false => 0,
     };
     gap(p, rate) + back

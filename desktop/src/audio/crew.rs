@@ -34,7 +34,7 @@ impl Crew {
     pub fn hire(graph: &mut Graph) -> (Self, Meter) {
         let tracks = graph.sources.len();
         let buses = graph.router.as_ref().map_or(0, |r| r.len() - tracks);
-        let load = Arc::new(Load::new(tracks, buses));
+        let load = Arc::new(Load::new(tracks, buses, graph.rate));
         let costs = Arc::new(Costs::new(tracks, buses));
         let (tx, rx) = RingBuffer::new(8);
         graph.pool = Pool::live(pool::threads());

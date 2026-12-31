@@ -343,7 +343,7 @@ impl Default for Spec {
     fn default() -> Self {
         Self {
             format: Format::Wav,
-            rate: RATE,
+            rate: Rate::FILE.hz(),
             bits: 32,
             dither: Dither::Off,
             quality: Kbps(320),

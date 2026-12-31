@@ -237,10 +237,11 @@ type Seat = (session::rig::Way, u32);
 fn instruments(
     track: usize,
     t: &session::Track,
+    rate: session::Rate,
 ) -> impl Iterator<Item = (Seat, session::control::Output)> {
     let own = t.lane.midi.output.clone();
     let own = own.map(|o| ((session::rig::Way::default(), 0), o));
-    let spots = audio::io::bay::on_track(track, &t.lane).into_iter();
+    let spots = audio::io::bay::on_track(track, &t.lane, rate).into_iter();
     let devices = spots.filter_map(|s| Some(((s.way, s.module as u32 + 1), s.notes?)));
     own.into_iter().chain(devices)
 }
@@ -398,8 +399,9 @@ impl Studio {
         let ports = &self.control.ports;
         let fresh =
             |id: &String| !ports.setups.contains_key(id) && ports.known.iter().any(|p| p.id == *id);
+        let rate = self.now.session.rate;
         let named = self.now.session.tracks.iter();
-        let named = named.enumerate().flat_map(|(i, t)| instruments(i, t));
+        let named = named.enumerate().flat_map(|(i, t)| instruments(i, t, rate));
         let own = self.senders().into_iter().filter_map(|s| s.port);
         let named: Vec<_> = named.map(|(_, o)| o.port).chain(own).collect();
         if let Some(id) = named.into_iter().find(fresh) {
@@ -409,7 +411,7 @@ impl Studio {
         let mut want = vec![];
         let mut routes = vec![];
         let tracks = self.now.session.tracks.iter().enumerate();
-        for (i, (seat, o)) in tracks.flat_map(|(i, t)| instruments(i, t).map(move |o| (i, o))) {
+        for (i, (seat, o)) in tracks.flat_map(|(i, t)| instruments(i, t, rate).map(move |o| (i, o))) {
             let setup = control.ports.setups.get(&o.port);
             let latency = setup.map_or(0., |s| s.latency);
             let Some(out) = control.ports.out(&o.port) else {

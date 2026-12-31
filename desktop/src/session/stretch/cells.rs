@@ -69,11 +69,18 @@ pub(super) struct Heard<'a> {
     pub any: &'a [(u64, f32)],
     /// Clip frames of anchors that only follow the tempo of the project.
     pub paced: &'a [u64],
+    /// `SHORTEST` at the rate of the source.
+    pub near: u64,
 }
 
 /// The pins of a whole map. With `cut` every marker counts as a start.
 pub(super) fn pins(anchors: &[(u64, u64)], heard: &Heard, cut: bool) -> Vec<Pin> {
-    let Heard { strong, any, paced } = *heard;
+    let Heard {
+        strong,
+        any,
+        paced,
+        near: least,
+    } = *heard;
     let paced = |a: (u64, u64)| paced.binary_search(&a.1).is_ok();
     let pin = |p: (u64, u64), hit| Pin {
         s: p.0,
@@ -90,8 +97,8 @@ pub(super) fn pins(anchors: &[(u64, u64)], heard: &Heard, cut: bool) -> Vec<Pin>
         // it, and stands for the anchor.
         if paced(a) {
             let (u, v) = (speed(before, a), speed(a, after));
-            let i = strong.partition_point(|o| o.0 + SHORTEST < a.0);
-            let close = strong[i..].iter().take_while(|o| o.0 < a.0 + SHORTEST);
+            let i = strong.partition_point(|o| o.0 + least < a.0);
+            let close = strong[i..].iter().take_while(|o| o.0 < a.0 + least);
             let best = close.min_by_key(|o| o.0.abs_diff(a.0))?.0;
             let own = if best < a.0 { u } else { v };
             let t = a.1 as f64 + (best as f64 - a.0 as f64) * own;
@@ -99,14 +106,14 @@ pub(super) fn pins(anchors: &[(u64, u64)], heard: &Heard, cut: bool) -> Vec<Pin>
             let inside = before.0 < best && before.1 < t && best < after.0 && t < after.1;
             return inside.then_some((best, t));
         }
-        let i = any.partition_point(|o| o.0 + SHORTEST < a.0);
-        let close = any[i..].iter().take_while(|o| o.0 < a.0 + SHORTEST);
+        let i = any.partition_point(|o| o.0 + least < a.0);
+        let close = any[i..].iter().take_while(|o| o.0 < a.0 + least);
         let best = close.min_by_key(|o| o.0.abs_diff(a.0))?.0;
         let t = (a.1 + best).checked_sub(a.0)?;
         let inside = before.0 < best && before.1 < t && best < after.0 && t < after.1;
         inside.then_some((best, t))
     };
-    let clear = |p: Pin, q: (u64, u64)| p.s + SHORTEST <= q.0 && p.t + SHORTEST <= q.1;
+    let clear = |p: Pin, q: (u64, u64)| p.s + least <= q.0 && p.t + least <= q.1;
     let mut next = 0;
     for (i, w) in anchors.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
@@ -120,7 +127,7 @@ pub(super) fn pins(anchors: &[(u64, u64)], heard: &Heard, cut: bool) -> Vec<Pin>
         while let Some(&(s, _)) = strong.get(next).filter(|o| o.0 < b.0) {
             next += 1;
             let p = (s, a.1 + ((s - a.0) as f64 * speed).round() as u64);
-            let room = p.0 + SHORTEST <= end.s && p.1 + SHORTEST <= end.t;
+            let room = p.0 + least <= end.s && p.1 + least <= end.t;
             if clear(out[out.len() - 1], p) && room {
                 out.push(pin(p, true));
             }
@@ -358,6 +365,7 @@ mod tests {
             strong,
             any,
             paced: &[],
+            near: SHORTEST,
         }
     }
     fn check(cells: &[Cell], anchors: &[(u64, u64)]) {
@@ -450,6 +458,7 @@ mod tests {
             strong: &strong,
             any: &strong,
             paced: &[30_000, 58_000],
+            near: SHORTEST,
         };
         let all = pins(&anchors, &heard, true);
         let on = 30_000 + 900 * 28 / 40;
