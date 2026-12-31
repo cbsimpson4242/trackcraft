@@ -1585,6 +1585,7 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
         Network,
         Wires,
         Cue,
+        Outgoing,
         Bounce,
         Sync,
         SyncMidi,
@@ -1644,6 +1645,11 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
         if sheet == Wires {
             // With a device that has something for every list.
             wires::tests::every_face(&mut a, look)?;
+        }
+        if sheet == Outgoing {
+            a.out_made(["/x/Mix.wav".into()]);
+            a.refresh_tools(740.);
+            look(&mut a);
         }
         if sheet == Exchange {
             a.exchange.last = Some(Default::default());

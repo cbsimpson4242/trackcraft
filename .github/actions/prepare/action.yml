@@ -25,7 +25,7 @@ runs:
       shell: bash
       run: |
         packages="xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev libgl1-mesa-dri
-          libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang zip unzip gzip dbus"
+          libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang zip unzip gzip dbus sway wayland-protocols libwayland-dev libwayland-bin"
         apt() { sudo DEBIAN_FRONTEND=noninteractive "$@" -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20; }
         for try in 1 2 3 4; do
           if apt timeout 60 apt-get update &&

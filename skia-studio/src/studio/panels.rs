@@ -405,6 +405,7 @@ impl Studio {
             0 if self.prefs.page => self.settings_tools(),
             0 if self.touch.page => self.touch_tools(),
             0 if self.phones.open => self.cue_tools(),
+            0 if self.out.page => self.outgoing_tools(),
             0 if self.sync.open => self.sync_tools(),
             0 => vec![
                 tool("Project", "New session", key("file.new"), false),
@@ -469,6 +470,12 @@ impl Studio {
                 "Crossfader and cue",
                 key("go.cue"),
                 self.cued(),
+            )])
+            .chain([tool(
+                "Other programs",
+                "Files out",
+                key("go.files-out"),
+                false,
             )])
             .collect(),
             1 if self.tape.page => self.recording_tools(),
@@ -635,6 +642,7 @@ impl Studio {
                     && (self.prefs.page
                         || self.touch.page
                         || self.phones.open
+                        || self.out.page
                         || self.wires.open
                         || self.sync.open)
                 || page == 0 && self.prefs.display.open
@@ -671,8 +679,10 @@ impl Studio {
             (0, k) if self.prefs.page => self.settings_tool(k, d)?,
             (0, k) if self.touch.page => self.touch_tool(k, d)?,
             (0, k) if self.phones.open => self.cue_tool(k, d)?,
+            (0, k) if self.out.page => self.outgoing_tool(k, d)?,
             (0, k) if self.sync.open => self.sync_tool(k, d)?,
             (0, 27) => self.open_cue()?,
+            (0, 28) => self.open_outgoing()?,
             (0, 0) if d < 0 => self.open_project_page()?,
             (0, k) if k >= engine::FIRST => self.engine_row(k - engine::FIRST, d)?,
             (0, 3) if d < 0 => self.open_mastering()?,

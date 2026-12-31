@@ -98,7 +98,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 22],
+    open: [bool; 23],
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
     note: Option<midi::notefx::Page>,
@@ -140,6 +140,8 @@ const STEPS: usize = usize::MAX - 1;
 const STRETCH: usize = 20;
 /// Settings of fingers and pens.
 const FINGERS: usize = 21;
+/// What is dragged out as files.
+const OUT: usize = 22;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,6 +151,8 @@ pub(super) enum Inset {
     /// The audio page with the part of it that is on show.
     Audio(Face),
     Cue,
+    /// What goes out to other programs.
+    Out,
     Bounce,
     Sync,
     /// The part of the Sync page that is about MIDI ports.
@@ -184,6 +188,7 @@ impl Inset {
             Self::None | Self::Curve | Self::Pictures => None,
             Self::Audio(_)
             | Self::Cue
+            | Self::Out
             | Self::Sync
             | Self::Clock
             | Self::Display
@@ -209,6 +214,7 @@ impl Inset {
                 Face::Missing => "Audio missing routes",
             }),
             Self::Cue => Some("Cue"),
+            Self::Out => Some("Files out"),
             Self::Bounce => Some("Bounce"),
             Self::Sync => Some("Sync"),
             Self::Clock => Some("MIDI clock"),
@@ -231,6 +237,7 @@ impl Inset {
         let control = control::pages::KINDS.map(Self::Control);
         let own = [
             Self::Cue,
+            Self::Out,
             Self::Bounce,
             Self::Sync,
             Self::Clock,
@@ -264,6 +271,7 @@ impl Inset {
             Tab::Tools(0) if open(DISPLAY) => Self::Display,
             Tab::Tools(0) if open(SETTINGS) || open(FINGERS) => Self::None,
             Tab::Tools(0) if open(CUE) => Self::Cue,
+            Tab::Tools(0) if open(OUT) => Self::Out,
             Tab::Tools(0) if open(SYNC) && open(SYNC_MIDI) => Self::Clock,
             Tab::Tools(0) if open(SYNC) => Self::Sync,
             Tab::Tools(6) if open(PLUGINS) => Self::Plugins,
@@ -294,6 +302,7 @@ impl Inset {
             | Self::Stems => &[],
             Self::Audio(_) => &[AUDIO],
             Self::Cue => &[CUE],
+            Self::Out => &[OUT],
             Self::Bounce => &[BOUNCE],
             Self::Sync => &[SYNC],
             Self::Clock => &[SYNC, SYNC_MIDI],
@@ -325,7 +334,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 22],
+            open: [false; 23],
             bounced: None,
             note: None,
             audio: Default::default(),
@@ -772,6 +781,7 @@ impl Studio {
             &mut self.stock.open,
             &mut self.shape.open,
             &mut self.touch.page,
+            &mut self.out.page,
         ]
         .into_iter()
         .zip(&mut o.open)
@@ -963,6 +973,7 @@ impl Studio {
             SETTINGS => self.prefs.page,
             DISPLAY => self.prefs.display.open,
             CUE => self.phones.open,
+            OUT => self.out.page,
             BOUNCE => self.printer.page,
             SYNC => self.sync.open,
             SYNC_MIDI => self.sync.midi,
@@ -1032,6 +1043,7 @@ impl Studio {
                     *self.wires.seen().0 = face;
                 }
                 self.phones.open = inset == Inset::Cue;
+                self.out.page = inset == Inset::Out;
                 self.printer.page = inset == Inset::Bounce;
                 self.sync.open = matches!(inset, Inset::Sync | Inset::Clock);
                 self.sync.midi = inset == Inset::Clock;
@@ -2119,6 +2131,25 @@ impl Studio {
         self.windows_settle();
         done
     }
+    /// Let go of what is dragged and leave everything as it was.
+    pub(super) fn window_abandon(&mut self) {
+        self.windows.split = None;
+        let grab = self.windows.grab.take();
+        match grab {
+            Some((w, area, _)) if w < self.windows.list.len() => {
+                self.within(w, area, (0., 0.), |a, _, _| a.out_let_go())
+            }
+            _ => self.out_let_go(),
+        }
+        self.windows.away = None;
+        self.settle_down();
+        self.windows_settle();
+    }
+    /// The window that the pointer went down in, while it is held.
+    pub fn window_held(&self) -> Option<u32> {
+        let (w, ..) = self.windows.grab?;
+        Some(self.windows.list.get(w)?.id)
+    }
     /// Ask about what is under the pointer in a window.
     pub(super) fn window_look<R: Default>(
         &mut self,
@@ -2183,6 +2214,13 @@ impl Studio {
         done
     }
     pub fn window_key(&mut self, chord: keymap::Chord, repeat: bool) -> Result<()> {
+        if chord.key == sdl2::keyboard::Keycode::Escape && self.out_escape() {
+            return Ok(());
+        }
+        if self.out.holds() {
+            // The keys that make it go out at once.
+            self.out_follow(false);
+        }
         self.mean_it()?;
         let done = self.key(chord, repeat);
         self.windows_settle();

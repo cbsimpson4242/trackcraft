@@ -88,6 +88,11 @@ fn counted() -> Vec<Counted> {
     let pads = *midi::PAD_KEYS.start() as usize..=*midi::PAD_KEYS.end() as usize;
     let ports = sync::net::PORTS;
     vec![
+        (
+            "page.files-out",
+            "48,000 samples in a second and 32 bits",
+            vec![RATE as usize, 8 * std::mem::size_of::<f32>()],
+        ),
         ("panel.browser-filters", "Ten columns", vec![Facet::ALL.len()]),
         ("container.Corners", "Four instruments", vec![nest::corners(0., 0., false).len()]),
         ("container.Corners", "All four play", vec![nest::corners(0., 0., false).len()]),

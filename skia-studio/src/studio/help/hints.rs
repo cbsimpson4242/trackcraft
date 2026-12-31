@@ -37,6 +37,8 @@ impl Studio {
             || self.entering()
             || self.desk.explain
             || self.drag.is_some()
+            || self.out.holds()
+            || self.out.pressed()
             || self.inspector.spread.holding()
             || g.grab.is_some()
             || g.manual.is_some()

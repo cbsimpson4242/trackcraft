@@ -1543,6 +1543,9 @@ impl Studio {
     }
     /// Scroll while a slot is held at the edge of the grid.
     pub(super) fn grid_drift(&mut self) {
+        if self.out.away() {
+            return;
+        }
         let l = self.grid_layout();
         let Some(g) = &mut self.live.grab else { return };
         let held = g.moved && matches!(g.part, Part::Cell(..) | Part::Scene(_));

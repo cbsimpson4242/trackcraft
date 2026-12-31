@@ -668,7 +668,10 @@ impl Studio {
     }
     fn start_folder(&mut self) -> Result<()> {
         let path = self.start_file()?;
-        let dir = nearest(&path);
+        self.folder_show(nearest(&path))
+    }
+    /// Let the program for folders open one.
+    pub(super) fn folder_show(&mut self, dir: PathBuf) -> Result<()> {
         let Some(opener) = self.front.opener.clone() else {
             return self.browse(dir);
         };

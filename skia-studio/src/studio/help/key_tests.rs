@@ -30,6 +30,10 @@ enum Why {
 }
 use Why::{Done, Keys, Word};
 
+const OUT: Why = Done(
+    "outgoing/tests.rs",
+    "escape_and_the_keys_that_take_it_out_at_once",
+);
 const HERE: &str = "help/key_tests.rs";
 const TOOLS: &str = "tools/tests.rs";
 const LINES: &str = "lanes/tests.rs";
@@ -66,6 +70,10 @@ const PALETTE: Why = Keys(&[
 /// Topic, words that name the key, and why it is right.
 #[rustfmt::skip]
 const NAMED: &[(&str, &str, Why)] = &[
+    ("page.files-out", "Hold Ctrl and Alt while you drag", OUT),
+    ("page.files-out", "Escape gives up", OUT),
+    ("page.display-system", "Escape ends the drag", Done("../display/outgoing/desk_tests.rs", "escape_cancels_and_a_drag_can_come_home_on_x11")),
+    ("page.display-system", "so Escape may do nothing", Word("the key belongs to the desktop then")),
     ("page.browser", "The arrows go through the results", Keys(&[("Up", "browse.up"), ("Down", "browse.down")])),
     ("panel.preset-form", "Where there are arrows beside a field", Word("drawn beside the field")),
     ("panel.preset-form", "Left and Right go through", Done(HERE, "the_arrows_go_through_what_a_field_offers")),

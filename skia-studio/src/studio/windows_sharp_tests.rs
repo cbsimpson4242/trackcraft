@@ -88,7 +88,7 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 
 pub type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 35] = [
+pub const SHOWN: [(&str, Way); 36] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -96,6 +96,7 @@ pub const SHOWN: [(&str, Way); 35] = [
     }),
     ("palette of shortcut sets", |a| run(a, "keyset.list")),
     ("display system", |a| run(a, "go.display")),
+    ("files out", |a| run(a, "go.files-out")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
     ("plug-ins", |a| run(a, "plugin.page")),
