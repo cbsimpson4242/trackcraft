@@ -14,6 +14,7 @@ use crate::{
         commands::{self, key_of},
         mixer as strips,
         modulation::{PAGE as MODULATORS, STRIP},
+        notelook::{Ink, Tint},
         piano::Part as Keys,
     },
     theme::*,
@@ -67,6 +68,10 @@ mod inspector;
 mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/behind.rs"]
+mod behind;
+#[path = "workspace/legend.rs"]
+mod legend;
 #[path = "workspace/layers.rs"]
 mod layers;
 #[path = "workspace/mixer.rs"]
@@ -89,10 +94,14 @@ pub mod palette;
 mod patch;
 #[path = "workspace/piano.rs"]
 mod piano;
+#[path = "workspace/pitch.rs"]
+mod pitch;
 #[path = "workspace/radial.rs"]
 mod radial;
 #[path = "workspace/roll.rs"]
 mod roll;
+#[cfg(test)]
+pub(crate) use roll::note_face;
 #[path = "workspace/rows.rs"]
 mod rows;
 #[path = "workspace/sampler.rs"]
@@ -1198,11 +1207,16 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
         (Action::Duplicate, "Duplicate", 92., has),
         (Action::Delete, "Delete", 72., has),
     ];
+    let help = help::begins(v, x + w);
     for (a, label, bw, on) in own.into_iter().filter(|_| range.is_none()) {
         let (label, bw) = if named { (label, bw) } else { ("", wide) };
         // Beside the browser on a small screen the last ones have no room.
         // They have their keys.
         if at + bw > rx - 6. {
+            break;
+        }
+        // Nor is there half of one beside the help.
+        if help.is_some_and(|x| at < x && x < at + bw) {
             break;
         }
         button(d, v, a, at, cy, bw, h, label, false, on);
@@ -1462,11 +1476,12 @@ struct Score<'a> {
     scale: f64,
     swing: f64,
     kind: Instrument,
+    ink: Ink<'a>,
 }
 /// Longest note a clip finds by looking back from its first visible tick.
 const REACH: u32 = BAR * 4;
 
-fn score(t: &Track) -> Option<Score<'_>> {
+fn score(t: &Track, tint: Tint) -> Option<Score<'_>> {
     let kind = instrument(t)?;
     if t.lane.has_appended_audio || t.media.frames == 0 {
         return None;
@@ -1509,6 +1524,7 @@ fn score(t: &Track) -> Option<Score<'_>> {
         scale,
         swing: t.lane.swing as f64 / 100.,
         kind,
+        ink: Ink::new(tint, Some(t), 0),
     })
 }
 impl Score<'_> {
@@ -1555,6 +1571,24 @@ impl Score<'_> {
     }
 }
 
+/// How far something steps back because it is not heard.
+#[derive(Clone, Copy, PartialEq)]
+enum Still {
+    Heard,
+    Muted,
+    Off,
+}
+impl Still {
+    fn shade(self, c: u32) -> u32 {
+        match self {
+            Self::Heard => c,
+            Self::Muted => mix(c, ASH, 0.72),
+            // What is deactivated is further away than what is only muted.
+            Self::Off => mix(mix(c, ASH, 0.72), WELL, 0.45),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn clip(
     d: &mut Draw<'_>,
@@ -1585,14 +1619,12 @@ fn clip(
     };
     let live = audible(v, t) && !c.silent;
     let off = c.off || t.lane.rest.track;
-    let hue = clip_hue(v, i, c);
-    let hue = if live && !off {
-        hue
-    } else {
-        mix(hue, ASH, 0.72)
+    let still = match (live, off) {
+        (_, true) => Still::Off,
+        (false, _) => Still::Muted,
+        _ => Still::Heard,
     };
-    // What is deactivated is further away than what is only muted.
-    let hue = if off { mix(hue, WELL, 0.45) } else { hue };
+    let hue = still.shade(clip_hue(v, i, c));
     let hot = heat(v, Action::Clip(i, k));
     // Keep rounded corners off-screen only as far as needed for huge clips.
     let (sl, sr) = (l.max(axis.x - 8.), (r - 1.).min(axis.x + axis.w + 8.));
@@ -1623,6 +1655,7 @@ fn clip(
         h: wh,
         body,
         hue,
+        still,
     };
     clips::content(d, axis, t, (c, end), score, &area);
     let inner = clips::Body {
@@ -2512,8 +2545,8 @@ fn hint(a: Action) -> &'static str {
         }
         Action::FadeIn(..) => "Drag to fade in, right-click for another curve",
         Action::FadeOut(..) => "Drag to fade out, right-click for another curve",
-        Action::Left(..) => "Drag to trim the start",
-        Action::Right(..) => "Drag to trim the end",
+        Action::Left(..) => "Drag to trim the start, with Alt to stretch",
+        Action::Right(..) => "Drag to trim the end, with Alt to stretch",
         Action::ScrollUp => "Show earlier tracks",
         Action::ScrollDown => "Show later tracks",
         Action::Previous => "Scroll the timeline left",

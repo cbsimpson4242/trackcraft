@@ -1144,7 +1144,8 @@ impl Studio {
     /// What the tool in hand does in a lane, or that of the gesture under way.
     pub fn strand_hand_tool(&self) -> Tool {
         match self.tool_in_lane() {
-            Hand::Pointer => Tool::Point,
+            // Those have nothing to do in a lane.
+            Hand::Pointer | Hand::Audition | Hand::Spray => Tool::Point,
             Hand::Time => Tool::Range,
             Hand::Pencil => self.arrange.strands.draws,
             Hand::Knife => Tool::Knife,

@@ -1133,6 +1133,7 @@ thread_local! {
 }
 
 /// A finished edit, ready to be put in a session.
+#[derive(Clone)]
 pub struct Done {
     track: usize,
     clip: usize,

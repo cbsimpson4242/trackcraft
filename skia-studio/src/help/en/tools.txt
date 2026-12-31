@@ -5,14 +5,19 @@ order: 20
 title: Tools of the editors
 see: guide.grid, page.layers, page.arranger, page.lanes, page.events, page.piano, guide.fingers
 What the pointer does in an editor: select and move, mark time, draw, cut or erase. The arrangement, the piano roll, the audio editor and the [page.automation|automation page] each keep a tool of their own, and the lanes share the one of the arrangement.
-Choose a tool in the row of five buttons above the editor, or with its key while the editor has the keys. Every window remembers its tools, so one can draw while another selects.
+Choose a tool in the row of buttons above the editor, or with its key while the editor has the keys. Every window remembers its tools, so one can draw while another selects.
 - <tool.pointer> is the pointer. It selects, moves, trims at the edges and frames things from an empty place.
 - <tool.time> marks a stretch of time, over as many tracks and lanes as you drag. Shift extends what is marked.
 - <tool.pencil> draws: a clip on an empty row, a fade on audio, notes, and points of curves.
 - <tool.knife> splits what you click. In a lane it adds a point where the line is, so nothing changes until you move it.
 - <tool.eraser> deletes what you drag over.
+- <tool.audition> plays what you hold it on. Nothing in the project changes. See [guide.audition|Audition and spray].
+- <tool.spray> scatters notes, or copies of the selected clips, along your drag.
+The last two are not in every editor: the audio editor can play its clip but has nothing to spray, and the automation page has neither.
+## While its key is down
+A tap of a tool’s key takes the tool in hand. Keep the key down and you have the tool only until you let go, however often you use it meanwhile. With fingers, rest one on the button of the tool and work with another.
 ## For one gesture
-Hold Ctrl for the pointer while the time tool, the knife or the eraser is in hand. With the pencil Ctrl is the pointer and Alt the eraser, and with the pointer Alt marks time in the arrangement. Ctrl+Alt is the knife, or the eraser if the knife is in hand.
+Hold Ctrl for the pointer while the time tool, the knife, the eraser or the audition tool is in hand. With the pencil and the spray tool Ctrl is the pointer and Alt the eraser, and with the pointer Alt marks time in the arrangement, except on the edge of a clip, which it [page.clips|stretches]. Ctrl+Alt is the knife, or the eraser if the knife is in hand.
 Alt gives the other tools their second way: the knife cuts at every grid line that you drag over, the eraser takes only the part under the drag, and the time tool marks all tracks. Shift lets go of the grid once the drag has begun.
 In the piano roll the pencil keeps its older habits: Shift or Ctrl selects, and Alt leaves the grid.
 ## Without the pointer
@@ -29,6 +34,26 @@ Knobs, faders, the patch editor and the [panel.curves|curve window] take the poi
 ## What is in view
 Every zoom can be taken back with <view.zoom-back>, and scrolling between two zooms does not count as one. The strip above the ruler shows the whole song: drag the bright part to move, drag its ends to zoom, and double-click to see everything.
 ! view.zoom-range view.zoom-back view.zoom-forward view.follow
+
+# guide.audition
+title: Audition and spray
+see: page.tools, page.note-tools, page.cue, page.piano
+Two tools that work for as long as you hold the button: one lets you hear things, the other scatters them. The [page.tools|row of tools] above the editor has both.
+## Audition
+Hold <tool.audition> on a clip of the arrangement and it plays from that place, with the devices of its track and nothing else. With Alt it plays from its start. Go on to another clip and that one plays. Let go and it is silent. With a finger, rest on it or slide.
+In the clip launcher it plays the slot under the pointer, and in the browser the result. In the audio editor it plays the clip that is open.
+On the piano roll you sweep a line over the notes. All that lie under the line sound together, for as long as it stays on them. “Plays on in time” on the Draw page of the [page.note-tools|note tools] lets the clip play on from the line instead, and Alt does the other of the two.
+What you hear goes to the [page.cue|cue output] if there is one, and to the mix if not. It reaches no recording and no export.
+With the keys, <tool.use> plays the clip at the playhead, the slot with the focus or the notes at the note cursor, and the same key ends it. Keep it down and it plays until you let go.
+## Spray
+Drag <tool.spray> over the piano roll to scatter notes, or over the arrangement to scatter copies of the selected clips. The Draw page of the note tools has its settings:
+- Spray density: notes in a beat, or copies in a bar.
+- Spread in time: how far they stray from their places on the grid.
+- Spread in pitch: how far they stray up and down. In a project with a [page.key|key] they stay in it.
+- Softest and Loudest: between them lies the velocity of each. For a copy of a clip that is its loudest note. Copies of audio become quieter by as much, and keep their pitch.
+- Spray seed: another seed throws the dice again. The same stroke with the same seed always gives the same.
+A copy goes to the track under the pointer. Copies of notes cover the notes that are there already, and copies of audio sound along with what is there. One stroke makes up to 256 copies and is one step to undo. Drums keep their pads.
+With the keys, <tool.use> sprays a bar from the cursor on, or the marked time.
 
 # guide.grid
 title: Grid and snapping

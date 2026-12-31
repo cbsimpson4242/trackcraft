@@ -17,10 +17,13 @@ use crate::session::{
     key::{self, Pull, STAMPS, VOICINGS},
     notefx::{hash, RATES},
 };
+use crate::studio::notelook::NoteLook;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[path = "desk.rs"]
 pub mod desk;
+#[path = "spray.rs"]
+pub mod spray;
 #[path = "../tools/notes.rs"]
 pub mod strokes;
 #[cfg(test)]
@@ -65,6 +68,13 @@ pub enum Tool {
     Eraser,
     Stretch,
     Stamp,
+    /// Points of pitch on the notes, and waves along them.
+    Pitch,
+    Vibrato,
+    /// Hear what a line is swept over. `studio/tools/listen.rs` does it.
+    Audition,
+    /// Scatter notes along the way of the pointer.
+    Spray,
 }
 
 /// Everything on the page of note tools. A number beside it says which way.
@@ -153,6 +163,25 @@ pub enum Act {
     Drums,
     RowHear,
     RowMute,
+    Tint,
+    Legend,
+    Behind,
+    BehindTrack,
+
+    PitchGrain,
+    GlideLength,
+    Glide,
+    VibratoRate,
+    VibratoDepth,
+    Vibrato,
+
+    InTime,
+    SprayDensity,
+    SprayScatter,
+    SpraySpread,
+    SprayLow,
+    SprayHigh,
+    SpraySeed,
 }
 impl Act {
     pub fn held(self) -> bool {
@@ -203,6 +232,21 @@ impl Act {
                 | Ghosts
                 | GhostTracks
                 | Drums
+                | Tint
+                | Legend
+                | Behind
+                | BehindTrack
+                | PitchGrain
+                | GlideLength
+                | VibratoRate
+                | VibratoDepth
+                | InTime
+                | SprayDensity
+                | SprayScatter
+                | SpraySpread
+                | SprayLow
+                | SprayHigh
+                | SpraySeed
         )
     }
     /// Needs notes to work on.
@@ -395,6 +439,11 @@ pub struct Tools {
     pub ghosted: bool,
     pub others: Vec<usize>,
     pub drums: bool,
+    pub look: NoteLook,
+    pub pen: feel::Pen,
+    /// The audition tool plays on instead of letting all under it sound.
+    pub in_time: bool,
+    pub spray: spray::Spray,
 }
 impl Default for Tools {
     fn default() -> Self {
@@ -449,6 +498,10 @@ impl Default for Tools {
             ghosted: false,
             others: vec![],
             drums: true,
+            look: NoteLook::default(),
+            pen: Default::default(),
+            in_time: false,
+            spray: Default::default(),
         }
     }
 }
@@ -486,6 +539,7 @@ impl Tools {
             others: std::mem::take(&mut self.others),
             open: from.open,
             focus: from.focus,
+            look: from.look.clone(),
             steps: Steps {
                 length: from.steps.length,
                 velocity: from.steps.velocity,
@@ -562,6 +616,11 @@ fn joined(a: &Note, b: &Note) -> Note {
     out
 }
 
+/// The key in a list of them at a tick.
+pub(super) fn key_among(all: &[(u32, Option<ProjectKey>)], tick: u32) -> Option<ProjectKey> {
+    let i = all.partition_point(|k| k.0 <= tick).max(1) - 1;
+    all.get(i).and_then(|k| k.1)
+}
 /// Notes that take over from each other: those on one row of one clip.
 fn voice(n: &Note) -> (u8, u16) {
     (n.key, n.ops.layer)
@@ -617,6 +676,11 @@ pub enum Drag {
         levels: Vec<Option<u8>>,
         last: (f64, i32),
         open: Vec<bool>,
+    },
+    Spray {
+        notes: Vec<Note>,
+        way: spray::Way,
+        salt: u64,
     },
 }
 impl Drag {
@@ -738,7 +802,7 @@ impl Roll {
     }
     /// The notes with new ones in some places. Says how many changed, and how
     /// many met on the same start and key.
-    fn retouched(&self, new: Vec<(usize, Note)>, what: &str) -> Result<Edit> {
+    pub(super) fn retouched(&self, new: Vec<(usize, Note)>, what: &str) -> Result<Edit> {
         let end = new.iter().map(|(_, n)| n.tick as u64 + n.len as u64).max();
         ensure!(
             end.unwrap_or(0) <= (MAX_BARS * BAR) as u64,
@@ -803,7 +867,12 @@ impl Roll {
         };
         let last = (x, y);
         Some(match self.tools.tool {
-            Tool::Plain => return None,
+            Tool::Plain | Tool::Pitch | Tool::Vibrato | Tool::Audition => return None,
+            Tool::Spray => {
+                self.open().ok()?;
+                self.picked.fill(false);
+                self.spray_begin(tick, Self::height(f, y))
+            }
             Tool::Time => {
                 self.cursor.0 = self.marks(tick, tick).0.min(self.last_line());
                 Drag::Time {
@@ -891,7 +960,11 @@ impl Roll {
         (x, y): (f32, f32),
     ) {
         let tick = f.tick(x);
+        if let Drag::Spray { .. } = drag {
+            return self.spray_on(drag, tick, Self::height(f, y));
+        }
         match drag {
+            Drag::Spray { .. } => {}
             Drag::Knife { to, .. } | Drag::Slice { to, .. } | Drag::Rub { to, .. } => {
                 *to = (tick, Self::height(f, y))
             }
@@ -1005,6 +1078,7 @@ impl Roll {
                 let block: Vec<Note> = notes.iter().map(|n| Note { tick: 0, ..*n }).collect();
                 self.paste(&block, at, "Chord added:").ok()
             }
+            Drag::Spray { notes, .. } => self.spray_done(notes),
             Drag::Brush { .. } => Some(self.bake(match self.lifting() {
                 true => "Release velocity painted on",
                 false => "Velocity painted on",
@@ -1014,7 +1088,7 @@ impl Roll {
     /// Notes that the running drag is about to add.
     pub fn stamps(&self) -> &[Note] {
         match self.held.as_ref().map(|h| &h.gesture) {
-            Some(Gesture::Tool(Drag::Stamp { notes, .. })) => notes,
+            Some(Gesture::Tool(Drag::Stamp { notes, .. } | Drag::Spray { notes, .. })) => notes,
             _ => &[],
         }
     }
@@ -1500,6 +1574,31 @@ impl Roll {
             }
             Act::Ghosts => t.ghosted = !t.ghosted,
             Act::Drums => t.drums = !t.drums,
+            Act::PitchGrain => {
+                let all = feel::Grain::ALL;
+                let at = all.iter().position(|g| *g == t.pen.grain).unwrap_or(0);
+                t.pen.grain = all[round(at, d, all.len())];
+            }
+            Act::GlideLength => t.pen.glide = number(t.pen.glide.into(), 5, 5, 100) as u8,
+            Act::VibratoRate => t.pen.rate = number(t.pen.rate.into(), 5, 5, 200) as u16,
+            Act::VibratoDepth => t.pen.depth = number(t.pen.depth.into(), 5, 5, 1200) as u16,
+            Act::InTime => t.in_time = !t.in_time,
+            Act::SprayDensity => {
+                t.spray.density = number(t.spray.density.into(), 1, 1, 16) as u8;
+            }
+            Act::SprayScatter => {
+                t.spray.scatter = number(t.spray.scatter.into(), 5, 0, 100) as u8;
+            }
+            Act::SpraySpread => t.spray.spread = number(t.spray.spread.into(), 1, 0, 24) as u8,
+            Act::SprayLow => {
+                t.spray.low = number(t.spray.low.into(), 5, 1, 127) as u8;
+                t.spray.high = t.spray.high.max(t.spray.low);
+            }
+            Act::SprayHigh => {
+                t.spray.high = number(t.spray.high.into(), 5, 1, 127) as u8;
+                t.spray.low = t.spray.low.min(t.spray.high);
+            }
+            Act::SpraySeed => t.spray.seed = number(t.spray.seed.into(), 1, 1, 999) as u16,
             _ => {}
         }
         self.refold();
@@ -1626,6 +1725,19 @@ impl Roll {
                 Ok(Some(self.edit(all.collect(), &label)))
             }
             Act::Rest | Act::Tie | Act::Back => self.step_key(act),
+            Act::Glide => {
+                let all = self.glide()?;
+                self.retouched(all, "Glide to the next note").map(Some)
+            }
+            Act::Vibrato => {
+                let (all, whole) = self.vibrato(d < 0)?;
+                let what = if d < 0 { "Straight pitch" } else { "Vibrato" };
+                let mut edit = self.retouched(all, what)?;
+                if !whole {
+                    edit.label += "   •   As far as 512 points go";
+                }
+                Ok(Some(edit))
+            }
             act => {
                 self.set(act, d);
                 Ok(None)
@@ -1695,6 +1807,8 @@ impl Roll {
                 let any = t.starts || t.ends || t.lengths;
                 (!any).then_some("Choose starts, ends or lengths first")
             }
+            Act::Glide => self.pen_refusal(true),
+            Act::Vibrato => self.pen_refusal(false),
             Act::RowMute => {
                 let none = !self.notes.iter().any(|n| n.key == key);
                 none.then_some("No notes on this row")

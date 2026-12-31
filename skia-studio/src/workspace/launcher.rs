@@ -211,7 +211,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             }
         };
         label(d, v, i, l.x, ry, l.row - 3.);
-        let notes = score(&s.tracks[i]);
+        let notes = score(&s.tracks[i], v.studio.note_look().tint);
         for j in cols.clone() {
             let at = (l.col(j - left), ry, l.cell - 3., l.row - 3.);
             slot(d, v, (i, j), notes.as_ref(), at);

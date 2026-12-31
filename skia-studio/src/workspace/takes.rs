@@ -203,6 +203,7 @@ fn lane(
         (l, r),
         (y + 3., h - 4.),
         mix(dim, hue, 0.4),
+        (v.studio.note_look().tint, dim, 0.4),
     );
     let alone = s.alone == Some((i, j, k));
     for (n, (from, to, used)) in t.regions().enumerate() {
@@ -213,7 +214,9 @@ fn lane(
             d.clip(a, y, b - a, LANE);
             d.rect(l, y + 1., r - l, h, 2., face);
             let ink = mix(hue, LIFT, 0.45);
-            picture(d, axis, track, c, take, zero, (a, b), (y + 3., h - 4.), ink);
+            let by = (v.studio.note_look().tint, face, 0.9);
+            let high = (y + 3., h - 4.);
+            picture(d, axis, track, c, take, zero, (a, b), high, ink, by);
             d.restore();
         }
         // The region that keys are about.
@@ -249,6 +252,8 @@ fn picture(
     (l, r): (f32, f32),
     (y, h): (f32, f32),
     ink: u32,
+    // What colours notes, the ground, and how far they stand out from it.
+    (tint, ground, share): (Tint, u32, f32),
 ) {
     if let Some(from) = take.from {
         // The take as if it were a clip of its own.
@@ -284,6 +289,7 @@ fn picture(
         Some(_) => c.comp_frame(seq.bpm, 0, first, tick) as f64,
         None => tick as f64 * 60. * RATE as f64 / (seq.bpm.f64() * PPQ as f64),
     };
+    let by = Ink::new(tint, Some(track), ink);
     // A pixel shows one note, however many there are.
     let mut last = f32::MIN;
     for n in &take.notes {
@@ -295,6 +301,10 @@ fn picture(
         last = end;
         let ny = y + (h - 2.) * (1. - (n.key - low) as f32 / span);
         let x = x.max(l);
+        let ink = match by.plain() {
+            true => ink,
+            false => mix(ground, by.of(n), share),
+        };
         d.rect(x, ny, (end.min(r) - x).max(1.), 2., 0., ink);
     }
 }

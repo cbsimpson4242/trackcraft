@@ -23,6 +23,7 @@ pub(super) struct Body {
     pub h: f32,
     pub body: u32,
     pub hue: u32,
+    pub still: Still,
 }
 /// Notes and sound of a clip, up to the frame where another one takes over.
 pub(super) fn content(
@@ -113,7 +114,11 @@ fn notes(d: &mut Draw<'_>, axis: &Axis, (c, end): (&Clip, u64), score: &Score<'_
         }
         let (x, nw) = (at(from), (at(to) - at(from) - 1.).max(1.));
         let ny = y + (h - nh) * (1. - (n.key - score.low) as f32 / span);
-        let ink = mix(b.hue, LIFT, 0.1 + n.velocity as f32 / 127. * 0.45);
+        let force = n.velocity as f32 / 127.;
+        let ink = match score.ink.plain() {
+            true => mix(b.hue, LIFT, 0.1 + force * 0.45),
+            false => b.still.shade(mix(score.ink.of(&n), LIFT, force * 0.2)),
+        };
         match score.kind {
             // Drums are struck, so only the attack carries meaning.
             Instrument::Drums => d.rect(x, ny, nw.min(3.), nh, 0., ink),
@@ -142,6 +147,11 @@ pub(super) fn small(
     let span = (score.high - score.low).max(11) as f32;
     let nh = (h / (span + 1.)).clamp(1.5, 4.);
     let at = |f: f64| axis.at(c.start as f64 + f - first).clamp(l, r);
+    let plain = score.ink.plain();
+    if !plain {
+        // Colours that say something are seen on their own ground.
+        d.rect(l, y - 1., r - l, h + 2., 1., WELL);
+    }
     let budget = ((r - l) * 1.5) as usize + 16;
     for n in score.visible(c, first, last, budget) {
         let (a, b) = (score.frame(c, n.tick), score.frame(c, n.tick + n.len));
@@ -150,6 +160,7 @@ pub(super) fn small(
         }
         let x = at(a);
         let ny = y + (h - nh) * (1. - (n.key - score.low) as f32 / span);
+        let ink = if plain { ink } else { score.ink.of(&n) };
         d.rect(x, ny, (at(b) - x - 0.5).max(1.), nh, 0., ink);
     }
 }

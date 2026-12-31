@@ -1639,7 +1639,7 @@ fn note_tools(r: &mut Rows) {
     r.add("tools.lower", &["Left"], "Lower tool setting", "Lower the setting on the marked row, or go back one choice", n(Act::Turn, -1));
     r.add("tools.use", &["Enter", "Keypad Enter"], "Use marked tool", "Do what the marked row says", n(Act::Use, 1));
     r.add("tools.use-back", &["Shift+Enter", "Shift+Keypad Enter"], "Lower marked tool", "Lower the marked row, like a right click", n(Act::Use, -1));
-    const NAMES: [&str; PAGES.len()] = ["Note tools: edit", "Note tools: velocity", "Note tools: quantize", "Note tools: key", "Note tools: steps", "Note tools: view"];
+    const NAMES: [&str; PAGES.len()] = ["Note tools: edit", "Note tools: velocity", "Note tools: quantize", "Note tools: key", "Note tools: steps", "Note tools: view", "Note tools: draw"];
     for (page, name) in NAMES.iter().enumerate() {
         r.section(name, Context::NoteTools, 0);
         for i in ITEMS.iter().filter(|i| i.page == page) {
@@ -2753,7 +2753,9 @@ impl Studio {
         if let Some(done) = self.ring_key(chord.key) {
             return done;
         }
-        if chord.key == sdl2::keyboard::Keycode::Escape && self.tool_cancel() {
+        // Whatever key holds the gesture is still down.
+        let escape = chord.key == sdl2::keyboard::Keycode::Escape;
+        if escape && (self.tool_cancel() || self.pull_cancel()) {
             return Ok(());
         }
         let found = self.resolve(chord);
@@ -2781,6 +2783,13 @@ impl Studio {
         if repeat && !c.repeats && !own {
             return Ok(());
         }
+        if tools::lent::lends(c) {
+            let by = tools::lent::By::Key(chord.key);
+            return self.tool_borrow(by, |a| match c.run {
+                Run::Note(k) => a.roll_key(k, repeat),
+                _ => a.perform(i),
+            });
+        }
         match c.run {
             Run::Note(k) => self.roll_key(k, repeat),
             Run::Curve(k) => self.curve_key(k, repeat),
@@ -2798,11 +2807,20 @@ impl Studio {
             Run::Text(entry::ADD) => self.library_text("\n"),
             Run::Text(t) => self.library_text(t),
             Run::List(step) => self.overlay_step(step),
-            _ => self.perform(i),
+            _ => {
+                let done = self.perform(i);
+                if c.id.starts_with("tool.use") {
+                    self.tool_sounds(chord.key);
+                }
+                done
+            }
         }
     }
     /// A key was let go, whatever it had done.
     pub fn key_up(&mut self, key: Option<sdl2::keyboard::Keycode>) -> Result<()> {
+        if let Some(key) = key {
+            self.tool_let_go(tools::lent::By::Key(key), None);
+        }
         let notes = self.wave_key_up().and(self.roll_key_up());
         let notes = self.events_key_up().and(notes);
         let notes = self.carried_key_up().and(notes);

@@ -25,6 +25,10 @@ pub(super) fn tools(r: &mut Rows) {
         .when(elsewhere);
     r.add("tool.eraser", &["8"], "Eraser", "Delete what you drag over, or only that part of it with Alt", Call(|a| a.tool_choose(Tool::Eraser)))
         .when(elsewhere);
+    r.add("tool.audition", &[], "Audition tool", "Hear a clip, a slot, a sound that was found or notes for as long as the button is held on them", Call(|a| a.tool_choose(Tool::Audition)))
+        .when(|a| a.tool_missing(Tool::Audition));
+    r.add("tool.spray", &[], "Spray tool", "Scatter notes, or copies of the selected clips, along the way of the pointer", Call(|a| a.tool_choose(Tool::Spray)))
+        .when(|a| a.tool_missing(Tool::Spray));
     r.add("tool.use", &["9"], "Use tool at cursor", "Do what the tool does at the playhead and the selected tracks, or at the note cursor", Call(|a| a.tool_use(false)))
         .when(taking);
     r.add("tool.use-second", &["Shift+9"], "Use tool its second way", "The same as with Alt: all grid lines, only a part, or time on all tracks", Call(|a| a.tool_use(true)))
@@ -48,6 +52,7 @@ pub(super) fn tools(r: &mut Rows) {
     r.add("view.zoom-forward", &["Ctrl+Shift+0"], "Forward to next view", "Go to the view that was there before going back", Call(|a| a.view_back(true))).repeats()
         .when(|a| a.view_refusal(true));
     r.add("view.follow", &["Ctrl+Shift+8"], "Keep playhead in view", "Let the view go along with the playhead, or let it stay where it is", Call(Studio::follow_turn));
+    super::super::notelook::commands(r);
 
     r.section("Snapping", Context::Global, 0);
     r.add("snap.relative", &["Alt+Shift+4"], "Relative grid", "Move by whole steps, and keep the distance that something has from the grid", Call(|a| a.snap_turn(Turn::Relative)));

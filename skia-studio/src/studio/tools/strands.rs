@@ -99,6 +99,8 @@ impl Studio {
                 };
                 self.strand_mark_between((from.min(at), from.max(at)), second)
             }
+            // `tool_used` says so before.
+            Tool::Audition | Tool::Spray => Ok(()),
             Tool::Pencil if second => self.lane_rub(&place, at),
             Tool::Pencil => self.strand_key(Key::Use),
             Tool::Knife => self.strand_cut_here(second),

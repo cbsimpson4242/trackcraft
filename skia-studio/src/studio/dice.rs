@@ -135,7 +135,7 @@ impl Studio {
         };
         let (range, some) = match whose {
             Whose::Notes => {
-                let lane = self.midi.roll.feel.lane.unwrap_or(Lane::Pitch);
+                let lane = self.midi.roll.feel_lane().unwrap_or(Lane::Pitch);
                 let all = self.midi.roll.feel_picked().unwrap_or_default();
                 let some = all.iter().any(|s| *s > 0);
                 (inspector::agree(all.into_iter(), |s| show_note(lane, *s)), some)
@@ -176,7 +176,7 @@ impl Studio {
             };
         }
         if whose == Whose::Notes {
-            let lane = self.midi.roll.feel.lane.unwrap_or(Lane::Pitch);
+            let lane = self.midi.roll.feel_lane().unwrap_or(Lane::Pitch);
             let turn = match by {
                 Ok((d, fine)) => {
                     let big = roll::dice::range_step(lane);

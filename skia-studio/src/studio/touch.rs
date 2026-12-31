@@ -259,6 +259,8 @@ impl Studio {
         self.touch.view.stop();
         self.touch.glass = None;
         self.ring_shut();
+        // Nobody will say that a key came up.
+        self.tools_lost();
         let done = self.touch_all(all);
         self.window_back();
         done
@@ -575,6 +577,8 @@ impl Studio {
     /// A finger stayed where it is.
     fn touch_long(&mut self, c: Contact) -> Result<()> {
         match self.touch_spot(c.id) {
+            // What it rests on is heard until it is lifted.
+            Some(s) if self.listens_to(s.hit.action).is_some() => self.touch_begin(s, &c),
             Some(s) if self.touch_frames(&s) => {
                 // Ctrl is the pointer for every tool that draws.
                 let own = self.touch.real;

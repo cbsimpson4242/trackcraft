@@ -15,20 +15,25 @@ pub fn range_step(lane: Lane) -> i16 {
     }
 }
 impl Roll {
-    /// How far a point of the lane may land from its value.
+    /// How far a point may land from its value, where points are at hand: in
+    /// the lane, or on the notes with a pen.
     pub fn feel_wide(&self, note: usize, t: u16) -> i16 {
-        if let Some(d) = self.feel.drafted(note) {
+        self.wide_in(self.feel_lane().unwrap_or(Lane::Pitch), note, t)
+    }
+    /// The same for a lane, whether or not its points are at hand.
+    pub fn wide_in(&self, lane: Lane, note: usize, t: u16) -> i16 {
+        let own = self.feel_lane().unwrap_or(Lane::Pitch) == lane;
+        if let Some(d) = self.feel.drafted(note).filter(|_| own) {
             return d.iter().find(|w| w.0 == t).map_or(0, |w| w.1);
         }
-        let lane = self.feel.lane.unwrap_or(Lane::Pitch);
         let line = self.notes.get(note);
         let line = line.and_then(|n| n.expression.curves.line(lane));
         let at = line.and_then(|l| Some((l, l.points().iter().position(|p| p.0 == t)?)));
         at.map_or(0, |(l, i)| l.spread(i))
     }
-    /// The ranges of the chosen points, while the lane is shown.
+    /// The ranges of the chosen points, while there are points at hand.
     pub fn feel_picked(&self) -> Option<Vec<i16>> {
-        self.feel.lane?;
+        self.feel_lane()?;
         let all = self.feel_picks();
         Some(all.iter().map(|s| self.feel_wide(s.0, s.1)).collect())
     }
@@ -38,7 +43,7 @@ impl Roll {
         if !wants {
             return picks.is_empty().then_some("Choose a point first");
         }
-        let lane = self.feel.lane.unwrap_or(Lane::Pitch);
+        let lane = self.feel_lane().unwrap_or(Lane::Pitch);
         let shown = self.feel_notes();
         let some = |i: &usize| {
             let line = self.notes[*i].expression.curves.line(lane);
@@ -48,7 +53,7 @@ impl Roll {
     }
     /// Other ranges for the chosen points: so far, or so much more.
     pub fn feel_spread(&mut self, (by, more): (i16, bool)) -> Result<Option<Edit>> {
-        let lane = self.feel.lane.context("Show the expression lane first")?;
+        let lane = self.feel_lane().context("Show the expression lane first")?;
         let picks = self.feel_picks();
         ensure!(!picks.is_empty(), "Choose a point first");
         let set = |old: i16| {
@@ -75,7 +80,7 @@ impl Roll {
     }
     /// New dice for the notes whose curves are shown.
     pub(super) fn feel_dice(&mut self) -> Result<Option<Edit>> {
-        let lane = self.feel.lane.context("Show the expression lane first")?;
+        let lane = self.feel_lane().context("Show the expression lane first")?;
         if let Some(why) = self.feel_range_refusal(true) {
             anyhow::bail!(why);
         }
@@ -99,7 +104,7 @@ impl Roll {
         })
     }
     pub(super) fn feel_range_key(&mut self, way: Way) -> Result<Option<Edit>> {
-        let lane = self.feel.lane.context("Show the expression lane first")?;
+        let lane = self.feel_lane().context("Show the expression lane first")?;
         match way {
             Way::Range(0) => self.feel_spread((0, false)),
             Way::Range(d) => self.feel_spread((i16::from(d) * range_step(lane), true)),

@@ -207,6 +207,9 @@ impl Studio {
             why,
             pick: Pick::Listed(scope, n),
         };
+        if scope == Scope::Behind {
+            return self.behind_entries(why);
+        }
         if scope == Scope::Ghosts {
             let t = &self.midi.roll.tools;
             let line = |(n, i): (usize, usize)| {
@@ -255,6 +258,9 @@ impl Studio {
             .unwrap_or(0)
     }
     pub(in crate::studio) fn note_entry_run(&mut self, scope: Scope, n: usize) -> Result<()> {
+        if scope == Scope::Behind {
+            return self.behind_run(n);
+        }
         if scope == Scope::Ghosts {
             let all = self.note_tracks();
             let i = *all.get(n).context("This is no longer available")?;
@@ -358,6 +364,10 @@ impl Studio {
                 true => Err(anyhow::anyhow!("No other track has notes")),
                 false => self.show_list(Scope::Ghosts),
             },
+            Act::Tint => self.note_tint(d.into()),
+            Act::Legend => self.note_legend(),
+            Act::Behind => self.behind_turn(d.into()),
+            Act::BehindTrack => self.behind_list(),
             Act::RowHear => {
                 let velocity = self.midi.velocity;
                 self.tools_ring(&[(self.midi.roll.cursor.1, velocity)]);
@@ -560,25 +570,58 @@ impl Studio {
     /// heard. The monitor never reaches a take or an export.
     fn tools_ring(&mut self, notes: &[(u8, u8)]) {
         self.tools_hush();
-        if notes.is_empty() || !self.midi.roll.audition {
+        if notes.is_empty() || !self.midi.roll.audition || !self.tools_ready() {
             return;
         }
+        self.tools_strike(notes);
+        self.midi.desk.until = Some(Instant::now() + Duration::from_millis(350));
+    }
+    /// Let notes sound until `tools_change` says otherwise, and end others.
+    pub(in crate::studio) fn tools_change(&mut self, gone: &[u8], new: &[(u8, u8)]) {
+        self.midi.desk.until = None;
+        let ends = |k: u8| gone.contains(&k) || new.iter().any(|n| n.0 == k);
+        let (off, kept) = std::mem::take(&mut self.midi.desk.ring)
+            .into_iter()
+            .partition(|k| ends(*k));
+        self.midi.desk.ring = kept;
+        let off: Vec<u8> = off;
+        for key in off {
+            self.tools_send(LiveMidi::Off {
+                channel: CHANNEL,
+                key,
+            });
+        }
+        if !new.is_empty() && self.tools_ready() {
+            self.tools_strike(new);
+        }
+    }
+    /// Notes go on, so the output that they are heard from stays open.
+    pub(in crate::studio) fn tools_awake(&mut self) {
+        self.midi.heard = Some(Instant::now());
+    }
+    /// How many notes sound that the note tools or the audition tool struck.
+    #[cfg(test)]
+    pub(in crate::studio) fn tools_rings(&self) -> usize {
+        self.midi.desk.ring.len()
+    }
+    /// The output for a preview is there, and the instrument of the track.
+    fn tools_ready(&mut self) -> bool {
         if self.play.is_none() && self.midi.idle_cue.is_none() {
             match audio::audition::Cue::through(&self.rig()) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;
                     self.status = format!("Note preview off   •   {e}");
-                    return;
+                    return false;
                 }
             }
         }
         let own = self.midi_arm();
         let track = self.now.session.tracks.get(self.now.track);
         let drums = track.and_then(|t| t.lane.sequence.as_ref());
-        if !own && drums.is_some_and(|s| s.percussive()) {
-            return;
-        }
+        own || !drums.is_some_and(|s| s.percussive())
+    }
+    fn tools_strike(&mut self, notes: &[(u8, u8)]) {
         for &(key, velocity) in notes.iter().take(16) {
             let channel = CHANNEL;
             self.tools_send(LiveMidi::On {
@@ -589,7 +632,6 @@ impl Studio {
             self.midi.desk.ring.push(key);
         }
         self.midi.heard = Some(Instant::now());
-        self.midi.desk.until = Some(Instant::now() + Duration::from_millis(350));
     }
     fn tools_send(&mut self, m: LiveMidi) {
         let cue = self.play.as_mut().map(|p| &mut p.cue);

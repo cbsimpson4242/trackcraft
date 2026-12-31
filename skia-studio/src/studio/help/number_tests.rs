@@ -22,7 +22,7 @@ use crate::{
         range::Info,
         MAX_FRAMES, MAX_GROUPS, MAX_TRACKS, RATE,
     },
-    studio::{history, keymap, library, projects, windows},
+    studio::{history, keymap, library, projects, tools::spray, windows},
 };
 
 /// The highest value of a setting, as its page has it.
@@ -91,6 +91,7 @@ fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("page.notefx", "up to # of them", notefx::MAX_DEVICES),
         ("page.folders", "up to # folders", folders::MAX_FOLDERS),
         ("panel.curves", "up to # points", curves::MOST),
+        ("guide.audition", "up to # copies", spray::MOST),
         ("page.windows", "one to # panels", windows::PANES),
         ("guide.screens", "up to # windows", windows::MOST),
         ("container.Layers", "room for # layers", nest::LAYERS),

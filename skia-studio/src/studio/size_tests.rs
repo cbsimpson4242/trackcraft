@@ -32,7 +32,7 @@ fn huge(tracks: usize, buses: usize, sends: usize) -> Result<Studio> {
     Ok(a)
 }
 /// The commands of a frame that the window then draws, in milliseconds.
-fn frame(a: &mut Studio, fonts: &paint::Fonts) -> Result<f64> {
+pub(in crate::studio) fn frame(a: &mut Studio, fonts: &paint::Fonts) -> Result<f64> {
     let size = (1920., 1080.);
     let mut recorder = skia_safe::PictureRecorder::new();
     let canvas = recorder.begin_recording(skia_safe::Rect::from_wh(size.0, size.1), false);

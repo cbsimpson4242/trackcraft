@@ -259,6 +259,25 @@ table! {
     CURVE_ADD      c 0x5CB8F0 0x1B639E 0x86D2FF
     CURVE_SCALE    c 0xD8A24A 0x7E5410 0xFFC96B
     SWAY_8         c 0xFF8A65 0xAF3D19 0xFFA588
+    // Sound behind the notes of the piano roll, where it is loudest.
+    BEHIND         x 0x414C58 0xBDC6D1 0x2F3D4D
+    // Notes by channel, pitch class, layer or pad. Neighbours differ in lightness.
+    NOTE_1         c 0xEB635D 0xAA2428 0xFF9F97
+    NOTE_2         c 0xFF9036 0xA95602 0xFFC49C
+    NOTE_3         c 0xB48807 0x715403 0xE6B12C
+    NOTE_4         c 0xA7B505 0x6A7205 0xCBD95B
+    NOTE_5         c 0x33A340 0x036819 0x71CC76
+    NOTE_6         c 0x09C2A2 0x017B66 0x30EAC5
+    NOTE_7         c 0x069EAA 0x06626B 0x10CCDC
+    NOTE_8         c 0x04B8FD 0x0074A2 0x98D9FF
+    NOTE_9         c 0x5D8BF8 0x2B51B9 0x97B8FF
+    NOTE_10        c 0xB79DFE 0x7B56C8 0xD5C9FE
+    NOTE_11        c 0xC86CCE 0x8C3293 0xEE9BF3
+    NOTE_12        c 0xFF84B8 0xBA3D78 0xFEBFD6
+    NOTE_13        c 0xBABABA 0x6C6C6C 0xDEDEDE
+    NOTE_14        c 0x8A8A8A 0x494949 0xB9B9B9
+    NOTE_15        c 0xBF7946 0x743901 0xF2A875
+    NOTE_16        c 0xA2BDD9 0x566F89 0xC5E1FE
     // The picture of the program, which is the same everywhere.
     MARK_HIGH      x 0x2E333A 0x2E333A 0x2E333A
     MARK_LOW       x 0x15171A 0x15171A 0x15171A

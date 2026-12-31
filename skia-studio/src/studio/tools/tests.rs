@@ -215,6 +215,20 @@ fn modifiers_choose_another_tool_for_one_gesture() {
             ],
         ),
     ];
+    let listen = [
+        first(Audition),
+        first(Audition),
+        first(Pointer),
+        second(Audition),
+        first(Knife),
+    ];
+    let spray = [
+        first(Spray),
+        first(Spray),
+        first(Pointer),
+        first(Eraser),
+        first(Knife),
+    ];
     let pencil = [
         first(Pencil),
         first(Pencil),
@@ -238,6 +252,8 @@ fn modifiers_choose_another_tool_for_one_gesture() {
             }
             _ => all.extend([(Pointer, usual), (Pencil, pencil)]),
         }
+        all.extend([(Audition, listen), (Spray, spray)]);
+        all.retain(|(tool, _)| Tool::of(editor).contains(tool));
         for (tool, want) in all {
             for (keys, want) in columns.iter().zip(want) {
                 assert_eq!(
@@ -1266,7 +1282,9 @@ fn tools_are_drawn_in_every_theme_and_scale() -> Result<()> {
                     for tool in Tool::ALL {
                         let what = format!("{theme:?} {scale} {w} {page} {tool:?}");
                         for editor in [Editor::Arrange, Editor::Notes, Editor::Audio] {
-                            a.tool_pick(editor, tool)?;
+                            if Tool::of(editor).contains(&tool) {
+                                a.tool_pick(editor, tool)?;
+                            }
                         }
                         show(&mut a, what.clone());
                         let hands: Vec<Hit> = a
@@ -1275,7 +1293,11 @@ fn tools_are_drawn_in_every_theme_and_scale() -> Result<()> {
                             .filter(|h| matches!(h.action, Action::Hand(Part::Pick(..))))
                             .copied()
                             .collect();
-                        assert_eq!(hands.len(), 10, "{what}: a bar above and one below");
+                        assert_eq!(
+                            hands.len(),
+                            7 + Tool::of(a.tool_editor()).len(),
+                            "{what}: a bar above and one below"
+                        );
                         for x in &hands {
                             assert_eq!(
                                 a.hit(x.x + 2., x.y + 2.).map(|h| h.action),

@@ -122,8 +122,7 @@ impl Rows {
 impl Roll {
     /// The key of the project where a note of the sequence is heard.
     pub fn key_at(&self, tick: u32) -> Option<ProjectKey> {
-        let i = self.tools.keys.partition_point(|k| k.0 <= tick).max(1) - 1;
-        self.tools.keys.get(i).and_then(|k| k.1)
+        tools::key_among(&self.tools.keys, tick)
     }
     /// The key that names the rows at the left edge.
     pub fn key_in_view(&self) -> Option<ProjectKey> {

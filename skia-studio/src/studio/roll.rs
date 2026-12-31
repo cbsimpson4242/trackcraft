@@ -1080,6 +1080,7 @@ impl Roll {
             Gesture::Move { at, .. } => Some(self.shown(*at).key),
             Gesture::Keys { key } => Some(*key),
             Gesture::Tool(Drag::Stamp { notes, .. }) => notes.first().map(|n| n.key),
+            Gesture::Tool(Drag::Spray { notes, .. }) => notes.last().map(|n| n.key),
             _ => None,
         }
     }
@@ -1125,6 +1126,9 @@ impl Roll {
         self.held = None;
         if part == Part::Feel {
             return self.feel_press(area, grid, x, y);
+        }
+        if part == Part::Grid && self.pen_in_hand() && !self.mods.ctrl {
+            return self.over_press(grid, x, y);
         }
         let f = self.frame(grid);
         let before = self.picked.clone();

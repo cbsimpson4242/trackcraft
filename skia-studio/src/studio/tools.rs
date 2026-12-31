@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The tools of the editors: pointer, time, pencil, knife and eraser.
+//! The tools of the editors: pointer, time, pencil, knife, eraser, audition
+//! and spray.
 //!
 //! One choice for every editor, made in one place. What a tool does is the
 //! same edit that a command does, so there is one way of splitting, deleting
@@ -45,6 +46,10 @@ pub mod grid;
 mod layer_tests;
 #[path = "tools/strands.rs"]
 mod lane_tools;
+#[path = "tools/lent.rs"]
+pub(super) mod lent;
+#[path = "tools/listen.rs"]
+pub mod listen;
 #[path = "tools/marked.rs"]
 mod marked;
 #[cfg(test)]
@@ -58,6 +63,8 @@ mod met_tests;
 #[cfg(test)]
 #[path = "tools/select_tests.rs"]
 mod select_tests;
+#[path = "tools/spray.rs"]
+pub mod spray;
 #[cfg(test)]
 #[path = "tools/strand_tests.rs"]
 mod strand_tests;
@@ -84,15 +91,30 @@ pub enum Tool {
     Knife,
     /// Delete what it touches.
     Eraser,
+    /// Hear what it is on for as long as it is held there.
+    Audition,
+    /// Scatter notes, or copies of clips, along its way.
+    Spray,
 }
 impl Tool {
-    pub const ALL: [Self; 5] = [
+    /// Digits choose the first five.
+    pub const ALL: [Self; 7] = [
         Self::Pointer,
         Self::Time,
         Self::Pencil,
         Self::Knife,
         Self::Eraser,
+        Self::Audition,
+        Self::Spray,
     ];
+    /// The tools that an editor has a use for.
+    pub fn of(editor: Editor) -> &'static [Self] {
+        match editor {
+            Editor::Arrange | Editor::Notes => &Self::ALL,
+            Editor::Audio => &Self::ALL[..6],
+            Editor::Curve | Editor::Lane => &Self::ALL[..5],
+        }
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::Pointer => "Pointer",
@@ -100,6 +122,8 @@ impl Tool {
             Self::Pencil => "Pencil",
             Self::Knife => "Knife",
             Self::Eraser => "Eraser",
+            Self::Audition => "Audition",
+            Self::Spray => "Spray",
         }
     }
     /// The registered command that chooses it.
@@ -110,6 +134,8 @@ impl Tool {
             Self::Pencil => "tool.pencil",
             Self::Knife => "tool.knife",
             Self::Eraser => "tool.eraser",
+            Self::Audition => "tool.audition",
+            Self::Spray => "tool.spray",
         }
     }
 }
@@ -154,6 +180,8 @@ pub struct Held {
 /// | Pencil  | Pointer | Eraser      | Knife    | no snap            |
 /// | Knife   | Pointer | second way  | Eraser   | no snap            |
 /// | Eraser  | Pointer | second way  | Knife    | no snap            |
+/// | Audition| Pointer | second way  | Knife    |                    |
+/// | Spray   | Pointer | Eraser      | Knife    | no snap            |
 ///
 /// `*` in the arrangement. Elsewhere Alt keeps what it did: no snap, and
 /// bending a curve. With the pointer Ctrl adds and copies, draws a clip on an
@@ -176,7 +204,7 @@ pub fn switch(editor: Editor, tool: Tool, held: Held) -> (Tool, bool) {
         (Tool::Knife, true, true) => (Tool::Eraser, false),
         (_, true, true) => (Tool::Knife, false),
         (_, true, false) => (Tool::Pointer, false),
-        (Tool::Pencil, false, true) => (Tool::Eraser, false),
+        (Tool::Pencil | Tool::Spray, false, true) => (Tool::Eraser, false),
         (tool, false, alt) => (tool, alt),
     }
 }
@@ -190,6 +218,10 @@ pub(super) enum Stroke {
     Curve(envelope::strokes::Stroke),
     /// Changes what is in view, and nothing else.
     View(views::Grip),
+    /// Is heard, and changes nothing either.
+    Listen(listen::Listen),
+    /// Copies of clips on their way.
+    Spray(spray::Stroke),
 }
 
 /// The tools in hand.
@@ -220,6 +252,8 @@ pub struct Hands {
     pub(super) began: Option<u64>,
     /// What the editors show, and showed before.
     pub(super) views: views::Views,
+    /// Tools that are there only while a key is down.
+    pub(super) loans: lent::Loans,
 }
 impl Hands {
     /// Keep what is chosen when another project comes on show.
@@ -230,6 +264,7 @@ impl Hands {
             curve: from.curve,
             snap: from.snap,
             at: from.at,
+            loans: from.loans.clone(),
             views: views::Views::take_over(&from.views),
             ..Self::default()
         };
@@ -237,6 +272,7 @@ impl Hands {
 }
 
 /// Where tools do not work.
+const NOT_HERE: &str = "This tool has nothing to do in this editor";
 const DRAWING: &str = "Tools do not work in the curve window. Its buttons choose lines and steps";
 
 impl Studio {
@@ -299,11 +335,17 @@ impl Studio {
                 Hand::Time => Tool::Time,
                 Hand::Knife => Tool::Knife,
                 Hand::Eraser => Tool::Eraser,
-                Hand::Glue | Hand::Stretch | Hand::Stamp => return None,
+                Hand::Audition => Tool::Audition,
+                Hand::Spray => Tool::Spray,
+                Hand::Glue | Hand::Stretch | Hand::Stamp | Hand::Pitch | Hand::Vibrato => {
+                    return None
+                }
             },
         })
     }
     pub fn tool_pick(&mut self, editor: Editor, tool: Tool) -> Result<()> {
+        let lane = editor == Editor::Lane;
+        ensure!(lane || Tool::of(editor).contains(&tool), NOT_HERE);
         self.tool_cancel();
         match editor {
             Editor::Arrange | Editor::Lane => {
@@ -318,7 +360,7 @@ impl Studio {
                 (roll.tools.tool, roll.select) = hand(tool, roll.select);
             }
         }
-        if editor == Editor::Lane {
+        if lane && Tool::of(editor).contains(&tool) {
             let own = self.strand_hand_tool();
             let about = match self.blocks_ready() {
                 true => self.blocks_about(),
@@ -342,6 +384,13 @@ impl Studio {
     /// Why no tool can be chosen or used by a command now.
     pub(super) fn tool_elsewhere(&self) -> Option<&'static str> {
         self.drawing().then_some(DRAWING)
+    }
+    /// Why a tool that not every editor has cannot be chosen.
+    pub(super) fn tool_missing(&self, tool: Tool) -> Option<&'static str> {
+        let editor = self.tool_editor();
+        // The lanes share the tool of the arrangement.
+        let there = editor == Editor::Lane || Tool::of(editor).contains(&tool);
+        self.tool_elsewhere().or((!there).then_some(NOT_HERE))
     }
     pub(super) fn tool_action(&mut self, part: Part) -> Result<()> {
         match part {
@@ -381,11 +430,27 @@ impl Studio {
             true => Tool::Eraser,
             false => self.tool_of(editor)?,
         };
+        // In a lane there is nothing for some of them.
+        let own = match editor == Editor::Lane && !Tool::of(editor).contains(&own) {
+            true => Tool::Pointer,
+            false => own,
+        };
         if editor == Editor::Lane && own == Tool::Time && self.lane_takes_along(a, held) {
+            return Some((editor, own, false));
+        }
+        // Alt at an edge of a clip stretches it.
+        let edge = matches!(a, Left(..) | Right(..)) && held.alt && !held.ctrl;
+        if own == Tool::Pointer && edge {
             return Some((editor, own, false));
         }
         let (tool, second) = switch(editor, own, held);
         Some((editor, tool, second))
+    }
+    /// The same for what is shown, also where only the audition tool works: on
+    /// the slots of the launcher and the results of the browser.
+    pub fn tool_over(&self, a: Action) -> Option<(Editor, Tool)> {
+        let heard = self.listens_to(a).map(|(editor, _)| (editor, Tool::Audition));
+        heard.or_else(|| self.tool_at(a).map(|(editor, tool, _)| (editor, tool)))
     }
     /// A press with a tool. False if the pointer does what it does without
     /// one, with the modifiers that are left to it.
@@ -425,6 +490,7 @@ impl Studio {
         self.modifiers(before.shift, before.ctrl, before.alt);
         self.hands.busy = true;
         match editor {
+            Editor::Arrange if tool == Tool::Spray => self.spray_press(x, y)?,
             Editor::Arrange => self.lanes_tool(hit, tool, second, x, y)?,
             Editor::Audio => self.wave_tool(hit, tool, second, x, y)?,
             Editor::Curve => self.curve_tool(hit, tool, second, x, y)?,
@@ -481,6 +547,9 @@ impl Studio {
     /// The pointer moved. True if a tool follows it.
     pub(super) fn tool_motion(&mut self, x: f32, y: f32) -> bool {
         self.hands.at = (x, y);
+        if self.listens_alone() {
+            return false;
+        }
         let pulled = |a: &mut Self| a.ruler_pulled(x, y);
         let Some(mut stroke) = self.hands.stroke.take().or_else(|| pulled(self)) else {
             return false;
@@ -491,6 +560,8 @@ impl Studio {
             Stroke::Events(s) => self.events_stroke(s, x, y),
             Stroke::Curve(s) => self.curve_stroke(s, x, y),
             Stroke::View(g) => self.view_stroke(g, x, y),
+            Stroke::Listen(l) => self.listen_stroke(l, x, y),
+            Stroke::Spray(s) => self.spray_stroke(s, x, y),
         }
         self.hands.stroke = Some(stroke);
         true
@@ -505,6 +576,11 @@ impl Studio {
             Some(Stroke::Events(s)) => self.events_done(s).map(|()| true),
             Some(Stroke::Curve(s)) => self.curve_done(s).map(|()| true),
             Some(Stroke::View(_)) => Ok(true),
+            Some(Stroke::Listen(l)) => {
+                self.listen_done(l);
+                Ok(true)
+            }
+            Some(Stroke::Spray(s)) => self.spray_done(s).map(|()| true),
         };
         // Whatever else ends now still goes by the modifiers it was given.
         self.hands.masked = (false, false);
@@ -525,6 +601,12 @@ impl Studio {
             Stroke::Events(s) => self.events_undone(s),
             Stroke::Curve(s) => self.curve_let_go(s),
             Stroke::View(g) => self.view_undone(g),
+            Stroke::Listen(l) => {
+                self.listen_done(l);
+                self.status = "Silent again".into();
+                return true;
+            }
+            Stroke::Spray(_) => {}
         }
         self.status = "Cancelled. Nothing changed".into();
         true
@@ -539,8 +621,8 @@ impl Studio {
         use roll::Pointer as P;
         match self.hands.stroke {
             Some(Stroke::View(_)) => return Some(P::Hand),
-            Some(_) => return Some(P::Draw),
-            None => {}
+            Some(_) if !self.listens_alone() => return Some(P::Draw),
+            _ => {}
         }
         if self.drag.is_none() && !self.arrange.dragging() {
             if let Some(p) = self.strip_pointer() {
@@ -553,7 +635,7 @@ impl Studio {
         if self.drag.is_some() || self.arrange.dragging() {
             return None;
         }
-        let (editor, tool, _) = self.tool_at(self.hover?)?;
+        let (editor, tool) = self.tool_over(self.hover?)?;
         match tool {
             Tool::Pointer => None,
             Tool::Pencil if editor == Editor::Notes => None,
@@ -564,15 +646,17 @@ impl Studio {
     pub fn tool_mark(&self) -> Option<(Tool, f32, f32)> {
         let (x, y) = self.hands.at;
         let tool = match &self.hands.stroke {
-            Some(_) if !self.pane_grabbed() => return None,
+            Some(_) if !self.pane_grabbed() || self.listens_alone() => return None,
             Some(Stroke::Lanes(s)) => s.tool,
             Some(Stroke::Wave(s)) => s.tool,
             Some(Stroke::Events(s)) => s.tool,
             Some(Stroke::Curve(s)) => s.tool,
             Some(Stroke::View(_)) => return None,
+            Some(Stroke::Listen(_)) => Tool::Audition,
+            Some(Stroke::Spray(_)) => Tool::Spray,
             None if self.lane_stroke().is_some() => self.tool_in_lane(),
             None if self.drag.is_some() || self.arrange.dragging() => return None,
-            None => self.tool_at(self.hover?)?.1,
+            None => self.tool_over(self.hover?)?.1,
         };
         (tool != Tool::Pointer).then_some((tool, x, y))
     }
@@ -590,12 +674,26 @@ impl Studio {
     }
     fn tool_used(&mut self, second: bool) -> Result<()> {
         ensure!(!self.drawing(), DRAWING);
+        // While it sounds, the same key ends it.
+        let sounded = self.listens();
         self.release()?;
-        self.editable()?;
+        self.tools_used();
         let editor = self.tool_editor();
         let tool = self.tool_of(editor);
-        let tool = tool.context("Choose one of the five tools first   •   4 to 8")?;
+        let tool = tool.context("Choose one of the shared tools first   •   4 to 8, Audition or Spray")?;
+        ensure!(
+            editor != Editor::Lane || Tool::of(editor).contains(&tool),
+            NOT_HERE
+        );
+        if tool == Tool::Audition {
+            return match sounded {
+                true => Ok(()),
+                false => self.listen_use(editor, second),
+            };
+        }
+        self.editable()?;
         match editor {
+            Editor::Arrange if tool == Tool::Spray => self.spray_use(),
             Editor::Arrange => self.arrange_use(tool, second),
             Editor::Notes => self.notes_use(tool, second),
             Editor::Audio => self.wave_use(tool, second),
@@ -609,6 +707,10 @@ impl Studio {
         if tool == Tool::Time {
             let (a, b) = self.midi.roll.mark_here(second);
             return self.notes_mark(a, b);
+        }
+        if tool == Tool::Spray {
+            let edit = self.midi.roll.spray_here()?;
+            return self.roll_apply(edit);
         }
         let area = self.roll_grid();
         let with = (hand(tool, false).0, tool == Tool::Pencil);
@@ -660,6 +762,8 @@ fn hand(tool: Tool, select: bool) -> (Hand, bool) {
         Tool::Time => (Hand::Time, select),
         Tool::Knife => (Hand::Knife, select),
         Tool::Eraser => (Hand::Eraser, select),
+        Tool::Audition => (Hand::Audition, select),
+        Tool::Spray => (Hand::Spray, select),
     }
 }
 /// What a tool does in an editor, in a few words.
@@ -678,6 +782,15 @@ pub fn hint(editor: Editor, tool: Tool) -> &'static str {
         (Tool::Pencil, _) => "Draw. Alt erases",
         (Tool::Knife, Editor::Curve | Editor::Lane) => "Add a point where the line is. Alt at every grid line",
         (Tool::Knife, _) => "Click to split. Alt splits at every grid line you drag over",
+        (Tool::Audition, Editor::Notes) => {
+            "Sweep a line over notes to hear them. Alt plays the clip on from there, or the other way round"
+        }
+        (Tool::Audition, Editor::Arrange) => {
+            "Hold on a clip, a slot or a result to hear it. Alt plays a clip from its start"
+        }
+        (Tool::Audition, _) => "Hold on the clip to hear it from there. Alt plays it from its start",
+        (Tool::Spray, Editor::Notes) => "Drag to scatter notes. The Draw page of the note tools says how. Alt erases",
+        (Tool::Spray, _) => "Drag to scatter copies of the selected clips. Alt erases",
         (Tool::Eraser, _) => "Drag over what should go. Alt takes only the part you drag over",
     }
 }

@@ -129,6 +129,8 @@ pub mod templates;
 #[cfg(test)]
 #[path = "studio/note_tools_tests.rs"]
 mod note_tools_tests;
+#[path = "studio/notelook.rs"]
+pub mod notelook;
 #[cfg(test)]
 #[path = "studio/pages_tests.rs"]
 mod pages_tests;
@@ -201,6 +203,7 @@ pub mod windows;
 #[path = "studio/wires.rs"]
 mod wires;
 pub use midi::{
+    behind,
     instrument::{sampler, variants, Page as InstrumentPage, Shown},
     notefx::Change,
     notefx::{lane_name, rows, NoteDevice},
@@ -862,8 +865,9 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        self.tools_used();
         self.touch_loose(true);
-        if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(h, x, y)) {
+        if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(self.edge_hit(h), x, y)) {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
             }
@@ -875,6 +879,9 @@ impl Studio {
             }
             if let Action::Help(part) = hit.action {
                 return self.help_press(part, x);
+            }
+            if let Some(done) = self.listen_try(hit, x, y) {
+                return done;
             }
             if let Action::Library(part) = hit.action {
                 return self.browser_press(part, hit, x, y);
@@ -1018,7 +1025,7 @@ impl Studio {
                     self.inspector.focus = false;
                     return self.head_press(session::folders::Row::Track(i), x, y);
                 }
-                Clip(..) | Left(..) | Right(..) if mods.alt && !mods.ctrl => {
+                Clip(..) if mods.alt && !mods.ctrl => {
                     // Marks time over clips as well as beside them.
                     self.inspector.focus = false;
                     return self.arrange_press(arrange::Part::Field, x, y);
@@ -1125,7 +1132,7 @@ impl Studio {
             Ok(false) => {}
             Err(e) => self.status = format!("{e:#}"),
         }
-        self.hover = self.hit(x, y).map(|h| h.action);
+        self.hover = self.hit(x, y).map(|h| self.edge_hit(h).action);
         self.strand_hover(x, y);
         if self.tempo_motion(x, y) {
             return;

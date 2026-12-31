@@ -33,6 +33,8 @@ pub enum Key {
     Fill,
     /// Move an edge by a grid step. True is the left one.
     Edge(bool, i32),
+    /// Stretch what is in the clip by moving an edge a grid step.
+    Stretch(bool, i32),
     /// Move the notes or the sound under the clip.
     Slide(i32),
     Reverse,
@@ -58,6 +60,8 @@ pub enum Way {
     Repeat,
     /// Move what is in the clip, and leave the clip where it is.
     Slide,
+    /// Move an edge, and what is in the clip with it.
+    Stretch(bool),
 }
 impl Way {
     /// `by` in frames of the timeline, or ticks of the content.
@@ -66,6 +70,8 @@ impl Way {
             Self::Edge(left) => s.resize_clips(clips, left, by),
             Self::Slide => s.slip_clips_along(clips, by),
             Self::Repeat => repeat(s, clips, by),
+            // This takes longer. See `clips/edge.rs`.
+            Self::Stretch(_) => Ok(()),
         }
     }
     fn label(self, n: usize) -> String {
@@ -73,6 +79,7 @@ impl Way {
             Self::Edge(_) => format!("Trim {}", count(n, "clip")),
             Self::Repeat => format!("Repeat {}", count(n, "clip")),
             Self::Slide => "Slide clip content".into(),
+            Self::Stretch(_) => format!("Stretch {}", count(n, "clip")),
         }
     }
 }
@@ -113,6 +120,8 @@ pub struct Pull {
     /// The project before it, with notes in clips.
     base: Session,
     clips: Vec<(usize, usize)>,
+    /// The clip that is held.
+    at: (usize, usize),
     by: i64,
 }
 
@@ -205,6 +214,12 @@ impl Studio {
                 ensure!(by != 0, "Already at the start");
                 let way = Way::Edge(left);
                 self.arrange_change(&way.label(clips.len()), |s| way.apply(s, &clips, by))
+            }
+            Key::Stretch(left, d) => {
+                let (i, j) = clips[0];
+                let c = &self.now.session.tracks[i].lane.clips[j];
+                let by = self.edge_step(if left { c.start } else { c.end() }, d);
+                self.clips_stretch(clips, (i, j), left, by)
             }
             Key::Slide(d) => {
                 let step = if self.snap {
@@ -344,7 +359,7 @@ impl Studio {
             Key::Speed(_) | Key::Transpose(_) | Key::Fit | Key::Ring if notes.is_empty() => {
                 Some("Select a clip of notes first")
             }
-            Key::Edge(left, d) => {
+            Key::Edge(left, d) | Key::Stretch(left, d) => {
                 let (i, j) = *self.picked().first()?;
                 let c = &s.tracks[i].lane.clips[j];
                 let by = self.edge_step(if left { c.start } else { c.end() }, d);
@@ -436,6 +451,13 @@ impl Studio {
         let mods = self.midi.roll.mods;
         let begun = self.arrange.pull.as_ref().map(|p| p.way);
         let (way, i, j) = match d.hit.action {
+            // What was begun goes on when the key is let go.
+            Left(i, j) | Right(i, j) if matches!(begun, Some(Way::Stretch(_))) => {
+                (begun.unwrap_or(Way::Slide), i, j)
+            }
+            Left(i, j) | Right(i, j) if begun.is_none() && mods.alt && !mods.ctrl => {
+                (Way::Stretch(d.hit.action == Left(i, j)), i, j)
+            }
             Left(i, j) => (Way::Edge(true), i, j),
             Right(i, j) if begun == Some(Way::Repeat) => (Way::Repeat, i, j),
             Right(i, j) if begun.is_none() && mods.ctrl => (Way::Repeat, i, j),
@@ -461,6 +483,7 @@ impl Studio {
                 way,
                 base,
                 clips,
+                at: (i, j),
                 by: 0,
             });
         }
@@ -484,7 +507,9 @@ impl Studio {
                 };
                 -((ticks / step).round() * step) as i64
             }
-            Way::Edge(true) => self.snap_from(c.start, c.start as f64 + dt) as i64 - c.start as i64,
+            Way::Edge(true) | Way::Stretch(true) => {
+                self.snap_from(c.start, c.start as f64 + dt) as i64 - c.start as i64
+            }
             _ => {
                 let to = self
                     .snap_from(c.end(), c.end() as f64 + dt)
@@ -495,12 +520,21 @@ impl Studio {
         if by == pull.by && d.changed {
             return true;
         }
-        let mut next = pull.base.clone();
-        match way.apply(&mut next, &pull.clips, by) {
-            Ok(()) => {
+        let next = match way {
+            Way::Stretch(left) => pull.preview(left, by),
+            _ => {
+                let mut next = pull.base.clone();
+                way.apply(&mut next, &pull.clips, by).map(|()| next)
+            }
+        };
+        match next {
+            Ok(next) => {
                 self.now.session = next;
                 self.arrange.pull.as_mut().unwrap().by = by;
                 self.drag.as_mut().unwrap().changed = true;
+                if let Some(s) = self.clips_stretching() {
+                    self.status = format!("Stretch {}", s.label);
+                }
             }
             Err(e) => self.status = format!("{e:#}"),
         }
@@ -513,7 +547,9 @@ impl Studio {
         };
         self.arrange.let_go();
         self.now = d.base.clone();
-        if p.by != 0 {
+        if let Way::Stretch(left) = p.way {
+            self.clips_stretch(p.clips, p.at, left, p.by)?;
+        } else if p.by != 0 {
             let label = p.way.label(p.clips.len());
             self.arrange_change(&label, |s| p.way.apply(s, &p.clips, p.by))?;
         }
@@ -626,6 +662,8 @@ impl Studio {
     }
 }
 
+#[path = "clips/edge.rs"]
+mod edge;
 #[path = "clips/reach.rs"]
 mod reach;
 #[cfg(test)]

@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-pub(super) const WIDTH: f32 = 238.;
+pub(super) const WIDTH: f32 = 262.;
 const LINE: f32 = 17.;
 
 /// Name of a note as the key has it where it is heard.
@@ -384,10 +384,21 @@ pub(super) fn state(roll: &Roll) -> Option<&'static str> {
         Pick::Eraser => "Eraser",
         Pick::Stretch => "Stretch",
         Pick::Stamp => "Chord stamp",
+        Pick::Pitch => "Pitch pen",
+        Pick::Vibrato => "Vibrato pen",
+        Pick::Audition => "Audition",
+        Pick::Spray => "Spray",
         Pick::Plain if t.brush => "Brush",
         Pick::Plain if t.in_key => "In key",
         Pick::Plain => return None,
     })
+}
+/// What a pen does among the notes.
+pub(super) fn hand(roll: &Roll) -> &'static str {
+    match roll.tools.tool {
+        Pick::Vibrato => "Drag along a note for a vibrato, or with Alt for a straight line",
+        _ => "Click a chosen note to add a point, drag points, right-click removes, Alt+drag to a later note glides",
+    }
 }
 /// Status line text for what belongs to the tools.
 pub(super) fn describe(roll: &Roll, act: Act, way: i8) -> String {

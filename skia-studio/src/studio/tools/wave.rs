@@ -73,7 +73,7 @@ impl Studio {
             (s.last.0 + dx * t, s.last.1 + dy * t)
         });
         match s.tool {
-            Tool::Pointer => {}
+            Tool::Pointer | Tool::Audition | Tool::Spray => {}
             Tool::Time => {
                 let (a, b) = (
                     s.from.min(s.to).clamp(0., len),
@@ -215,7 +215,7 @@ impl Studio {
         let (track, clip) = (s.base.track, s.base.clip);
         let c = s.base.session.tracks[track].lane.clips[clip].clone();
         match s.tool {
-            Tool::Pointer => Ok(()),
+            Tool::Pointer | Tool::Audition | Tool::Spray => Ok(()),
             Tool::Time => {
                 if self.arrange.range.is_none() {
                     self.arrange.on = arrange::On::Clips;
@@ -346,6 +346,7 @@ impl Studio {
                 self.tool_rub(&[track], range)
             }
             Tool::Eraser => self.wave_command(Key::Remove),
+            Tool::Audition | Tool::Spray => Ok(()),
         }
     }
 }
