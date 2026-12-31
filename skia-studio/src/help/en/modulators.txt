@@ -131,7 +131,7 @@ Assign it to several settings, then switch between two sounds with one click or 
 
 # modulator.Pad
 see: modulator.Blend, modulator.Macro
-A surface with two directions, each with routes of its own. Drag the point, or move it with the arrow keys.
+A surface with two directions, each with routes of its own. Drag the point, or choose Across or Up with the arrow keys and turn it with them.
 = Across: Position from left to right.
 = Up: Position from bottom to top.
 = Range

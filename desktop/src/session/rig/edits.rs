@@ -193,7 +193,6 @@ impl Track {
 
     /// The notes and the instrument at the end of a way, with its own samples
     /// and none of the chains beside it.
-    #[allow(dead_code)]
     pub fn own(&self, path: Way) -> Result<(Sequence, bank::Bank)> {
         if self.lane.rig.is_none() {
             return Ok((self.sequence()?, self.bank.clone()));
@@ -574,7 +573,6 @@ impl Track {
 impl Session {
     /// Give the chain at the end of a way other notes effects or another
     /// instrument, as `Track::own` hands them out.
-    #[allow(dead_code)]
     pub fn put_own(
         &mut self,
         track: usize,

@@ -26,12 +26,6 @@ pub enum Kind {
 }
 impl Kind {
     pub const ALL: [Self; 2] = [Self::Notes, Self::Audio];
-    pub fn other(self) -> Self {
-        match self {
-            Self::Notes => Self::Audio,
-            Self::Audio => Self::Notes,
-        }
-    }
 }
 
 impl Lane {
@@ -670,49 +664,6 @@ impl Session {
         let at = half.lane.clips.len() - 1;
         Ok((half, at))
     }
-    /// Turn a clip of notes into a clip of audio that sounds the same, from the
-    /// audio that is kept of it. It stays where it is among the others. Fails
-    /// for notes that sound otherwise when they are played, see `flat`.
-    pub(super) fn sound_of(&mut self, track: usize, p: Place) -> Result<()> {
-        let kind = self.tracks.get(track).and_then(|t| t.lane.kind_at(p));
-        if kind != Some(Kind::Notes) {
-            return Ok(());
-        }
-        self.flat(track)?;
-        if matches!(p, Place::Slot(_)) {
-            self.bank(track)?;
-        }
-        let (half, at) = self.heard_as_audio(track, p)?;
-        let t = &mut self.tracks[track];
-        let mut clip = half.lane.clips[at].clone();
-        clip.audio = true;
-        *t.lane.at_place_mut(p).context("Select a clip")? = clip;
-        t.tape = Some(half.media);
-        Ok(())
-    }
-    /// Do something to the audio of a clip, with its track as if that had only
-    /// clips of audio. A clip of notes becomes one of those first.
-    pub(super) fn as_audio<T>(
-        &mut self,
-        track: usize,
-        p: Place,
-        f: impl FnOnce(&mut Self, Place) -> Result<T>,
-    ) -> Result<T> {
-        let before = self.tracks.get(track).context("Choose a track")?.clone();
-        if !before.takes_notes() {
-            return f(self, p);
-        }
-        let work = || {
-            self.sound_of(track, p)?;
-            let at = self.halved(track, p).context("Select a clip")?;
-            self.at_half(track, at, f)
-        };
-        let done = work();
-        if done.is_err() {
-            self.tracks[track] = before;
-        }
-        done
-    }
     /// Whether clips have to be parted by their kind for an edit that takes
     /// them to other tracks.
     pub(super) fn apart(&self, clips: Picks, to: &dyn Fn(usize) -> Option<usize>) -> bool {
@@ -775,16 +726,6 @@ impl Session {
             }
         }
         Ok((places, out))
-    }
-    /// The same for an edit that leaves every clip on its track and says
-    /// nothing about where they are.
-    pub(super) fn each_kind(
-        &mut self,
-        clips: Picks,
-        mut f: impl FnMut(&mut Self, Picks) -> Result<()>,
-    ) -> Result<()> {
-        self.by_kind(clips, &|i| Some(i), |s, own| Ok((vec![], f(s, own)?)))
-            .map(|_| ())
     }
 }
 

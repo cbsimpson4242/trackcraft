@@ -208,7 +208,7 @@ impl Cards for Bench {
         });
         Ok(Card {
             shape,
-            hold: Box::new(Closes(self.clone(), n, side)),
+            _hold: Box::new(Closes(self.clone(), n, side)),
         })
     }
     fn there(&self, device: &str) -> Option<bool> {

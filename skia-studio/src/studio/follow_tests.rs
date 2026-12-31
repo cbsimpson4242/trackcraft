@@ -26,7 +26,7 @@ fn studio(bpm: f64) -> Result<Studio> {
     let mut app = Studio::from_session(s, "Test".into());
     app.looping = false;
     app.live.desk = Some(vec![]);
-    app.set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    app.set_midi_input(MidiInput::start(std::io::empty())?);
     app.follow_toggle()?;
     Ok(app)
 }

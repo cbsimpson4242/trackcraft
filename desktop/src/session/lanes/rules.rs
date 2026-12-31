@@ -31,6 +31,7 @@ pub enum Rule {
     Locked,
 }
 impl Rule {
+    #[cfg(test)]
     pub const ALL: [Self; 3] = [Self::Follows, Self::Stays, Self::Locked];
     pub fn name(self) -> &'static str {
         match self {

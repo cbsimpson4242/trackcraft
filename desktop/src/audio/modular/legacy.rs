@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The engine of the first release, kept word for word as a reference for
-//! tests: patches made with it must sound the same for ever.
+//! tests: patches made with it must sound the same for ever. What only an editor
+//! asked of it is gone.
 //!
 //! Free-form modular instrument and effect patches. A `Patch` is the bounded,
 //! serializable graph of nodes and cables; an `Engine` is its prepared
@@ -14,7 +15,6 @@
 //!
 //! The graph runs one frame at a time, so results do not depend on block size
 //! and a loop through a delay is exactly one frame longer than its setting.
-#![allow(dead_code)] // Classic loads patches but has no patch editor.
 use crate::audio::exact::Exact;
 use crate::session::Bpm;
 use anyhow::{ensure, Result};
@@ -88,47 +88,12 @@ const fn choice(name: &'static str, names: &'static [&'static str]) -> Spec {
     lin(name, 0., names.len() as f32 - 1., 0., Unit::Choice(names))
 }
 impl Spec {
-    pub fn norm(&self, value: f32) -> f32 {
-        let v = value.clamp(self.min, self.max);
-        if self.log {
-            (v / self.min).xln() / (self.max / self.min).xln()
-        } else {
-            (v - self.min) / (self.max - self.min)
-        }
-        .clamp(0., 1.)
-    }
-    pub fn value(&self, norm: f32) -> f32 {
-        let n = norm.clamp(0., 1.);
-        let v = if self.log {
-            self.min * (self.max / self.min).xpowf(n)
-        } else {
-            self.min + (self.max - self.min) * n
-        };
-        if self.whole() { v.round() } else { v }.clamp(self.min, self.max)
-    }
     /// Values move in whole steps.
     pub fn whole(&self) -> bool {
         matches!(
             self.unit,
             Unit::Choice(_) | Unit::Whole | Unit::Semitones | Unit::Cents
         )
-    }
-    pub fn show(&self, v: f32) -> String {
-        match self.unit {
-            Unit::Db => format!("{v:.1} dB"),
-            Unit::Hz if v >= 1000. => format!("{:.2} kHz", v / 1000.),
-            Unit::Hz if v >= 100. => format!("{v:.0} Hz"),
-            Unit::Hz => format!("{v:.2} Hz"),
-            Unit::Ms if v >= 1000. => format!("{:.2} s", v / 1000.),
-            Unit::Ms => format!("{v:.1} ms"),
-            Unit::Percent => format!("{:.1}%", v * 100.),
-            Unit::Semitones => format!("{v:+.0} st"),
-            Unit::Cents => format!("{v:+.0} ct"),
-            Unit::Beats => format!("{v:.2} beats"),
-            Unit::Number => format!("{v:.2}"),
-            Unit::Whole => format!("{v:.0}"),
-            Unit::Choice(names) => names.get(v as usize).copied().unwrap_or("None").into(),
-        }
     }
     fn accepts(&self, v: f32) -> bool {
         // The range check also rejects NaN.
@@ -173,29 +138,6 @@ use Unit::*;
 const SYNC: &[&str] = &["Free", "Tempo"];
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
 impl Kind {
-    pub const ALL: [Kind; 21] = [
-        Kind::Input,
-        Kind::Note,
-        Kind::Oscillator,
-        Kind::Noise,
-        Kind::Lfo,
-        Kind::Envelope,
-        Kind::Follower,
-        Kind::Value,
-        Kind::Filter,
-        Kind::Amp,
-        Kind::Mixer,
-        Kind::Pan,
-        Kind::Drive,
-        Kind::Delay,
-        Kind::Reverb,
-        Kind::Math,
-        Kind::Slew,
-        Kind::Quantize,
-        Kind::Hold,
-        Kind::Compare,
-        Kind::Output,
-    ];
     pub fn info(self) -> &'static Info {
         macro_rules! info {
             ($name:literal, [$($i:literal),*], [$($o:literal),*], [$($p:expr),*]) => {
@@ -544,9 +486,6 @@ impl Patch {
         );
         Ok(())
     }
-    pub fn valid(&self) -> bool {
-        self.check().is_ok()
-    }
 
     /// Node positions with sources before their targets. A loop is cut in
     /// front of a delay, which then hears its input one frame late.
@@ -594,79 +533,6 @@ impl Patch {
 
     pub fn index_of(&self, id: u16) -> Option<usize> {
         self.nodes.iter().position(|n| n.id == id)
-    }
-    /// Add a node under a fresh address. Returns its position.
-    pub fn add(&mut self, mut node: Node) -> Result<usize> {
-        ensure!(
-            self.nodes.len() < MAX_NODES,
-            "A patch has up to {MAX_NODES} nodes"
-        );
-        ensure!(
-            !node.kind.space() || self.nodes.iter().filter(|n| n.kind.space()).count() < MAX_SPACES,
-            "A patch has up to {MAX_SPACES} delays and reverbs"
-        );
-        node.id = (0..=u16::MAX)
-            .find(|&id| self.index_of(id).is_none())
-            .unwrap();
-        self.nodes.push(node);
-        Ok(self.nodes.len() - 1)
-    }
-    /// Remove a node with its cables.
-    pub fn remove(&mut self, i: usize) -> Option<Node> {
-        (i < self.nodes.len()).then(|| {
-            let n = self.nodes.remove(i);
-            self.cables.retain(|c| c.from != n.id && c.to != n.id);
-            n
-        })
-    }
-    /// Change what a node is, keeping the cables that still fit.
-    pub fn retype(&mut self, i: usize, kind: Kind) {
-        let Some(n) = self.nodes.get_mut(i) else {
-            return;
-        };
-        let (id, on, info) = (n.id, n.on, kind.info());
-        *n = Node {
-            id,
-            on,
-            ..Node::new(kind)
-        };
-        self.cables.retain(|c| {
-            (c.from != id || (c.output as usize) < info.outs.len())
-                && (c.to != id || (c.input as usize) < info.ins.len())
-        });
-    }
-    /// Add a cable, or leave the patch alone and say why not. Returns its
-    /// position.
-    pub fn connect(&mut self, c: Cable) -> Result<usize> {
-        self.cables.push(c);
-        if let Err(e) = self.check() {
-            self.cables.pop();
-            return Err(e);
-        }
-        Ok(self.cables.len() - 1)
-    }
-    /// Drop every node that cannot be heard. Returns how many there were.
-    pub fn tidy(&mut self) -> usize {
-        let mut keep: Vec<u16> = self
-            .nodes
-            .iter()
-            .filter(|n| n.kind == Kind::Output)
-            .map(|n| n.id)
-            .collect();
-        let mut i = 0;
-        while i < keep.len() {
-            let to = keep[i];
-            for c in self.cables.iter().filter(|c| c.to == to) {
-                if !keep.contains(&c.from) {
-                    keep.push(c.from);
-                }
-            }
-            i += 1;
-        }
-        let before = self.nodes.len();
-        self.nodes.retain(|n| keep.contains(&n.id));
-        self.cables.retain(|c| keep.contains(&c.to));
-        before - self.nodes.len()
     }
 
     /// Factory patch by position in `PRESETS`; anything else is empty.
@@ -1081,17 +947,6 @@ impl Proc {
             },
         }
     }
-    fn reset(&mut self) {
-        self.cells.fill(Cell::NEW);
-        match &mut self.space {
-            Space::None => {}
-            Space::Echo(e) => e.data.fill([0.; 2]),
-            Space::Hall(h) => {
-                h.lines.iter_mut().for_each(|l| l.fill(0.));
-                h.low = [0.; 8];
-            }
-        }
-    }
 
     /// Compute one frame. `x` holds the summed inputs and `v` the voice, which
     /// is silent for nodes that run once.
@@ -1441,30 +1296,6 @@ impl Engine {
             bpm,
             origin: (0., 0.),
         })
-    }
-
-    /// Follow a tempo change, as `sound::Rack::section` does. Optional while
-    /// the whole session keeps the tempo given to `new`.
-    pub(super) fn section(&mut self, s: crate::session::Section) {
-        if s.bpm.micros() > 0 {
-            self.bpm = s.bpm;
-            self.origin = (s.beats, s.frame as f64);
-        }
-    }
-
-    /// Silence every voice and tail, as after a seek. Allocates nothing.
-    pub fn reset(&mut self) {
-        self.procs.iter_mut().for_each(Proc::reset);
-        self.outs.fill([[0.; 2]; MAX_OUTS]);
-        self.voices.fill(Voice::default());
-        self.held = [0; 128];
-        self.serial = 0;
-        self.last = None;
-    }
-
-    /// Whether notes are still sounding, tails of delays aside.
-    pub fn sounding(&self) -> bool {
-        self.voices.iter().any(|v| v.active)
     }
 
     fn note(&mut self, key: u8, velocity: u8, frame: u64) {

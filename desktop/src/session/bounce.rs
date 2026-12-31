@@ -1346,6 +1346,7 @@ impl Session {
 
     /// Put rendered audio in the place of what it was made of, and switch off
     /// what it has been through. The older state of the project has all of it.
+    #[cfg(test)]
     pub fn in_place(&mut self, takes: &[Take]) -> Result<()> {
         self.take_place(takes, false).map(|_| ())
     }

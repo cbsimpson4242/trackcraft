@@ -825,6 +825,30 @@ fn note_effects_and_pads_are_deactivated_on_their_pages() -> Result<()> {
 }
 
 #[test]
+fn ctrl_and_a_click_choose_zones_together() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    for (i, key) in [48., 60., 72.].into_iter().enumerate() {
+        a.offer(&file(dir.path(), &format!("{i}.wav"), &tone(key, 24_000))?)?;
+        finish(&mut a)?;
+    }
+    open(&mut a, Page::Map);
+    a.modifiers(false, true, false);
+    for zone in [0, 2] {
+        place(&mut a, Part::Zone(zone), 0., 0., 100., 100.);
+        a.press(50., 50.)?;
+        a.release()?;
+    }
+    a.modifiers(false, false, false);
+    assert_eq!(a.zones_chosen(), [0, 2]);
+    // Without it a click on another zone means that one alone.
+    place(&mut a, Part::Zone(1), 0., 0., 100., 100.);
+    a.press(50., 50.)?;
+    a.release()?;
+    assert!(a.zones_chosen().is_empty() && a.midi.inst.zone == 1);
+    Ok(())
+}
+#[test]
 fn several_zones_are_tuned_and_grouped_together() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = studio(Kind::Sampler)?;

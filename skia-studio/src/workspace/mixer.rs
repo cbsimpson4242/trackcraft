@@ -14,6 +14,11 @@ fn strip_w(v: &View<'_>) -> f32 {
         false => room::or(96., 160.),
     }
 }
+/// Whether strips of this height have room for tall meters. In lower ones, as
+/// in a low panel with lanes below, the usual meters take their place.
+fn tall_in(v: &View<'_>, h: f32) -> bool {
+    v.studio.strips_look().tall && h >= 181. + 2. * line_h()
+}
 const GAP: f32 = 4.;
 const MASTER: f32 = 168.;
 pub(super) fn line_h() -> f32 {
@@ -139,7 +144,7 @@ struct Plan {
 }
 impl Plan {
     fn new(v: &View<'_>, y: f32, h: f32, strips: &[&Strip]) -> Self {
-        let (w, tall) = (strip_w(v), v.studio.strips_look().tall);
+        let (w, tall) = (strip_w(v), tall_in(v, h));
         if tall {
             let (inserts, sends, routes, autos) = (0, 0, false, false);
             return Self {
@@ -334,6 +339,17 @@ fn line(
     d.text(x + 4., y + (line_h() - 2.) / 2., 10., &text, ink);
     d.hit(a, x, y - 1., w, line_h());
 }
+/// The name of a container for instruments, without that word where the whole
+/// name has no room.
+fn brief(d: &Draw<'_>, name: &str, room: f32) -> String {
+    match name.strip_prefix("Instrument ") {
+        Some(rest) if d.measure(name, 10.) > room => {
+            let (first, rest) = rest.split_at(1);
+            first.to_uppercase() + rest
+        }
+        _ => name.into(),
+    }
+}
 /// What a device listens to stands at the end of its line, as far as the name
 /// leaves room, and a dot there in any case.
 fn heeds(
@@ -519,7 +535,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         let ink = if faded { FAINT } else { ink };
         // A mark at the end says that it listens to something.
         let name = match i.key.is_empty() {
-            true => i.name.clone(),
+            true => brief(d, &i.name, iw - 22. - step),
             false => fit(d, &i.name, 10., iw - 32. - step),
         };
         line(
@@ -867,7 +883,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
             line(d, v, a, (x + 8., ly, MASTER - 16.), &text, None, false, MID);
         }
     }
-    let tall = v.studio.strips_look().tall;
+    let tall = tall_in(v, h);
     let (fy, fh) = match tall {
         true => {
             // The loudness of the whole mix has a line of its own.
@@ -937,8 +953,10 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
         }
         let label = fit(d, label, 10., lw);
         d.text(lx, ly + 5., 10., &label, DIM);
-        d.bezel(lx, ly + 12., lw, 20., 3., mix(RULE, TEXT, hot * 0.4), WELL);
-        d.center(lx + lw / 2., ly + 22., 12., &show(value), ink);
+        // As high as the next name leaves room for.
+        let box_h = (each - 13.).clamp(13., 20.);
+        d.bezel(lx, ly + 12., lw, box_h, 3., mix(RULE, TEXT, hot * 0.4), WELL);
+        d.center(lx + lw / 2., ly + 12. + box_h / 2., 12., &show(value), ink);
     }
     d.hit(a, lx, fy - 8., lw, each * rows);
 }

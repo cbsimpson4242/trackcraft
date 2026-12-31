@@ -113,6 +113,8 @@ pub struct Glass {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<InHand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<pins::Kept>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<NoteLook>,
     pub panels: Vec<Panel>,
 }
@@ -174,7 +176,7 @@ impl Store {
 }
 
 /// Built-in profiles: how they are kept, their name, and what they are for.
-const BUILT_IN: [(&str, &str, &str); 7] = [
+pub(super) const BUILT_IN: [(&str, &str, &str); 7] = [
     (
         "",
         "Single display, large",
@@ -255,6 +257,7 @@ fn built_in(id: &str) -> Option<Vec<Glass>> {
         help: None,
         sketch: None,
         tools: None,
+        pins: None,
         look: None,
         panels,
     };
@@ -456,10 +459,10 @@ impl Studio {
         let first = built_in(&id);
         let mut all = self.windows_plan();
         if let Some(mut b) = first.clone().filter(|b| b.len() == 1) {
-            // Of one window its place, and whether it has the browser and the
-            // help. What else it shows is the project's.
+            // Of one window its place, whether it has the browser and the help,
+            // and its own commands. What else it shows is the project's.
             let now = all.swap_remove(0);
-            (b[0].place, b[0].help) = (now.place, now.help);
+            (b[0].place, b[0].help, b[0].pins) = (now.place, now.help, now.pins);
             b[0].panels[0].browser = now.panels.iter().any(|p| p.browser);
             all = b;
         }

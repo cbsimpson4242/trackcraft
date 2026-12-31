@@ -22,7 +22,7 @@ use crate::{
         range::Info,
         MAX_FRAMES, MAX_GROUPS, MAX_TRACKS, RATE,
     },
-    studio::{history, keymap, library, projects, tools::spray, windows},
+    studio::{browser, history, keymap, pins, projects, tools::spray, windows},
 };
 
 /// The highest value of a setting, as its page has it.
@@ -50,7 +50,7 @@ fn count(id: &str, name: &str) -> usize {
 }
 /// The words of the help with numbers that the program knows better, by topic.
 /// A `#` stands for the number, in figures or as a word.
-fn said() -> Vec<(&'static str, &'static str, usize)> {
+pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
     let hours = (MAX_FRAMES / u64::from(RATE) / 3600) as usize;
     let four = kinds::FEEDS;
     let mut all = vec![
@@ -70,12 +70,13 @@ fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("page.session", "last up to # hours", hours),
         ("page.project", "Up to # are kept", projects::VERSIONS),
         ("page.project", "up to # steps", history::HISTORY),
-        ("page.library", "up to # seconds", library::PREVIEW as usize),
-        ("page.library", "up to # files", library::MAX_FILES),
-        ("page.library", "up to # folders", library::MAX_FOLDERS),
+        ("page.previews", "up to # seconds", browser::files::START as usize),
         ("page.audio-connectors", "up to # letters", io::ports::NAME),
         ("panel.comment", "up to # letters", Info::LONGEST),
         ("panel.shortcuts", "up to # keys", keymap::MOST),
+        ("panel.shortcuts", "up to # sets", keymap::sets::MOST_SETS),
+        ("panel.shortcuts", "up to # letters", keymap::sets::LONGEST),
+        ("panel.pins", "with up to # buttons", pins::MOST),
         ("page.mix", "The numbers go up to #", MAX_GROUPS),
         ("page.buses", "up to # buses", MAX_BUSES),
         ("page.buses", "up to # sends", MAX_SENDS),
@@ -168,7 +169,7 @@ fn said() -> Vec<(&'static str, &'static str, usize)> {
     all
 }
 /// A number in figures or as a word.
-fn number(word: &str) -> Option<usize> {
+pub(super) fn number(word: &str) -> Option<usize> {
     let word = word.trim_matches(|c: char| !c.is_alphanumeric());
     const WORDS: [&str; 17] = [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",

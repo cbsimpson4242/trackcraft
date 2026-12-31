@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! TrackCraft desktop, sharing session and audio modules with Classic.
-#[allow(dead_code)]
 mod audio;
 #[path = "../../skia-studio/src/bridge.rs"]
 mod bridge;
@@ -12,7 +11,6 @@ mod display;
 mod paint;
 #[path = "../../skia-studio/src/screens.rs"]
 mod screens;
-#[allow(dead_code, unused_imports)]
 mod session;
 #[path = "../../skia-studio/src/stop.rs"]
 mod stop;
@@ -1187,7 +1185,7 @@ mod pixel_tests {
             app.action(Action::Tab(bridge::Tab::Tools(11)))?;
             let empty = frame(&mut app, window, density)?;
             app.patch_key(Key::Load, false)?;
-            app.library_text("ladder")?;
+            app.type_text("ladder")?;
             let list = frame(&mut app, window, density)?;
             app.patch_key(Key::Accept(false), false)?;
             for _ in 0..3 {
@@ -1305,7 +1303,7 @@ mod pixel_tests {
         // The CPU draws here, which is far slower than the window's OpenGL.
         let took = (0..5)
             .map(|_| {
-                let now = Instant::now();
+                let now = audio::pace::Watch::start();
                 frame(&mut app, window, 1).map(|_| now.elapsed())
             })
             .collect::<Result<Vec<_>>>()?;

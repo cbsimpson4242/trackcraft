@@ -248,6 +248,9 @@ impl Stage {
                 let len = s.tracks[track].lane.clips[clip.unwrap_or(0)].len;
                 return Ok(Self::show(s, self.at, len));
             }
+            Origin::File(path) if matches!(item.what, What::Midi | What::Project) => {
+                return files::beginning(path, &item.what);
+            }
             Origin::File(path) => {
                 ensure!(item.describes_itself(), "Enter loads this");
                 let (mut c, _) = Preset::read(path)?.content()?;
@@ -326,9 +329,10 @@ impl Studio {
         }
     }
     pub(in crate::studio) fn hear_item(&mut self, item: Arc<Item>) -> Result<()> {
+        let whole = matches!(item.what, What::Midi | What::Project);
+        ensure!(!self.browser.far || !whole, take::HERE);
         self.browser.heard = Some(item.id.clone());
         let silent = match item.what {
-            What::Midi | What::Project => Some("Enter opens this file"),
             What::Plugin => Some("Enter adds this plug-in"),
             _ => None,
         };

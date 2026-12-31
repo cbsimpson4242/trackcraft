@@ -33,7 +33,6 @@ mod timed;
 #[cfg(test)]
 mod timed_tests;
 pub mod travel;
-#[allow(unused_imports)]
 pub use edit::{Place, Side};
 
 /// Pace of a block that runs along with the beats.

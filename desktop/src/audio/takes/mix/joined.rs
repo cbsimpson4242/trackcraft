@@ -55,6 +55,7 @@ pub struct Run {
 /// The part of a run that was heard.
 struct Heard {
     mix: Mix,
+    #[cfg(test)]
     start: u64,
     frames: u64,
     wait: u64,
@@ -67,6 +68,7 @@ impl Heard {
         let reel = &run.mix.reel;
         let start = reel.began().unwrap_or(run.end);
         Ok(Self {
+            #[cfg(test)]
             start,
             frames: run.end.saturating_sub(start).min(reel.received()),
             wait: run.wait,
@@ -184,7 +186,7 @@ pub fn join(
     let kept = all[0].mix.path().to_owned();
     let path = name.path(kept.parent().unwrap_or(Path::new(".")), &spec)?;
     let own = all[0].mix.reel.own;
-    let report = mastering::write(&path, spec, (frames - skipped, own), progress, |out| {
+    mastering::write(&path, spec, (frames - skipped, own), progress, |out| {
         let mut skip = skipped as usize * 2;
         play(&all, |pcm| {
             let from = skip.min(pcm.len());
@@ -207,13 +209,13 @@ pub fn join(
     forget(&all)?;
     Ok(Some(Done {
         path,
+        #[cfg(test)]
         start: all[0].start,
         frames,
         skipped,
         runs: all.len(),
         tape,
         holes,
-        report,
     }))
 }
 

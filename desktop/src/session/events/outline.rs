@@ -40,7 +40,6 @@ impl Clip {
         most
     }
     /// The stretch of its audio, or of the first of its events that has one.
-    #[allow(dead_code)] // Classic does not show it.
     pub fn stretch(&self) -> Option<&crate::session::elastic::Warp> {
         self.pieces().iter().find_map(|e| e.elastic.as_ref())
     }

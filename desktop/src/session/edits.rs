@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#![allow(dead_code)] // Classic offers only part of this.
 use super::{
     elastic::{used, Edit, Warp},
     onsets::analyze,
@@ -29,6 +28,7 @@ impl Clip {
 }
 
 impl Track {
+    #[allow(dead_code)] // Only Classic records one take at a time.
     pub fn punch(
         path: &Path,
         start: u64,
@@ -735,6 +735,7 @@ pub fn pattern(bpm: impl Into<Bpm>, notes: Vec<(u8, u8, u8)>) -> Result<Track> {
 impl Session {
     /// Only invoked by an explicit user action. Never construct a filter from
     /// session metadata during load, playback or export.
+    #[allow(dead_code)] // Only Classic prints an effect on its own.
     pub fn print_effect(
         &mut self,
         track: usize,

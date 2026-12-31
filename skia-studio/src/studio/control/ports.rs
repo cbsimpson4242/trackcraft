@@ -166,6 +166,9 @@ enum Packet {
 pub struct Out {
     tx: mpsc::Sender<Packet>,
     failed: Arc<AtomicBool>,
+    /// Packets that are still on their way to the port.
+    #[cfg(test)]
+    left: Arc<std::sync::atomic::AtomicUsize>,
     // After the sender, whose end the thread waits for.
     _thread: Arc<Thread>,
 }
@@ -182,6 +185,10 @@ impl Out {
         let (tx, rx) = mpsc::channel();
         let failed = Arc::new(AtomicBool::new(false));
         let gone = failed.clone();
+        #[cfg(test)]
+        let left = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        #[cfg(test)]
+        let port = Counted(port, left.clone());
         let thread = std::thread::Builder::new().name("midi-output".into());
         let thread = thread.spawn(move || {
             if write(port, &rx).is_err() {
@@ -191,21 +198,46 @@ impl Out {
         Ok(Self {
             tx,
             failed,
+            #[cfg(test)]
+            left,
             _thread: Arc::new(Thread(Some(thread))),
         })
     }
     pub fn now(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
+            #[cfg(test)]
+            self.left.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _ = self.tx.send(Packet::Now(bytes));
         }
     }
     pub fn later(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
+            #[cfg(test)]
+            self.left.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _ = self.tx.send(Packet::Later(bytes));
         }
     }
+    /// Whether the port has all that it was sent so far.
+    #[cfg(test)]
+    pub fn written(&self) -> bool {
+        self.failed() || self.left.load(std::sync::atomic::Ordering::SeqCst) == 0
+    }
     pub fn failed(&self) -> bool {
         self.failed.load(Relaxed)
+    }
+}
+/// Tells tests when a packet is out, which is when the port is flushed.
+#[cfg(test)]
+struct Counted<T>(T, Arc<std::sync::atomic::AtomicUsize>);
+#[cfg(test)]
+impl<T: Write> Write for Counted<T> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()?;
+        self.1.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 }
 impl Write for Out {
@@ -399,6 +431,18 @@ impl Ports {
     pub fn out(&self, id: &str) -> Option<Out> {
         self.at(id)?.out.clone()
     }
+    /// Whether every port has all that it was sent so far.
+    #[cfg(test)]
+    pub fn written(&self) -> bool {
+        let outs = self.open.iter().flatten().filter_map(|o| o.out.as_ref());
+        outs.into_iter().all(Out::written)
+    }
+    /// Whether anybody takes in what this port says.
+    #[cfg(test)]
+    pub fn reads(&self, id: &str) -> bool {
+        let input = self.at(id).and_then(|o| o.input.as_ref());
+        input.is_some_and(MidiInput::connected)
+    }
     pub fn with_role(&self, role: fn(&Roles) -> bool) -> Vec<String> {
         let open = self.open.iter().flatten();
         let mine = |o: &&Open| role(&self.setup(&o.id).roles) && o.trouble.is_none();
@@ -506,7 +550,7 @@ impl Ports {
             let opened = (|| -> Result<()> {
                 if !have.0 {
                     let port = self.backend.input(&p)?;
-                    o.input = Some(MidiInput::start(p.name.clone(), port)?);
+                    o.input = Some(MidiInput::start(port)?);
                 }
                 if !have.1 {
                     o.out = Some(Out::start(self.backend.output(&p)?)?);
@@ -600,7 +644,7 @@ impl Ports {
     /// An input that something else has opened. It may do everything.
     #[cfg(test)]
     pub fn adopt(&mut self, input: MidiInput) {
-        let id = input.name.clone();
+        let id = "Test".to_string();
         self.setup_mut(&id).roles = Roles {
             notes: true,
             surface: true,
@@ -824,13 +868,14 @@ mod tests {
 
     #[test]
     fn notes_overtake_lights_but_no_message_is_torn() {
-        /// Takes a few bytes at a time, and often none.
+        /// Takes a few bytes at a time, and often none. The first ones have to
+        /// wait until all there is has been handed over.
         #[derive(Clone, Default)]
-        struct Slow(Arc<Mutex<Vec<u8>>>, usize);
+        struct Slow(Arc<Mutex<Vec<u8>>>, usize, Arc<AtomicBool>);
         impl Write for Slow {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
                 self.1 += 1;
-                if !self.1.is_multiple_of(3) {
+                if !self.1.is_multiple_of(3) || !self.2.load(Relaxed) {
                     return Err(ErrorKind::WouldBlock.into());
                 }
                 let n = buf.len().min(5);
@@ -848,6 +893,7 @@ mod tests {
             out.later(text(c));
         }
         out.now(vec![0x90, 60, 100]);
+        slow.2.store(true, Relaxed);
         until("all of it", || slow.0.lock().unwrap().len() == 69);
         let got = slow.0.lock().unwrap().clone();
         let at = got.windows(3).position(|w| w == [0x90, 60, 100]).unwrap();

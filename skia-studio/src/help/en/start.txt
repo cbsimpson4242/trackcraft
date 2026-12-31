@@ -212,7 +212,7 @@ see: guide.stem-types, page.mixer, page.automation, page.folders, page.export
 The mixer with one strip for each [guide.stem-types|stem type] instead of one for each track. “Stems” on the master strip and <view.stems> change over between the two. Each window remembers which one it shows.
 ## The strip of a type
 - The fader is a trim: a level of its own behind the faders of the members. These stay where they are, so the balance among them stays as well. At 0 dB it does nothing.
-- M and S mute and solo all members, with the switches of the members themselves. If some are on and some are not, all are switched on first. C puts them on the cue.
+- The buttons “M” and “S” mute and solo all members, with the switches of the members themselves. If some are on and some are not, all are switched on first. “C” puts them on the cue.
 - The meter shows the members added up, behind their faders and the trim.
 - A click on the triangle or on the names opens the type, and its own strips appear beside it. So does <mixer.fold>.
 What has no type is at the end, without a fader.

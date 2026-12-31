@@ -2,7 +2,6 @@
 //! What a sample says about itself: the pitch it was played at, how many beats
 //! it lasts, and where it can be repeated. Used when samples are loaded, never
 //! while they play.
-#![allow(dead_code)] // Classic loads no samples.
 use super::{onsets, stretch::Fft, *};
 use crate::audio::instruments::{Zone, MAX_MARKS};
 use std::f64::consts::TAU;

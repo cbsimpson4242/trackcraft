@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Native Linux workstation. No browser process, web content or network listener.
+// The engine and the session are those of the other editor, which has pages for
+// all of it. This one shows a part, so its build would complain about the rest.
+// What neither editor uses is found by the build of the other one.
+#[allow(dead_code, unused_imports)] // Classic has no pages for much of it.
 mod audio;
+#[allow(dead_code, unused_imports)] // Classic has no pages for much of it.
 mod session;
 mod ui;
 

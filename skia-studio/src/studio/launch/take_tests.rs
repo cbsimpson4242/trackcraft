@@ -208,7 +208,7 @@ fn rounds_of_notes_are_takes_that_do_not_join() -> Result<()> {
     app.arm(2)?;
     let mut r = Rig::new(app)?;
     r.app
-        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        .set_midi_input(MidiInput::start(std::io::empty())?);
     r.app.now.track = 2;
     r.app.live.slot = 4;
     r.key(Key::Enter(false))?;
@@ -268,7 +268,7 @@ fn rounds_of_both_kinds_go_into_two_slots() -> Result<()> {
     app.now.track = 2;
     app.live.slot = 2;
     let mut r = Rig::new(app)?;
-    r.app.set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    r.app.set_midi_input(MidiInput::start(std::io::empty())?);
     r.run(10_240)?;
     r.sing(2, 2, r.played)?;
     r.run(BAR + 24_512)?;
@@ -529,7 +529,7 @@ fn notes_and_audio_recorded_together_have_their_rounds_in_two_slots() -> Result<
     app.now.session.use_phrases_everywhere()?;
     let mut r = Rig::new(app)?;
     r.app
-        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        .set_midi_input(MidiInput::start(std::io::empty())?);
     r.run(10_240)?;
     r.sing(2, 4, r.played)?;
     r.out.settle();

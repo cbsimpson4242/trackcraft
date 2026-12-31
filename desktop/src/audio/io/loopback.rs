@@ -110,7 +110,7 @@ impl Found {
 
 enum Stage {
     /// Until both ways are in step.
-    Wait(Instant),
+    Wait,
     Listen {
         player: Arc<Stats>,
         _plug: Plug,
@@ -149,7 +149,7 @@ impl Probe {
             drain,
             heard: vec![],
             began: Instant::now(),
-            stage: Some(Stage::Wait(Instant::now())),
+            stage: Some(Stage::Wait),
         })
     }
     /// Go on. Some once there is a result.
@@ -168,7 +168,7 @@ impl Probe {
         let rate = self.line.rate as usize;
         let mut found = None;
         let stage = match self.stage.take().context("The measurement is over")? {
-            Stage::Wait(_) if gap.is_some() && !self.heard.is_empty() => {
+            Stage::Wait if gap.is_some() && !self.heard.is_empty() => {
                 let sent = burst();
                 let (mut tx, rx) = RingBuffer::new(BURST);
                 for x in sent {

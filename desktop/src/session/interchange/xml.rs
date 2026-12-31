@@ -327,10 +327,6 @@ impl<'a> Element<'a> {
     fn node(&self) -> &'a Node {
         &self.doc.nodes[self.at as usize]
     }
-    /// Position in the document, which tells elements apart.
-    pub fn place(&self) -> u32 {
-        self.at
-    }
     pub fn name(&self) -> &'a str {
         self.doc.word(&self.node().name)
     }

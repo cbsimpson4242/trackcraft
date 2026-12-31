@@ -28,7 +28,6 @@ mod sfz;
 mod tests;
 
 pub use bundle::{write, EXTENSION};
-#[allow(unused_imports)] // Classic has no page that chooses a program.
 pub use sf2::{programs, Program};
 
 /// Samples and how the sampler plays them.

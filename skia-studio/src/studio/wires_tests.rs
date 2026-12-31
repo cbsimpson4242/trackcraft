@@ -98,7 +98,7 @@ impl Desk {
 }
 /// Look at every side of the page, on a device with many connectors and with a
 /// project that wants more of them.
-pub(in crate::studio) fn every_face(a: &mut Studio, look: &mut impl FnMut(&Studio)) -> Result<()> {
+pub(in crate::studio) fn every_face(a: &mut Studio, look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
     a.wires.plug(Double::new(40, 40).rig());
     a.rig().output()?;
     let one = a.now.session.tracks[0].clone();

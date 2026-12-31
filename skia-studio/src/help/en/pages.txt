@@ -316,18 +316,10 @@ This is an experiment. There is no public description of these files, so what is
 ## What does not
 - Every instrument and effect, the settings of plug-ins among them. Tracks with notes get the instrument that is used here for notes without one, so choose your sounds again.
 - Automation curves of devices and sends and those inside clips, bends of single notes, and velocities that are drawn at random.
-- Outputs of their own. Such tracks go to the master.
+- Outputs to hardware, and into tracks that have clips of their own. Such tracks go to the master. A track without clips that others play into comes along as a bus, and a track that was sent nowhere stays off.
 ## Audio files
 A set only names its audio. It is looked for in the folder of the set and below, and nowhere else. If something is missing, let the other program gather all files of the set into its folder first, and open that one. A clip whose audio is not found is left out, and “Results” says which.
 ! file.browse file.results
-
-# page.library
-title: File library
-see: page.browser, page.files, page.exchange, page.sampler
-A plain list of samples, MIDI files and projects from folders that you choose, with a search over their names. It is reached through the [panel.palette|palette] only. For everyday work use the [page.browser|browser], which finds all of this and presets and devices as well.
-Add a folder, then type into the search field. Choose a file and press “Preview” to hear up to 30 seconds of it. The preview of a project leaves its plug-ins out. “Load” opens a project in a tab, and adds anything else as a track.
-The list takes up to 50,000 files from up to 32 folders. The folders and favorites that it had are in the browser, too.
-! library.close
 
 # page.cue
 title: Crossfader and cue
@@ -358,7 +350,7 @@ Drag clips, takes, presets and more out of the window into a file manager or ano
 What can be dragged inside the program goes out as soon as the pointer leaves its windows: clips, slots and scenes of the launcher, the heads of tracks, and files in the browser. Hold Ctrl and Alt while you drag to take it out at once, when a window fills the whole screen or lies below another one. Escape gives up, where the [page.display-system|display system] leaves the key to the program. Nothing in the project changes.
 A finger cannot drag things out. Copy them as files instead.
 ## With the keyboard
-<out.copy> puts what has the focus on the clipboard as files. Paste it in a file manager. <out.show> writes the file and opens its folder. On this page the arrow keys choose a row, and Enter copies it.
+<out.copy> puts what has the focus on the clipboard as files. Paste it in a file manager. <out.show> writes the file and opens its folder. On this page <focus.next> and <focus.previous> choose a row, and <focus.raise> copies it.
 ## Selected here
 Each row is something that can go out. Drag it, click it to copy the files, or right-click it to open the folder with them.
 - “Clips” are the selected clips, one file each. “Tracks” joins all clips of each chosen track in one file, with the silence between them. “Loop range” is what the chosen tracks play between the ends of the loop, or the whole song without one. A track with notes and audio gives a file for each kind; joined, both begin and end together, so they fit when you put them side by side.
@@ -474,15 +466,41 @@ Type a few letters. The words may come in any order, and parts of words are enou
 <list.accept> runs the marked row, and <list.other> lowers a control instead of raising it. <help.focus> explains the marked row.
 Other lists look and work the same: tracks, markers, recent projects, templates, snapshots, keys and the undo history.
 ! help.palette
-! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.close
+<list.pin>, or the small pin at the end of a row, puts a command on the [panel.pins|bar of pinned commands] or takes it off.
+! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.pin list.close
+
+# panel.pins
+title: Pinned commands
+see: panel.palette, panel.shortcuts, page.windows, panel.touch
+A bar with buttons for commands that you choose, above the line at the bottom of the window. It is made for what has no key, but takes any command. Every window has a bar of its own, with up to 32 buttons, and the program keeps it with the arrangement of the windows.
+<pins.show> shows or hides the bar. It is also on the Help page. Pinning something shows it, too.
+## Putting commands on it
+- In the [panel.palette|palette], press <list.pin> or click the pin at the end of a row.
+- On the [panel.shortcuts|shortcuts page], choose an action and press the button “Pin to the bar”.
+- The button with the plus at the end of the bar, or <pins.add>, lists all commands. Enter puts one on the bar or takes it off, and the list stays open.
+## Using it
+Click or tap a button. It does the same as the key of its command would, with whatever had the keys before. A dim button cannot do anything now, and says why when you press it.
+Hold Ctrl and drag a button to move it. Right-click a button, or rest a finger on it, for a list with what can be done with it. If there are more buttons than fit, the arrows at the ends and the wheel show the others.
+## With the keys
+<pins.focus> gives the bar the keys. <pins.previous> and <pins.next> choose a button, <pins.use> uses it and gives the keys back. <pins.earlier> and <pins.later> move it, and <pins.remove> takes it off. <pins.leave> leaves the bar.
+! pins.*
 
 # panel.shortcuts
 title: Shortcuts page
-see: panel.palette, guide.keyboard, panel.text
+see: panel.palette, panel.pins, guide.keyboard, panel.text
 Every action with its keys, by category, and the place to change them. An action can have up to six keys. The same key can do different things on different pages, where only one of them can have the focus.
 Choose an action and press <list.accept>, then the new key. If the key is taken, the page says by what and lets you swap, take or leave it. <list.find-key> looks up what a key does. Keys that are changed work at once and are kept with the program’s settings.
 <list.left> and <list.right> go through the categories, and the wheel scrolls them.
 Typing in text fields and moving through lists have fixed keys, so that you can always get out of them.
+Below an action without a key stands which control on the screen does the same, or why there is none. The button “Pin to the bar” makes one for it on the [panel.pins|bar of pinned commands].
+## Sets of shortcuts
+<keyset.list>, also the button “Shortcut sets”, lists the keys of the program and every set that you saved. Enter uses one at once, in every window. The set in use stands at the top of the page, with the number of actions whose keys are not those of the program.
+<keyset.save> gives the keys in use a name. From then on the set follows every change that you make. <keyset.copy> makes a second set of them and goes on with that, so the first stays as it is. <keyset.rename> and <keyset.delete> are about the set in use. There is room for up to 64 sets, with names of up to 40 letters.
+<keyset.program> goes back to the keys that the program came with. A set stays in the list. Changed keys without a name are kept as a set called “Own keys” before others take their place. “Reset all” on this page also goes back, but keeps only what has a name.
+## A set as a file
+<keyset.write> writes the keys in use as plain text and never replaces a file. It names the version of the program and has one line for each key, such as transport.play = F13. An action with nothing behind the = has no key, and one that is not there has the keys of the program.
+<keyset.read> checks a file before it takes anything from it. It is refused if one key is there for two actions of the same place, if a page takes a key from the row of modulators below it, if a key of the computer piano would need a letter that plays a note, or if a fixed key is changed. The message names the line, and your keys stay as they are. Actions that this version does not know are left out and counted.
+! keyset.*
 ! help.shortcuts
 ! list.left list.right list.focus-next list.focus-previous list.clear-key list.reset-key list.find-key
 

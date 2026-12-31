@@ -563,8 +563,13 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     } else {
         group
     };
-    let group = fit(d, &group, 10., right - x - 28. - shift);
-    d.text(x + 25. + shift, q, 10., &group, DIM);
+    let room = right - x - 28. - shift;
+    // Two letters of it say nothing.
+    let (group, size) = match room < 60. {
+        true => { let (g, s) = told(d, &[&group], 10., room); (g.to_string(), s) }
+        false => snug(d, &group, 10., room),
+    };
+    d.text(x + 25. + shift, q, size, &group, DIM);
     // The lower edge sets the height.
     let edge = action(Part::Edge(id));
     let hot = heat(v, edge);

@@ -279,7 +279,7 @@ impl Studio {
     /// else in the folder is touched.
     pub(in crate::studio) fn help_write(&mut self, text: &str) -> Result<()> {
         ensure!(!text.is_empty(), "Type a folder first");
-        let folder = library::expand(text)?;
+        let folder = names::expand(text)?;
         ensure!(folder.is_absolute(), "Type the whole path of the folder");
         fs::create_dir_all(&folder).context("That folder cannot be made")?;
         let texts = &self.desk.help.texts;

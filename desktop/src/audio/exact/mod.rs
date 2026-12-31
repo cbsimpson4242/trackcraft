@@ -31,7 +31,7 @@ mod tests;
 use tables::*;
 
 /// The functions of this module as methods.
-#[allow(dead_code)] // Classic does without some.
+#[allow(dead_code)] // The set is whole, though only the tests ask for some.
 pub trait Exact: Sized {
     fn xsin(self) -> Self;
     fn xcos(self) -> Self;

@@ -180,13 +180,10 @@ fn a_search_asks_first_and_ends_at_once() -> Result<()> {
         assert!(Instant::now() < end);
         thread::sleep(Duration::from_millis(2));
     }
-    let start = Instant::now();
+    let start = crate::audio::pace::Watch::start();
     drop(look);
-    assert!(
-        start.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        start.elapsed()
-    );
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
     assert!(Census::load().files.is_empty());
     // A damaged list is as good as none, and is written anew.
     fs::write(config()?.join("plugin-census.json"), "{")?;

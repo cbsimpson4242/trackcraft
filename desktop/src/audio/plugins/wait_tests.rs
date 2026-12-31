@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     audio::{
+        pace::worked,
         pool::{self, Away, Pool, Tasks, FORCED},
         tests::render,
         Playback, RATE,
@@ -300,25 +301,6 @@ fn a_plugin_that_never_answers_holds_up_nobody_else() -> Result<()> {
 
 // ---- The parts of it --------------------------------------------------------------
 
-/// Time that this thread has spent on a core.
-fn spent() -> Duration {
-    #[repr(C)]
-    struct Time {
-        seconds: i64,
-        nanos: std::ffi::c_long,
-    }
-    extern "C" {
-        fn clock_gettime(clock: i32, time: *mut Time) -> i32;
-    }
-    const THREAD: i32 = 3;
-    let mut t = Time {
-        seconds: 0,
-        nanos: 0,
-    };
-    // SAFETY: writes to a live value of the C layout.
-    assert_eq!(unsafe { clock_gettime(THREAD, &mut t) }, 0);
-    Duration::new(t.seconds as u64, t.nanos as u32)
-}
 /// The thread that hands out the work leaves its core while another one waits
 /// for a plug-in, wakes up for what turns up meanwhile, and is there at the end.
 #[test]
@@ -332,7 +314,7 @@ fn the_mix_keeps_no_core_busy_while_it_waits_for_a_plugin() {
         let both = Barrier::new(2);
         let caller = thread::current().id();
         let done = Mutex::new(vec![]);
-        let before = spent();
+        let before = worked();
         let began = Instant::now();
         pool.run(&tasks, &|i| {
             if i < 2 {
@@ -346,7 +328,7 @@ fn the_mix_keeps_no_core_busy_while_it_waits_for_a_plugin() {
             locked(&done).push(i);
         });
         assert!(began.elapsed() >= Duration::from_millis(100));
-        let spent = spent() - before;
+        let spent = worked() - before;
         assert!(spent < Duration::from_millis(30), "{turn}: {spent:?}");
         let done = locked(&done);
         assert_eq!((done.len(), done.last()), (5, Some(&4)));

@@ -2,7 +2,7 @@
 use super::{super::Imported, *};
 use crate::{
     audio::{
-        automation::{Knob, Response, Tone as Dial},
+        automation::{self, Knob, Response, Tone as Dial},
         instruments::{factory, Kind},
         modular, sound,
     },

@@ -10,7 +10,7 @@ use crate::{
         automation::{self as auto, Owner, Param},
         click::Style,
         io::Jack,
-        phones::{Beat, Setup},
+        phones::Beat,
         routing::{Law, Master, Side},
     },
     bridge::Tool,
@@ -118,13 +118,6 @@ impl Studio {
     pub(super) fn listening_play(&self, p: &Playback) {
         p.click_to(self.phones.beat);
         p.click_dress(self.phones.style);
-    }
-    /// How something is played that is only listened to beforehand.
-    pub(super) fn previewing() -> Setup {
-        Setup {
-            preview: true,
-            ..Setup::default()
-        }
     }
     pub(super) fn beat_step(&mut self, d: i32) -> Result<()> {
         self.phones.beat = self.phones.beat.step(d);
@@ -418,9 +411,6 @@ impl Studio {
     // ---------------------------------------------------------------- page
 
     pub(super) fn open_cue(&mut self) -> Result<()> {
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.phones.open = true;
         self.status = "Crossfader and cue   •   F1 returns to Session".into();

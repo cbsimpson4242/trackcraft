@@ -53,6 +53,7 @@ impl Bpm {
     pub fn micros(self) -> u64 {
         self.0 as u64
     }
+    #[cfg(test)]
     pub fn round(self) -> u32 {
         self.f64().round() as u32
     }
@@ -309,10 +310,6 @@ impl Section {
     fn minute(&self) -> f64 {
         self.rate.f64() * 60.
     }
-    /// Quarter notes in a frame at its first tempo.
-    pub fn step(&self) -> f64 {
-        self.bpm.f64() / (60. * self.rate.f64())
-    }
     /// One tempo from start to end.
     pub fn steady(&self) -> bool {
         self.bpm == self.to
@@ -537,6 +534,7 @@ pub fn nearest_line(map: &[Section], at: u64, step: impl Fn(&Section) -> f64) ->
 }
 /// All bar lines from the first at or after `from` up to `to`, with the number
 /// of the bar that starts there.
+#[cfg(test)]
 pub fn bars(map: &[Section], from: u64, to: u64) -> Vec<(u64, u64)> {
     let mut out = vec![];
     let mut at = last_line(map, from, Section::measure);
@@ -553,6 +551,7 @@ pub fn bars(map: &[Section], from: u64, to: u64) -> Vec<(u64, u64)> {
 }
 /// Lines for a ruler at least `gap` frames apart: beats, or else every bar or
 /// every second, fourth and so on. Gives frame, bar and beat from zero.
+#[allow(dead_code)] // Only the ruler of Classic.
 pub fn ruler(map: &[Section], from: u64, to: u64, gap: f64) -> Vec<(u64, u64, u64)> {
     let step = |s: &Section| {
         let width = s.bpm.max(s.to).beat_at(s.rate);

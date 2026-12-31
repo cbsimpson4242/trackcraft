@@ -138,6 +138,9 @@ fn levels_are_drawn_where_the_law_puts_them() -> Result<()> {
         a.prefer(|s| s.law = law);
         play(&mut a, &mut out, 0.3)?;
         let mut peaks = vec![];
+        // No time goes by for the meters until the picture is made, or they
+        // fall away from the marks of what was highest.
+        a.meter_time = Instant::now() + std::time::Duration::from_secs(60);
         let picture = look(&mut a, SIZES[0]);
         for n in 0..2u16 {
             let level = a.mixer.tracks[usize::from(n)].peak;

@@ -41,7 +41,7 @@ see: page.mixer, page.settings, page.audio-monitors, guide.stems-view
 What the meters say, how to make them take most of a strip, and the laws that they can follow.
 Beside every fader are the peak and, thinner, the average of the last third of a second. A line stays at the highest peak for a moment. The number above turns red once a peak went over 0 dB, until you click it.
 ## Tall meters
-<mixer.tall> or “Tall meters” in the list behind “Show” gives most of each strip to its meter. The inserts and sends are hidden meanwhile. Four columns stand beside the fader, with the marks of the scale at their left:
+<mixer.tall> or “Tall meters” in the list behind “Show” gives most of each strip to its meter. The inserts and sends are hidden meanwhile. Strips that are too low for them, as in a low panel with lanes below, keep their usual meters. Four columns stand beside the fader, with the marks of the scale at their left:
 - P is the peak. The line across it is the highest peak of the last moments, and the one that reaches over its edge is the true peak.
 - A is the average.
 - S is the loudness of the last three seconds in LUFS, which is also the number after “Short”. It begins after three seconds of playback.
@@ -216,7 +216,7 @@ Your own sounds go into numbered slots, together with their samples. Each slot s
 
 # page.sampler
 title: Sampler pages
-see: page.instruments, page.pads, page.audio-clip, page.library, instrument.Sampler
+see: page.instruments, page.pads, page.audio-clip, page.browser, instrument.Sampler
 Zones say which sample plays on which keys and at which velocities. The pages show the zones as a list and as a map, the waveform of one zone, how it plays, and how to cut it into slices.
 Drop audio files on the page, or use “Add sample”. Files whose names contain a note can be laid out with “Map by names”; for the others “Map by pitch” listens to them, says what it found, and lays them out when you press it again. In the map, drag a zone or its edges, and drag its root key, which plays the sample at its own pitch.
 In the waveform, drag the start, the end, the loop and the cuts. A click places the cursor, and many actions work there. “Snap” keeps markers on places where the wave crosses zero, which avoids clicks.

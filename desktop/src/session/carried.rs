@@ -19,7 +19,6 @@
 //! curves: what they reached at its end comes first.
 //!
 //! What the engine does with this is in `audio/modulation/carried.rs`.
-#![allow(dead_code)] // Classic plays the curves but has no page for them.
 use super::{sequence::PPQ, tempo::QUARTER, *};
 use crate::audio::automation::{self, Param, Point, Shape};
 use std::{

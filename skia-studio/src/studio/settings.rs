@@ -576,9 +576,6 @@ impl Studio {
         Ok(())
     }
     pub fn open_settings(&mut self) -> Result<()> {
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.prefs.page = true;
         self.status = "Settings   •   They apply at once   •   F1 returns to Session".into();

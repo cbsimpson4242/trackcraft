@@ -1096,6 +1096,9 @@ mod tests {
 
     #[test]
     fn a_running_export_reports_progress_and_can_be_cancelled() -> Result<()> {
+        audio::pace::undisturbed(std::time::Duration::from_millis(100), cancelled)
+    }
+    fn cancelled() -> Result<()> {
         let mut a = Studio::new(None)?;
         let dir = tempfile::tempdir()?;
         assert!(a.mastering_tool(3, 1).is_err());
@@ -1119,7 +1122,8 @@ mod tests {
         a.mastering_tool(3, 1)?;
         let asked = Instant::now();
         finish(&mut a)?;
-        assert!(asked.elapsed().as_secs() < 5);
+        let took = asked.elapsed();
+        ensure!(took.as_secs() < 5, "it went on for {took:?}");
         assert!(a.status.starts_with("Cancelled"), "{}", a.status);
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
         assert!(a.mastering.last.is_none());

@@ -843,7 +843,6 @@ impl Studio {
             && !self.hosted_open()
             && self.sound.page % PAGES.len() == DEVICE
             && self.panel.browser.is_none()
-            && !self.library_active()
             && !self.layout.mixing()
     }
     /// Open the page for one module of the selected track.

@@ -431,7 +431,7 @@ impl Studio {
             ),
             Tab::Tools(k) => matches!(k, 5 | 6 | 11 | PAGE),
         };
-        let plain = self.panel.browser.is_none() && !self.library_active();
+        let plain = self.panel.browser.is_none();
         page && plain && !self.patch.full && !self.now.session.tracks.is_empty()
     }
     /// The track or bus whose modulators are shown.

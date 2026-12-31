@@ -56,7 +56,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[allow(dead_code)] // Classic has no list of plugins.
 pub mod census;
 #[cfg(test)]
 mod census_tests;
@@ -82,13 +81,10 @@ mod joint_tests;
 mod latency_tests;
 #[cfg(test)]
 mod mixed_tests;
-#[allow(dead_code)] // Classic plays instances but shows nothing of them.
 pub mod live;
 #[cfg(test)]
 mod live_tests;
-#[allow(dead_code)] // Classic shows no page about them.
 pub mod long;
-#[allow(dead_code)]
 pub mod offers;
 mod pass;
 mod pool;
@@ -115,18 +111,12 @@ mod voice_tests;
 mod vst3;
 #[cfg(test)]
 mod wait_tests;
-#[allow(dead_code)] // Classic has editors in processes of their own.
 pub mod window;
 mod wire;
-#[allow(unused_imports)]
 pub use editor::Place;
-#[allow(unused_imports)] // Classic does not listen to plugins.
 pub use helper::News;
-#[allow(unused_imports)] // Classic has no page to choose them on.
 pub use process::{neighbours, Apart, Rules};
-#[allow(unused_imports)]
 pub use state::{State, Store};
-#[allow(unused_imports)]
 pub use wire::{Midi, Nudge, Opened, Output, Wanted};
 
 /// Hidden argument that turns the executable into a plugin child process.
@@ -311,7 +301,6 @@ struct OpenRequest {
     layout: Option<u32>,
 }
 
-#[allow(dead_code)]
 impl Plugin {
     pub fn name(&self) -> String {
         self.label.clone()
@@ -356,18 +345,6 @@ impl Plugin {
             "The plugin's settings are too large or damaged"
         );
         Ok(p)
-    }
-    /// This plugin with the settings that `old` had, if both are the same one
-    /// and `old` only waited for a file.
-    pub fn resuming(self, old: Option<&Self>) -> Self {
-        match old.filter(|o| o.id == self.id && !o.approved()) {
-            Some(old) => {
-                let mut new = old.clone();
-                new.found(&self);
-                new
-            }
-            None => self,
-        }
     }
     /// The file is somewhere else. What is approved there is another matter.
     pub fn relocate(&mut self, path: PathBuf) {
@@ -571,6 +548,7 @@ impl Plugin {
     /// Runs the plugin in a child and, if an effect or instrument works, approves its
     /// binary. Call only for an explicit user choice, away from the UI thread:
     /// a misbehaving plugin can take until the timeout.
+    #[cfg(test)]
     pub fn approve(path: &Path) -> Result<Plugin> {
         Self::inspect(path, None, true)?
             .into_iter()
@@ -584,25 +562,27 @@ impl Plugin {
     }
 
     /// As [`Self::approve`], for the one plugin of the file with this id.
-    #[allow(dead_code)] // Classic has no list to choose it from.
     pub fn approve_one(path: &Path, id: &str) -> Result<Vec<Plugin>> {
         Self::inspect(path, Some(id), true)
     }
 
     /// Approves the plugin named by a received session and keeps the session's
     /// state and parameters. Requires the same explicit user action.
+    #[cfg(test)]
     pub fn approve_existing(&self) -> Result<()> {
         let path = fs::canonicalize(&self.path)?;
         ensure!(path == self.path, "The plugin path is not canonical");
         Self::inspect(&path, Some(&self.id), true).map(drop)
     }
 
+    #[cfg(test)]
     pub fn revoke(&self) -> Result<()> {
         update_approvals(|list| list.retain(|m| m.path != self.path))
     }
 
     /// Runs an approved plugin briefly to fold parameter changes into its state.
     /// Optional: `set` alone already persists.
+    #[cfg(test)]
     pub fn refresh(&self) -> Result<Plugin> {
         let mut host = Host::open(self)?;
         host.process(&mut [0.; 2 * MAX_FRAMES])?;
@@ -618,6 +598,7 @@ impl Plugin {
     /// The window belongs to a fresh child process, which plays only silence, so a
     /// running [`Host`] is unaffected until it is reopened with the result. On an
     /// error, such as a crash, the settings in `self` remain valid.
+    #[cfg(test)]
     pub fn edit(&self) -> Result<Plugin> {
         let mut host = Host::launch(self, true)?;
         host.show(&self.label)
@@ -634,6 +615,7 @@ impl Plugin {
     }
 
     /// Everything around the settings for another state of it.
+    #[cfg(test)]
     fn lend(&self, p: Plugin) -> Plugin {
         Plugin {
             params: p.params,
@@ -741,14 +723,12 @@ fn kind(path: &Path) -> Option<&str> {
 }
 
 /// Whether the user approved this very file before.
-#[allow(dead_code)] // Classic approves nothing.
 pub fn trusted(path: &Path) -> bool {
     let mark = fs::canonicalize(path).map(|p| Mark::of(&p));
     matches!((mark, approvals()), (Ok(Ok(mark)), Ok(all)) if all.contains(&mark))
 }
 
 /// The files that were approved on this computer. They may have changed since.
-#[allow(dead_code)] // Classic has no library.
 pub fn approved_files() -> Result<Vec<PathBuf>> {
     Ok(approvals()?.into_iter().map(|m| m.path).collect())
 }
@@ -849,14 +829,12 @@ pub(crate) fn use_config(dir: &Path) {
 }
 /// Takes that folder along to a thread that the test starts.
 #[cfg(test)]
-#[allow(dead_code)] // Classic has no browser.
 pub(crate) fn same_config() -> impl FnOnce() + Send {
     let dir = CONFIG.with(|c| c.borrow().clone());
     move || CONFIG.with(|c| *c.borrow_mut() = dir)
 }
 /// Work for another thread, which finds the same settings as this one. That
 /// only makes a difference in a test.
-#[allow(dead_code)] // Classic approves on the thread that asks.
 pub fn carried<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
     #[cfg(test)]
     let dir = config().ok();
@@ -954,9 +932,9 @@ pub struct Host {
     guests: Option<Box<Guests>>,
 }
 
-#[allow(dead_code)]
 impl Host {
     /// Starts an approved plugin with its saved state and parameters.
+    #[cfg(test)]
     pub fn open(plugin: &Plugin) -> Result<Self> {
         Self::launch(plugin, false)
     }
@@ -996,6 +974,7 @@ impl Host {
         &self.has
     }
 
+    #[cfg(test)]
     fn launch(plugin: &Plugin, editor: bool) -> Result<Self> {
         Self::run(plugin, editor, Wanted::default())
     }
@@ -1099,6 +1078,7 @@ impl Host {
         self.dials.iter_mut().for_each(|d| f(d.line()));
     }
 
+    #[cfg(test)]
     fn show(&mut self, title: &str) -> Result<()> {
         self.link()
             .request(helper::EDIT, title.as_bytes(), OPEN_TIMEOUT)
@@ -1108,13 +1088,6 @@ impl Host {
     /// Delay in frames when this host was made. The mix makes up for it.
     pub fn latency(&self) -> u32 {
         self.latency
-    }
-    /// Frames that the plugin rings on for, as of its last block.
-    pub fn tail(&self) -> u32 {
-        match &self.live {
-            Some(lease) => lease.tail(),
-            None => self.has.tail.max(self.back.tail),
-        }
     }
     /// The plugin had nothing for the last block, and the track went on without.
     pub fn lost(&self) -> bool {
@@ -1344,6 +1317,7 @@ impl Host {
     }
 
     /// Changes a parameter from the start of the next block.
+    #[cfg(test)]
     pub fn set(&mut self, id: u32, value: f64) -> Result<()> {
         ensure!(value.is_finite(), "Plugin parameters must be finite");
         self.sets.push((id, value));
@@ -1352,6 +1326,7 @@ impl Host {
 
     /// Clears delay lines, releases every key and sets the musical position. Use at start, after a
     /// seek and when a loop wraps; later blocks advance the position.
+    #[cfg(test)]
     pub fn locate(&mut self, frame: u64, bpm: f64) -> Result<()> {
         ensure!(bpm.is_finite() && bpm > 0., "Invalid plugin tempo");
         self.frame = frame;

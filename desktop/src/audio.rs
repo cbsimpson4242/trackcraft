@@ -13,13 +13,12 @@ use cpal::{
     Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
     SupportedStreamConfigRange,
 };
-#[allow(unused_imports)] // For child modules and tests.
+#[cfg(test)]
 use hound::{WavReader, WavWriter};
 use rtrb::{Consumer, Producer, RingBuffer};
-#[allow(unused_imports)]
 use std::{
     fs::File,
-    io::{BufReader, BufWriter, Read, Seek, SeekFrom},
+    io::{BufReader, BufWriter, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed},
@@ -55,7 +54,8 @@ pub(crate) mod graph_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]
-#[allow(dead_code)] // Classic has no tests of its editor.
+pub(crate) mod pace;
+#[cfg(test)]
 pub mod simulated;
 #[cfg(test)]
 pub(crate) mod mixed_tests;
@@ -89,38 +89,26 @@ mod warp_tests;
 pub(crate) mod before;
 pub mod audition;
 pub mod automation;
-#[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
 mod aside;
 mod cells;
-#[allow(dead_code)] // Classic has no page for how it sounds.
 pub mod click;
 mod crew;
-#[allow(dead_code)] // Classic plays drawn curves but has no page for them.
 pub mod curves;
-#[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
 pub mod exact;
 mod graph;
 mod guests;
 mod handover;
-#[allow(dead_code)] // Classic records nothing from plug-ins.
 pub mod hosted;
-#[allow(dead_code, unused_imports)]
 pub mod instruments;
-#[allow(unused_imports)] // Classic does not show it.
 pub mod io;
 pub mod levels;
-#[allow(dead_code)] // Classic has no tall meters.
 pub mod ears;
-#[allow(dead_code)] // Classic does not unfold instruments.
 pub mod within;
-#[allow(dead_code)] // Classic does not show it.
 pub mod load;
-#[allow(dead_code)] // Classic plays these controls but does not show them.
 pub mod master;
 pub mod mastering;
-#[allow(dead_code)] // Classic has no ports to send to.
 pub mod midiout;
 pub mod modular;
 pub mod modulation;
@@ -129,38 +117,27 @@ pub mod movers;
 mod notes;
 mod order;
 mod patching;
-#[allow(dead_code)]
 pub mod performance;
-#[allow(dead_code)] // Classic hears the cue along with the mix.
 pub mod phones;
 pub mod plugins;
-#[allow(dead_code)] // Classic always chooses by itself.
 pub mod pool;
 pub mod preview;
 mod pulse;
 pub mod rate;
 pub mod resample;
-#[allow(dead_code)] // Classic plays containers but does not edit them.
 pub mod rig;
 pub mod routing;
-#[allow(dead_code)] // Classic launches scenes but gives them no follow action.
 mod scenes;
 pub mod sound;
 mod steer;
-#[allow(unused_imports)]
 pub use steer::MOST as STEER;
 mod stems;
-#[allow(dead_code)] // Classic records onto new tracks only.
 pub mod takes;
-#[allow(dead_code)] // Classic plays the trims of stem types, and shows none.
 pub mod trim;
-#[allow(dead_code)] // Classic writes stems of tracks only.
 pub mod typed;
 pub mod wavetable;
 pub use deck::Launch;
-#[allow(unused_imports)]
 pub use handover::{Begin, BLEND};
-#[allow(unused_imports)]
 pub use hosted::Sent;
 pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
@@ -168,7 +145,6 @@ use resample::{elapsed, Resampler, RATES};
 #[cfg(test)]
 pub use crate::session::RATE;
 #[cfg(test)]
-#[allow(unused_imports)]
 pub use tests::Listener;
 /// The sound of a track ahead of its devices, as late as what they give.
 struct Raw {
@@ -1136,6 +1112,7 @@ impl Graph {
 
 /// The mix as the engine makes it, 48 kHz float up to the last clip, or a
 /// folder of stems. Any arrangement fits: long files turn into RF64.
+#[allow(dead_code)] // Only Classic exports without a choice of format.
 pub fn export(s: &Session, path: &Path) -> Result<()> {
     if path.extension().is_some_and(|x| x == "stems") {
         return stems::write(s, path);
@@ -1159,6 +1136,7 @@ struct Stats {
     finished: AtomicBool,
     underruns: AtomicU64,
     /// A take has reached the longest file it can be kept in.
+    #[allow(dead_code)] // Only Classic records without a shared device.
     full: AtomicBool,
     /// Device frames between a callback and the sound, as the device tells.
     late: AtomicU32,
@@ -1324,12 +1302,10 @@ fn negotiate(
         })
 }
 /// What a selected device can do, without opening a stream on it.
-#[allow(dead_code)] // Classic always negotiates the rate itself.
 pub struct Offer {
     input: bool,
     options: Vec<SupportedStreamConfigRange>,
 }
-#[allow(dead_code)]
 impl Offer {
     pub fn of(input: bool, config: &AudioConfig) -> Result<Self> {
         let (_, options) = find(input, config)?;
@@ -1344,6 +1320,7 @@ impl Offer {
         negotiate(self.input, &self.options, rate).map(|x| x.0)
     }
 }
+#[allow(dead_code)] // Only Classic opens a device for each stream.
 fn device(input: bool, config: &AudioConfig) -> Result<(Device, StreamConfig, SampleFormat)> {
     let (d, options) = find(input, config)?;
     let (rate, range) = negotiate(input, &options, config.rate)?;
@@ -1508,9 +1485,11 @@ impl Speaker {
         dry
     }
     /// One callback of a device with two channels.
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     fn fill<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
         self.fill_at(data, std::time::Instant::now());
     }
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     fn fill_at<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T], at: std::time::Instant) {
         let mut pairs = data.chunks_exact_mut(2);
         let frames = pairs.len();
@@ -1521,6 +1500,7 @@ impl Speaker {
             }
         });
     }
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     fn open(self, d: &Device, c: &StreamConfig, format: SampleFormat) -> Result<Stream> {
         match format {
             SampleFormat::F32 => self.build::<f32>(d, c),
@@ -1528,6 +1508,7 @@ impl Speaker {
             _ => self.build::<i32>(d, c),
         }
     }
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     fn build<T: SizedSample + FromSample<f32>>(
         mut self,
         d: &Device,
@@ -1593,7 +1574,6 @@ pub struct Playback {
     own: Rate,
     pub cue: audition::Cue,
     /// What is listened to while the song plays.
-    #[allow(dead_code)] // Classic has no previews.
     pub preview: preview::Booth,
     patches: patching::Bench,
     feedback: performance::Feedback,
@@ -1633,10 +1613,12 @@ pub struct Playback {
     origin: Option<Arc<Stats>>,
 }
 impl Playback {
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
         Self::configured(s, start, cycle, &AudioConfig::default())
     }
     /// Start with clips that launch on the first frame, if there are any.
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     pub fn opened(
         s: &Session,
         start: u64,
@@ -1647,6 +1629,7 @@ impl Playback {
         Self::rolling(s, start, cycle, config, opening, Default::default())
     }
     /// The same with what a recording needs.
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     pub fn rolling(
         s: &Session,
         start: u64,
@@ -1669,6 +1652,7 @@ impl Playback {
         Ok(p)
     }
     /// Everything but the device: start rendering and fill the queue.
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     fn prime(
         s: &Session,
         start: u64,
@@ -2076,17 +2060,14 @@ impl Playback {
             .send(Update::Touch(owner, param.clone(), value));
     }
     /// Hear the beats, on this output only.
-    #[allow(dead_code)]
     pub fn click(&self, on: bool) {
         let _ = self.changes.send(Update::Click(on));
     }
     /// Where the beats are heard.
-    #[allow(dead_code)]
     pub fn click_to(&self, beat: phones::Beat) {
         let _ = self.changes.send(Update::Beat(beat));
     }
     /// How the beats sound.
-    #[allow(dead_code)]
     pub fn click_dress(&self, style: click::Style) {
         let _ = self.changes.send(Update::Dress(style));
     }
@@ -2120,7 +2101,6 @@ impl Playback {
         }
     }
     /// The rate the output device actually runs at.
-    #[allow(dead_code)]
     pub fn rate(&self) -> u32 {
         self.rate
     }
@@ -2146,30 +2126,25 @@ impl Playback {
     }
     /// Play this much faster than written, or slower, to stay with another
     /// clock. It is reached little by little and is too small to be heard.
-    #[allow(dead_code)]
     pub fn steer(&self, by: f64) {
         let by = by.clamp(-steer::MOST, steer::MOST);
         self.stats.steer.store((by * 1e9) as i32, Relaxed);
     }
     /// Timeline frames of the count-in that are still to come.
-    #[allow(dead_code)]
     pub fn counting(&self) -> u64 {
         let played = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
         self.intro.saturating_sub(played)
     }
     /// Timeline frames between a frame leaving the program and being heard, as
     /// the device tells.
-    #[allow(dead_code)]
     pub fn latency(&self) -> f64 {
         self.stats.late.load(Relaxed) as f64 * self.own.f64() / self.rate as f64
     }
     /// Record parts of the mix from the next block on, or stop doing so.
-    #[allow(dead_code)]
     pub fn record_from(&self, taps: Vec<takes::Tap>) {
         let _ = self.changes.send(Update::Taps(taps));
     }
     /// The same for what leaves the master, whatever else is recorded.
-    #[allow(dead_code)]
     pub fn record_mix(&self, tap: Option<takes::Tap>) {
         let _ = self.changes.send(Update::Mix(tap));
     }
@@ -2189,12 +2164,10 @@ impl Playback {
             .map_or(0., |p| f32::from_bits(p.swap(0, Relaxed)))
     }
     /// Bus levels and sidechain gain reduction.
-    #[allow(dead_code)]
     pub fn routing(&self) -> &routing::Meters {
         &self.routing
     }
     /// Average levels, and the loudness of the mix since playback began.
-    #[allow(dead_code)]
     pub fn levels(&self) -> &levels::Levels {
         &self.levels
     }
@@ -2223,6 +2196,7 @@ impl Drop for Playback {
 
 /// The input callback's state: one queue for a stereo take, or one for each
 /// discrete channel.
+#[allow(dead_code)] // Only Classic records without a shared device.
 struct Capture {
     tx: Vec<Producer<Frame>>,
     /// The one channel that is monitored, instead of the first pair.
@@ -2231,6 +2205,7 @@ struct Capture {
     channels: usize,
     stats: Arc<Stats>,
 }
+#[allow(dead_code)] // Only Classic records without a shared device.
 impl Capture {
     fn take<T: SizedSample>(&mut self, data: &[T])
     where
@@ -2296,7 +2271,9 @@ impl Capture {
 }
 
 /// Frames of a take between moments when all of it can be read.
+#[allow(dead_code)] // Only Classic records without a shared device.
 const FLUSH: u64 = 2048;
+#[allow(dead_code)] // Only Classic records without a shared device.
 struct TakeFile<'a> {
     file: &'a File,
     rate: Rate,
@@ -2305,6 +2282,7 @@ struct TakeFile<'a> {
     limit: u64,
     stats: &'a Stats,
 }
+#[allow(dead_code)] // Only Classic records without a shared device.
 impl TakeFile<'_> {
     fn put(&mut self, [l, r]: Frame) -> Result<()> {
         if self.wav.frames() >= self.limit {
@@ -2327,6 +2305,7 @@ impl TakeFile<'_> {
 }
 /// Write the queue at the timeline rate. Frame zero of the file is the first
 /// device frame, whatever the conversion, and the length covers the last one.
+#[allow(dead_code)] // Only Classic records without a shared device.
 fn write_take(
     file: File,
     mut rx: Consumer<Frame>,
@@ -2367,6 +2346,7 @@ fn write_take(
     Ok(())
 }
 
+#[allow(dead_code)] // Only Classic records without a shared device.
 struct Monitor {
     stream: Stream,
     stats: Arc<Stats>,
@@ -2382,6 +2362,7 @@ fn monitor(from: u32, to: u32, own: Rate) -> (Producer<Frame>, Speaker, u64) {
     let delay = speaker.convert.as_ref().map_or(0, Resampler::delay) as u64;
     (tx, speaker, (delay * own.u64()).div_ceil(from as u64))
 }
+#[allow(dead_code)] // Only Classic records without a shared device.
 impl Monitor {
     fn open(config: &AudioConfig, from: u32, own: Rate) -> Result<(Self, Producer<Frame>)> {
         let (d, c, format) = device(false, config)?;
@@ -2400,6 +2381,7 @@ impl Monitor {
         ))
     }
 }
+#[allow(dead_code)] // Only Classic records without a shared device.
 pub struct Recording {
     /// Device rate. `stats` counts frames of it.
     rate: u32,
@@ -2413,6 +2395,7 @@ pub struct Recording {
     workers: Vec<JoinHandle<Result<()>>>,
     stats: Arc<Stats>,
 }
+#[allow(dead_code)] // Only Classic records without a shared device.
 impl Recording {
     pub fn start(dir: &Path, start: u64, listen: bool, own: Rate) -> Result<Self> {
         Self::configured(dir, start, listen, &AudioConfig::default(), own)
@@ -2454,32 +2437,6 @@ impl Recording {
         }
         take.stream.as_ref().unwrap().play()?;
         Ok(take)
-    }
-    /// Only pass an input on to the output, `only` one channel of it or the
-    /// first pair. Nothing is written.
-    #[allow(dead_code)]
-    pub fn listen(config: &AudioConfig, only: Option<usize>, own: Rate) -> Result<Self> {
-        let (d, c, format) = device(true, config)?;
-        let rate = c.sample_rate.0;
-        let (monitor, feed) = Monitor::open(config, rate, own)?;
-        let (mut capture, _) = Self::capture(rate, 0, c.channels as usize, Some(feed));
-        capture.tx.clear();
-        capture.only = only;
-        let stats = capture.stats.clone();
-        let stream = capture.open(&d, &c, format)?;
-        monitor.stream.play()?;
-        stream.play()?;
-        Ok(Self {
-            rate,
-            own,
-            monitor: Some(monitor),
-            start: 0,
-            path: PathBuf::new(),
-            paths: vec![],
-            stream: Some(stream),
-            workers: vec![],
-            stats,
-        })
     }
     fn capture(
         rate: u32,
@@ -2525,17 +2482,6 @@ impl Recording {
             }));
         }
         Ok((paths, workers))
-    }
-    /// The rate the input device actually runs at.
-    #[allow(dead_code)]
-    pub fn rate(&self) -> u32 {
-        self.rate
-    }
-    /// Timeline frames that rate conversion adds to what is heard through the
-    /// monitor, on top of the device buffers. Takes are written without it.
-    #[allow(dead_code)]
-    pub fn monitor_delay(&self) -> u64 {
-        self.monitor.as_ref().map_or(0, |m| m.delay)
     }
     pub fn position(&self) -> u64 {
         let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());

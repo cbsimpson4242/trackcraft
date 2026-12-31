@@ -12,8 +12,9 @@ use crate::{
 };
 
 mod later;
-#[allow(unused_imports)] // Classic draws no pictures of them.
-pub use later::{chance, corner, curve, lined, scan, Tag};
+pub use later::{chance, corner, lined, Tag};
+#[cfg(test)]
+pub use later::{curve, scan};
 
 /// Beats of the lengths a modulator can follow.
 pub struct Lengths;
@@ -488,7 +489,7 @@ impl State {
         }
     }
     /// Everything it gives now.
-    #[allow(dead_code)] // Classic draws no pictures of them.
+    #[cfg(test)]
     pub fn give(&self, kind: Kind, p: &[f32], now: &Moment, own: u32, out: &mut [f32]) {
         self.give_on(None, kind, p, now, own, out);
     }

@@ -215,6 +215,7 @@ impl Section {
     }
     /// Whether the cue is heard in the same place as the mix, so that the two
     /// are blended.
+    #[cfg(test)]
     pub fn blends(&self, channels: usize) -> bool {
         self.cued(channels).is_some_and(|m| m.on)
     }

@@ -451,10 +451,6 @@ impl Filter {
     pub fn run(&mut self, out: &mut [[f32; 2]]) {
         self.pass::<2>(out);
     }
-    /// The same for a sound that is still alike on both sides.
-    pub fn run_mono(&mut self, out: &mut [[f32; 1]]) {
-        self.pass::<1>(out);
-    }
     #[inline(always)]
     fn pass<const N: usize>(&mut self, out: &mut [[f32; N]]) {
         if self.drive > 0. {
@@ -598,9 +594,6 @@ pub struct Env {
 impl Env {
     pub fn level(&self) -> f32 {
         self.level
-    }
-    pub fn done(&self) -> bool {
-        self.stage == Stage::Done
     }
     fn enter(&mut self, stage: Stage) {
         (self.stage, self.at, self.from, self.run) = (stage, 0., self.level, 1.);
@@ -911,6 +904,7 @@ impl Decay {
             self.level = 0.;
         }
     }
+    #[cfg(test)]
     pub fn level(&self) -> f32 {
         self.level
     }

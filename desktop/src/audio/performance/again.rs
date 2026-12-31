@@ -19,12 +19,10 @@ pub(in crate::audio) struct Held {
 impl Playback {
     /// Start the clip that plays on a track again, from a frame in it or where
     /// a launch would. Without `now`, that waits for its launch point.
-    #[allow(dead_code)] // Classic starts clips anew by launching them.
     pub fn again(&self, track: usize, from: Option<u64>, now: bool) -> Result<()> {
         self.command(Command::Again { track, from, now })
     }
     /// Like `bank`, but what plays goes on as it is until its next round.
-    #[allow(dead_code)] // Classic has every edit heard at once.
     pub fn bank_later(
         &self,
         track: usize,

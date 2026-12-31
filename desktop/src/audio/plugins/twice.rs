@@ -16,7 +16,6 @@ pub enum Prefer {
 }
 impl Prefer {
     pub const ALL: [Self; 3] = [Self::Both, Self::Clap, Self::Vst3];
-    #[allow(dead_code)] // Only one of the editors has a page for it.
     pub fn name(self) -> &'static str {
         match self {
             Self::Both => "Show both",

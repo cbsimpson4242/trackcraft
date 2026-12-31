@@ -239,6 +239,7 @@ impl Impulse {
     pub fn frames(&self) -> usize {
         self.pcm.len() / 2
     }
+    #[cfg(test)]
     pub fn pcm(&self) -> &[f32] {
         &self.pcm
     }

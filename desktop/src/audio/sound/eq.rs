@@ -367,10 +367,6 @@ impl Curve {
             .xlog10()
             + self.gain
     }
-    pub fn band(&self, i: usize, hz: f64) -> f64 {
-        let w = std::f64::consts::TAU * hz / self.rate.f64();
-        10. * self.bands[i].power(w).max(1e-20).xlog10()
-    }
     fn makeup(&self) -> f64 {
         makeup(self.rate, &self.bands)
     }

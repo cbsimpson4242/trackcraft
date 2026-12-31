@@ -98,8 +98,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 24],
-    back: Option<Tab>,
+    open: [bool; 23],
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
     note: Option<midi::notefx::Page>,
@@ -127,26 +126,26 @@ struct Page {
 }
 /// Places in `Page::open` that a window is named after.
 const SETTINGS: usize = 6;
-const LIBRARY: usize = 9;
-const AUDIO: usize = 11;
-const CUE: usize = 13;
-const BOUNCE: usize = 14;
-const PLUGINS: usize = 10;
-const SYNC: usize = 15;
-const SYNC_MIDI: usize = 16;
-const EVENTS: usize = 17;
-const DISPLAY: usize = 18;
+const AUDIO: usize = 10;
+const CUE: usize = 12;
+const BOUNCE: usize = 13;
+const PLUGINS: usize = 9;
+const SYNC: usize = 14;
+const SYNC_MIDI: usize = 15;
+const EVENTS: usize = 16;
+const DISPLAY: usize = 17;
 /// Not one of them: the layout says it, which each window has for itself.
 const STEMS: usize = usize::MAX;
-const START: usize = 19;
-const TEMPLATES: usize = 20;
+const START: usize = 18;
+const TEMPLATES: usize = 19;
 /// Not one either, as the page of a note effect says it.
 const STEPS: usize = usize::MAX - 1;
 /// The page with every way to stretch, beside the audio or the events of a clip.
-const STRETCH: usize = 21;
+const STRETCH: usize = 20;
 /// Settings of fingers and pens.
-const FINGERS: usize = 22;
-const OUT: usize = 23;
+const FINGERS: usize = 21;
+/// What is dragged out as files.
+const OUT: usize = 22;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -341,9 +340,8 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 24],
+            open: [false; 23],
             bounced: None,
-            back: None,
             note: None,
             audio: Default::default(),
             steps: Default::default(),
@@ -504,6 +502,7 @@ struct Shell {
     board: Option<curves::Board>,
     sketch: displays::Sketch,
     tools: displays::InHand,
+    pins: pins::Bar,
     look: notelook::NoteLook,
     held: Option<sdl2::keyboard::Keycode>,
     piano: bool,
@@ -627,14 +626,6 @@ struct Meant {
     tracks: Vec<usize>,
     folder: Option<u16>,
 }
-/// A page with a text field that opened in a pane, for one that has no room
-/// for pages. The keys go back there once the text is done.
-#[derive(Clone, Copy)]
-struct Guest {
-    /// Window by its id, and pane.
-    from: (u32, usize),
-    to: (u32, usize),
-}
 pub struct Windows {
     pub(super) list: Vec<Window>,
     /// Window and pane whose view `Studio` has now. None in between.
@@ -667,7 +658,6 @@ pub struct Windows {
     /// What is around the panes is asked now, and not one of them.
     shell: bool,
     meant: Option<Meant>,
-    guest: Option<Guest>,
     /// Closed or lost while it had something to say.
     note: Option<String>,
 }
@@ -693,7 +683,6 @@ impl Default for Windows {
             exact: false,
             shell: false,
             meant: None,
-            guest: None,
             note: None,
         }
     }
@@ -783,8 +772,6 @@ impl Studio {
 
     fn trade_page(&mut self, o: &mut Page) {
         swap(&mut self.tab, &mut o.tab);
-        let library = self.library.opened();
-        swap(library.1, &mut o.back);
         let (instrument, container) = self.midi.inst.opened();
         for (a, b) in [
             &mut self.routes,
@@ -796,7 +783,6 @@ impl Studio {
             &mut self.prefs.page,
             &mut self.tape.page,
             instrument,
-            library.0,
             self.hosted.opened(),
             &mut self.wires.open,
             container,
@@ -879,6 +865,7 @@ impl Studio {
         swap(&mut self.desk.comment, &mut o.comment);
         swap(&mut self.desk.board, &mut o.board);
         swap(&mut self.desk.sketch, &mut o.sketch);
+        swap(&mut self.desk.pins, &mut o.pins);
         self.trade_tools(&mut o.tools);
         swap(&mut self.midi.roll.tools.look, &mut o.look);
         swap(self.desk.holds(), &mut o.held);
@@ -993,34 +980,11 @@ impl Studio {
             return;
         }
         self.note_meaning();
-        self.guest_leaves();
         self.settle_pane(asked);
         let mixed = self.layout.mixing();
         let pane = self.windows.pane_mut();
         if pane.show != Show::Lower {
             pane.mixed = mixed;
-        }
-    }
-    /// The text is done, so the keys go back to where it was asked for.
-    fn guest_leaves(&mut self) {
-        let (w, p) = self.windows.here();
-        let here = (self.windows.list[w].id, p);
-        let Some(g) = self.windows.guest.filter(|g| g.to == here) else {
-            return;
-        };
-        if self.library_typing() {
-            return;
-        }
-        self.windows.guest = None;
-        if g.from == g.to {
-            return;
-        }
-        if let Some(w) = self.windows.at(g.from.0) {
-            if g.from.1 < self.windows.list[w].panes.len() {
-                self.go_to(w, g.from.1);
-                self.inspector.focus = false;
-                self.arrange.focus = !self.layout.mixing();
-            }
         }
     }
     /// The page on show that is there in place of a usual one, if it is one to
@@ -1198,26 +1162,13 @@ impl Studio {
         let Some((w, p)) = self.page_place(self.tab) else {
             return self.unfold();
         };
-        let typing = self.library_typing();
-        let from = self.windows.here();
         let mut page = Page::default();
         self.trade_page(&mut page);
         // The stems view was asked for here and is seen there.
         let stems = page.tab == Tab::Mixer && take(&mut self.layout.stems);
         self.go_to(w, p);
         self.layout.stems |= stems;
-        let was = self.tab;
         self.trade_page(&mut page);
-        // Where the page goes back to is what this pane has shown.
-        let back = self.library.opened().1;
-        if *back == Some(NOWHERE) {
-            *back = Some(was);
-        }
-        let id = |w: usize| self.windows.list[w].id;
-        self.windows.guest = typing.then_some(Guest {
-            from: (id(from.0), from.1),
-            to: (id(w), p),
-        });
         self.arrange.focus = false;
         self.inspector.focus = false;
         self.refresh_tools(self.desk.height);
@@ -1489,14 +1440,14 @@ impl Studio {
                 true => (
                     &self.layout,
                     self.tab,
-                    [self.prefs.page, self.library_active()],
+                    self.prefs.page,
                     self.inset(),
                     self.panel.browser.is_some(),
                 ),
                 false => (
                     &pane.own.layout,
                     pane.own.page.tab,
-                    [SETTINGS, LIBRARY].map(|k| pane.own.page.open[k]),
+                    pane.own.page.open[SETTINGS],
                     pane.own.page.inset(&pane.own.layout),
                     pane.own.page.browser.is_some(),
                 ),
@@ -1517,8 +1468,7 @@ impl Studio {
                     }
                     Tab::Notes => "Notes",
                     Tab::Tools(0) if files => "Files",
-                    Tab::Tools(0) if open[1] => "Library",
-                    Tab::Tools(0) if open[0] => "Settings",
+                    Tab::Tools(0) if open => "Settings",
                     Tab::Tools(_) if inset != Inset::None => inset.name().unwrap_or("Page"),
                     Tab::Tools(n) => PAGES.get(n).copied().unwrap_or("Page"),
                 });
@@ -1655,8 +1605,8 @@ impl Studio {
         let touch = self.windows.mode == Mode::Tablet;
         let piano = if self.playing.panel { PIANO } else { 0. };
         let (top, end) = match touch {
-            true => (DECK, h - 2. * DECK - piano),
-            false => (TOP, h - FOOT - piano - self.touch_strip()),
+            true => (DECK, h - 2. * DECK - piano - self.pins_room()),
+            false => (TOP, h - FOOT - piano - self.pins_room() - self.touch_strip()),
         };
         self.rise();
         self.windows.list[at].arrange(top, end);
@@ -1825,11 +1775,6 @@ impl Studio {
         let r = self.windows.pane().rect;
         let y = y + self.pane_up();
         self.windows.shell || self.simple(w) || (r.y..r.y + r.h).contains(&y)
-    }
-    /// Whether a place in the window lies in the pane that is asked now.
-    pub(super) fn pane_holds(&self, (x, y): (f32, f32)) -> bool {
-        let (w, p) = self.windows.here();
-        self.simple(w) || self.area(w, x, y) == Area::Pane(p)
     }
     /// It gets the keys.
     pub(super) fn pane_leads(&mut self) {
@@ -2987,6 +2932,7 @@ impl Studio {
                 .filter(|s| **s != displays::Sketch::default())
                 .cloned(),
             tools: Some(w.shell.tools).filter(|t| *t != displays::InHand::default()),
+            pins: Some(&w.shell.pins.kept).filter(|p| **p != pins::Kept::default()).cloned(),
             look: Some(&w.shell.look)
                 .filter(|l| **l != notelook::NoteLook::default())
                 .cloned(),
@@ -3026,6 +2972,7 @@ impl Studio {
         let mut board = main.shell.board.take();
         let sketch = main.shell.sketch.clone();
         let tools = main.shell.tools;
+        let mut pins = Some(main.shell.pins.kept.clone());
         let look = main.shell.look.clone();
         let mut reads = main.shell.help.take().filter(|_| new);
         let scale = main.shell.scale;
@@ -3052,6 +2999,9 @@ impl Studio {
             w.shell.scale = scale;
             w.shell.sketch = g.sketch.clone().unwrap_or_else(|| sketch.clone());
             w.shell.tools = g.tools.unwrap_or(tools);
+            // The main window keeps its bar where these windows had none.
+            let mine = pins.take().unwrap_or_default();
+            w.shell.pins = pins::Bar::again(g.pins.as_ref().unwrap_or(&mine));
             w.shell.look = g.look.clone().unwrap_or_else(|| look.clone());
             w.shell.help = g.help.as_ref().map(help::Panel::again).or(reads.take());
             if let Some((_, size, place)) = &was {
@@ -3078,7 +3028,6 @@ impl Studio {
         self.windows.grab = None;
         self.windows.away = None;
         self.windows.latch = [false; 3];
-        self.windows.guest = None;
         self.windows.under = None;
         if self.windows.list.len() > 1 {
             self.windows.raise = Some(self.windows.list[0].id);

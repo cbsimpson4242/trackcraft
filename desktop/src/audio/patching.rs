@@ -104,7 +104,6 @@ impl Source {
         }
     }
 }
-#[allow(dead_code)] // Classic has no patch editor.
 impl Playback {
     fn change(&self, track: usize, way: Way, change: Change) -> Result<()> {
         self.patches.sweep();

@@ -22,8 +22,11 @@ use std::array::from_fn;
 mod canvas;
 pub mod draw;
 mod unfold;
-pub use canvas::{convert, Converted};
-pub use unfold::{unfold, Unfolded, STACKED};
+#[cfg(test)]
+pub use canvas::convert;
+#[cfg(test)]
+pub use unfold::Unfolded;
+pub use unfold::{unfold, STACKED};
 
 /// What can stand at the place of the oscillator, by the setting's names.
 pub const OSCILLATORS: [Module; 7] = [
@@ -95,7 +98,6 @@ const WAVE: &[Param] = &[
     choice("blend", "Blend", part::BLENDS, 0),
 ];
 /// The type of oscillator that reads tables.
-#[allow(dead_code)] // Classic has no page for it.
 pub const TABLED: f32 = 6.;
 const UNISON: &[Param] = &[
     count("voices", "Lines", LINES, 1),

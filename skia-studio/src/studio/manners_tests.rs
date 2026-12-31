@@ -430,7 +430,7 @@ fn double_clicks_do_what_is_set() -> Result<()> {
         Ok(())
     };
     name(&mut a)?;
-    assert!(a.library_typing() && a.now.track == 2);
+    assert!(a.entering() && a.now.track == 2);
     keys(&mut a, "Esc")?;
     a.prefs.set.on_track = OnTrack::Devices;
     a.action(Action::Tab(Tab::Notes))?;

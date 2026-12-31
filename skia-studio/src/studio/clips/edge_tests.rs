@@ -289,7 +289,8 @@ fn an_edge_lands_on_the_grid_or_without_it_under_the_pointer() -> Result<()> {
         let mut a = alone(track)?;
         late(&mut a, track, (from, from + near - BAR))?;
         let end = spans(&a, track)[0].1;
-        assert!(end != from + BEAT && end.abs_diff(from + near - BAR) < 900, "{end}");
+        let there = end.abs_diff(from + near - BAR) < 900;
+        assert!(end != from + BEAT && there, "Shift leaves the grid: {end}");
     }
     Ok(())
 }

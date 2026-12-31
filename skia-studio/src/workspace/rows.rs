@@ -387,7 +387,9 @@ pub(super) fn corner(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
         d.text(x + 12., y + 17., 11., "Tracks", TEXT);
         let add = Action::Command(commands::index("track.new") as u16);
         let w = room::or(22., 28.);
-        button(d, v, add, x + HEAD - 90. - w, y + 8., w, 18., "+", false, true);
+        let bx = x + HEAD - 90. - w;
+        button(d, v, add, bx, y + 8., w, 18., "", false, true);
+        d.center(bx + w / 2., y + 17., 13., "+", TEXT);
     } else {
         // The filter in force, which a click takes away.
         let label = fit(d, &format!("“{}”", v.arrange.filter), 11., HEAD - 118.);
@@ -522,10 +524,12 @@ pub(super) fn key_button(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32,
     let a = Action::Command(commands::index("key.choose") as u16);
     let here = v.studio.key_here();
     let label = here.map_or("No key".into(), |k| k.label());
-    let w = (d.measure(&label, 11.) + 46.).min(170.).min(room);
-    if w < 60. {
+    let all = d.measure(&label, 11.) + 46.;
+    // Of a long name the end may be missing, but no more.
+    if room < all.clamp(60., 84.) {
         return 0.;
     }
+    let w = all.min(170.).min(room);
     key(d, x, y, w, h, false, RED, heat(v, a));
     d.text(x + 9., y + h / 2., 10., "Key", MID);
     let label = fit(d, &label, 11., w - 44.);
@@ -652,14 +656,20 @@ fn head(
     let off = t.lane.rest.track;
     let ink = if audible(v, t) && !off { TEXT } else { DIM };
     let name = if on { fit_bold } else { fit }(d, &t.lane.name, 12., room);
+    // A row at the edge of the view has its name once all of it is in sight.
+    let whole = d.whole(p, 12.);
     let long = if on {
-        d.bold(x + 14., p, 12., &name, ink);
+        if whole {
+            d.bold(x + 14., p, 12., &name, ink);
+        }
         d.measure_bold(&name, 12.)
     } else {
-        d.text(x + 14., p, 12., &name, ink);
+        if whole {
+            d.text(x + 14., p, 12., &name, ink);
+        }
         d.measure(&name, 12.)
     };
-    if off {
+    if off && whole {
         struck(d, x + 14., p, long);
     }
     let left = room - long - 10.;
@@ -704,13 +714,15 @@ fn head(
         heat(v, vol),
     );
     let lit = if heat(v, vol) > 0. { TEXT } else { MID };
-    if w > 150. {
+    if w > 150. && d.whole(q, 11.) {
         d.text(x + 38., q, 11., &db(gain[0]), lit);
     }
     d.hit(vol, x + 10., q - 12., if w > 150. { 74. } else { 28. }, 24.);
     let px = right - 84.;
     pan(d, v, i, px, q, 38., c);
-    d.right(right - 9., q, 10., &pan_text(gain[1]), MID);
+    if d.whole(q, 10.) {
+        d.right(right - 9., q, 10., &pan_text(gain[1]), MID);
+    }
 }
 fn folder(
     d: &mut Draw<'_>,
@@ -769,9 +781,12 @@ fn folder(
     let name = fit_bold(d, &f.name, 12., w - less);
     let bus = v.session.routing.bus(f.bus);
     let off = bus.is_some_and(|b| b.off);
-    d.bold(x + 26., p, 12., &name, if off { DIM } else { TEXT });
+    let whole = d.whole(p, 12.);
+    if whole {
+        d.bold(x + 26., p, 12., &name, if off { DIM } else { TEXT });
+    }
     let long = d.measure_bold(&name, 12.);
-    if off {
+    if off && whole {
         struck(d, x + 26., p, long);
     }
     if let Some(b) = bus {

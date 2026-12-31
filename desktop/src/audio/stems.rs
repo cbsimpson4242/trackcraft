@@ -17,7 +17,6 @@ use std::fs;
 
 #[path = "stems/called.rs"]
 mod called;
-#[allow(unused_imports)]
 pub use called::names;
 
 /// What a folder of stems holds.
@@ -34,9 +33,11 @@ pub struct Summary {
 }
 
 /// The mix as the engine makes it: 48 kHz float up to the last clip.
+#[allow(dead_code)] // Only Classic exports without a choice of format.
 pub(super) fn write(session: &Session, path: &Path) -> Result<()> {
     render(session, path, Options::default(), &Progress::default()).map(drop)
 }
+#[allow(dead_code)] // Only Classic exports without a choice of format.
 pub fn render(
     session: &Session,
     path: &Path,

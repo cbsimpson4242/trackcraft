@@ -159,6 +159,7 @@ pub(super) struct Over {
     /// Fills the symmetric filters' delay up to whole ticks, at the rate
     /// inside the last doubling but one, where it is a whole number.
     pads: [Wait1; 2],
+    #[cfg(test)]
     level: usize,
 }
 /// Plain delay of one channel.
@@ -196,9 +197,11 @@ impl Over {
         Self {
             stages: [stages(), stages()],
             pads: [pads(), pads()],
+            #[cfg(test)]
             level: last,
         }
     }
+    #[cfg(test)]
     pub fn times(&self) -> f32 {
         (2 << self.level) as f32
     }

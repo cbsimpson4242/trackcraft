@@ -7,9 +7,6 @@ use crate::{bridge::Tool as Row, touch::pen::Feel};
 
 impl Studio {
     pub(in crate::studio) fn open_touch(&mut self) -> Result<()> {
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.touch.page = true;
         self.status = "Touch and pen   •   They apply at once   •   F1 returns to Session".into();

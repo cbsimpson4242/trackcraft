@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Playback and recording without devices, for tests. The test calls both
-//! callbacks and says when they happen, so results do not depend on the load
-//! of the machine.
+//! Playback without a device, for tests. The test calls the callback and says
+//! when it happens, so results do not depend on the load of the machine.
 use super::*;
 use std::time::Instant;
 
@@ -13,8 +12,6 @@ enum Way {
     Wide(Box<io::rig::Player>, Vec<f32>),
 }
 const WIDE: usize = 4;
-/// The input callback.
-pub struct Input(Capture);
 
 impl Playback {
     /// The same on a device whose cue has outputs of its own, so that the first
@@ -31,7 +28,6 @@ impl Playback {
         let roll = takes::Roll {
             phones: phones::Setup {
                 apart: true,
-                preview: false,
             },
             ..roll
         };
@@ -196,42 +192,5 @@ impl Output {
         self.fill_at(&mut data, at);
         self.settle();
         data.chunks_exact(2).map(|f| f[0]).collect()
-    }
-}
-impl Recording {
-    /// A stereo take that `Input` feeds.
-    pub fn simulated(dir: &Path, rate: u32) -> Result<(Self, Input)> {
-        let (capture, receivers) = Self::capture(rate, 0, 2, None);
-        let stats = capture.stats.clone();
-        let (paths, workers) = Self::write(dir, receivers, (rate, Rate::FILE), &stats)?;
-        let take = Self {
-            rate,
-            own: Rate::FILE,
-            monitor: None,
-            start: 0,
-            path: paths[0].clone(),
-            paths,
-            stream: None,
-            workers,
-            stats,
-        };
-        Ok((take, Input(capture)))
-    }
-}
-impl Input {
-    /// One callback with interleaved stereo at some moment.
-    pub fn record(&mut self, data: &[f32], at: Instant) {
-        self.0.take(data);
-        let total = self.0.stats.frames.load(Relaxed);
-        self.0.stats.pulse.set(total, at);
-    }
-    /// Frames received so far, in the file as well.
-    pub fn settle(&self) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let waits = |q: &Producer<Frame>| !q.is_abandoned() && q.slots() < q.buffer().capacity();
-        while self.0.tx.iter().any(waits) {
-            assert!(Instant::now() < deadline, "the take writer never caught up");
-            thread::sleep(Duration::from_micros(50));
-        }
     }
 }

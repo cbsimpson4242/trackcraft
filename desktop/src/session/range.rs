@@ -10,7 +10,7 @@
 //! one of a single frame stands in for them, which older versions read too.
 use super::{tempo::snapped, *};
 use crate::audio::{
-    automation::{self as auto, cut, value, Curve, Owner, Param, Point, Shape},
+    automation::{self as auto, cut, Curve, Owner, Param, Point, Shape},
     routing,
 };
 use autoclips::travel::{Lot, Shift};
@@ -1186,6 +1186,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::automation::value;
     use crate::audio;
 
     fn tone(frames: u32, hz: f32) -> Track {

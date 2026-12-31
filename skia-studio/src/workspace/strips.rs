@@ -107,7 +107,10 @@ pub(super) fn autos(
     let back = !shelf.held.is_empty();
     // The way back takes room only while something is held.
     let third = ((w - 6.) / 3.).floor();
+    // A narrow strip then has a letter for the way that moves are written.
+    let low = back && third < 34.;
     let (a, b) = match back {
+        true if low => (w - 6. - 2. * 30., 30.),
         true => (third, third),
         // Wide enough for the longer of its two words.
         false => (w - 3. - 34f32.max(third), 34f32.max(third)),
@@ -115,6 +118,7 @@ pub(super) fn autos(
     let word = match (mode, back) {
         (0, _) if a < 48. => "–",
         (0, _) => "Write –",
+        (m, _) if low => &curve::MODES[m][..1],
         (m, _) => curve::MODES[m],
     };
     let mut at = x;

@@ -81,12 +81,16 @@ pub mod inspector;
 mod interchange;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
+#[path = "studio/keysets.rs"]
+pub mod keysets;
 #[cfg(test)]
 #[path = "studio/gear_lanes_tests.rs"]
 mod gear_lanes_tests;
 #[cfg(test)]
 #[path = "studio/joint_tests.rs"]
 mod joint_tests;
+#[path = "studio/names.rs"]
+mod names;
 #[path = "studio/launch.rs"]
 pub mod launch;
 #[cfg(test)]
@@ -94,8 +98,6 @@ pub mod launch;
 pub mod launch_tests;
 #[path = "studio/layout.rs"]
 pub mod layout;
-#[path = "studio/library.rs"]
-mod library;
 #[path = "studio/lists.rs"]
 pub mod lists;
 #[path = "studio/looper.rs"]
@@ -147,6 +149,10 @@ pub mod outgoing;
 mod panels;
 #[path = "studio/patch.rs"]
 pub mod patch;
+#[path = "studio/pins.rs"]
+pub mod pins;
+#[path = "studio/whereis.rs"]
+pub mod whereis;
 #[path = "studio/piano.rs"]
 pub mod piano;
 #[path = "studio/projects.rs"]
@@ -362,7 +368,6 @@ pub struct Studio {
     sound: sound::Editor,
     hosted: hosted::Rack,
     viewer: device::Viewer,
-    library: library::Library,
     pub(crate) browser: browser::Browser,
     routing: routing::Editor,
     routes: bool,
@@ -498,7 +503,6 @@ impl Studio {
             sound: Default::default(),
             hosted: Default::default(),
             viewer: Default::default(),
-            library: Default::default(),
             browser: Default::default(),
             routing: Default::default(),
             routes: false,
@@ -623,7 +627,6 @@ impl Studio {
             || self.splitting()
             || self.mastering_busy()
             || self.exchange_pending()
-            || self.library_pending()
             || self.browser.active()
             || self.start_active()
             || self.stock_active()
@@ -658,7 +661,6 @@ impl Studio {
         self.engine_tick();
         self.wires_tick()?;
         self.save_tick()?;
-        self.library_tick()?;
         self.browser_tick()?;
         self.exchange_tick()?;
         self.projects_tick()?;
@@ -905,6 +907,9 @@ impl Studio {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
             }
+            if !matches!(hit.action, Overlay(_) | Action::Pins(_)) {
+                self.desk.pins.focus = None;
+            }
             if self.midi.roll.mods.ctrl && self.solo_ends() && self.solo_button(hit.action) {
                 return self.solo_adding(|a| a.press(x, y));
             }
@@ -922,6 +927,9 @@ impl Studio {
             }
             if let Action::Library(part) = hit.action {
                 return self.browser_press(part, hit, x, y);
+            }
+            if let Action::Pins(part) = hit.action {
+                return self.pins_press(part);
             }
             self.browser.keys = false;
             self.shape.focus = false;
@@ -1157,6 +1165,7 @@ impl Studio {
             || self.rows_motion(x, y)
             || self.out_motion(x, y)
             || self.tab_motion(x, y)
+            || self.pins_motion(x)
             || self.tool_motion(x, y)
             || self.inspect_motion(x, y)
             || self.mixer_motion(x, y)
@@ -1278,6 +1287,7 @@ impl Studio {
         self.curves_release()?;
         self.piano_release();
         self.tab_release();
+        self.pins_release();
         self.sway_release()?;
         self.carried_release()?;
         self.grid_release()?;
@@ -1364,9 +1374,6 @@ impl Studio {
             !self.recording() && !self.midi_recording() && !self.performing(),
             "Stop recording and launching before export"
         );
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.mastering.active = true;
         self.status = "Master export   •   F1 returns to Session".into();

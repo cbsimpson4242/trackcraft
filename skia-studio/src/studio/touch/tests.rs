@@ -608,6 +608,9 @@ fn a_low_mixer_still_has_faders_that_go_up_and_down() -> Result<()> {
     a.touch_window(1160., 740.);
     let small = |a: &mut Studio| (0..2).for_each(|_| drop(look(a, (1160, 740))));
     small(&mut a);
+    // The panel as somebody leaves it who wants to see more tracks.
+    a.perform(commands::index("view.dock-shorter"))?;
+    small(&mut a);
     let strip = |h: &&Hit| matches!(h.action, Strip(mixer::Part::Volume(_)));
     let all = [
         *a.hits.iter().rfind(|h| h.action == Volume(0)).context("a track")?,

@@ -341,7 +341,6 @@ impl Playback {
     }
     /// Whether the automation clips of another state of the project can be
     /// played by what plays now: every row and setting that they need is there.
-    #[allow(dead_code)] // Classic makes a new graph for every change.
     pub fn takes_sweeps(&self, s: &Session) -> bool {
         let new = rows(s);
         let old = self.rows.borrow();
@@ -352,7 +351,6 @@ impl Playback {
     }
     /// Other automation clips for one row, heard at once or from the next round
     /// of the one that plays.
-    #[allow(dead_code)]
     pub fn sweep(&self, s: &Session, rail: Rail, later: bool) -> Result<()> {
         let s = &*s.awake();
         let mut rows = self.rows.borrow_mut();

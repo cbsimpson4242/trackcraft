@@ -410,7 +410,6 @@ impl performance::Board {
         all.map(|mut m| m.drain(..).collect()).unwrap_or_default()
     }
 }
-#[allow(dead_code)] // Classic plays no plug-ins by hand.
 impl Playback {
     /// Play on the plug-in instrument of a track. It is heard as late as the
     /// mix is ahead of the speakers.

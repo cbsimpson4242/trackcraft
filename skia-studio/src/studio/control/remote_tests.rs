@@ -604,3 +604,20 @@ fn the_page_has_room_at_every_size_and_scale() -> Result<()> {
     }
     Ok(())
 }
+/// As the help says.
+#[test]
+fn alt_and_a_click_show_the_curve_of_a_knob() -> Result<()> {
+    let mut a = song()?;
+    a.open_control(Kind::Remote)?;
+    a.view_show(Level::Strip)?;
+    a.remote_put(Owner::Track(0), Param::Volume)?;
+    see(&mut a);
+    let knob = (0..a.panel.tools.len()).map(Tool).find(|t| a.parameter(*t).is_some());
+    let knob = knob.context("a knob")?;
+    hold(&mut a, "Alt");
+    click(&mut a, knob)?;
+    hold(&mut a, "");
+    assert_eq!(a.tab, Tab::Tools(10), "{}", a.status);
+    assert_eq!((a.curve_owner(), a.curve_param()), (Owner::Track(0), Some(Param::Volume)));
+    Ok(())
+}

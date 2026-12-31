@@ -25,7 +25,6 @@
 //!
 //! Tracks of older projects have none of this. `Track::adopt` gives it to them
 //! with the first edit, without moving or changing a note.
-#![allow(dead_code)] // Classic plays clips of notes but does not edit them.
 use super::{
     flow::{Axis, Flow},
     sequence::is_false,
@@ -43,8 +42,8 @@ mod rounds;
 pub use carry::Carry;
 pub use edit::*;
 pub(super) use laid::apart;
+#[cfg(test)]
 pub use laid::Struck;
-#[allow(unused_imports)] // Classic has no list of them.
 pub use patterns::{Pattern, Spot};
 pub use room::OWN_BARS;
 pub(crate) use rounds::Cycle;
@@ -160,9 +159,6 @@ impl Clip {
     /// Its name, which it shares with the slot it may come from.
     pub fn name(&self) -> &str {
         &self.cue().name
-    }
-    pub fn color(&self) -> u8 {
-        self.cue().color
     }
     /// Take on the name and the colour of another one.
     pub(super) fn called_like(&mut self, other: &Self) {

@@ -94,6 +94,8 @@ mod overview;
 pub mod palette;
 #[path = "workspace/patch.rs"]
 mod patch;
+#[path = "workspace/pins.rs"]
+mod pins;
 #[path = "workspace/piano.rs"]
 mod piano;
 #[path = "workspace/pitch.rs"]
@@ -163,6 +165,7 @@ fn grip_h() -> f32 {
 /// Height of the panel with piano keys, above the status line.
 pub const PIANO: f32 = 92.;
 pub use fingers::lens;
+pub use pins::PINS;
 pub use radial::STRIP_KEYS;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
@@ -186,7 +189,6 @@ const NAMES: [&str; 12] = [
 /// drawn last, so that its hits come first.
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     window(d, v, w, h);
-    fingers::carried(d, v, w);
     radial::ring(d, v, w, h);
     fingers::glass(d, v, |d| window(d, v, w, h));
 }
@@ -197,7 +199,9 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     // The piano keys take their room from everything but the status line.
     let whole = h;
     let strip = v.studio.touch_strip();
-    let h = h - strip - if v.piano.panel { PIANO } else { 0. };
+    // So does the bar of pinned commands below them.
+    let pins = v.studio.pins_room();
+    let h = h - strip - pins - if v.piano.panel { PIANO } else { 0. };
     panels(d, v, w, h);
     tabs::draw(d, v, w);
     below(d, PROJECTS, |d| header(d, v, w));
@@ -205,23 +209,34 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         piano::draw(d, v, 0., h - FOOT, w, PIANO);
     }
     let h = whole;
+    if pins > 0. {
+        pins::draw(d, v, w, h - FOOT - strip - pins);
+    }
     hands::mark(d, v, w, h);
     footer(d, v, w, h - FOOT);
+    d.over();
     curves::draw(d, v, w, h - strip);
+    d.over();
     browser::over(d, v, w, h - v.studio.touch_floor());
     browser::carried(d, v);
     // The help explains what lies below it, also the window of the browser.
+    d.over();
     help::draw(d, v, w, h);
     // A key for the other hand stays within reach over all of these.
     if strip > 0. {
         radial::strip(d, v, w, h - FOOT - strip);
     }
+    d.over();
     entry::draw(d, v, w, h);
+    d.over();
     dialog::draw(d, v, w, h);
+    d.over();
     comment::draw(d, v, w, h);
+    d.over();
     palette::draw(d, v, w, h);
     let piano = if v.piano.panel { PIANO } else { 0. };
-    notice::draw(d, v, w, h - FOOT - strip - piano);
+    d.over();
+    notice::draw(d, v, w, h - FOOT - strip - pins - piano);
 }
 /// What lies between the header and the status line.
 fn panels(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
@@ -275,8 +290,14 @@ pub fn dock(h: f32, want: f32, least: f32) -> f32 {
     if want == f32::NEG_INFINITY {
         return 0.;
     }
-    // The settings are not worked with for long, and get two rows of it.
-    let least = if want == -SETTINGS { least - LENT } else { least };
+    // Pages that ask for more get a row of it. The settings are not worked with
+    // for long, and get two.
+    let lent = match want {
+        w if w == -SETTINGS => LENT,
+        w if w < 0. => LENT / 2.,
+        _ => 0.,
+    };
+    let least = least - lent;
     let most = (h - FOOT - TOP - least).max(DOCK_MIN);
     let want = if want > 0. {
         want
@@ -343,24 +364,58 @@ fn heat(v: &View<'_>, a: Action) -> f32 {
         0.
     }
 }
+#[cfg_attr(test, track_caller)]
 fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
     if measure(label) <= max {
         return label.into();
     }
     let mut chars: Vec<char> = label.chars().collect();
+    let mut short = String::new();
     while chars.pop().is_some() {
-        let short: String = chars.iter().collect::<String>().trim_end().to_string() + "…";
+        short = chars.iter().collect::<String>().trim_end().to_string() + "…";
         if measure(&short) <= max {
-            return short;
+            break;
         }
+        short.clear();
     }
-    String::new()
+    #[cfg(test)]
+    crate::paint::marks::short(label, &short);
+    short
 }
+#[cfg_attr(test, track_caller)]
 fn fit(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
     trim(label, max, |s| d.measure(s, size))
 }
+#[cfg_attr(test, track_caller)]
 fn fit_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
     trim(label, max, |s| d.measure_bold(s, size))
+}
+/// Sizes for a text that has little room, down to the smallest in use.
+const SIZES: [f32; 5] = [11., 10.5, 10., 9.5, 9.];
+/// A text as large as there is room for, up to `size`. It is cut only if the
+/// smallest is too large as well.
+#[cfg_attr(test, track_caller)]
+fn snug(d: &Draw<'_>, label: &str, size: f32, max: f32) -> (String, f32) {
+    let size = largest(size, |s| d.measure(label, s) <= max);
+    (fit(d, label, size, max), size)
+}
+#[cfg_attr(test, track_caller)]
+fn snug_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> (String, f32) {
+    let size = largest(size, |s| d.measure_bold(label, s) <= max);
+    (fit_bold(d, label, size, max), size)
+}
+fn largest(size: f32, fits: impl Fn(f32) -> bool) -> f32 {
+    let smaller = SIZES.into_iter().filter(|s| *s < size);
+    let last = SIZES[SIZES.len() - 1].min(size);
+    let mut all = std::iter::once(size).chain(smaller);
+    all.find(|s| fits(*s)).unwrap_or(last)
+}
+/// The first of several ways to say something that there is room for, or
+/// nothing.
+fn told<'a>(d: &Draw<'_>, ways: &[&'a str], size: f32, max: f32) -> (&'a str, f32) {
+    let all = ways.iter().flat_map(|w| [size, size - 1.].map(|s| (*w, s)));
+    let mut all = all.filter(|(w, s)| d.measure(w, *s) <= max);
+    all.next().unwrap_or(("", size))
 }
 /// Frames in one beat of the meter, where it goes fastest.
 fn beat(s: &Section) -> f64 {
@@ -1685,7 +1740,7 @@ fn clip(
             audio::curve(d, (at(a), at(b)), (wy, wh), rise, shape, ink);
         }
     }
-    if vr - vl > 26. {
+    if vr - vl > 26. && d.whole(y + 1. + bar / 2., 10.) {
         let max = vr - vl - 14.;
         let own = match c.cue().name.as_str() {
             "" => &t.lane.name,
@@ -1708,7 +1763,8 @@ fn clip(
             Some(Instrument::Patch) => collected(t).unwrap_or(""),
             None => "",
         };
-        let mid = y + 1. + bar / 2.;
+        // A low bar has no room below the tail of a letter.
+        let mid = y + bar / 2. + if bar >= 14. { 1. } else { 0. };
         let sign = match c.linked() && max > 40. {
             true => clips::link(d, vl + 8., mid, size, ink_on(cap), cap),
             false => 0.,
@@ -1731,7 +1787,7 @@ fn clip(
         d.text(vl + 8. + sign, mid, size, &name, ink_on(cap));
         let mut used = d.measure(&name, size) + sign + 12.;
         if !tag.is_empty() && used + d.measure(tag, 10.) + 4. < max {
-            d.right(vr - 8., y + 1. + bar / 2., 10., tag, ink_on(cap));
+            d.right(vr - 8., mid, 10., tag, ink_on(cap));
             used += d.measure(tag, 10.) + 8.;
         }
         // Behind the name, or in a line of its own over the wave.
@@ -1977,8 +2033,20 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
 /// Titled group panel of a tool page.
 fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: &str) {
     d.bezel(x, y, w, h, 5., EDGE, PANEL);
-    let title = fit_bold(d, title, 11., w - 20.);
-    d.bold(x + 10., y + 13., 11., &title, TEXT);
+    let least = SIZES[SIZES.len() - 1];
+    let long = d.measure_bold(title, least) > w - 20.;
+    match title.rsplit_once(' ').filter(|_| long) {
+        Some((a, b)) => {
+            for (part, down) in [(a, 9.), (b, 20.)] {
+                let part = fit_bold(d, part, least, w - 20.);
+                d.bold(x + 10., y + down, least, &part, TEXT);
+            }
+        }
+        None => {
+            let (title, size) = snug_bold(d, title, 11., w - 20.);
+            d.bold(x + 10., y + 13., size, &title, TEXT);
+        }
+    }
 }
 fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     match page {
@@ -2027,10 +2095,17 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
 }
 /// Height of a control and of the cards that hold them.
 fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
-    let count = |t: &Tool| v.tools.iter().filter(|o| o.group == t.group).count();
-    let rows = v.tools.iter().map(count).max().unwrap_or(4).max(4) as f32;
+    let cards = v.tools.chunk_by(|a, b| a.group == b.group);
+    let rows = cards.map(|c| folded(c.len(), h).1).max().unwrap_or(4).max(4) as f32;
     let row = ((h - 48.) / rows).min(48.);
     (row, rows * row + 32.)
+}
+/// How many columns a card with so many controls needs so that none gets too
+/// low, and how many rows it has then.
+fn folded(count: usize, h: f32) -> (usize, usize) {
+    let fit = (((h - 48.) / FLAT) as usize).max(4);
+    let columns = count.div_ceil(fit).max(1);
+    (columns, count.div_ceil(columns))
 }
 /// The controls of a page over a width that starts at the left edge.
 fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
@@ -2049,15 +2124,22 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
     }
     // Short neighbours share it. The order of the controls stays.
     let mut columns: Vec<Vec<_>> = groups.into_iter().map(|g| vec![g]).collect();
+    // A long card may have two columns of its own.
+    let parts = |c: &[Vec<(usize, &Tool)>]| folded(c[0].len(), h).0;
+    let units = |all: &[Vec<Vec<(usize, &Tool)>>]| all.iter().map(|c| parts(c)).sum::<usize>();
     let wide = |n: usize| ((w - 24. - 10. * (n as f32 - 1.)) / n as f32).min(360.);
-    let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(Vec::len).sum::<usize>();
+    let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(|g| folded(g.len(), h).1).sum::<usize>();
     let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
     // What is left for a row below so many headings.
     let share = |cards: usize, rows: usize| (h - 6. - 42. * cards as f32) / rows as f32;
-    while columns.len() > many && wide(columns.len()) < least {
+    while columns.len() > many && wide(units(&columns)) < least {
         let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
         let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
-        let fits = |i: &usize| both(i) <= most || share(cards(i), both(i)) >= LOW;
+        let fits = |i: &usize| {
+            let row = share(cards(i), both(i));
+            let short = parts(&columns[*i]) + parts(&columns[*i + 1]) == 2;
+            short && (row >= LOW || both(i) <= most && row >= FLAT)
+        };
         let pairs = (0..columns.len() - 1).filter(fits);
         let Some(i) = pairs.min_by_key(both) else {
             break;
@@ -2065,14 +2147,16 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
         let next = columns.remove(i + 1);
         columns[i].extend(next);
     }
-    let mut widths = vec![wide(columns.len()); columns.len()];
+    let unit = wide(units(&columns));
+    let across = |c: &Vec<_>| (unit + 10.) * parts(c) as f32 - 10.;
+    let mut widths: Vec<f32> = columns.iter().map(across).collect();
     let mut gap = 10.;
-    if widths[0] < least {
+    if unit < least {
         // No room for equal ones: each is as wide as what it says.
         let need = |t: &Tool| d.measure(&t.label, 11.) + d.measure(&t.value, 11.) + 48.;
         let most = |c: &Vec<Vec<(usize, &Tool)>>| {
             let all = c.iter().flatten().map(|(_, t)| need(t));
-            all.fold(SLIM, f32::max).ceil()
+            all.fold(SLIM, f32::max).ceil() * parts(c) as f32
         };
         let needs: Vec<f32> = columns.iter().map(most).collect();
         gap = 8.;
@@ -2094,14 +2178,16 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
     for (column, cw) in columns.iter().zip(widths) {
         let mut top = y;
         for (k, group) in column.iter().enumerate() {
+            let (parts, deep) = folded(group.len(), h);
             let h = match k + 1 == column.len() {
                 true => y + tall - top,
                 false => d.py(group.len() as f32 * row + 32.),
             };
             card(d, x, top, cw, h, group[0].1.group);
-            for (r, (i, t)) in group.iter().enumerate() {
-                let ry = top + 26. + r as f32 * row;
-                tool(d, v, *i, t, x + 8., ry, cw - 16., row - 5.);
+            let own = (cw - 8.) / parts as f32;
+            for (n, (i, t)) in group.iter().enumerate() {
+                let (c, r) = ((n / deep) as f32, (n % deep) as f32);
+                tool(d, v, *i, t, x + 8. + c * own, top + 26. + r * row, own - 8., row - 5.);
             }
             top += h + 10.;
         }
@@ -2136,10 +2222,13 @@ const SLIM: f32 = 168.;
 const MANY: usize = 6;
 /// The lowest row that can still be read and hit, with the gap below it.
 const LOW: f32 = 23.;
+/// The least height of a row whose text stays on its control.
+const FLAT: f32 = 18.5;
 /// What the settings need above the usual height, so that short cards can
 /// share a column.
 pub const SETTINGS: f32 = 84.;
-/// What they may take from the least height of the arrangement for that.
+/// What they may take from the least height of the arrangement for that. Other
+/// pages that ask for more than the usual height get half of it.
 const LENT: f32 = 45.;
 #[allow(clippy::too_many_arguments)]
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
@@ -2159,27 +2248,56 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.rect(x + 13., y + h - 5., (w - 23.) * t.level.min(1.), 2., 0., c);
     }
     let (left, inner, cy) = (x + 13., w - 23., y + h / 2.);
-    // Short labels lend the value their spare room.
     let gap = 8.;
-    let spare = inner - d.measure(&t.label, 11.) - gap;
+    let ink = if t.active { HOT } else { MID };
     // Half the name of a key helps nobody. It gives way to the label.
     let keys = ["Ctrl ", "Alt ", "Shift "];
-    let value = if keys.iter().any(|k| t.value.starts_with(k)) && d.measure(&t.value, 11.) > spare {
-        String::new()
-    } else {
-        fit(d, &t.value, 11., spare.max(inner * 0.45))
+    let key = keys.iter().any(|k| t.value.starts_with(k));
+    let both = |d: &Draw<'_>, size: f32| {
+        let used = d.measure(&t.value, size);
+        d.measure(&t.label, size) + if used > 0. { used + gap } else { 0. }
     };
-    let used = d.measure(&value, 11.);
-    let room = inner - if used > 0. { used + gap } else { 0. };
-    let label = fit(d, &t.label, 11., room);
-    d.text(left, cy, 11., &label, TEXT);
-    d.right(
-        left + inner,
-        cy,
-        11.,
-        &value,
-        if t.active { HOT } else { MID },
-    );
+    let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
+    if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
+        d.text(left, cy, size, &t.label, TEXT);
+        d.right(left + inner, cy, size, &t.value, ink);
+    } else if !key && h >= 20. {
+        // One below the other, and a long one in two lines where they fit.
+        let least = SIZES[SIZES.len() - 1];
+        let mut lines = vec![];
+        for (text, ink) in [(&*t.label, TEXT), (&*t.value, ink)] {
+            let long = d.measure(text, least) > inner;
+            match text.rsplit_once(' ').filter(|_| long && h >= 34.) {
+                Some((a, b)) => lines.extend([(a, ink), (b, ink)]),
+                None => lines.push((text, ink)),
+            }
+        }
+        if h < 46. {
+            lines.truncate(3);
+        }
+        let step = (h * 0.46).min(14.).min((h - 2.) / lines.len() as f32);
+        let mut at = cy - step * (lines.len() as f32 - 1.) / 2.;
+        for (text, ink) in lines {
+            let (text, size) = snug(d, text, 10f32.min(step - 1.).max(least), inner);
+            d.text(left, at, size, &text, ink);
+            at += step;
+        }
+    } else if !key
+        && t.value.starts_with(char::is_alphabetic)
+        && d.measure(&t.value, SIZES[SIZES.len() - 1]) <= inner
+    {
+        // Too low for both. A choice in words says by itself what it is of.
+        let (value, size) = snug(d, &t.value, 11., inner);
+        d.text(left, cy, size, &value, ink);
+    } else {
+        let (label, size) = snug(d, &t.label, 11., inner);
+        d.text(left, cy, size, &label, TEXT);
+        let spare = inner - d.measure(&label, size) - gap;
+        if !key && spare > 24. {
+            let value = fit(d, &t.value, size, spare);
+            d.right(left + inner, cy, size, &value, ink);
+        }
+    }
     modulation::tool_marks(d, v, i, x, y, w, h);
     d.hit(a, x, y, w, h);
 }
@@ -2257,7 +2375,9 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
         Fx::Delay => "Tempo synced echo",
         Fx::Dry => "",
     };
-    d.right(x + w - 12., y + 15., 11., kind, DIM);
+    let named = d.measure_bold(fx_name(dev.fx), 12.);
+    let (kind, size) = told(d, &[kind], 11., w - 90. - named);
+    d.right(x + w - 12., y + 15., size, kind, DIM);
 
     let accent = if dev.enabled { RED } else { IDLE };
     let r = ((h - 128.) / 2.5).clamp(26., 38.);
@@ -2299,7 +2419,9 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
             transfer(d, dev, x + 116., gy, w - 128., gh, accent);
         }
         Fx::Delay => {
-            let step = (r * 2.9).max(88.);
+            // Three dials beside each other, also in a narrow pane.
+            let step = (r * 2.9).max(88.).min((w - 112.) / 2.);
+            let r = r.min(step / 2.6);
             control(
                 d,
                 v,
@@ -2406,6 +2528,8 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
         };
         d.right(l - 5., yy + 0.5, 9., &label, DIM);
     }
+    // A narrow card has room for the tens alone.
+    let tight = fx(100.) - fx(50.) < 24.;
     for (f, label) in [
         (50., "50"),
         (100., "100"),
@@ -2418,7 +2542,9 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     ] {
         let xx = d.px(fx(f));
         d.rect(xx, t, 1., b - t, 0., SCREEN_GRID);
-        d.center(xx, b + 9., 9., label, DIM);
+        if !(tight && label.starts_with('5')) {
+            d.center(xx, b + 9., 9., label, DIM);
+        }
     }
     let cx = fx(dev.amount.clamp(20., 20000.));
     let left = cx - d.unit().0 / 2.;
@@ -2460,7 +2586,7 @@ fn transfer(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     d.path(&curve, 5., mix(WELL, accent, 0.3));
     d.path(&curve, 2., accent);
     d.circle(cx, cy, 2., TEXT);
-    d.center(cx, b + 9., 10., "Input to output", DIM);
+    d.center(cx, b + 9., 10., "In to out", DIM);
 }
 /// Dry hit and its repeats, positioned in beats at their mixed levels.
 fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent: u32) {
@@ -2595,6 +2721,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Device(part) => device::describe(v, part),
         Action::Nest(part) => v.studio.nest_about(part),
         Action::Rows(part) => notefx::rows::describe(v, part),
+        Action::Pins(part) => crate::studio::pins::describe(part),
         Action::Patch(part) => patch::describe(v, part),
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
@@ -2644,8 +2771,6 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let cy = y + FOOT / 2. + 0.5;
     let live = v.playing || v.recording;
     d.circle(15., cy, 3., if live { RED } else { FAINT });
-    let status = fit(d, v.status, 11., w * 0.45);
-    d.text(26., cy, 11., &status, TEXT);
     // The way to every action, for the pointer and as a reminder of its key.
     let open = Action::Command(commands::index("help.palette") as u16);
     let label = match key_of(v, open) {
@@ -2672,7 +2797,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     // Focus speaks up only while its page is showing.
     let page = matches!(v.tab, Tab::Tools(_));
     let focus = v.focus.filter(|_| page).map(Action::Tool);
-    if let Some(a) = v.active.or(v.hover).or(focus) {
+    let about = v.active.or(v.hover).or(focus).map(|a| {
         let mut text = match a {
             _ if sync_mark::at(a) => sync_mark::describe(v),
             // These are registered actions, which say it better.
@@ -2692,6 +2817,14 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 text += &format!(" ({})", help.keys);
             }
         }
+        text
+    });
+    let about = about.filter(|t| !t.is_empty());
+    // What was said last has the whole line unless something else is told.
+    let room = if about.is_some() { w * 0.45 } else { right - 38. };
+    let status = fit(d, v.status, 11., room);
+    d.text(26., cy, 11., &status, TEXT);
+    if let Some(text) = about {
         let text = fit(d, &text, 11., right - 26. - d.measure(&status, 11.) - 30.);
         d.right(right, cy, 11., &text, MID);
     }

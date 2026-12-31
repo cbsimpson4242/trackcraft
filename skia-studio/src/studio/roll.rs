@@ -2720,7 +2720,7 @@ mod tests {
         tap(&mut r, Key::All);
         let (data, n) = (r.notes.as_ptr(), r.notes[8]);
         down(&mut r, n.tick as f64 + 40., n.key as i32);
-        let start = std::time::Instant::now();
+        let start = crate::audio::pace::Watch::start();
         let mut sum = 0u64;
         for i in 0..200 {
             to(

@@ -49,7 +49,6 @@ const MAX_PIECES: usize = 200_000;
 
 #[derive(Default)]
 pub struct Song {
-    pub title: String,
     pub tempo: Vec<Pace>,
     /// Beat, numerator and denominator.
     pub meter: Vec<(f64, u32, u32)>,

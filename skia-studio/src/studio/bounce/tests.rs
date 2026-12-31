@@ -393,8 +393,11 @@ fn what_a_crash_leaves_of_a_recording_comes_back_as_a_track() -> Result<()> {
     a.cursor = 2_000;
     a.start_playing()?;
     let heard = a.play(60_000)?;
-    // The writer empties its queue a few times a second.
-    std::thread::sleep(Duration::from_millis(800));
+    // The writer comes after the sound.
+    let file = a.files("Bounces").remove(0);
+    crate::audio::tests::wait("the file does not grow", || {
+        crate::audio::tests::frames_in(&file) > 30_000
+    });
     a.tick()?;
     // The files as they are now, and a program that is gone.
     let mut b = Rig::new()?;

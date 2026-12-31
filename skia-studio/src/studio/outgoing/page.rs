@@ -74,9 +74,6 @@ fn limit(mb: u32) -> String {
 
 impl Studio {
     pub fn open_outgoing(&mut self) -> Result<()> {
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.out.page = true;
         self.out_count(false);

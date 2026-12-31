@@ -5,7 +5,6 @@
 //! The pitch is followed in short steps. Then the notes are found that explain
 //! it best when every change has its price, so that neither vibrato nor a slip
 //! makes a note of its own.
-#![allow(dead_code)] // Classic loads no samples.
 use super::{analysis, stretch::Fft, *};
 use crate::audio::instruments::{Zone, MAX_MARKS};
 

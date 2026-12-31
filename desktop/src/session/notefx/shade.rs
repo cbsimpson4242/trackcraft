@@ -59,10 +59,6 @@ impl Shade {
             by => 10f32.xpowf(by as f32 / 2000.),
         }
     }
-    /// Whether it still moves then.
-    pub fn moves(&self, since: f64) -> bool {
-        self.from != 0 && since <= self.wait as f64 + self.time as f64
-    }
 }
 
 /// Points of a bend that is not straight.

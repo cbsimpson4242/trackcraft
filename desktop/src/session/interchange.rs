@@ -6,7 +6,6 @@
 //! stopping the import. Files come from elsewhere: sizes are limited, nothing
 //! a project names is run, and no path leads out of the archive or the folder
 //! that the user chose.
-#![allow(dead_code)] // Classic offers only part of this.
 use super::{stretch::Progress, *};
 use std::fmt;
 
@@ -23,14 +22,14 @@ mod song;
 mod xml;
 mod zip;
 
-// Classic has no page for these.
-#[allow(unused_imports)]
 pub use self::{
     dawproject::write as write_dawproject,
     export::{write_clips, write_note_clips, write_parts, write_track_midi},
     folder::write as write_folder,
-    smf::{read as read_midi, read_as as read_midi_as, write as write_midi, Music, Split, Tempos},
+    smf::{read_as as read_midi_as, write as write_midi, Split, Tempos},
 };
+#[cfg(test)]
+pub use smf::read as read_midi;
 
 /// Colours of the clip launcher, which clips and scenes may choose from.
 const PALETTE: [u32; 12] = [
@@ -249,7 +248,7 @@ fn frames(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Dawproject,
-    Live,
+    Als,
     Folder,
 }
 fn kind(path: &Path) -> Option<Kind> {
@@ -261,7 +260,7 @@ fn kind(path: &Path) -> Option<Kind> {
     if ext.eq_ignore_ascii_case("dawproject") {
         Some(Kind::Dawproject)
     } else if ext.eq_ignore_ascii_case("als") {
-        Some(Kind::Live)
+        Some(Kind::Als)
     } else {
         None
     }
@@ -272,14 +271,14 @@ pub fn is_project(path: &Path) -> bool {
 }
 /// Whether the format has no public description to hold the reader to.
 pub fn is_experimental(path: &Path) -> bool {
-    kind(path) == Some(Kind::Live)
+    kind(path) == Some(Kind::Als)
 }
 /// Read a project of another program, or a project folder.
 pub fn open(path: &Path, progress: &Progress) -> Result<Imported> {
     let mut report = Report::default();
     let read = match kind(path).context("TrackCraft does not know this kind of project")? {
         Kind::Dawproject => dawproject::read,
-        Kind::Live => als::read,
+        Kind::Als => als::read,
         Kind::Folder => folder::read,
     };
     let (mut session, title) = read(path, progress, &mut report)?;

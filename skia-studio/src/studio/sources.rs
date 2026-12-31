@@ -591,7 +591,7 @@ impl Studio {
 
     /// The device whose key can be heard and measured now.
     fn source_open(&self) -> Option<Who> {
-        if self.tab != Tab::Tools(6) || self.layout.mixing() || self.library_active() {
+        if self.tab != Tab::Tools(6) || self.layout.mixing() {
             return None;
         }
         let who = self.source_here()?;

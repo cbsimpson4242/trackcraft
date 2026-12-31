@@ -780,7 +780,8 @@ pub(super) mod tests {
         let dir = tempfile::tempdir()?;
         let tool = |name: &str, body: &str| -> Result<PathBuf> {
             let path = dir.path().join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
+            let text = format!("#!/bin/sh\n{body}\n");
+            crate::audio::tests::write_program(&path, text.as_bytes())?;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
             Ok(path)
         };

@@ -14,27 +14,21 @@ use tempfile::NamedTempFile;
 use trackcraft_native::dsp::Meter;
 
 // Classic only exports the default mix.
-#[allow(dead_code)]
 mod aiff;
-#[allow(dead_code)]
 mod delivery;
 pub(crate) mod flac;
-#[allow(dead_code)]
 pub mod names;
 mod packed;
-#[allow(dead_code)]
 pub mod parts;
-#[allow(dead_code)]
 pub mod ranges;
-#[allow(dead_code)]
 pub mod tags;
 #[cfg(test)]
 #[path = "mastering/depth_tests.rs"]
 mod depth_tests;
-#[allow(unused_imports)]
 pub use super::stems::names as stem_names;
-#[allow(unused_imports)]
-pub use super::stems::{render as render_stems, render_as as render_stems_as, Summary as Stems};
+#[cfg(test)]
+pub use super::stems::render as render_stems;
+pub use super::stems::{render_as as render_stems_as, Summary as Stems};
 pub(super) use delivery::Printer;
 #[cfg(test)]
 pub use delivery::RATES;
@@ -404,7 +398,6 @@ fn render_with(
 }
 /// Write finished frames, which `each` offers, as a new file of any format:
 /// so many of them, at this rate. The rules for files are those of `render`.
-#[allow(dead_code)] // Classic writes mixes only.
 pub(super) fn write(
     path: &Path,
     spec: Spec,
@@ -461,6 +454,7 @@ pub fn analyze(s: &Session, scratch: &Path, opts: Options, progress: &Progress) 
 }
 /// Print the selected lane through its instruments and inserts, before
 /// the fader, room send and bus graph. Preserve the other tracks as-is.
+#[cfg(test)]
 pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
     ensure!(
@@ -881,6 +875,9 @@ pub(super) mod tests {
 
     #[test]
     fn a_running_export_can_be_cancelled_at_once() -> Result<()> {
+        super::super::pace::undisturbed(Duration::from_millis(100), cancelled_at_once)
+    }
+    fn cancelled_at_once() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("long.wav");
         let mut asked = None;
@@ -889,7 +886,8 @@ pub(super) mod tests {
             p.cancel();
         })?;
         assert!(result.is_err());
-        assert!(asked.unwrap().elapsed() < Duration::from_secs(2));
+        let took = asked.unwrap().elapsed();
+        ensure!(took < Duration::from_secs(2), "it went on for {took:?}");
         assert_eq!(fs::read_dir(dir.path())?.count(), 0);
         Ok(())
     }

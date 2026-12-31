@@ -280,6 +280,7 @@ impl Studio {
             match hit.action {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
+                Action::Pins(part) => return self.pins_menu(part),
                 Action::Library(part) => return self.browser_secondary(part),
                 Action::Stock(part) => {
                     self.stock_secondary(part);
@@ -378,8 +379,6 @@ impl Studio {
                 ))
             }
             list
-        } else if self.library_active() {
-            self.library_tools()
         } else {
             self.page(page)
         };
@@ -674,9 +673,6 @@ impl Studio {
         );
         if self.panel.browser.is_some() {
             return self.file_button(i);
-        }
-        if self.library_active() {
-            return self.library_tool(i, d);
         }
         match (page, i) {
             (0, k) if self.exchange.active => self.exchange_tool(k, d)?,

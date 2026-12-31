@@ -31,9 +31,9 @@ mod meet;
 #[path = "sync/member.rs"]
 mod member;
 #[path = "sync/net.rs"]
-mod net;
+pub(super) mod net;
 #[path = "sync/page.rs"]
-mod page;
+pub(super) mod page;
 #[path = "sync/prefs.rs"]
 mod prefs;
 #[path = "sync/rail.rs"]
@@ -326,6 +326,18 @@ impl Sync {
             let (tx, rx) = mpsc::channel();
             self.order(Order::Settle(tx));
             let _ = rx.recv_timeout(Duration::from_millis(500));
+        }
+    }
+    /// Wait until the thread has gone round after this moment, so that it has
+    /// sent all that was due by now.
+    #[cfg(test)]
+    pub fn caught_up(&self) {
+        for _ in 0..2 {
+            if self.enabled() {
+                let (tx, rx) = mpsc::channel();
+                self.order(Order::Settle(tx));
+                rx.recv_timeout(Duration::from_secs(20)).expect("it hangs");
+            }
         }
     }
     pub fn disconnect(&mut self) {

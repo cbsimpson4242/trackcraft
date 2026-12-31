@@ -10,7 +10,6 @@
 //!
 //! `run` prepares this for playback, and `voices` gives every note of a
 //! built-in instrument movement of its own.
-#![allow(dead_code)] // Classic plays modulators but has no page for them.
 use super::{
     automation::{self, Owner, Param, Scale},
     curves::Ways,
@@ -713,6 +712,7 @@ impl Modulator {
             routes: vec![],
         }
     }
+    #[cfg(test)]
     pub(crate) fn with(mut self, set: &[(&str, f32)]) -> Self {
         for (name, value) in set {
             let at = self.kind.specs().iter().position(|s| s.name == *name);
@@ -1424,6 +1424,7 @@ pub(crate) fn overheard(s: &Session, id: u16) -> bool {
 }
 
 /// Every device that can hold modulators, in signal order, with its name.
+#[cfg(test)]
 pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
     homes_in(s, owner, Way::default())
 }
@@ -1498,6 +1499,7 @@ fn plays(l: &Lane) -> bool {
     (l.sequence.is_some() || !l.notes.is_empty()) && !printed && !hosted && l.rigged().is_none()
 }
 /// Store the identity of a device, so that a modulator can call it home.
+#[cfg(test)]
 pub fn settle(s: &mut Session, owner: Owner, home: Home) {
     settle_in(s, owner, Way::default(), home);
 }
@@ -1561,21 +1563,6 @@ pub(super) fn reached(l: &Lane) -> impl Iterator<Item = &Param> {
     let routes = active(l).flat_map(|m| &m.routes);
     let carried = carried::moved(l).map(|p| p as &Param);
     routes.filter(|r| r.on).map(|r| &r.to).chain(carried)
-}
-/// Whether modulation moves a parameter now.
-pub fn moves(s: &Session, owner: Owner, param: &Param) -> bool {
-    // Those of the track, and of every chain on the way to it.
-    let mut level = Some((Way::default(), param));
-    while let Some((way, p)) = level {
-        if moves_in(s, owner, way, p) {
-            return true;
-        }
-        level = match p {
-            Param::Within { cell, param } => Some((way.then(*cell), &**param)),
-            _ => None,
-        };
-    }
-    false
 }
 /// Whether the modulators of one chain do.
 pub fn moves_in(s: &Session, owner: Owner, way: Way, param: &Param) -> bool {
@@ -1652,6 +1639,7 @@ pub(super) fn value_mut<'a>(all: &'a mut Modulators, param: &Param) -> Option<&'
     }
 }
 /// Let a modulator move a parameter of its track or bus.
+#[cfg(test)]
 pub fn assign(
     s: &mut Session,
     owner: Owner,

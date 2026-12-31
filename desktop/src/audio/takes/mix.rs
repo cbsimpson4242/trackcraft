@@ -23,9 +23,11 @@ const FAINT: f32 = 1e-5;
 /// A finished file.
 pub struct Done {
     pub path: PathBuf,
-    /// The first performance frame in it, and how many there are.
-    pub start: u64,
+    /// How many frames there are in it.
     pub frames: u64,
+    /// The first performance frame in it.
+    #[cfg(test)]
+    pub start: u64,
     /// Silence at the start that the file does not have.
     pub skipped: u64,
     /// How many runs of the transport are in it.
@@ -35,7 +37,6 @@ pub struct Done {
     /// Where silence stands in for what the disk was too slow for, counted
     /// from the start.
     pub holes: Vec<(u64, u64)>,
-    pub report: mastering::Report,
 }
 impl Mix {
     /// Get ready to record what the master of a playback gives to a file in

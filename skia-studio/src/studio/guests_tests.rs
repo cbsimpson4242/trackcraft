@@ -104,17 +104,14 @@ fn an_instrument_shows_its_ports_keys_and_messages() -> Result<()> {
     let at = a.panel.tools.iter().position(|t| t.label == "Send");
     a.panel.focus = at;
     press(&mut a, "Enter")?;
-    assert!(a.library_typing());
+    assert!(a.entering());
     draw(&mut a, 1160., 740.)?;
-    for c in "f0 01 0".chars() {
-        a.library_text(&c.to_string())?;
-    }
-    assert!(a.library_text("\n").is_err(), "half a byte");
-    assert!(a.library_typing());
-    for c in "2 f7\n".chars() {
-        a.library_text(&c.to_string())?;
-    }
-    assert!(!a.library_typing() && a.hosted_open(), "back where it was");
+    a.type_text("f0 01 0")?;
+    assert!(press(&mut a, "Enter").is_err(), "half a byte");
+    assert!(a.entering());
+    a.type_text("2 f7")?;
+    press(&mut a, "Enter")?;
+    assert!(!a.entering() && a.hosted_open(), "back where it was");
     a.refresh_tools(900.);
     assert_eq!(a.status, "4 bytes sent to Kit");
     until(&mut a, &mut Some(&mut out), "the answer", |a| {

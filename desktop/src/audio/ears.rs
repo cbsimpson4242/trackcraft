@@ -319,7 +319,7 @@ mod tests {
     /// What it costs, against the time that a block lasts. Run it with
     /// `--ignored --nocapture` in an optimized build to see the numbers.
     #[test]
-    #[ignore = "measures"]
+    #[ignore = "measures the machine"]
     fn cost_of_the_ears() {
         let part = |seconds: f64, frames: usize| 100. * seconds * RATE as f64 / frames as f64;
         let mut at = 0;

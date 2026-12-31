@@ -370,7 +370,8 @@ fn a_split_finds_its_clips_again_or_changes_nothing() -> Result<()> {
 fn program(dir: &Path, body: &str) -> Result<Hook> {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join("split");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
+    let text = format!("#!/bin/sh\n{body}\n");
+    crate::audio::tests::write_program(&path, text.as_bytes())?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
     Ok(Hook::new(path))
 }
@@ -452,12 +453,13 @@ fn a_program_of_the_users_own_can_do_it() -> Result<()> {
 fn a_program_stops_with_the_split() -> Result<()> {
     let old = plain()?;
     let dir = tempfile::tempdir()?;
-    let hook = program(dir.path(), "sleep 30")?;
+    let begun = dir.path().join("begun");
+    let hook = program(dir.path(), &format!("touch {}; sleep 30", begun.display()))?;
     let plan = Arc::new(old.split_plan(&order(What::Clips(vec![(0, 0)])))?);
     let progress = Progress::default();
     std::thread::scope(|s| {
         let work = s.spawn(|| plan.run(Some(&hook), dir.path(), &progress).map(drop));
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        crate::audio::tests::wait("it never began", || begun.exists());
         progress.cancel();
         let e = work.join().unwrap().unwrap_err();
         assert!(e.to_string().contains("Cancelled"));

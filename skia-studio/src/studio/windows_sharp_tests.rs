@@ -58,7 +58,7 @@ fn blurred(a: &mut Studio, what: &str, size: (u32, u32)) -> Vec<String> {
     }
     wrong
 }
-fn made(profile: &str, look: theme::Theme) -> Result<Studio> {
+pub fn made(profile: &str, look: theme::Theme) -> Result<Studio> {
     let mut a = quiet()?;
     known(&mut a, true);
     a.dress(look, 0);
@@ -86,7 +86,7 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
     Ok(())
 }
 
-type Way = fn(&mut Studio) -> Result<()>;
+pub type Way = fn(&mut Studio) -> Result<()>;
 const PAN: crate::audio::automation::Param = crate::audio::automation::Param::Balance;
 /// The mixer with curves that its strips follow, or do not.
 fn mixing(a: &mut Studio) -> Result<()> {
@@ -110,7 +110,13 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 47] = [
+pub const SHOWN: [(&str, Way); 50] = [
+    ("pinned commands", |a| pinned(a, 4)),
+    ("pinned commands in need of room", |a| {
+        pinned(a, 30)?;
+        run(a, "pins.focus")
+    }),
+    ("palette of shortcut sets", |a| run(a, "keyset.list")),
     ("display system", |a| run(a, "go.display")),
     ("files out", |a| run(a, "go.files-out")),
     ("sync", |a| run(a, "go.sync")),
@@ -302,6 +308,11 @@ fn steps(a: &mut Studio, kind: session::notefx::Kind) -> Result<()> {
     a.now.track = 0;
     a.midi_effects_for_test([kind])?;
     run(a, "rows.open")
+}
+/// So many commands on the bar.
+fn pinned(a: &mut Studio, count: usize) -> Result<()> {
+    let all = (0..commands::registry().list.len()).filter(|i| pins::fits(*i));
+    all.step_by(23).take(count).try_for_each(|i| a.pins_toggle(i))
 }
 fn drawn_curve(a: &mut Studio) -> Result<()> {
     use crate::audio::modulation::{Home, Kind, Modulator};

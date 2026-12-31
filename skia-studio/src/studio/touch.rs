@@ -48,7 +48,7 @@ mod play_tests;
 pub mod ring;
 #[cfg(test)]
 #[path = "touch/ring_tests.rs"]
-mod ring_tests;
+pub(super) mod ring_tests;
 #[cfg(test)]
 #[path = "touch/sizes.rs"]
 pub(super) mod sizes;
@@ -115,12 +115,6 @@ struct Lone {
     /// The state before it, for a gesture that was not meant.
     before: Before,
 }
-#[derive(Clone, Debug)]
-pub struct Carried {
-    id: Id,
-    pub path: PathBuf,
-    pub at: (f32, f32),
-}
 /// The project and the view before a gesture.
 #[derive(Clone, Copy)]
 struct Before {
@@ -141,8 +135,6 @@ pub struct Touch {
     /// When the view last went on below a finger at its edge.
     edged: Duration,
     edge_rest: f32,
-    /// A file of the library on its way to where the finger lifts.
-    carries: Option<Carried>,
     grips: grips::Grips,
     view: views::Moving,
     glass: Option<glass::Glass>,
@@ -510,11 +502,6 @@ impl Studio {
         self.ink_over();
         self.wave_clicks(1);
         self.hover = None;
-        if let (Tool(i), true) = (s.hit.action, contact.kind == Kind::Finger && done.is_ok()) {
-            if let Some(path) = self.library_row(i) {
-                return self.library_tap(&path);
-            }
-        }
         done
     }
     fn touch_begin(&mut self, s: Spot, now: &Contact) -> Result<()> {
@@ -542,10 +529,6 @@ impl Studio {
         Ok(())
     }
     fn touch_follow(&mut self, c: &Contact) {
-        let up = self.pane_up();
-        if let Some(t) = self.touch.carries.as_mut().filter(|t| t.id == c.id) {
-            t.at = (c.x, c.y + up);
-        }
         if let Some(l) = self.touch.lone.as_mut().filter(|l| l.id == c.id) {
             let (x, y) = (c.x + l.off.0, c.y + l.off.1);
             l.at = (x, y);
@@ -555,9 +538,6 @@ impl Studio {
         }
     }
     fn touch_end(&mut self, c: &Contact) -> Result<()> {
-        if let Some(t) = self.touch.carries.take_if(|t| t.id == c.id) {
-            return self.touch_drops(t);
-        }
         let Some(l) = self.touch.lone.take_if(|l| l.id == c.id) else {
             return Ok(());
         };
@@ -596,20 +576,9 @@ impl Studio {
             Some(s) if matches!(s.what, What::List(views::View::Browser | views::View::Tree)) => {
                 self.touch_begin(s, &c)
             }
+            Some(Spot { hit: Hit { action: Action::Pins(part @ pins::Part::Button(_)), .. }, .. }) => self.pins_menu(part),
             Some(s) if s.what == What::Button => {
                 self.touch_ask(&s);
-                Ok(())
-            }
-            Some(s) if s.what == What::List(views::View::Pages) => {
-                let row = match s.hit.action {
-                    Tool(i) => self.library_row(i),
-                    _ => None,
-                };
-                self.touch.carries = row.map(|path| Carried {
-                    id: c.id,
-                    path,
-                    at: (c.x, c.y + self.pane_up()),
-                });
                 Ok(())
             }
             _ => Ok(()),
@@ -627,23 +596,6 @@ impl Studio {
             _ => false,
         };
         empty && !self.touch_waits(s.hit.action)
-    }
-    /// A file goes where it is let go of, as one from another program does. Over
-    /// the list that it came from it stays there.
-    fn touch_drops(&mut self, t: Carried) -> Result<()> {
-        let list = |h: &Hit| matches!(h.action, Tool(_));
-        let top = self.hits.iter().filter(|h| list(h)).map(|h| h.y).fold(f32::MAX, f32::min);
-        if self.pane_holds(t.at) && t.at.1 >= top + self.pane_up() - self.touch.mm(5.) {
-            self.status = "Drag it up to the tracks to add it".into();
-            return Ok(());
-        }
-        let done = self.window_drop(t.at.0, t.at.1, &t.path);
-        self.hover = None;
-        done
-    }
-    /// The file under a finger, for the picture.
-    pub fn touch_carries(&self) -> Option<&Carried> {
-        self.touch.carries.as_ref()
     }
     /// Tell what is under a finger that rests, as a pointer does that stays.
     fn touch_ask(&mut self, s: &Spot) {
@@ -675,7 +627,6 @@ impl Studio {
     /// Take back what a contact has begun, as it was one of two or the hand
     /// beside a pen. Nothing of it stays, not even as a step to do again.
     fn touch_undo(&mut self, id: Id) -> Result<()> {
-        self.touch.carries.take_if(|t| t.id == id);
         self.ring_undo(id);
         self.dial_end(id);
         let Some(l) = self.touch.lone.take_if(|l| l.id == id) else {

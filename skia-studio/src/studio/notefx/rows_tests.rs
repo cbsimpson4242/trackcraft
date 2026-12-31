@@ -161,6 +161,25 @@ fn a_drag_changes_a_step_in_one_undo_step() -> Result<()> {
 }
 
 #[test]
+fn shift_makes_a_drag_finer() -> Result<()> {
+    let mut a = open()?;
+    let mut ways = vec![];
+    for fine in [false, true] {
+        see(&mut a, 1440., 900., 1.)?;
+        let (x, y) = place(&a, Part::Cell(0, 4));
+        a.modifiers(fine, false, false);
+        a.press(x, y)?;
+        a.motion(x, y + THROW / 4.);
+        a.release()?;
+        a.modifiers(false, false, false);
+        ways.push(100 - device(&a).cell(0, 4).velocity);
+        a.action(Action::Undo)?;
+    }
+    assert!(ways[0] == 50 && (1..=ways[0] / 4).contains(&ways[1]), "{ways:?}");
+    Ok(())
+}
+
+#[test]
 fn rows_have_their_own_length_and_every_control_works() -> Result<()> {
     let mut a = open()?;
     a.midi.fx.rows.row = 2;

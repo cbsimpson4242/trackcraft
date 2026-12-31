@@ -682,7 +682,7 @@ fn a_device_that_vanishes_ends_playback_and_keeps_the_take() -> Result<()> {
     assert!(why.contains("No such device"), "{why}");
     assert!(p.done() && line.failed());
     assert!(rig.report().lost.is_some() && rig.report().output.is_none());
-    let began = Instant::now();
+    let began = crate::audio::pace::Watch::start();
     assert!(p.stop().is_err());
     line.finish();
     reel.stop()?;

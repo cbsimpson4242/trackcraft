@@ -7,7 +7,6 @@
 //! for how a long recording is worked on in stretches, `place` for what becomes
 //! of a project, and `hook` for a program of the user's own in place of all
 //! this.
-#![allow(dead_code)] // Classic offers none of this.
 
 pub mod bass;
 pub mod hook;

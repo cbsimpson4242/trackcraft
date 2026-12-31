@@ -136,7 +136,7 @@ pub trait Cards: Send {
 /// An open side of a card. It is closed when this is dropped.
 pub struct Card {
     pub shape: Shape,
-    pub hold: Box<dyn Send>,
+    pub _hold: Box<dyn Send>,
 }
 
 /// How one device of a set is doing.
@@ -535,7 +535,7 @@ impl System for Joint {
         Ok(Open {
             output: Some(shape(outs)),
             input: (ins > 0).then(|| shape(ins)),
-            hold: Box::new(Hold(self.0.clone())),
+            _hold: Box::new(Hold(self.0.clone())),
         })
     }
     fn news(&mut self) -> Option<String> {

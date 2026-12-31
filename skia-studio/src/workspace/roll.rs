@@ -1018,6 +1018,9 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
             continue;
         }
         let mid = y + f.row / 2.;
+        if !d.whole(mid, 9.) {
+            continue;
+        }
         let track = current(v).map(|x| x.1);
         let named = match drums {
             true => track.and_then(|t| hit_name(t, key as u8)),

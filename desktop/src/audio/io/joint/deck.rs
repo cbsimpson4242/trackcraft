@@ -26,6 +26,7 @@ const COLD: f64 = 1.;
 /// Seconds after which a stream has to be in step within `LIMIT`.
 pub const SETTLED: f64 = 10.;
 /// How far streams that follow may be off, in seconds. See the tests.
+#[cfg(test)]
 pub const LIMIT: f64 = 0.000_1;
 /// Further off than that nobody waits for it to come nearer. It is taken there
 /// at once, with a short fade.

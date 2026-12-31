@@ -40,7 +40,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         "" => "Results".into(),
         t => format!("Results: {t}"),
     };
-    card(d, x, y, w, h, &fit(d, &title, 11., w - 24.));
+    card(d, x, y, w, h, &title);
     let (top, end) = (y + 34., y + h - 8.);
     let room = w - TAG - 36.;
     let mut at = top;

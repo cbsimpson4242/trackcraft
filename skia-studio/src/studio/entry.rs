@@ -13,6 +13,18 @@ pub const ADD: &str = "+\n";
 pub enum What {
     /// Name of the selected clips.
     Clips,
+    /// Name of a track, by its place and the name that it had.
+    Track(usize, String),
+    /// Name of the project.
+    Project,
+    /// Name of the clip in a slot of a track, or of a scene without one.
+    Launch(Option<usize>, usize),
+    /// Name of a knob of the page of remote controls, or of the page.
+    Remote(bool),
+    /// An exclusive message for a plug-in, by its instance.
+    Message(u64),
+    /// A folder that plug-ins are looked for in.
+    PluginFolder,
     /// Name of the chosen events in a clip.
     Events,
     /// Name of a folder, and of its bus.
@@ -70,6 +82,8 @@ pub enum What {
     Creator,
     /// Name of a device, by the way to its chain.
     Device(session::rig::Way, nest::tree::Item),
+    /// Name of a set of shortcuts, or its file.
+    KeySet(keysets::Text),
     /// Name of an arrangement of windows. True for another in place of the old.
     Displays(bool),
     /// Network addresses that a controller script may use.
@@ -123,6 +137,8 @@ pub enum Matter {
     EmptyTrash,
     /// New tracks of a kind have no default any more.
     Plain(usize),
+    /// Delete a set of shortcuts.
+    KeySet(String),
 }
 pub struct Ask {
     pub matter: Matter,
@@ -142,7 +158,11 @@ impl Studio {
             | What::Manual
             | What::LibraryFolder
             | What::MoreFolder
-            | What::ProjectFolder => 1024,
+            | What::ProjectFolder
+            | What::PluginFolder
+            | What::Message(_) => 1024,
+            What::KeySet(keysets::Text::Write | keysets::Text::Read) => 1024,
+            What::KeySet(_) => keymap::sets::LONGEST,
             What::Allowed(_) => 400,
             What::OutNames => 160,
             _ => 80,
@@ -229,6 +249,12 @@ impl Studio {
     fn entry_done(&mut self, what: &What, text: &str) -> Result<()> {
         match what {
             What::Clips => self.arrange_name(text),
+            What::Track(i, old) => self.track_named(*i, old, text),
+            What::Project => self.project_named(text),
+            What::Launch(track, j) => self.grid_rename(*track, *j, text),
+            What::Remote(knob) => self.remote_rename(*knob, text),
+            What::Message(uid) => self.guest_send(*uid, text),
+            What::PluginFolder => self.plugs_add_folder(&names::expand(text)?),
             What::Events => self.events_named(text),
             What::Folder(id) => self.folder_name(*id, text),
             What::Flag(at) => self.flag_name(*at, text),
@@ -263,6 +289,7 @@ impl Studio {
             What::ProjectFolder => self.start_add_folder(text),
             What::Creator => self.creator_set(text),
             What::Device(way, item) => self.nest_name(*way, *item, text),
+            What::KeySet(what) => self.keysets_typed(*what, text),
             What::Displays(again) => self.profile_named(*again, text),
             What::Allowed(_) | What::Station(..) | What::Listen => self.station_typed(what, text),
             What::Strand(ask) => self.strand_typed(*ask, text),
@@ -326,6 +353,7 @@ impl Studio {
             Matter::Discard(path) => self.discard_answer(&path, n),
             Matter::EmptyTrash => self.trash_answer(n),
             Matter::Plain(k) => self.plain_answer(k, n),
+            Matter::KeySet(name) => self.keysets_answer(&name, n),
             other => self.save_answer(&other, n),
         }
     }

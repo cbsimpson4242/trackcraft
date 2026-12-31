@@ -9,7 +9,6 @@ use crate::audio::instruments::{Kind, Patch};
 #[derive(Clone)]
 struct Old {
     pad: usize,
-    seed: u32,
     at: u64,
     pitch: f32,
     phase: [u32; 6],
@@ -57,7 +56,6 @@ impl Voice for Old {
         }
         Self {
             pad,
-            seed: s.seed,
             at: 0,
             pitch: s.key as f32,
             // Struck metal never starts in step.
@@ -342,7 +340,6 @@ fn pads_of_earlier_builds_sound_the_same_to_the_bit() {
                     pitch: key as f32 + draw(&mut n) * 0.2,
                     pressure: 0.3,
                     timbre: -0.2,
-                    velocity,
                     key,
                 };
                 x.look(set, &p, &mods);

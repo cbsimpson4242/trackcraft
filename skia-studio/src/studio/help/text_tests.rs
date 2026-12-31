@@ -629,6 +629,8 @@ fn drawn() -> String {
     [
         include_str!("../../workspace.rs"),
         include_str!("../panels.rs"),
+        include_str!("../palette.rs"),
+        include_str!("../keymap/sets.rs"),
         include_str!("../outgoing/page.rs"),
         include_str!("../midi.rs"),
         include_str!("../patch.rs"),

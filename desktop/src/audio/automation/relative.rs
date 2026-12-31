@@ -66,12 +66,6 @@ impl Param {
             other => other,
         }
     }
-    pub fn base_mut(&mut self) -> &mut Param {
-        match self {
-            Param::Over(_, of) => of.base_mut(),
-            other => other,
-        }
-    }
     /// The bus of a send, of the strip itself or of a layer in its instrument.
     pub fn sends_to(&self) -> Option<u16> {
         match self.inmost() {
@@ -204,6 +198,7 @@ impl Mix {
     pub fn stepped(&self) -> bool {
         self.steps.is_some()
     }
+    #[cfg(test)]
     pub fn zero(&self) -> f32 {
         self.zero
     }

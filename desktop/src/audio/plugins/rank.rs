@@ -71,7 +71,6 @@ fn give(thread: i32, priority: i32) -> bool {
 /// priority.
 static GRANTED: AtomicU8 = AtomicU8::new(0);
 /// None before that was asked for.
-#[allow(dead_code)] // Classic does not say it.
 pub fn granted() -> Option<bool> {
     match GRANTED.load(Relaxed) {
         0 => None,

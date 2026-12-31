@@ -116,6 +116,7 @@ impl More {
 /// A curve through points, each a place, a level and the bend of the way to
 /// the next one. Its ends extend to both sides, and a place that lies before
 /// the last one counts as that.
+#[cfg(test)]
 pub fn curve(points: &[f32], count: usize, x: f32) -> f32 {
     lined(points, &[], count, x)
 }

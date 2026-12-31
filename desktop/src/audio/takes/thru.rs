@@ -101,24 +101,6 @@ fn graph(s: &Session, tenant: u64) -> Result<Box<Graph>> {
     Ok(Box::new(g))
 }
 impl Thru {
-    /// Listen to tracks through their devices. The input gives its sound from
-    /// now on, until this is dropped or another one takes its place.
-    pub fn open(
-        line: &mut Line,
-        s: &Session,
-        voices: Vec<Voice>,
-        config: &AudioConfig,
-    ) -> Result<Self> {
-        let (d, c, format) = device(false, config)?;
-        let (mut thru, speaker) = Self::new(line, s, voices, c.sample_rate.0)?;
-        thru.failed = speaker.stats.clone();
-        let stream = speaker
-            .open(&d, &c, format)
-            .context("The monitor has no output. Use a shared output, or turn it off")?;
-        stream.play()?;
-        thru.stream = Some(stream);
-        Ok(thru)
-    }
     /// The same on a shared device: on the outputs that all of the tracks have,
     /// or where the master is heard.
     pub fn through(
@@ -206,6 +188,7 @@ impl Thru {
             g.store(on, Relaxed);
         }
     }
+    #[cfg(test)]
     pub fn heard(&self, voice: usize) -> bool {
         self.gates.get(voice).is_some_and(|g| g.load(Relaxed))
     }

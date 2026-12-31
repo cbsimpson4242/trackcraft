@@ -12,6 +12,7 @@ pub struct Joined {
     new: Track,
     pub clip: usize,
     /// All of the new clips: notes and audio become one each.
+    #[cfg(test)]
     pub clips: Vec<usize>,
 }
 impl Joined {
@@ -128,6 +129,7 @@ impl Session {
             base,
             new,
             clip,
+            #[cfg(test)]
             clips: vec![clip],
         })
     }
@@ -180,6 +182,7 @@ impl Session {
             track,
             base,
             clip: *clips.first().context("Missing clip")?,
+            #[cfg(test)]
             clips,
             new,
         })

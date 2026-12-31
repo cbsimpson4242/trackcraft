@@ -65,19 +65,6 @@ pub struct Node {
 fn yes() -> bool {
     true
 }
-/// The sorts of devices there are, in the order sound passes them.
-pub const FAMILIES: [&str; 10] = [
-    "notes",
-    "player",
-    "instrument",
-    "classic",
-    "container",
-    "pad",
-    "insert",
-    "patch",
-    "device",
-    "plugin",
-];
 
 /// What plays the notes of a track.
 #[derive(Clone)]
@@ -630,12 +617,6 @@ impl Node {
         map.insert("id".into(), self.id.unwrap_or(0).into());
         map.insert("settings".into(), Value::Object(self.settings));
         map
-    }
-    /// Every device of a tree.
-    pub fn walk(&self, f: &mut dyn FnMut(&Node)) {
-        f(self);
-        let inside = self.inside.iter().flatten();
-        inside.for_each(|n| n.walk(f));
     }
 }
 /// Say that a device is deactivated, which is left out while it is not.

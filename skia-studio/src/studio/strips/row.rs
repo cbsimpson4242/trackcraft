@@ -417,6 +417,11 @@ impl Studio {
         if !over {
             return false;
         }
+        // Shift goes along, as in the arrangement.
+        let (across, up) = match self.midi.roll.mods.shift {
+            true => (across - up, 0.),
+            false => (across, up),
+        };
         if across != 0. {
             let step = (self.span / 16).max(1) as f64 * f64::from(across);
             let last = self.song().saturating_sub(self.span) as f64;

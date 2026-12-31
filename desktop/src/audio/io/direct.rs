@@ -84,11 +84,6 @@ pub fn count(input: bool, config: &AudioConfig) -> Result<usize> {
     let all = (all.clone().min().unwrap_or(0), all.max().unwrap_or(0));
     Ok(wanted(all, chosen(input, config)))
 }
-/// The most channels that can be chosen for a device.
-pub fn most(input: bool, config: &AudioConfig) -> usize {
-    let all = range(device_name(input, config), input);
-    all.map_or(ANY, |r| r.1).clamp(1, ports::MOST)
-}
 
 struct Plan {
     device: Device,
@@ -350,7 +345,7 @@ impl Cards for Direct {
         })?;
         Ok(Card {
             shape,
-            hold: Box::new(hold),
+            _hold: Box::new(hold),
         })
     }
     fn there(&self, device: &str) -> Option<bool> {
@@ -390,7 +385,7 @@ impl System for Direct {
                     return Ok(Open {
                         output: (!input).then_some(shape),
                         input: input.then_some(shape),
-                        hold: Box::new(keeper),
+                        _hold: Box::new(keeper),
                     })
                 }
                 Err(e) => last = Some(e),
@@ -427,7 +422,7 @@ mod tests {
             thread::sleep(CLOSING * 3);
             let _ = tell.send(());
         });
-        let began = std::time::Instant::now();
+        let began = crate::audio::pace::Watch::start();
         drop(Keeper {
             stop: Some(stop),
             done,

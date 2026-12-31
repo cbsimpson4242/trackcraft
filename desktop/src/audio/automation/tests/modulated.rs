@@ -687,9 +687,7 @@ fn a_bounce_prints_modulation_and_takes_that_of_the_strip_along() -> Result<()> 
 /// Seconds this thread has spent working. Other work on the machine does not
 /// count.
 pub(super) fn worked() -> f64 {
-    let text = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
-    let spent = text.split(' ').next().and_then(|x| x.parse::<f64>().ok());
-    spent.unwrap_or(0.) / 1e9
+    crate::audio::pace::worked().as_secs_f64()
 }
 /// 200 modulators with 1000 routes over 20 tracks.
 pub(super) fn crowd() -> Result<Session> {

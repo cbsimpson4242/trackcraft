@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Ableton Live sets, versions 9 to 12: XML in a gzip file. There is no public
-//! description of the format, so this reads what is commonly known of it and
-//! is offered as an experiment. Anything not found is reported, not guessed.
+//! Sets of another program with the ending .als: XML in a gzip file, as its
+//! versions 9 to 12 write them. There is no public description of the format,
+//! so this reads what is commonly known of it and is offered as an experiment.
+//! Anything not found is reported, not guessed.
 //!
 //! Sets only name their audio. It is looked for below the folder of the set,
 //! and nowhere else.
@@ -33,7 +34,7 @@ fn flag(e: Element, path: &str) -> Option<bool> {
     e.at(path)?.flag("Value")
 }
 
-/// Live's own colours, by number, as close as the launcher's palette comes.
+/// The colours of that program, by number, as close as the launcher's palette comes.
 fn color(e: Element) -> u8 {
     rgb(e).map_or(0, nearest)
 }
@@ -68,16 +69,13 @@ struct Read<'a> {
 pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Session, String)> {
     ensure!(path.is_file(), "Select a regular .als file");
     let data = gunzip(BufReader::new(File::open(path)?), MAX_TEXT)
-        .context("This is not a readable Live set")?;
-    let doc = Document::parse(data).context("This is not a readable Live set")?;
+        .context("This .als file cannot be read")?;
+    let doc = Document::parse(data).context("This .als file cannot be read")?;
     let root = doc.root();
-    ensure!(root.name() == "Ableton", "This is not a Live set");
-    let set = root.child("LiveSet").context("This Live set is empty")?;
-    if let Some(by) = root.attr("Creator") {
-        report.rough(format!(
-            "Reading sets of {by} is experimental. Check the result against the original"
-        ));
-    }
+    ensure!(root.name() == "Ableton", "This .als file holds something else than a set");
+    let set = root.child("LiveSet").context("This set is empty")?;
+    let note = "Reading .als files is experimental. Check the result against the original";
+    report.rough(note);
     let mut read = Read {
         song: Song::default(),
         targets: HashMap::new(),
@@ -123,7 +121,7 @@ fn find(
     name: &str,
     index: &mut Option<HashMap<String, Vec<PathBuf>>>,
 ) -> Result<PathBuf> {
-    let missing = "it is not in the folder of the set. Use Collect All and Save in Live first";
+    let missing = "it is not in the folder of the set. Let its own program gather all files there first";
     let below = |p: &Path| -> Option<PathBuf> {
         let real = std::fs::canonicalize(p).ok()?;
         (real.starts_with(folder) && real.is_file()).then_some(real)
@@ -359,7 +357,7 @@ impl<'a> Read<'a> {
         if count > 0 {
             self.report.of(
                 Fate::Dropped,
-                "Devices, which only Live has, on",
+                "Devices, which only the other program has, on",
                 strip.name.clone(),
             );
         }
@@ -771,7 +769,7 @@ mod tests {
             <Automation><Events><FloatEvent Id="0" Time="-63072000" Value="0.5"/><FloatEvent Id="1" Time="4" Value="1"/></Events></Automation>
             </AutomationEnvelope></Envelopes></AutomationEnvelopes>"#;
         format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><Ableton MajorVersion="5" Creator="Ableton Live 11.3"><LiveSet><Tracks>{}{}{}{}{}{}</Tracks>
+            r#"<?xml version="1.0" encoding="UTF-8"?><Ableton MajorVersion="5" Creator="Another program 11.3"><LiveSet><Tracks>{}{}{}{}{}{}</Tracks>
             <MasterTrack><DeviceChain><Mixer><Volume><Manual Value="0.8"/></Volume>
             <Tempo><Manual Value="90"/><AutomationTarget Id="8"/></Tempo>
             <TimeSignature><Manual Value="200"/><AutomationTarget Id="10"/></TimeSignature></Mixer></DeviceChain></MasterTrack>
@@ -880,7 +878,7 @@ mod tests {
             "experimental",
             "Lost.wav",
             "outside.wav",
-            "only Live has",
+            "only the other program has",
             "1 marker",
         ] {
             assert!(text.contains(word), "{word} in {text}");

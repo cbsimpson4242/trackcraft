@@ -627,10 +627,6 @@ impl Crane {
         let from = self.bay.now.load(Relaxed) - frames as u64;
         self.bay.volts.take(jack, from, &mut out[..frames]);
     }
-    /// Blocks with a return that was not there in time, or not whole.
-    pub fn trouble(&self) -> Arc<AtomicU64> {
-        self.missed.clone()
-    }
 }
 impl Drop for Crane {
     fn drop(&mut self) {
@@ -683,6 +679,7 @@ impl Print {
         self.rate == s.rate && all.len() == self.files.len() && own.eq(&all)
     }
     /// What one track has got, for a project with only that on it.
+    #[cfg(test)]
     pub fn part(&self, from: Owner, to: Owner) -> Result<Self> {
         let mine = self.files.iter().filter(|f| f.0.owner == from);
         let copy = |(spot, file): &(Spot, File)| {
@@ -739,6 +736,7 @@ pub fn printed<T>(print: Option<Arc<Print>>, f: impl FnOnce() -> T) -> T {
     f()
 }
 /// Do something with the returns of track `from` as those of the only track.
+#[cfg(test)]
 pub(in crate::audio) fn solo<T>(from: usize, f: impl FnOnce() -> T) -> Result<T> {
     let print = PRINT.with_borrow(Clone::clone);
     let part = print.map(|p| p.part(Owner::Track(from), Owner::Track(0)));

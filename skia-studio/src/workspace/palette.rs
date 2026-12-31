@@ -16,6 +16,8 @@ const HEADER: f32 = 52.;
 const FOOTER: f32 = 28.;
 const LINE: f32 = 38.;
 const LIST: f32 = 34.;
+/// The pin at the end of a row, as wide as a finger needs it.
+const PIN: f32 = room::LEAST;
 /// Title and search field, then buttons and the message line.
 const ABOVE: f32 = 86.;
 const BELOW: f32 = 76.;
@@ -50,7 +52,7 @@ pub fn editor_rows(h: f32) -> usize {
 }
 /// Categories of the shortcuts page in view at once.
 pub fn editor_shelf(h: f32) -> usize {
-    let h = editor_height(h.max(LEAST));
+    let h = editor_height(known(h));
     ((h - UNDER - BELOW - 6.) / SHELF).max(1.) as usize
 }
 
@@ -170,7 +172,16 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
         let on = p.top + n == p.at;
         row(d, v, Spot::Row(n as u16), left, ry, width, LINE - 2., on);
         let dim = e.why.is_some();
-        let right = left + width - 10.;
+        // A command can go on the bar of pinned ones from here.
+        let right = match v.studio.palette_command(p.top + n) {
+            Some(i) => {
+                let at = (left + width - PIN, ry, PIN, LINE - 2.);
+                let a = Action::Overlay(Spot::Pin(n as u16));
+                pins::mark(d, v, a, at, v.desk.pins.has(i));
+                left + width - PIN - 2.
+            }
+            None => left + width - 10.,
+        };
         let keys: Vec<_> = Some(e.keys.clone())
             .filter(|k| !k.is_empty())
             .into_iter()
@@ -185,7 +196,7 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
             if dim { DIM } else { TEXT },
         );
         d.right(right, ry + 27., 10., &e.category, DIM);
-        let room = width - 44. - d.measure(&e.category, 10.);
+        let room = right - left - 34. - d.measure(&e.category, 10.);
         // Words as well as colour say that a row cannot run.
         let (about, ink) = match e.why {
             Some(why) => (format!("Not now: {why}"), HOT),
@@ -206,7 +217,7 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
     let help = if p.scope != Scope::All {
         "Enter chooses   •   Esc closes   •   Type to search this list"
     } else if p.query.is_empty() {
-        "Enter runs   •   Esc closes   •   Type to search every page"
+        "Enter runs   •   Insert pins to the bar   •   Esc closes   •   Type to search every page"
     } else {
         "Enter runs   •   Shift+Enter lowers a control   •   Esc closes"
     };
@@ -238,8 +249,8 @@ fn press(
         d.rect(x - 1., y - 1., w + 2., 28., 5., INK);
     }
     key(d, x, y, w, 25., false, RED, heat(v, a));
-    let label = fit(d, label, 11., w - 8.);
-    d.center(x + w / 2., y + 13., 11., &label, TEXT);
+    let (label, size) = snug(d, label, 11., w - 6.);
+    d.center(x + w / 2., y + 13., size, &label, TEXT);
     d.hit(a, x, y, w, 26.);
 }
 fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
@@ -248,10 +259,10 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
     let (x, y) = (d.px((w - pw) / 2.), d.py((h - ph) / 2.));
     panel(d, x, y, pw, ph);
     d.bold(x + 16., y + 21., 14., "Shortcuts", TEXT);
-    let changed = match map.changes() {
-        0 => "All defaults".into(),
-        1 => "1 changed".into(),
-        n => format!("{n} changed"),
+    let changed = match (map.set(), map.changes()) {
+        (None, 0) => "All defaults".into(),
+        (None, n) => format!("{n} changed"),
+        (Some(name), n) => format!("{name}   •   {n} changed"),
     };
     d.right(x + pw - 16., y + 21., 11., &changed, MID);
 
@@ -321,7 +332,12 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
             c.context.name().into()
         };
         d.right(right, ry + 24.5, 10., &place, DIM);
-        let about = fit(d, &c.about, 10., width - 44. - d.measure(&place, 10.));
+        // Without a key it is good to know what else does it.
+        let about = match keys.is_empty() {
+            true => crate::studio::whereis::told(i),
+            false => c.about.to_string(),
+        };
+        let about = fit(d, &about, 10., width - 44. - d.measure(&place, 10.));
         d.text(left + 14., ry + 24.5, 10., &about, MID);
     }
     if e.rows.is_empty() {
@@ -413,6 +429,9 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
         Mode::ResetAll { at } => (
             "Reset every shortcut?".into(),
             match map.changes() {
+                _ if map.set().is_some() => {
+                    format!("The set {} stays, and can be chosen again", map.set_name())
+                }
                 1 => "The changed action goes back to its default keys".into(),
                 n => format!("{n} changed actions go back to their default keys"),
             },
@@ -462,6 +481,16 @@ fn broken(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> Vec<String> {
                 l.push_str(word);
             }
             _ => lines.push(word.into()),
+        }
+        // A path may be longer than a line. It goes on in the next one.
+        while let Some(l) = lines.last_mut().filter(|l| wide(l) > room) {
+            let fits = |n: &usize| wide(&l[..*n]) <= room;
+            let ends = l.char_indices().map(|c| c.0).skip(1);
+            let Some(at) = ends.take_while(fits).last() else {
+                break;
+            };
+            let rest = l.split_off(at);
+            lines.push(rest);
         }
     }
     lines

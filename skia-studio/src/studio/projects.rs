@@ -264,10 +264,6 @@ impl Studio {
         self.envelope.mode = 0;
         // A control that is being learned was meant for this project.
         self.control_cancel_learn();
-        if self.library_active() {
-            self.library_close()?;
-        }
-        self.library.silence()?;
         self.pause()?;
         self.midi.idle_cue = None;
         self.elastic.active = false;
@@ -338,7 +334,6 @@ impl Studio {
         next.front.moved_on();
         next.stock = std::mem::take(&mut self.stock);
         next.stock.moved_on();
-        next.library = std::mem::take(&mut self.library);
         next.browser = std::mem::take(&mut self.browser);
         // Ports stay open, with everything that has been learned for all
         // projects. The mappings of a project are in the project.
@@ -1165,9 +1160,6 @@ impl Studio {
 
     pub fn open_project_page(&mut self) -> Result<()> {
         ensure!(!self.capturing(), "Stop recording first");
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.shelf.page = true;
         self.status = "Notes, templates and snapshots   •   F1 returns to Session".into();
@@ -1192,7 +1184,7 @@ impl Studio {
     }
     pub(super) fn collect(&mut self, text: &str) -> Result<()> {
         ensure!(!self.busy(), "Wait for the current file to finish");
-        let path = library::target(text, || self.place("Skia"))?;
+        let path = names::target(text, || self.place("Skia"))?;
         let (s, id) = (self.now.session.clone(), self.now.id);
         let report = Arc::<Mutex<Option<String>>>::default();
         self.shelf.report = Some(report.clone());

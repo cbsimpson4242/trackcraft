@@ -10,7 +10,7 @@ mod edit;
 #[path = "remote/kinds.rs"]
 mod kinds;
 #[path = "remote/levels.rs"]
-mod levels;
+pub(in crate::studio) mod levels;
 #[path = "remote/sheet.rs"]
 mod sheet;
 use crate::{

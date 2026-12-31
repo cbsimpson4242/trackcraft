@@ -89,11 +89,6 @@ impl Kind {
             _ => dynamics::outside(self.specs()).map(|i| (i, 1.)),
         }
     }
-    /// The setting that lets the key itself be heard, where there is one.
-    pub fn listen_setting(self) -> Option<usize> {
-        dynamics::outside(self.specs())?;
-        self.specs().iter().position(|s| s.name == "SC listen")
-    }
 }
 impl Module {
     /// It asks for a key, of its channel or of its own.

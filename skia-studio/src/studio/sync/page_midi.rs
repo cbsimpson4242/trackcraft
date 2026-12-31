@@ -16,7 +16,7 @@ const CODE: &str = "Time code";
 const PORT: &str = "Port";
 pub(super) const DEVICES: &str = "Clocks of devices";
 /// Rows for those at once.
-const ROWS: usize = 4;
+pub(in crate::studio) const ROWS: usize = 4;
 
 impl Studio {
     pub(super) fn sync_words(&self) -> &'static str {

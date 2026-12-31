@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 
 /// When a playback begins.
 #[derive(Clone, Copy, Debug)]
-#[allow(dead_code)]
 pub enum Begin {
     /// Its first frame is heard at this moment, as far as the device tells how
     /// long that takes.
@@ -137,7 +136,6 @@ fn blend(rate: u32) -> usize {
 }
 /// The same in frames of the timeline. What takes over begins so much before
 /// the moment it is meant for, so that nothing of that is faded.
-#[allow(dead_code)]
 pub const BLEND: u64 = Rate::FILE.u64() / 100;
 
 impl Speaker {
@@ -375,7 +373,6 @@ impl Relay {
 impl Playback {
     /// The device frame of this playback that is current with a performance
     /// frame, which may not have been reached.
-    #[allow(dead_code)]
     fn device_frame(&self, count: f64) -> u64 {
         let frames = count - self.start as f64 + self.intro as f64;
         (frames.max(0.) * self.rate as f64 / self.own.f64()).round() as u64
@@ -387,7 +384,6 @@ impl Playback {
     ///
     /// Gives nothing if this one has no device to hand on, or if the other one
     /// cannot go on with what this one has there.
-    #[allow(dead_code)]
     pub fn hand_over(
         &mut self,
         s: &Session,
@@ -436,7 +432,6 @@ impl Playback {
     }
     /// Take apart what the callback is done with. Gives the number of
     /// playbacks before this one that are not heard any more, oldest first.
-    #[allow(dead_code)]
     pub fn faded(&mut self) -> usize {
         let hand = self.hand.as_mut();
         hand.map_or(0, |h| std::iter::from_fn(|| h.from.pop().ok()).count())

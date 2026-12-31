@@ -189,6 +189,7 @@ pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
     }
 }
 /// Whether the device makes sound of its own.
+#[cfg(test)]
 pub(super) fn speaks(kind: Kind) -> bool {
     kind == Kind::Tone
 }

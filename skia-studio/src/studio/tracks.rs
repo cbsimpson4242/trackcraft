@@ -254,7 +254,7 @@ impl Studio {
                 self.enter(entry::What::Folder(id), "Name of this folder", name, "");
                 Ok(())
             }
-            None => self.library_open(2),
+            None => self.track_name_open(),
         }
     }
 

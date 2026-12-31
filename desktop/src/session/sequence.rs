@@ -22,7 +22,6 @@ mod live;
 mod pads;
 mod tape;
 pub use live::Live;
-#[allow(unused_imports)] // Classic does not show it.
 pub use pads::PadLevels;
 pub(crate) use live::{Alone, Moving, Second};
 
@@ -463,6 +462,7 @@ impl Sequence {
         }
     }
     /// Move attacks to the nearest grid line and keep note lengths.
+    #[cfg(test)]
     pub fn quantize(&mut self, grid: u32) {
         let grid = grid.clamp(1, BAR);
         self.quantize_to(grid, |tick| (tick + grid / 2) / grid * grid);
@@ -480,6 +480,7 @@ impl Sequence {
         self.tidy();
     }
     /// Remove what sounds in this sixteenth-note cell, or add a note there.
+    #[cfg(test)]
     pub fn toggle(&mut self, tick: u32, key: u8, len: u32, velocity: u8) -> Result<bool> {
         ensure!(
             tick < self.ticks() && key < 128 && (1..128).contains(&velocity) && len > 0,
@@ -505,6 +506,7 @@ impl Sequence {
     }
     /// Notes visible in one bar as (start step, length in steps, key, velocity),
     /// clipped to the bar. Steps are fractional sixteenths from 0 to 16.
+    #[cfg(test)]
     pub fn cells(&self, bar: u32) -> impl Iterator<Item = (f32, f32, u8, u8)> + '_ {
         let from = bar.min(MAX_BARS) * BAR;
         let to = from + BAR;
@@ -604,10 +606,6 @@ impl Strike {
 }
 
 impl Strike {
-    /// What the note says beyond its key, and the frames its slide takes.
-    pub fn expression(&self) -> Option<(Expression, u64)> {
-        (self.expression != Expression::default()).then_some((self.expression, self.glide))
-    }
 }
 
 fn noise(i: u64, key: u8) -> f32 {
@@ -1492,15 +1490,6 @@ impl Track {
         let data = self.media.samples(from, len)?;
         Ok(data.into_iter().step_by(2).collect())
     }
-    /// Copy a clip as sampler source, including its fades.
-    pub fn excerpt(&self, clip: usize) -> Result<Vec<f32>> {
-        let c = self.lane.clips.get(clip).context("Select a clip")?;
-        ensure!(!c.silent, "Select a clip that is not silenced");
-        let mut data = vec![0.; c.len.min(MAX_SAMPLE) as usize * 2];
-        let mut scratch = data.clone();
-        c.mix(&mut self.media_of(c).reader()?, c.offset, &mut data, &mut scratch)?;
-        Ok(data)
-    }
 }
 
 impl Session {
@@ -1548,7 +1537,6 @@ impl Session {
     }
     /// Devices of a track were changed in place. Put the notes of its lane on
     /// disk again where they are played from there. `old` is how it was.
-    #[allow(dead_code)] // Only the default editor changes devices so.
     pub fn reprint(&mut self, track: usize, old: &Track) -> Result<()> {
         let t = self.tracks.get_mut(track).context("Select a track")?;
         let same = t.lane.rigged().is_some() == old.lane.rigged().is_some()

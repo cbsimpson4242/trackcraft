@@ -43,6 +43,11 @@ pub enum Scope {
     RemoteSettings,
     /// Automation clips in the library.
     Curves,
+    /// Sets of shortcuts, and what can be done with them.
+    KeySets,
+    /// Every command, for the bar of pinned ones, and what one button can do.
+    Pins,
+    PinMenu,
     /// What clips play, for one or more of them.
     Patterns(Aim),
     /// What a device, side input, module or modulator can listen to.
@@ -78,6 +83,9 @@ impl Scope {
             Self::Patterns(_) => "Patterns of the project   •   Enter puts one into the clip",
             Self::Sources => "Listen to a track, bus or input   •   Enter chooses it",
             Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
+            Self::KeySets => "Sets of shortcuts   •   Enter uses one",
+            Self::Pins => "Pin a command   •   Enter puts one on the bar or takes it off",
+            Self::PinMenu => "Pinned command   •   Enter does what it says",
         }
     }
     pub fn none(self) -> &'static str {
@@ -211,6 +219,8 @@ impl Studio {
             }
             Scope::Patterns(to) => self.pattern_entries(to),
             Scope::Devices => self.nest_entries(why),
+            Scope::KeySets => self.keysets_entries(),
+            Scope::Pins | Scope::PinMenu => self.pins_entries(scope),
             Scope::Sources => self.source_entries(why),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
@@ -238,6 +248,7 @@ impl Studio {
             Scope::Devices => self.nest_start(),
             Scope::Sources => self.source_start(),
             Scope::Displays => self.window_entry_start(),
+            Scope::KeySets => self.keysets_start(),
             Scope::Remotes | Scope::RemoteSettings => self.remote_entry_start(scope),
             _ => 0,
         }
@@ -296,6 +307,8 @@ impl Studio {
             }
             Scope::Patterns(to) => self.pattern_run(to, n, name),
             Scope::Devices => self.nest_run(n),
+            Scope::KeySets => self.keysets_run(n, name),
+            Scope::Pins | Scope::PinMenu => self.pins_picked(scope, n),
             Scope::Sources => self.source_run(n, name),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {

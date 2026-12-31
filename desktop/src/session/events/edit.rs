@@ -53,6 +53,7 @@ pub enum Op {
     Delete {
         close: bool,
     },
+    #[cfg(test)]
     Gain(f32),
     SetGain(f32),
     Pan(f32),
@@ -589,6 +590,7 @@ impl Session {
                     }
                 }
             }
+            #[cfg(test)]
             Op::Gain(by) => each(s, |e| {
                 e.level.gain = (e.level.gain * by).clamp(0., level::MAX_GAIN);
             }),

@@ -8,7 +8,6 @@
 //! everything stays aligned. Latencies are whole ticks.
 //! Modulators run from the absolute timeline frame, which makes playback,
 //! looping and offline export agree whatever the block size.
-#![allow(dead_code)] // Classic loads patches but has no patch editor.
 #![allow(clippy::needless_range_loop)] // Channels index several arrays at once.
 use super::{
     automation::{follow, Line as Curve, Param, Visit, TICK as GRID},

@@ -228,16 +228,6 @@ pub(super) struct Take {
     skip: i64,
 }
 impl Take {
-    pub fn open(path: &Path, slot: usize, base: u64, skip: i64) -> Result<Self> {
-        let found = session::wave::open(path)?;
-        Ok(Self {
-            slot,
-            file: found.file,
-            data: found.data,
-            base,
-            skip,
-        })
-    }
     /// Frames without a header.
     pub fn raw(file: File, slot: usize, base: u64, skip: i64) -> Self {
         Self {

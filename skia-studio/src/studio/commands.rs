@@ -94,7 +94,6 @@ pub enum Context {
     /// The sampler's zones over keys and velocities, and the sample of one.
     ZoneMap,
     Sample,
-    Library,
     /// Controls of one tool page.
     Sheet(Sheet),
     // Fixed keys of text fields and lists.
@@ -114,6 +113,8 @@ pub enum Context {
     /// The lists of modules, patches and clips on the patch canvas.
     Modules,
     List,
+    /// The bar of pinned commands, while it has the keys.
+    Pins,
     /// The help beside the workspace while it has the keys, and the manual.
     Help,
     Manual,
@@ -148,7 +149,6 @@ impl Context {
             Self::Assigning => "Assigning a modulator",
             Self::ZoneMap => "Zone map",
             Self::Sample => "Waveform of a sample",
-            Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
             Self::Comment => "Comment field",
@@ -157,6 +157,7 @@ impl Context {
             Self::Browser => "Browser",
             Self::Start => "Start page",
             Self::Stock => "Templates page",
+            Self::Pins => "Pinned commands",
             Self::Modules => "Lists on the patch canvas",
             Self::List => "Palette and shortcuts",
             Self::Help => "Help panel",
@@ -194,7 +195,6 @@ impl Context {
             Self::Board => "Open the curve window first",
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
-            Self::Library => "Open the library first",
             Self::Browser => "Open the browser first",
             Self::Start => "Open the start page first",
             Self::Stock => "Open the templates page first",
@@ -202,6 +202,7 @@ impl Context {
             Self::Text | Self::Comment | Self::Chooser | Self::Modules | Self::List => {
                 "Only while typing"
             }
+            Self::Pins => "Go to the pinned commands first",
             Self::Help => "Open the help panel first",
             Self::Manual => "Open the manual first",
         }
@@ -245,6 +246,8 @@ pub enum Step {
     Clear,
     Reset,
     FindKey,
+    /// Put the command of the row on the bar, or take it off.
+    Pin,
     Close,
 }
 
@@ -437,6 +440,8 @@ fn build(r: &mut Rows) {
     remotes(r);
     scripts(r);
     keys(r);
+    keysets::register(r);
+    pins::register(r);
     hosted(r);
     focus(r);
     help(r);
@@ -467,7 +472,6 @@ fn build(r: &mut Rows) {
     nested::all(r);
     canvas(r);
     modulators(r);
-    library(r);
     page_controls(r);
     fixed(r);
     ahead::writing(r);
@@ -657,7 +661,7 @@ fn files(r: &mut Rows) {
     r.add("file.cancel-exchange", &[], "Cancel import or export", "Stop the import or export that is running. Nothing changes", Call(Studio::exchange_cancel))
         .when(|a| (!a.exchange_pending()).then_some("No import or export is running"));
     r.add("file.library", &["Ctrl+B"], "Browser", "Find devices, presets, samples, clips and plug-ins in a panel beside the work", Call(Studio::browser_panel));
-    r.add("file.rename-project", &["Ctrl+Shift+F2"], "Rename project", "Change the project name. Save as then suggests it", Call(|a| a.library_open(3)))
+    r.add("file.rename-project", &["Ctrl+Shift+F2"], "Rename project", "Change the project name. Save as then suggests it", Call(Studio::project_name_open))
         .when(prompts);
 }
 /// The browser and named presets. See `browser.rs`.
@@ -1216,11 +1220,11 @@ fn remotes(r: &mut Rows) {
     r.add("remote.page-up", &["Page Up"], "Previous page here", "Show the page before on the Remotes page", Call(|a| a.view_turn(-1))).repeats();
     r.add("remote.knob-later", &["Alt+Right"], "Move remote to next knob", "Change places with the knob behind it", Call(|a| a.remote_swap(1))).when(recording_or_live);
     r.add("remote.knob-earlier", &["Alt+Left"], "Move remote to previous knob", "Change places with the knob before it", Call(|a| a.remote_swap(-1))).when(recording_or_live);
-    r.add("remote.knob-name", &["Alt+Shift+R"], "Rename remote", "Give the chosen knob a name of its own", Call(|a| a.library_open(6))).when(recording_or_live);
+    r.add("remote.knob-name", &["Alt+Shift+R"], "Rename remote", "Give the chosen knob a name of its own", Call(|a| a.remote_name_open(true))).when(recording_or_live);
     r.add("remote.knob-clear", &["Delete"], "Clear remote", "Leave the chosen knob without a setting", Call(Studio::remote_clear)).when(recording_or_live);
     r.add("remote.page-add", &["Insert"], "Add remote page", "Add an empty page after this one", Call(Studio::remote_add)).when(recording_or_live);
     r.add("remote.page-copy", &["Shift+Insert"], "Duplicate remote page", "Add the same page once more after this one", Call(Studio::remote_double)).when(recording_or_live);
-    r.add("remote.page-name", &["Alt+R"], "Rename remote page", "Give the page another name", Call(|a| a.library_open(5))).when(recording_or_live);
+    r.add("remote.page-name", &["Alt+R"], "Rename remote page", "Give the page another name", Call(|a| a.remote_name_open(false))).when(recording_or_live);
     r.add("remote.page-tags", &["Alt+G"], "Tag remote page", "Give the page words that it is found by", Call(Studio::remote_tag_open)).when(recording_or_live);
     r.add("remote.page-later", &["Alt+Page Down"], "Move remote page back", "Put the page after the next one", Call(|a| a.remote_shift(1))).when(recording_or_live);
     r.add("remote.page-earlier", &["Alt+Page Up"], "Move remote page forward", "Put the page before the one before", Call(|a| a.remote_shift(-1))).when(recording_or_live);
@@ -2174,17 +2178,6 @@ fn modulators(r: &mut Rows) {
     key!("modulator.unassign", ["Delete", "Backspace"], "Stop modulating knob", "Take the route to the knob with the focus away", Sway::Unassign);
     key!("modulator.leave", ["Esc"], "Done assigning", "Let the knobs be turned again", Sway::Leave);
 }
-fn library(r: &mut Rows) {
-    r.section("Library", Context::Library, ANY);
-    r.add(
-        "library.close",
-        &["Esc"],
-        "Close library",
-        "Close the library and return to the page before",
-        Run::Call(|a| a.library_text("\u{1b}")),
-    )
-    .repeats();
-}
 /// The way back from the rows of controls to the canvas.
 fn rows_of_controls(r: &mut Rows) {
     let run = Run::Patch(Nodes::List);
@@ -2272,11 +2265,10 @@ fn sampler(r: &mut Rows) {
 /// Every named control on a tool page is an action too. None has a key until
 /// the user gives it one.
 fn page_controls(r: &mut Rows) {
-    // The library's own category continues here.
     let mut all: Vec<_> = controls::all().collect();
     let place = |c: &controls::Control| {
         let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine) || c.sheet == Sheet::Wires;
-        (c.sheet != Sheet::Library, c.sheet.page(), own)
+        (c.sheet.page(), own)
     };
     all.sort_by_key(place);
     let (mut fine, mut rows) = (false, false);
@@ -2291,7 +2283,6 @@ fn page_controls(r: &mut Rows) {
             continue;
         }
         let category = match c.sheet {
-            Sheet::Library => "Library",
             Sheet::Instrument => INSTRUMENT,
             Sheet::Engine => "Engine page",
             Sheet::Wires => "Audio device page",
@@ -2368,6 +2359,7 @@ fn fixed(r: &mut Rows) {
     r.add("list.clear-key", &["Delete"], "Remove keys", "Shortcuts page: leave the action without a key", List(Step::Clear));
     r.add("list.reset-key", &["Ctrl+Delete"], "Reset keys", "Shortcuts page: give the action its default keys", List(Step::Reset));
     r.add("list.find-key", &["Ctrl+F"], "Find by key", "Shortcuts page: press a key to see what it does", List(Step::FindKey));
+    r.add("list.pin", &["Insert"], "Pin row", "Put the command on the bar of pinned commands, or take it off", List(Step::Pin));
     r.add("list.close", &["Esc"], "Close", "Close the palette or the shortcuts page", List(Step::Close));
 }
 
@@ -2413,7 +2405,7 @@ fn writable(a: &Studio) -> Option<&'static str> {
 }
 
 /// Actions on the F8 page, in cards by category.
-pub(super) const QUICK: [&str; 43] = [
+pub(super) const QUICK: [&str; 44] = [
     "help.palette",
     "help.shortcuts",
     "help.explain",
@@ -2421,6 +2413,7 @@ pub(super) const QUICK: [&str; 43] = [
     "help.manual",
     "help.keys",
     "help.tour",
+    "pins.show",
     "help.write-keys",
     "help.notes",
     "help.launcher",
@@ -2486,6 +2479,8 @@ pub struct Desk {
     pub board: Option<crate::studio::curves::Board>,
     /// How it was used last in this window.
     pub(super) sketch: displays::Sketch,
+    /// Commands that the user has as buttons in this window.
+    pub pins: pins::Bar,
     pub(super) copied: Option<String>,
     /// They were copied just now, and the shared clipboard has yet to get them.
     pub(super) lends: bool,
@@ -2520,7 +2515,6 @@ impl Studio {
         let first = self.panel.tools.first().map(|t| t.group);
         Some(match page {
             0 if self.panel.browser.is_some() => Sheet::Files,
-            0 if self.library_active() => Sheet::Library,
             0 if self.exchange.active => Sheet::Exchange,
             0 if self.mastering.active => Sheet::Master,
             0 if self.front.open || self.stock.open => return None,
@@ -2592,7 +2586,7 @@ impl Studio {
         if self.patch_typing() {
             return vec![Context::Modules, Context::Global];
         }
-        if self.entering() || self.library_typing() {
+        if self.entering() {
             return vec![Context::Text, Context::Global];
         }
         if self.choosing() {
@@ -2608,6 +2602,14 @@ impl Studio {
     }
     /// The same without the palette and text fields.
     pub(super) fn layers_below(&self) -> Vec<Context> {
+        match self.pins_focused() {
+            true => vec![Context::Pins, Context::Global],
+            false => self.layers_behind(),
+        }
+    }
+    /// The same if the bar of pinned commands had not got the keys. Its buttons
+    /// are about whatever had them before.
+    pub(super) fn layers_behind(&self) -> Vec<Context> {
         if self.drawing() {
             return vec![Context::Board, Context::Global];
         }
@@ -2633,7 +2635,6 @@ impl Studio {
             _ if self.stock_shown() => Some(Context::Stock),
             _ if self.tree_ready() => Some(Context::Tree),
             _ if self.rows_ready() => Some(Context::Rows),
-            _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
             Page::Notes if self.events_shown() => Some(Context::Events),
             Page::Notes if self.wave_ready() => Some(Context::Audio),
@@ -2700,7 +2701,7 @@ impl Studio {
             None => {
                 self.commenting()
                     || self.entering()
-                    || self.library_typing()
+                    || self.patch_typing()
                     || self.choosing()
                     || self.browsing()
                     || self.starting()
@@ -2727,7 +2728,7 @@ impl Studio {
         if self.browsing() {
             return self.browser_type(text);
         }
-        if self.choosing() && !self.library_typing() {
+        if self.choosing() && !self.patch_typing() {
             return self.choose_text(text);
         }
         if self.starting() {
@@ -2738,7 +2739,10 @@ impl Studio {
             self.stock_type(text);
             return Ok(());
         }
-        self.library_text(text)
+        if self.patch_typing() {
+            self.patch_text(text);
+        }
+        Ok(())
     }
     /// The action a key runs on the page now on show.
     pub(super) fn resolve(&self, chord: Chord) -> Option<usize> {
@@ -2801,6 +2805,10 @@ impl Studio {
         };
         let c = &registry().list[i];
         self.spread_yields(c.context)?;
+        // Playing does not take the keys from the bar, other commands do.
+        if c.context == Context::Global && c.category != "Transport" {
+            self.desk.pins.focus = None;
+        }
         let own = matches!(
             c.run,
             Run::Note(_)
@@ -2837,8 +2845,6 @@ impl Studio {
                 self.grid_key(k, repeat)
             }
             Run::Text(t) if self.entering() => self.entry_key(t),
-            Run::Text(entry::ADD) => self.library_text("\n"),
-            Run::Text(t) => self.library_text(t),
             Run::List(step) => self.overlay_step(step),
             _ => {
                 let done = self.perform(i);
@@ -3184,12 +3190,8 @@ impl Studio {
         if self.sheet() == Some(sheet) {
             return Ok(());
         }
-        if self.library_active() {
-            self.library_close()?;
-        }
         match sheet {
             Sheet::Files => self.action(Browse)?,
-            Sheet::Library => self.library_open(0)?,
             Sheet::Master => self.open_mastering()?,
             Sheet::Exchange => self.open_exchange()?,
             Sheet::Engine => self.open_engine()?,
@@ -3311,6 +3313,10 @@ impl Studio {
             let card = match *id {
                 // Beside the keys that move the focus. The card of the help is full.
                 "help.speak" => "Transport",
+                "pins.show" => "Help",
+                "view.mix" | "view.edit" => "Pages",
+                "help.write-keys" | "help.notes" | "help.launcher" | "help.audio" => "Key lists",
+                "help.automation" | "help.patch" => "Key lists",
                 _ => quick_card(c.category),
             };
             tool(card, &name, self.key_text(id), on)
@@ -3333,7 +3339,7 @@ fn quick_card(category: &'static str) -> &'static str {
         "Tool pages" => "Transport",
         "Go to" => "Pages",
         "Projects" => "Files",
-        "Layout" => "View",
+        "Edit" | "View" => "Edit and view",
         other => other,
     }
 }
@@ -3350,7 +3356,7 @@ pub struct Help {
 pub(super) fn action_at(a: Action) -> Option<usize> {
     action_of(a)
 }
-fn action_of(a: Action) -> Option<usize> {
+pub(super) fn action_of(a: Action) -> Option<usize> {
     use launch::Part as Spot;
     let clips = match a {
         Grid(Spot::Arm(_)) => Some(Clips::Arm),
@@ -3432,6 +3438,9 @@ fn action_of(a: Action) -> Option<usize> {
     };
     match a {
         Action::Command(i) => Some(i as usize),
+        Action::Pins(pins::Part::Button(i)) => Some(i as usize),
+        Action::Pins(pins::Part::Add) => registry().find("pins.add"),
+        Action::Pins(_) => None,
         Action::Hand(super::tools::Part::Pick(_, tool)) => registry().find(tool.command()),
         Action::Hand(super::tools::Part::Layer(_, s)) => registry().find(s.command()),
         Action::Hand(super::tools::Part::Back) => registry().find("view.zoom-back"),

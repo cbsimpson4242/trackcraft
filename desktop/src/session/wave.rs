@@ -155,6 +155,7 @@ impl Writer {
         Self::begin(file, &head, long)
     }
     /// For a file that others read while it is written: the samples never move.
+    #[allow(dead_code)] // Only Classic records without a shared device.
     pub fn steady(file: File) -> Result<Self> {
         Self::begin(file, &head(0)?, true)
     }

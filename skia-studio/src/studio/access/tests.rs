@@ -11,7 +11,7 @@ use super::{
     wire::{Arg, Kind},
     *,
 };
-use crate::audio::instruments::Kind as Instrument;
+use crate::audio::{instruments::Kind as Instrument, pace::Watch};
 
 #[path = "front_tests.rs"]
 mod front;
@@ -837,20 +837,37 @@ fn errors_interrupt_and_playing_is_said_but_not_too_often() {
     s.key("Delete");
     let said = s.heard();
     assert!(said.iter().any(|t| t.starts_with("! ")), "{said:?}");
-    // A key that is held does not repeat it.
+    // A key that is held does not repeat it. Time goes on as this test says,
+    // however long the machine takes: half a second for the key, and then six
+    // tenths for the line that counts.
+    let mut now = Instant::now();
+    s.a.access.clock = Some(now);
+    s.key("Delete");
+    s.heard();
     for _ in 0..5 {
+        now += Duration::from_millis(100);
+        s.a.access.clock = Some(now);
         s.key("Delete");
+        let said = s.heard();
+        assert!(!said.iter().any(|t| t.starts_with("! ")), "{said:?}");
     }
-    assert!(!s.heard().iter().any(|t| t.starts_with("! ")));
+    // Pressed again later it is.
+    now += Duration::from_secs(1);
+    s.a.access.clock = Some(now);
+    s.key("Delete");
+    assert!(s.heard().iter().any(|t| t.starts_with("! ")));
     // A line that counts is told now and then.
     s.r.events.clear();
     for i in 0..60 {
+        now += Duration::from_millis(10);
+        s.a.access.clock = Some(now);
         s.a.status = format!("Export {i}%");
         s.step();
     }
     s.settle();
     let count = s.heard().iter().filter(|t| t.contains("Export")).count();
     assert!((1..=4).contains(&count), "told {count} times");
+    s.a.access.clock = Some(now + Duration::from_secs(1));
     s.a.status = "Saved the song".into();
     s.step();
     s.hears("Saved the song");
@@ -873,7 +890,7 @@ fn without_a_bus_or_a_reader_nothing_is_made_and_nothing_waits() {
     let nobody = format!("unix:path={}", dir.path().join("bus").display());
     for address in [None, Some(nobody), Some("rubbish".into())] {
         let mut a = song();
-        let begin = Instant::now();
+        let begin = Watch::start();
         a.access_start(address.clone(), Arc::new(|| ()));
         assert!(begin.elapsed() < Duration::from_millis(500));
         work(&mut a);
@@ -924,7 +941,7 @@ fn a_reader_that_comes_later_is_found() {
 #[test]
 fn a_picture_takes_no_longer_while_nobody_listens() {
     let round = |a: &mut Studio, k: usize| {
-        let begin = Instant::now();
+        let begin = Watch::start();
         a.access_tick();
         let _ = keys(
             a,
@@ -1122,18 +1139,21 @@ fn what_has_the_focus_is_said_aloud_without_a_reader() {
     let door = std::os::unix::net::UnixListener::bind(&at).unwrap();
     let ear = std::thread::spawn(move || {
         let (mut line, _) = door.accept().unwrap();
-        let mut all = vec![];
+        let (mut all, mut text) = (vec![], false);
         for l in BufReader::new(line.try_clone().unwrap()).lines() {
             let l = l.unwrap();
             if l == "QUIT" {
                 break;
             }
-            line.write_all(b"200 OK\r\n").unwrap();
+            // The words of a message are answered once, at the dot after them.
+            text = l == "SPEAK" || text && l != ".";
+            if !text || l == "SPEAK" {
+                line.write_all(b"200 OK\r\n").unwrap();
+            }
             all.push(l);
         }
         all
     });
-    // The words of the message are answered too, which does no harm here.
     let mut a = song();
     a.action(Tab(Tab::Mixer)).unwrap();
     shell_tests::see(&mut a);

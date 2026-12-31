@@ -9,7 +9,6 @@
 //!
 //! The thread that draws never waits for any of them. It hands over what it
 //! wants, and picks up the latest answer when there is one.
-#![allow(dead_code)] // Classic has no library.
 use super::{
     preset::{self, About, Facts, Need},
     *,
@@ -24,7 +23,9 @@ pub mod scan;
 #[cfg(test)]
 mod tests;
 pub use book::{Book, Collection, Mark};
+#[cfg(test)]
 pub use query::{Facet, Filter, Found, Order};
+#[cfg(test)]
 pub use scan::Library;
 
 /// What an entry of the library is.
@@ -185,6 +186,7 @@ pub struct Catalogue {
     pub limited: bool,
 }
 impl Catalogue {
+    #[cfg(test)]
     pub fn get(&self, id: &str) -> Option<&Arc<Item>> {
         self.items.iter().find(|i| i.id == id)
     }

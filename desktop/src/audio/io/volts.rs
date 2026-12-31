@@ -207,10 +207,6 @@ impl Hub {
             w.early.store(early.clamp(0, most as i64) as u64, Relaxed);
         }
     }
-    /// Whether a slot goes anywhere.
-    pub fn there(&self, slot: usize) -> bool {
-        self.wires.get(slot).is_some_and(Option::is_some)
-    }
     /// The voltage at frame `at`, as a share of the full range.
     pub fn send(&self, slot: usize, at: u64, x: f32) {
         let Some(w) = &self.wires[slot] else { return };
@@ -315,9 +311,6 @@ impl Volts {
             leads,
             hubs: hubs.into_iter().map(Arc::new).collect(),
         }
-    }
-    pub fn is_empty(&self) -> bool {
-        self.leads.is_empty()
     }
     pub fn fits(&self, s: &Session) -> bool {
         self.leads == leads(s)

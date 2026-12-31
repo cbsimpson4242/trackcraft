@@ -71,7 +71,7 @@ fn stroke(c: u32, w: f32) -> Paint {
         .set_stroke_cap(Cap::Round);
     p
 }
-#[allow(dead_code, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 impl Draw<'_> {
     pub fn hit(&mut self, action: Action, x: f32, y: f32, w: f32, h: f32) {
         if w > 0. && h > 0. {
@@ -83,6 +83,8 @@ impl Draw<'_> {
             return;
         }
         let rect = self.pixels(x, y, w, h, r <= 0.);
+        #[cfg(test)]
+        marks::fill(self.canvas, rect);
         let mut p = fill(c);
         if r > 0. {
             self.canvas.draw_round_rect(rect, r, r, &p);
@@ -122,6 +124,8 @@ impl Draw<'_> {
             return;
         }
         let rect = self.pixels(x, y, w, h, false);
+        #[cfg(test)]
+        marks::fill(self.canvas, rect);
         let colors = [argb(top), argb(bottom)];
         let mut p = fill(top);
         p.set_anti_alias(false)
@@ -295,6 +299,7 @@ impl Draw<'_> {
     pub fn measure_bold(&self, label: &str, size: f32) -> f32 {
         self.font(size, true).measure_str(label, None).0
     }
+    #[cfg_attr(test, track_caller)]
     fn label(&self, x: f32, y: f32, size: f32, label: &str, color: u32, anchor: f32, bold: bool) {
         let font = self.font(size, bold);
         let x = if anchor == 0. {
@@ -317,20 +322,39 @@ impl Draw<'_> {
             label,
             color,
         );
+        #[cfg(test)]
+        marks::text(self.canvas, &font, (self.px(x), base / self.sy), label);
         self.canvas
             .draw_str(label, (self.px(x), base / self.sy), &font, &fill(color));
     }
+    #[cfg_attr(test, track_caller)]
     pub fn text(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
         self.label(x, y, size, t, c, 0., false)
     }
+    #[cfg_attr(test, track_caller)]
     pub fn center(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
         self.label(x, y, size, t, c, 0.5, false)
     }
+    #[cfg_attr(test, track_caller)]
     pub fn right(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
         self.label(x, y, size, t, c, 1., false)
     }
+    #[cfg_attr(test, track_caller)]
     pub fn bold(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
         self.label(x, y, size, t, c, 0., true)
+    }
+    /// Whether a line of text at this height is in view as a whole. Half a
+    /// line at the edge of what scrolls is of no use.
+    pub fn whole(&self, y: f32, size: f32) -> bool {
+        let half = size * 0.55;
+        let seen = self.canvas.local_clip_bounds();
+        seen.is_some_and(|r| y - half >= r.top && y + half <= r.bottom)
+    }
+    /// What comes next may lie over all that is drawn so far, as a list or a
+    /// question does. Only the tests ask.
+    pub fn over(&mut self) {
+        #[cfg(test)]
+        marks::over();
     }
     /// The line where typed text goes. An input method opens beside it.
     pub fn caret(&mut self, x: f32, y: f32, h: f32) {
@@ -377,6 +401,9 @@ pub fn draft(
     Some(caret)
 }
 
+#[cfg(test)]
+#[path = "paint/marks.rs"]
+pub mod marks;
 /// Lets a test see how readable every text is where it was really drawn.
 #[cfg(test)]
 pub mod audit {

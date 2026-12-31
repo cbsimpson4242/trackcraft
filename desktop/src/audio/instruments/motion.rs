@@ -555,11 +555,6 @@ impl Desk {
         let v = self.place.max(0.).ceil() as i64;
         self.view.go_on(v);
     }
-    /// Where the playhead is, as a share of the zone.
-    #[cfg(test)]
-    pub fn share(&self) -> f64 {
-        self.view.place(self.place) / self.view.len().max(1) as f64
-    }
     fn chance(&mut self) -> f32 {
         self.count = self.count.wrapping_add(1);
         spread(hash(self.seed, self.count))

@@ -605,9 +605,18 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
     if crate::audio::curves::places::modulator_limits(m).is_some() {
         end = curves::opener(d, v, end, y + 2.) - 8.;
     }
-    let note = fit(d, m.kind.about(), 10., end - x - used - 1.);
-    d.right(end, y + 11., 10., &note, DIM);
-    let (l, t, r, b) = (x + 10., y + 24., x + w - 10., y + h - 9.);
+    // Beside the name, or in a line of its own below it.
+    let (note, beside) = (m.kind.about(), end - x - used - 1.);
+    let below = d.measure(note, 9.) > beside;
+    if below {
+        let (note, size) = snug(d, note, 10., w - 18.);
+        d.text(x + 9., y + 26., size, &note, DIM);
+    } else {
+        let (note, size) = snug(d, note, 10., beside);
+        d.right(end, y + 11., size, &note, DIM);
+    }
+    let top = if below { 37. } else { 24. };
+    let (l, t, r, b) = (x + 10., y + top, x + w - 10., y + h - 9.);
     // A follower has a meter of what it hears beside its trail.
     let l = l + more::meter(d, v, m, (l, t, r - l, b - t), c);
     let (pw, ph) = (r - l, b - t);

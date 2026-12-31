@@ -444,6 +444,8 @@ impl Studio {
             Action::Seek | Previous | Next | ScrollUp | ScrollDown => page("page.arranger".into()),
             Action::Resize => command("view.dock-shorter"),
             Action::Project(_) => page("page.tabs".into()),
+            Action::Pins(pins::Part::Button(i)) => of_command(i as usize),
+            Action::Pins(_) => page("panel.pins".into()),
             Action::Start(part) => match part.command() {
                 Some(id) => command(id),
                 None => page("page.start".into()),

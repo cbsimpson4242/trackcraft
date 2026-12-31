@@ -607,7 +607,7 @@ case " $* " in
     ;;
 esac
 "#;
-    fs::write(&path, text)?;
+    crate::audio::tests::write_program(&path, text.as_bytes())?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
     Ok(path)
 }

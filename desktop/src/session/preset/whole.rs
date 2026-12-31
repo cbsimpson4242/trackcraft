@@ -13,7 +13,6 @@ use crate::{
         catalog::usual::{Kind, New},
         mixed,
         folders::Place,
-        heard::Listens,
         piece::Keep,
     },
 };

@@ -30,8 +30,6 @@ pub(super) enum View {
     Devices,
     /// The list of settings to automate.
     Settings,
-    /// A list in the panel below that has several pages.
-    Pages,
     /// The palette and the list of shortcuts.
     Overlay,
     /// The list of settings that notes and events can have curves for.
@@ -54,7 +52,7 @@ impl View {
         self as u32
     }
     fn of(n: u32) -> Self {
-        const ALL: [View; 18] = [
+        const ALL: [View; 17] = [
             View::Lanes,
             View::Heads,
             View::Notes,
@@ -65,7 +63,6 @@ impl View {
             View::Side,
             View::Devices,
             View::Settings,
-            View::Pages,
             View::Overlay,
             View::Curves,
             View::Help,
@@ -217,12 +214,6 @@ impl Studio {
                 if n != 0 {
                     let _ = self.curve_part(envelope::Part::Turn(n), 1);
                 }
-            }
-            View::Pages => {
-                // Sideways or up, whichever it is more of.
-                let by = if dx.abs() > dy.abs() { dx } else { dy };
-                let n = whole(&mut self.touch.view.rest.1, -by, 150.);
-                self.library_turn(n);
             }
             View::Curves => {
                 let n = whole(&mut self.touch.view.rest.1, -dy, 22.);

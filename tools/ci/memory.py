@@ -4,6 +4,10 @@
 A machine that runs out of memory answers nobody any more: it is lost, and the
 log of its job with it. So the suite is ended a little before that, and the job
 fails with a log that says what happened.
+
+What several programs share, such as their libraries, is counted once for each of
+them, so many small programs at once look larger than they are. Whether the
+suite is ended goes by what is left on the machine, where it counts once.
 """
 import os
 from pathlib import Path

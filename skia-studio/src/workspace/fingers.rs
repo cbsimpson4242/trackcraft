@@ -136,17 +136,3 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Around => "Close the ring",
     }
 }
-/// The file that a finger carries out of the library, above that finger.
-pub(super) fn carried(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
-    let Some(c) = v.studio.touch_carries().filter(|_| v.studio.touch_here()) else {
-        return;
-    };
-    let name = c.path.file_name().unwrap_or_default().to_string_lossy();
-    let name = fit(d, &name, 12., 260.);
-    let tw = d.measure(&name, 12.) + 24.;
-    let x = d.px((c.at.0 - tw / 2.).clamp(8., (w - tw - 8.).max(8.)));
-    let y = d.py((c.at.1 - 64.).max(8.));
-    d.bezel(x - 1., y - 1., tw + 2., 32., 6., INK, INK);
-    d.bezel(x, y, tw, 30., 5., HOT, PANEL);
-    d.center(x + tw / 2., y + 15., 12., &name, TEXT);
-}

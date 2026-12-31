@@ -12,7 +12,6 @@
 //! dynamics, fader; for a bus it is inputs, effects, sidechain dynamics,
 //! fader. "Pre" taps sit just before the fader. Mute silences every tap. Solo
 //! silences what is not needed to hear the soloed channels, but never a key.
-#![allow(dead_code)] // Classic loads and plays routings but has no editor.
 use super::{
     before::{self, Heard},
     automation::{self, crossing, follow, Curve, Line, Owner, Param, Visit, TICK},
@@ -28,7 +27,6 @@ use super::{
 use crate::audio::exact::Exact;
 use crate::session::{Bpm, Rate, Section, Session};
 use anyhow::{ensure, Context, Result};
-#[allow(unused_imports)] // Classic has no crossfader.
 pub use master::{Law, Master, Side};
 use serde::{Deserialize, Serialize};
 use std::{

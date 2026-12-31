@@ -16,7 +16,6 @@
 //!   uses which channel.
 //! - `loopback` measures a round trip, `silent` counts gaps, and `checkup` reads
 //!   what the system says about itself.
-#![allow(dead_code)] // Classic opens its own streams and has none of this.
 use super::*;
 use std::collections::BTreeMap;
 

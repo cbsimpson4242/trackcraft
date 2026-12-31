@@ -33,6 +33,7 @@ impl Studio {
     fn hint_target(&self) -> Option<Action> {
         let g = &self.desk.help;
         let busy = self.overlay()
+            || self.pins_held().is_some()
             || self.entering()
             || self.desk.explain
             || self.drag.is_some()

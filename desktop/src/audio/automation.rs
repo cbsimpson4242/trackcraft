@@ -20,7 +20,6 @@
 //! line is told what its track plays, reads the launched clip's own curve and
 //! goes back to the track's between clips. A printed performance has the same
 //! clips in the arrangement, whose curves `laid` puts in the same places.
-#![allow(dead_code)] // Classic plays curves but only edits the gain envelope.
 use super::{
     instruments,
     master::Master,
@@ -643,7 +642,6 @@ enum Unit {
     Ratio,
     Semitones,
     Cents,
-    Number,
     Whole,
     Tempo,
     /// Up or down by a part of the whole range, or by so many steps.
@@ -788,7 +786,6 @@ impl Scale {
             Unit::Ratio => format!("{v:.1}:1"),
             Unit::Semitones => format!("{v:+.1} st"),
             Unit::Cents => format!("{:+.0} ct", v),
-            Unit::Number => format!("{v:.3}"),
             Unit::Whole => format!("{v:.0}"),
             Unit::Tempo => format!("{v:.2} BPM"),
             Unit::Offset => relative::offset(v),
@@ -2255,6 +2252,7 @@ impl<'a> Curves<'a> {
     pub fn iter(self) -> impl Iterator<Item = &'a Curve> {
         self.0.iter().chain(self.1)
     }
+    #[cfg(test)]
     pub fn len(self) -> usize {
         self.0.len() + self.1.len()
     }
@@ -2915,6 +2913,7 @@ pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written
 }
 /// Split curves at a bounce's tap: what is printed, and what the new track's
 /// mixer strip takes over.
+#[cfg(test)]
 pub fn printed(curves: &[Curve]) -> (Vec<Curve>, Vec<Curve>) {
     curves.iter().cloned().partition(|c| !c.param.strip())
 }

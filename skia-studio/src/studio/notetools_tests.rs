@@ -458,7 +458,7 @@ fn steps_come_from_a_midi_keyboard() -> Result<()> {
     let bytes: &[u8] = &[
         0x90, 72, 100, 0x90, 76, 90, 0x80, 72, 64, 0x80, 76, 64, 0x90, 74, 80, 0x80, 74, 64,
     ];
-    a.set_midi_input(MidiInput::start("Test".into(), bytes)?);
+    a.set_midi_input(MidiInput::start(bytes)?);
     let deadline = Instant::now() + Duration::from_secs(10);
     while notes(&a).len() < 6 {
         assert!(Instant::now() < deadline, "{:?}", notes(&a));

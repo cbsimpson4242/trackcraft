@@ -555,6 +555,7 @@ impl Session {
         let c = t.lane.clips.get(j).context("Select a clip first")?;
         let turn = c.reel.as_ref().and_then(|r| r.repeat);
         let mut next = match what {
+            #[cfg(test)]
             Looping::Ticks(..) => return Ok(false),
             Looping::Off if turn.is_none() => return Ok(true),
             Looping::Shown if turn.is_some() => return Ok(true),

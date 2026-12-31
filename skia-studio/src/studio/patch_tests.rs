@@ -924,8 +924,8 @@ fn patch(a: &Studio) -> &Patch {
 }
 fn type_in(a: &mut Studio, k: Key, text: &str) -> Result<()> {
     a.patch_key(k, false)?;
-    assert!(a.patch_typing() && a.library_typing());
-    a.library_text(text)?;
+    assert!(a.patch_typing() && a.typing());
+    a.type_text(text)?;
     a.patch_key(Key::Accept(false), false)
 }
 

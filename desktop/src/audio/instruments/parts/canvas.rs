@@ -42,9 +42,6 @@ pub struct Converted {
     pub fewer: bool,
 }
 impl Converted {
-    pub fn heir(&self, id: &str) -> Option<&Heir> {
-        self.heirs.iter().find(|h| h.id == id)
-    }
 }
 
 struct Bench {

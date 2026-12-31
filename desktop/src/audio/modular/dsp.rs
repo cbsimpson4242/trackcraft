@@ -449,9 +449,6 @@ impl Table {
         }
         Self { waves, level }
     }
-    pub fn frames(&self) -> usize {
-        self.waves.len()
-    }
     /// How many numbers it takes.
     pub fn size(&self) -> usize {
         let banks = self.waves.iter().chain(self.level.iter().flatten());

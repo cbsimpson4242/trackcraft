@@ -40,7 +40,7 @@ impl Grain {
         }
     }
     /// Cents of one step.
-    pub(super) fn step(self) -> i32 {
+    pub(in crate::studio) fn step(self) -> i32 {
         match self {
             Self::Key | Self::Semitone => 100,
             Self::Half => 50,

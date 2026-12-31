@@ -100,7 +100,6 @@ impl Graph {
         self.pool.as_ref().map_or(1, Pool::threads)
     }
 }
-#[allow(dead_code)] // Classic has no setting for it.
 impl Playback {
     /// How hard the engine works. The window looks here again and again.
     pub fn load(&self) -> &Load {

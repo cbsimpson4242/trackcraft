@@ -225,13 +225,11 @@ fn scene(e: &Launch) -> Scene {
 
 /// What the automation clips of the launcher do to a setting, for whoever shows
 /// where it is.
-#[allow(dead_code)] // Classic shows no settings while clips play.
 pub struct Shown {
     pub owner: Owner,
     pub param: Param,
     cover: Cover,
 }
-#[allow(dead_code)]
 impl Shown {
     pub fn new(owner: Owner, param: Param, seed: u32) -> Self {
         Self {

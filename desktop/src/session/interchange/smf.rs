@@ -4,7 +4,7 @@
 //! sound. `midi.rs` keeps the plain reader and writer for single sequences.
 use super::{
     super::{
-        expression::{Lane as Move, Trail, LIFE},
+        expression::{Lane as Move, Trail},
         mpe::{Channels, Resolver, Spreader, Use, Zone, Zones},
         notefx::Plan,
         *,
@@ -664,6 +664,7 @@ fn message_in(c: &mut Channel, at: f64, m: LiveMidi, report: &mut Report) {
 /// Read a file as tracks. With `tempo`, they keep the file's tempo map, which
 /// the project has to take over with them. Otherwise notes move to the beats
 /// of `s`.
+#[cfg(test)]
 pub fn read(
     path: &Path,
     s: &Session,

@@ -1200,7 +1200,7 @@ impl Studio {
     fn grid_name(&mut self) -> Result<()> {
         let slot = !self.live.head || self.live.bus.is_some();
         ensure!(!slot || self.cue_on().is_some(), "This slot is empty");
-        self.library_open(4)
+        self.launch_name_open()
     }
     /// The name being edited: of the focused scene, or of the clip in a slot.
     pub(super) fn grid_label(&self) -> (Option<usize>, usize, String) {

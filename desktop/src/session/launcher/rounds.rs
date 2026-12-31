@@ -4,7 +4,7 @@
 //! what is shown is what will be heard without the engine having to say more
 //! than that a clip was launched.
 use super::{boundary, settle, Cue, Lap, Motion, Quantum};
-use crate::session::{follow, tempo, Rate, Section};
+use crate::session::{follow, tempo, Section};
 
 /// Waits that a changed setting is followed through at most.
 const PASSED: usize = 1024;
@@ -145,7 +145,7 @@ impl Wait {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{launcher::After, Clip, Marker, Session};
+    use crate::session::{launcher::After, Clip, Marker, Rate, Session};
 
     fn clip(len: u64, change: impl FnOnce(&mut Cue)) -> Clip {
         let mut c = Clip {

@@ -44,7 +44,7 @@ impl Deck {
         let mut app = Studio::from_session(s, "Test".into());
         app.looping = false;
         app.live.desk = Some(vec![]);
-        app.set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        app.set_midi_input(MidiInput::start(std::io::empty())?);
         let id = app.control.ports.with_role(|r| r.notes)[0].clone();
         let ways = app.sync.prefs.ports.entry(id).or_default();
         ways.from.code = true;

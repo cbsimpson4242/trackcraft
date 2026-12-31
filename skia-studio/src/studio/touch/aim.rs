@@ -65,6 +65,7 @@ pub(super) fn ground(a: Action) -> bool {
         Overlay(spot) => matches!(spot, crate::bridge::Spot::Backdrop | crate::bridge::Spot::Panel),
         Action::Tempo(part) => matches!(part, pace::Part::Graph | pace::Part::Strip),
         Action::Start(part) => matches!(part, start::Part::Panel),
+        Action::Pins(part) => part == pins::Part::Ground,
         Action::Stock(part) => matches!(part, templates::Part::Panel),
         _ => false,
     }
@@ -179,7 +180,6 @@ impl Studio {
             }
             Device(device::Part::Row | device::Part::Open(_)) => What::List(View::Devices),
             Auto(envelope::Part::Pick(_)) => What::List(View::Settings),
-            Tool(_) if self.touch_lists() => What::List(View::Pages),
             Action::Help(help::Part::Panel | help::Part::Link(_) | help::Part::Row(_)) => {
                 What::List(View::Help)
             }
@@ -232,10 +232,6 @@ impl Studio {
             _ => What::Tool(View::None),
         }
     }
-    /// The page of tools has more of them than it shows.
-    fn touch_lists(&self) -> bool {
-        self.library_active()
-    }
 }
 /// It only does something when it is let go.
 fn button(a: Action) -> bool {
@@ -263,6 +259,7 @@ fn button(a: Action) -> bool {
         Action::Start(_) | Action::Stock(_) => true,
         Action::Rows(part) => !matches!(part, rows::Part::Cell(..)),
         Action::Piano(part) => part != piano::Part::Keys,
+        Action::Pins(_) => true,
         Action::Touch(part) => part != Part::Board,
         Device(device::Part::Power(_) | device::Part::Scroll(_)) => true,
         Strip(part) => {

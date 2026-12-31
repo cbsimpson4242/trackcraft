@@ -384,10 +384,10 @@ fn hundreds_of_projects_never_hold_up_the_window() -> Result<()> {
         fs::create_dir_all(p.parent().unwrap())?;
         fs::copy(&first, &p)?;
     }
-    let begun = Instant::now();
+    let (begun, watch) = (Instant::now(), crate::audio::pace::Watch::start());
     h.a.open_start()?;
     // It opens at once, whatever there is to read. The scan has a thread.
-    let opened = begun.elapsed();
+    let opened = watch.elapsed();
     assert!(opened < Duration::from_millis(500), "{opened:?}");
     settle(&mut h.a)?;
     assert_eq!(h.a.front.rows.len(), 600);

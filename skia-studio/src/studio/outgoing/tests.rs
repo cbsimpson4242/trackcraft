@@ -606,6 +606,10 @@ fn the_page_is_worked_with_the_keyboard() -> Result<()> {
     see(&mut a);
     a.focus_panel();
     a.panel.focus = Some(0);
+    key(&mut a, "Tab")?;
+    assert_eq!(a.panel.focus, Some(1));
+    key(&mut a, "Shift+Tab")?;
+    assert_eq!(a.panel.focus, Some(0));
     key(&mut a, "Enter")?;
     let all = files(&finish(&mut a));
     assert!(heard(&all[0]) == part(50_000, 70_000));

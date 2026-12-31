@@ -492,7 +492,6 @@ pub struct Cue {
     /// The knobs of the project, for modulators that read them.
     knobs: player::Knobs,
     reset: Arc<AtomicBool>,
-    stream: Option<Stream>,
     /// Its place on a shared device, with what the callbacks tell.
     plug: Option<(io::rig::Plug, Arc<Stats>)>,
     failed: Arc<AtomicBool>,
@@ -670,7 +669,6 @@ impl Cue {
                 knobs: Default::default(),
                 level: level.clone(),
                 reset: reset.clone(),
-                stream: None,
                 plug: None,
                 failed: Default::default(),
             },
@@ -691,7 +689,6 @@ impl Cue {
     }
     /// Set the note effects that `play` goes through, if they have changed.
     /// Another tempo only makes everything go on faster or slower.
-    #[allow(dead_code)] // Classic has no note effects.
     pub fn effects(&mut self, chain: &Chain, seed: u64, bpm: impl Into<Bpm>) {
         self.tempo.store(bpm.into().micros() as u32, Relaxed);
         while self.used.pop().is_ok() {}
@@ -715,7 +712,6 @@ impl Cue {
     }
     /// Play a track's own instrument from here on, at its place in the mix.
     /// Returns false if it has none that can, and the plain tone is heard.
-    #[allow(dead_code)] // Classic only has the tone.
     pub fn voice(&mut self, t: Option<&session::Track>, master: f32) -> Result<bool> {
         while self.spent.pop().is_ok() {}
         if let Some(lane) = t.map(|t| &t.lane) {
@@ -741,14 +737,12 @@ impl Cue {
         Ok(self.voicing.is_some())
     }
     /// Where the knobs of the project are.
-    #[allow(dead_code)]
     pub fn turn(&self, globals: &session::globals::Globals) {
         for (i, knob) in self.knobs.iter().enumerate() {
             knob.store(globals.value(i).to_bits(), Relaxed);
         }
     }
     /// Hear a message as the selected track's instrument would get it.
-    #[allow(dead_code)]
     pub fn play(&mut self, event: LiveMidi) -> Result<()> {
         self.push(event, true)
     }
@@ -770,7 +764,6 @@ impl Cue {
         self.failed.load(Relaxed) || self.plug.as_ref().is_some_and(lost)
     }
     /// Play on a shared device, where its cue is heard.
-    #[allow(dead_code)] // Classic opens a stream of its own.
     pub fn through(rig: &io::Rig, own: Rate) -> Result<Self> {
         let (mut cue, keys) = Self::pair(rig.output()?.rate, own);
         // Nothing comes out of the queue, only the keys are heard.
@@ -780,43 +773,6 @@ impl Cue {
         let stats = speaker.stats.clone();
         let plug = rig.play(speaker, vec![io::Feed::Cue], false, vec![])?;
         cue.plug = Some((plug, stats));
-        Ok(cue)
-    }
-    #[allow(dead_code)] // The Studio shares one device.
-    pub fn open(config: &AudioConfig, own: Rate) -> Result<Self> {
-        let (d, c, fmt) = device(false, config)?;
-        let (mut cue, keys) = Self::pair(c.sample_rate.0, own);
-        fn build<T: SizedSample + FromSample<f32>>(
-            d: &Device,
-            c: &StreamConfig,
-            mut keys: Reader,
-            failed: Arc<AtomicBool>,
-        ) -> Result<Stream> {
-            let channels = c.channels as usize;
-            Ok(d.build_output_stream(
-                c,
-                move |data: &mut [T], _| {
-                    keys.drain();
-                    for frame in data.chunks_exact_mut(channels) {
-                        let sound = keys.frame();
-                        frame.fill(T::from_sample(0f32));
-                        for (y, x) in frame.iter_mut().zip(sound) {
-                            *y = T::from_sample(x.clamp(-1., 1.));
-                        }
-                    }
-                },
-                move |_| failed.store(true, Relaxed),
-                None,
-            )?)
-        }
-        let fail = cue.failed.clone();
-        let stream = match fmt {
-            SampleFormat::F32 => build::<f32>(&d, &c, keys, fail),
-            SampleFormat::I16 => build::<i16>(&d, &c, keys, fail),
-            _ => build::<i32>(&d, &c, keys, fail),
-        }?;
-        stream.play()?;
-        cue.stream = Some(stream);
         Ok(cue)
     }
 }

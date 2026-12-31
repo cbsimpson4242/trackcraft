@@ -226,7 +226,6 @@ impl Studio {
         self.tab == Tab::Tools(6)
             && self.hosted.open
             && self.panel.browser.is_none()
-            && !self.library_active()
             && !self.now.session.tracks.is_empty()
     }
     /// The plug-ins of the channel that the sound pages are for.

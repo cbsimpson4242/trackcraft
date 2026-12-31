@@ -674,6 +674,12 @@ impl Studio {
 #[path = "help/number_tests.rs"]
 mod number_tests;
 #[cfg(test)]
+#[path = "help/figure_tests.rs"]
+mod figure_tests;
+#[cfg(test)]
+#[path = "help/key_tests.rs"]
+mod key_tests;
+#[cfg(test)]
 #[path = "help/text_tests.rs"]
 mod text_tests;
 #[cfg(test)]

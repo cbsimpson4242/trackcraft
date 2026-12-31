@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 use crate::bridge::Tool;
+/// How many workspaces can be stored.
+pub(super) const STORED: usize = 4;
 #[derive(Default)]
 pub(super) struct Settings {
     slot: usize,
@@ -160,7 +162,7 @@ impl Studio {
                 self.start = a.frame.saturating_sub(self.span / 2);
             }
             7 => self.action(Snap)?,
-            8 => self.timeline.slot = (self.timeline.slot as i32 + d).rem_euclid(4) as usize,
+            8 => self.timeline.slot = (self.timeline.slot as i32 + d).rem_euclid(STORED as i32) as usize,
             9 => {
                 self.save_profile(&self.profile()?)?;
                 self.status = format!(

@@ -89,6 +89,10 @@ pub fn frame(
     if v.piano.panel {
         piano::draw(d, v, 0., end, w, PIANO);
     }
+    if v.studio.pins_room() > 0. {
+        let piano = if v.piano.panel { PIANO } else { 0. };
+        pins::draw(d, v, w, end + piano);
+    }
     if touch {
         let y = h - 2. * DECK;
         pads(d, v, w, y);
@@ -99,10 +103,13 @@ pub fn frame(
     let whole = h;
     let h = if touch { h - 2. * DECK } else { h };
     let strip = v.studio.touch_strip();
+    d.over();
     curves::draw(d, v, w, h - strip);
+    d.over();
     browser::over(d, v, w, h - v.studio.touch_floor());
     // The help points at things in the panes, which are found by their hits.
     d.hits.splice(0..0, seen.iter().copied());
+    d.over();
     help::draw(d, v, w, h);
     d.hits.drain(..seen.len());
     // A key for the other hand stays within reach over all of these.
@@ -116,17 +123,23 @@ pub fn frame(
     d.canvas.scale((zoom, zoom));
     let (sx, sy) = (d.sx, d.sy);
     (d.sx, d.sy) = (sx * zoom, sy * zoom);
+    d.over();
     entry::draw(d, v, w / zoom, h / zoom);
+    d.over();
+    dialog::draw(d, v, w / zoom, h / zoom);
+    d.over();
     comment::draw(d, v, w / zoom, h / zoom);
+    d.over();
     palette::draw(d, v, w / zoom, h / zoom);
     (d.sx, d.sy) = (sx, sy);
     d.canvas.restore();
     for h in &mut d.hits[first..] {
         (h.x, h.y, h.w, h.h) = (h.x * zoom, h.y * zoom, h.w * zoom, h.h * zoom);
     }
+    d.over();
     notice::draw(d, v, w, end);
     // Fingers are above everything, in this layout as in the others.
-    fingers::carried(d, v, w);
+    d.over();
     radial::ring(d, v, w, whole);
 }
 fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, k: Option<usize>) {
@@ -230,14 +243,24 @@ fn above(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     // Where the song is, and what the program says.
     let room = end - x - 16.;
     if room > 90. {
-        d.bold(x + 8., 17., 15., &bars(v, v.cursor), TEXT);
         let text = if v.status.is_empty() {
             v.title
         } else {
             v.status
         };
-        let text = fit(d, text, 11., room);
-        d.text(x + 8., 37., 11., &text, MID);
+        let at = bars(v, v.cursor);
+        if d.measure(text, 10.) <= room {
+            d.bold(x + 8., 17., 15., &at, TEXT);
+            let (text, size) = snug(d, text, 11., room);
+            d.text(x + 8., 37., size, &text, MID);
+        } else {
+            // In two lines, and what is left over goes as ever.
+            d.bold(x + 8., 13., 13., &at, TEXT);
+            let lines = palette::wrap(d, text, 10., room);
+            d.text(x + 8., 29., 10., &lines[0], MID);
+            let rest = fit(d, &lines[1..].join(" "), 10., room);
+            d.text(x + 8., 41., 10., &rest, MID);
+        }
     }
 }
 /// Keys, for everything that needs an exact pointer or a second button.

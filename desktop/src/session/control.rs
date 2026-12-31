@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 pub mod strips;
 pub mod tags;
-#[allow(unused_imports)] // Classic has no pages for tracks.
 pub use strips::{Strip, Whose};
 
 /// Most mappings in one place.

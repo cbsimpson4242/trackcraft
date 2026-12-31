@@ -2,7 +2,6 @@
 //! Where things start in a recording, how fast it goes, and where its bars
 //! begin. Work is done in fixed chunks of a source and kept, so any clip of
 //! that source, at any sensitivity, reuses it.
-#![allow(dead_code)] // Classic offers only part of this.
 use super::*;
 use std::{
     collections::HashMap,

@@ -230,10 +230,8 @@ fn the_page_has_every_setting_and_keeps_it() -> Result<()> {
     assert!(a.entering());
     assert!(a.split_program_set("/nowhere/at/all").is_err());
     let path = a.dir.path().join("copies");
-    fs::write(
-        &path,
-        "#!/bin/sh\nin=$1; out=$2; shift 2; for n; do cp \"$in\" \"$out/$n.wav\"; done\n",
-    )?;
+    let text = "#!/bin/sh\nin=$1; out=$2; shift 2; for n; do cp \"$in\" \"$out/$n.wav\"; done\n";
+    crate::audio::tests::write_program(&path, text.as_bytes())?;
     assert!(a.split_program_set(&path.to_string_lossy()).is_err());
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;

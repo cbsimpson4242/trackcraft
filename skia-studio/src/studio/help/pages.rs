@@ -23,7 +23,6 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
         Sheet::Settings => "page.settings",
         Sheet::Display => "page.display-system",
         Sheet::Exchange => "page.exchange",
-        Sheet::Library => "page.library",
         Sheet::Takes => "page.takes",
         Sheet::Recording => "page.recording",
         Sheet::Clip => "page.clip",
@@ -121,7 +120,6 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Drawn => "page.modulation",
         Context::Assigning => "panel.assigning",
         Context::ZoneMap | Context::Sample => "page.sampler",
-        Context::Library => "page.library",
         Context::Sheet(sheet) => of_sheet(sheet),
         Context::Text => "panel.text",
         Context::Comment => "panel.comment",
@@ -133,6 +131,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Modules => "panel.modules",
         Context::List => "panel.palette",
         Context::Tree => "page.device-list",
+        Context::Pins => "panel.pins",
         Context::Help | Context::Manual => "guide.help",
     }
 }
@@ -229,6 +228,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.exchange", "file.exchange"),
     ("page.files-out", "go.files-out"),
     ("page.windows", "window.panels"),
+    ("panel.pins", "pins.focus"),
     ("page.displays", "display.choose"),
     ("page.browser", "file.library"),
     ("panel.browser-window", "browser.popup"),

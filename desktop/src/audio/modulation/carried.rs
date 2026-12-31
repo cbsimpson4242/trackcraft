@@ -114,7 +114,6 @@ pub fn extended(s: &Session, owner: Owner) -> Option<Cow<'_, Modulators>> {
 
 /// The settings that notes and events of a track move, in the order in which
 /// the engine shows them behind its own modulators, and how far they go.
-#[allow(dead_code)] // Classic draws no rings.
 pub fn settings(s: &Session, owner: Owner) -> Vec<(Param, f32)> {
     let own = super::all(s, owner).map_or(0, |all| all.list.len());
     let all = extended(s, owner);

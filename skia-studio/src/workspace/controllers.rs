@@ -36,7 +36,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, p: &Panel, w: f32, y: f32, h:
     let left = w - side;
     tiles(d, v, left, y, h, LEAST, 1);
     let (x, y, w, h) = (left - 2., y + 8., side - 10., h - 16.);
-    card(d, x, y, w, h, &fit(d, &p.title, 11., w - 24.));
+    card(d, x, y, w, h, &p.title);
     let (x, room, end) = (x + 12., w - TAG - 34., y + h - 8.);
     let mut at = y + 28.;
     let lines = |d: &Draw<'_>, r: &Told, most: usize| -> Vec<String> {

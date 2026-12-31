@@ -5,7 +5,6 @@ use crate::audio::exact::Exact;
 
 /// Where these begin in `NAMES`.
 pub const FIRST: usize = flavours::FIRST + flavours::NEW.len();
-pub const FOLD_KICK: usize = FIRST;
 #[rustfmt::skip]
 pub const NEW: [Model; 1] = [
     model(48., 520., 1.27, [("Sweep", 50.), ("Fold", 50.), ("Fold time", 40.), ("Drive", 20.), ("Rumble", 35.), ("Grit", 25.)]),

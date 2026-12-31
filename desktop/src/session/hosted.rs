@@ -4,7 +4,7 @@
 use super::*;
 use crate::audio::{
     automation::Owner,
-    plugins::{self, Opened, Plugin, Store},
+    plugins::{self, Plugin, Store},
     routing::{self, Key, Output},
     sound, wavetable,
 };
@@ -253,14 +253,22 @@ impl Session {
     /// the names of those that were on.
     pub fn hold_plugins(&mut self) -> Vec<String> {
         let mut out = vec![];
-        let mut waits = |p: &mut Plugin, on: bool| {
+        self.switch_plugins(&mut |p, on| {
             let held = on && !p.approved();
             if held {
                 p.held = true;
                 out.push(p.name());
             }
             on && !held
-        };
+        });
+        out
+    }
+    /// Switch off every plug-in, for listening to a project that somebody sent.
+    pub fn rest_plugins(&mut self) {
+        self.switch_plugins(&mut |_, _| false);
+    }
+    /// Decide for each plug-in, which is on or off now, whether it stays on.
+    fn switch_plugins(&mut self, waits: &mut dyn FnMut(&mut Plugin, bool) -> bool) {
         fn walk(list: &mut [sound::Module], waits: &mut dyn FnMut(&mut Plugin, bool) -> bool) {
             for m in list {
                 if let Some(p) = &mut m.hosted {
@@ -277,13 +285,12 @@ impl Session {
                 if let Some(p) = &mut l.plugin {
                     l.bypass = !waits(p, !l.bypass);
                 }
-                walk(&mut l.sound.modules, &mut waits);
+                walk(&mut l.sound.modules, waits);
             });
         }
         for b in &mut self.routing.buses {
-            walk(&mut b.effects.modules, &mut waits);
+            walk(&mut b.effects.modules, waits);
         }
-        out
     }
     /// Switch one plug-in on or off.
     pub fn power_plugin(&mut self, seat: Seat, on: bool) -> Result<()> {
@@ -462,10 +469,6 @@ impl Renamed<'_> {
     fn track(&self, id: u16) -> Option<u16> {
         (self.track)(id).or(self.home.then_some(id))
     }
-    /// Side-chains of a sound that was copied go on listening to the copies.
-    pub fn sound(&self, p: &mut sound::Patch) {
-        taps_mut(p, &mut |t| self.tap(t));
-    }
     fn tap(&self, place: &mut Option<plugins::Tap>) {
         let Some(tap) = place else { return };
         let new = match tap.key {
@@ -584,8 +587,4 @@ pub fn keys(p: &sound::Patch) -> Vec<plugins::Tap> {
         }
     }
     out
-}
-/// What an older project knows of its plug-in is less than there is to know.
-pub fn known(p: &Plugin) -> bool {
-    *p.has() != Opened::default()
 }

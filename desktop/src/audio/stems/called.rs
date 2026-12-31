@@ -20,7 +20,6 @@ pub(super) struct Stem {
 }
 /// The files as they would be, with a mark on those that share a name. Nothing
 /// of it is on the disk.
-#[allow(dead_code)] // Classic has no names to choose.
 pub fn names(session: &Session, spec: &Spec, labels: &Labels) -> Result<Vec<Planned>> {
     Ok(listed(session, spec, labels)?
         .into_iter()

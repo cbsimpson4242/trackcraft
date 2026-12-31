@@ -93,7 +93,6 @@ pub(super) struct Vocoder {
     /// Treble and bass of the input, to tell hiss from voice.
     parts: [f32; 3],
     last: [f32; 4],
-    pub shown: f32,
 }
 impl Vocoder {
     pub fn new(p: &[f32]) -> Self {
@@ -108,7 +107,6 @@ impl Vocoder {
             dice: Dice::new(31),
             parts: [0.; 3],
             last: [f32::NAN; 4],
-            shown: 0.,
         }
     }
 }

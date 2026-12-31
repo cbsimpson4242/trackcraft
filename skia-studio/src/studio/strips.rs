@@ -443,4 +443,4 @@ mod picture_tests;
 pub mod reach_tests;
 #[cfg(test)]
 #[path = "strips/tests.rs"]
-mod tests;
+pub mod tests;

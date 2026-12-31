@@ -332,10 +332,10 @@ fn article(d: &mut Draw<'_>, v: &View<'_>, r: &Reader, x: f32, y: f32, w: f32, h
     let mut hits: Vec<(usize, f32, f32, f32)> = vec![];
     for word in &laid.words {
         let top = y + word.y - from;
-        if top + STEP_Y < y || top > y + h {
+        let (at, cy) = (left + word.x, top + STEP_Y / 2.);
+        if !d.whole(cy, SIZE) {
             continue;
         }
-        let (at, cy) = (left + word.x, top + STEP_Y / 2.);
         match word.style {
             Style::Body => d.text(at, cy, SIZE, &word.text, TEXT),
             Style::Quiet => d.text(at, cy, 11., &word.text, MID),
@@ -911,7 +911,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
             frame(d, t.x - 2., t.y - 2., t.w + 4., t.h + 4., HOT);
         }
     }
-    let low = h - v.studio.touch_strip() - if v.piano.panel { PIANO } else { 0. };
+    let low = h - v.studio.touch_strip() - v.studio.pins_room() - if v.piano.panel { PIANO } else { 0. };
     if g.panel.is_some() {
         panel(d, v, w, low);
     }

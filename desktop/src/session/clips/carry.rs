@@ -326,6 +326,7 @@ impl Session {
         Ok(out)
     }
     /// Copy clips right behind all of them.
+    #[cfg(test)]
     pub fn duplicate_clips(&mut self, clips: Picks, linked: bool) -> Result<Vec<(usize, usize)>> {
         let (from, to) = self.clip_span(clips).context("Select a clip first")?;
         self.copy_clips(clips, (to - from) as i64, Some, linked)
@@ -498,10 +499,6 @@ impl Session {
     pub fn unlink_slot(&mut self, track: usize, slot: usize) -> Result<bool> {
         self.bank(track)?;
         self.tracks[track].unlink(Place::Slot(slot))
-    }
-    /// Move a clip between slots and the arrangement: the original goes.
-    pub fn clear_slot(&mut self, track: usize, slot: usize) -> Result<()> {
-        self.put_slot(track, slot, None)
     }
     /// The clip a place on a track names.
     pub fn clip_at(&self, track: usize, p: Place) -> Option<&Clip> {

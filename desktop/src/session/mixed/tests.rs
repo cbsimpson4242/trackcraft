@@ -150,7 +150,7 @@ fn an_earlier_build_refuses_a_mixed_project() -> Result<()> {
     // What the edit list and a clip had before there were mixed tracks.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    #[allow(dead_code)]
+    #[allow(dead_code)] // Only which words it takes matters, not what they hold.
     struct Before {
         #[serde(default)]
         notes: Option<Value>,

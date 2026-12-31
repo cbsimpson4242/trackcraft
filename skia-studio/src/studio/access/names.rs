@@ -413,6 +413,22 @@ impl Studio {
                 Card::new(Role::Tab, name, rooms).chosen(here)
             }
             Action::Project(part) => self.project_card(part)?,
+            Action::Pins(part) => {
+                let rooms = vec![room("pins", Role::Panel, "Pinned commands")];
+                let name = match part {
+                    pins::Part::Button(i) => {
+                        let c = &commands::registry().list[usize::from(i)];
+                        let why = self.command_blocked(i.into());
+                        let why = why.map_or(String::new(), |w| format!("not now, {w}"));
+                        say::list([&*c.name, &why])
+                    }
+                    pins::Part::Add => "Pin a command".into(),
+                    pins::Part::More(true) => "Buttons after these".into(),
+                    pins::Part::More(false) => "Buttons before these".into(),
+                    pins::Part::Ground => return None,
+                };
+                Card::new(Role::Button, name, rooms)
+            }
 
             Select(i) => {
                 let mut rooms = self.track_room(i);
@@ -702,6 +718,7 @@ impl Studio {
                 | Spot::Panel
                 | Spot::Field
                 | Spot::Row(_)
+                | Spot::Pin(_)
                 | Spot::Category(_)
                 | Spot::Shelf
                 | Spot::Button(_)

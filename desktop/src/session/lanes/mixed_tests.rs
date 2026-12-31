@@ -70,7 +70,8 @@ fn clips_of_both_kinds_keep_to_the_rules_of_lanes_as_on_tracks_of_their_own() ->
         let first = &own(&base, kind)[..1];
         // The same song without the other kind on that track.
         let mut alone = base.clone();
-        alone.tracks[0].without(kind.other(), 120.into())?;
+        let other = Kind::ALL[usize::from(kind == Kind::ALL[0])];
+        alone.tracks[0].without(other, 120.into())?;
         let there = own(&alone, kind);
         for (name, edit) in EDITS {
             let what = format!("{name}, {kind:?}");

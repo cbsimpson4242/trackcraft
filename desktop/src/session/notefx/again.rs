@@ -419,7 +419,6 @@ pub(super) fn strike(d: &Device, n: usize) -> Option<f32> {
 }
 
 /// A picture of what a note becomes, without what chance does to it.
-#[allow(dead_code)] // Classic draws none.
 pub fn echoes(d: &Device, bpm: impl Into<Bpm>) -> Vec<Hit> {
     let mut pace = Pace::new(d);
     let least = (CLOSEST * unit(bpm.into())) as Time;
@@ -442,7 +441,6 @@ pub fn echoes(d: &Device, bpm: impl Into<Bpm>) -> Vec<Hit> {
     out
 }
 /// The same for the first sixteen steps of a note that is held.
-#[allow(dead_code)]
 pub fn struck(d: &Device, bpm: impl Into<Bpm>) -> Vec<Hit> {
     use repeats::*;
     let rate = length(d, unit(bpm.into()), TIMING, RATE, TIME).max(1) as f64;
