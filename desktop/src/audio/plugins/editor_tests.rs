@@ -369,7 +369,11 @@ fn an_editor_says_how_it_may_be_resized() -> Result<()> {
         assert!(Instant::now() < end, "{hints:?}");
         thread::sleep(Duration::from_millis(5));
     }
-    assert!(said(&i).contains(&"size 700 520".into()));
+    // The plug-in is told ahead of the desktop, but its answer takes a moment.
+    while !said(&i).contains(&"size 700 520".into()) {
+        assert!(Instant::now() < end, "{:?}", said(&i));
+        thread::sleep(Duration::from_millis(5));
+    }
     i.order(Job::CloseEditor);
     let closed = |w: &[Word]| w.iter().any(|w| matches!(w, Word::News(News::Closed(_))));
     let all = until(&i, closed);
