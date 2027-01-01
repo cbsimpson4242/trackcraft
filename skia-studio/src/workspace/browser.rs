@@ -77,10 +77,12 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         (Key::Auto, "Hear", v.settings.browser.hear),
         (Key::Fit, "In tempo", v.settings.browser.fit),
     ] {
-        let kw = d.measure(label, 10.) + 14.;
+        // As wide while it says "Stop", so that nothing beside it moves.
+        let widest = if k == Key::All { "Stop" } else { label };
+        let kw = d.measure(widest, 10.) + 10.;
         right -= kw;
         small(d, v, k, right, y + 6., kw, label, lit);
-        right -= 4.;
+        right -= 3.;
     }
     if let Some(i) = &b.inside {
         inside::panel(d, v, i, (x, y, PANEL, h), keys);

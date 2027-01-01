@@ -111,6 +111,11 @@ fn what_cannot_be_heard_is_passed_over() -> Result<()> {
 fn every_sound_of_the_sampler_is_heard_without_a_sample() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = open(dir.path())?;
+    // Without clips it plays what fits the category. What swells would hardly be
+    // heard in the short notes of this project.
+    for t in &mut a.now.session.tracks {
+        t.lane.clips.clear();
+    }
     a.browser_panel()?;
     let sampler = crate::audio::instruments::Kind::Sampler;
     a.browser.filter.toggle(Facet::Device, sampler.name());

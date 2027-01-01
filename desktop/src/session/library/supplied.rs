@@ -2,7 +2,7 @@
 //! The sounds that were made to an aim: settings of the devices that the
 //! program has, each with a category, tags and a line that says what it is for.
 //! What came with the program before them stands with the devices themselves and
-//! stays there, see `factory`.
+//! stays there, see `factory`; what is said about it is in `older`.
 //!
 //! They are written down as text in `supplied/text`, one file for each sort of
 //! thing. A line that begins at the margin names a sound:
@@ -27,6 +27,7 @@ use preset::{content::Content, rack::Rack};
 use std::sync::OnceLock;
 
 mod kit;
+pub mod older;
 mod patch;
 mod rows;
 mod tone;

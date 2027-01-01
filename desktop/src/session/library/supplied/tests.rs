@@ -825,6 +825,75 @@ fn each_goes_into_a_project_and_comes_back_to_the_byte() {
     let wrong: Vec<String> = wrong.into_iter().flatten().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+/// What stood in the library before has tags and a line as well, and no line
+/// speaks of something that is not there.
+#[test]
+fn what_was_there_before_is_described_too() {
+    let mut said = older::all().keys().cloned().collect::<BTreeSet<_>>();
+    let mut wrong = vec![];
+    for i in factory::all() {
+        use preset::Kind as K;
+        // A curve and a wavetable show what they are as a picture.
+        if matches!(i.what, What::Device | What::Preset(K::Shape | K::Table)) {
+            continue;
+        }
+        let new = matches!(i.origin, Origin::Factory(factory::Thing::Sound(_)));
+        if new == said.remove(&i.id) {
+            wrong.push(format!("{} is described {} times", i.id, 2 * new as u8));
+        }
+        if i.about.tags.is_empty() || i.about.comment.is_empty() {
+            wrong.push(format!("{} has no tags or no line", i.id));
+        }
+    }
+    wrong.extend(said.iter().map(|x| format!("{x} is not in the library")));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+/// Of an effect among them the words that can be measured are true. `WORDS=1`
+/// prints which ones would be.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn what_is_said_of_the_effects_that_were_there_before_is_true() {
+    let show = std::env::var_os("WORDS").is_some();
+    let told = |t: &str| worth::kept(&Worth::default(), t).is_some();
+    let effects: Vec<(factory::Thing, Item)> = factory::all()
+        .into_iter()
+        .filter_map(|i| match i.origin {
+            Origin::Factory(t @ (factory::Thing::Module(..) | factory::Thing::Row(_))) => {
+                Some((t, i))
+            }
+            _ => None,
+        })
+        .filter(|(_, i)| show || i.about.tags.iter().any(|t| told(t)))
+        .collect();
+    assert!(effects.len() > 130, "{}", effects.len());
+    let found: Vec<Result<Vec<String>>> = each(effects.len(), |n| {
+        let (thing, i) = &effects[n];
+        let w = worth(thing.content()?.rack().context("no devices")?)?;
+        let words = i.about.tags.iter();
+        let words = words.filter_map(|t| Some((t, worth::kept(&w, t)?)));
+        let wrong: Vec<_> = words
+            .filter(|(_, (left, _))| *left < 0.)
+            .map(|(word, (_, x))| format!("{} is not {word}: {x:.2}", i.id))
+            .collect();
+        if show {
+            let all = "brighter darker fuller thinner forward hollow wider narrower even punchy \
+                       softer louder quieter tail echoes moving driven shifted";
+            let all = all.split_whitespace();
+            let all = all.filter_map(|x| Some((x, worth::kept(&w, x)?.0)));
+            let all: Vec<_> = all.filter(|x| x.1 >= 0.3).collect();
+            println!("WORDS {} | {all:.1?}", i.id);
+        }
+        Ok(wrong)
+    });
+    let mut wrong = vec![];
+    for (f, (_, i)) in found.into_iter().zip(&effects) {
+        match f {
+            Ok(w) => wrong.extend(w),
+            Err(e) => wrong.push(format!("{} cannot be measured: {e:#}", i.id)),
+        }
+    }
+    assert!(show || wrong.is_empty(), "{}", wrong.join("\n"));
+}
 /// The library finds each of them by its category, by each of its tags and by a
 /// word of what is said about it.
 #[test]

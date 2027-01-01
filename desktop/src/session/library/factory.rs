@@ -415,11 +415,11 @@ impl Thing {
             _ => String::new(),
         };
         if let Self::Sound(i) = self {
-            about.tags = supplied::all()[i]
-                .tags
-                .iter()
-                .map(|t| (*t).into())
-                .collect();
+            let tags = supplied::all()[i].tags.iter();
+            about.tags = tags.map(|t| (*t).into()).collect();
+        } else if let Some(said) = supplied::older::all().get(&self.id()) {
+            about.comment = said.about.into();
+            about.tags = said.tags.iter().map(|t| (*t).into()).collect();
         }
         let mut i = Item::new(self.id(), Origin::Factory(self), what, about);
         if let Ok(Content::Shape(d)) = &content {
