@@ -357,7 +357,7 @@ impl Studio {
             return;
         };
         if page == 9 {
-            self.grid_tidy();
+            self.grid_follow();
             self.live.chips = self.grid_chips();
         }
         self.panel.tools = if let Some(b) = &self.panel.browser {

@@ -113,8 +113,25 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.track = 0;
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
+/// The launcher with every setting in use, and this page of them.
+fn launching(a: &mut Studio, page: usize) -> Result<()> {
+    use crate::session::launcher::After;
+    a.now.track = 0;
+    a.now.clip = 0;
+    run(a, "launcher.pin")?;
+    a.now.session.edit_slot(0, 0, |c| {
+        c.set_cue(|q| (q.next, q.chance) = (Some(After::Random), 50))
+    })?;
+    a.now.session.launcher.take_bars = 16;
+    a.now.session.launcher.rounds = session::takes::rounds::Rounds::Count(16);
+    a.prefs.set.edits = settings::Edits::Round;
+    a.live.capture = true;
+    run(a, "go.launcher")?;
+    a.live.leaf = page;
+    Ok(())
+}
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 60] = [
+pub const SHOWN: [(&str, Way); 72] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -320,6 +337,33 @@ pub const SHOWN: [(&str, Way); 60] = [
     ("help", |a| run(a, "help.manual")),
     ("browser", |a| keys(a, "Ctrl+B")),
     ("comment", |a| run(a, "comment.track")),
+    ("keys for notes", |a| run(a, "help.notes")),
+    ("keys for audio clips", |a| run(a, "help.audio")),
+    ("keys for curves", |a| run(a, "help.automation")),
+    ("keys for clips and scenes", |a| run(a, "help.launcher")),
+    ("launcher", |a| launching(a, 0)),
+    ("launcher, further settings", |a| launching(a, 1)),
+    ("launcher, last settings", |a| launching(a, 2)),
+    ("launcher, settings of a scene", |a| {
+        launching(a, 0)?;
+        run(a, "launcher.previous-track")
+    }),
+    ("launcher, a slot that records", |a| {
+        launching(a, 0)?;
+        run(a, "launcher.next")?;
+        run(a, "launcher.arm")
+    }),
+    ("keys for patches", |a| run(a, "help.patch")),
+    ("keys for events", |a| {
+        seen(a);
+        run(a, "audio.events")?;
+        seen(a);
+        run(a, "events.help")
+    }),
+    ("keys for event curves", |a| {
+        carrying(a)?;
+        run(a, "curves.help")
+    }),
 ];
 /// The page for the stretch mode of a zone or of a pad.
 fn stretched(a: &mut Studio, zone: bool) -> Result<()> {

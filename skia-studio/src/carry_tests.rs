@@ -84,6 +84,7 @@ struct Said {
     status: String,
     clip: Option<(i32, i32)>,
     steps: usize,
+    half: u64,
 }
 thread_local!(static SAID: RefCell<Said> = RefCell::default());
 
@@ -101,6 +102,10 @@ pub fn tell(app: &Studio, screens: &Screens) {
         if said.steps != steps {
             said.steps = steps;
             println!("STEPS {steps}");
+        }
+        if said.half != app.half() {
+            said.half = app.half();
+            println!("HALF {}", said.half);
         }
         let clip = app
             .hits
