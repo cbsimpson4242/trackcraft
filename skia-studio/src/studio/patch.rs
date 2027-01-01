@@ -14,7 +14,7 @@ use crate::audio::modular::{
 };
 use crate::audio::{io::Jack, wavetable::{supply, Own}};
 use session::preset;
-use std::{collections::HashMap, fs, sync::OnceLock};
+use std::{borrow::Cow, collections::HashMap, fs, sync::OnceLock};
 
 #[path = "patch/gear.rs"]
 mod gear;
@@ -516,6 +516,7 @@ pub enum Pick {
     /// Take the recording, table or connector away again.
     Nothing,
 }
+#[derive(Clone)]
 pub struct Row {
     pub label: String,
     pub side: String,
@@ -540,6 +541,7 @@ enum Ask {
     Title(usize),
 }
 /// A list with a text field that narrows it down.
+#[derive(Clone)]
 pub struct Popup {
     ask: Ask,
     pub title: &'static str,
@@ -556,12 +558,52 @@ pub struct Popup {
     most: f32,
     /// The only family of modules it shows, by its place in `Family::ALL`.
     pub family: Option<usize>,
+    /// The first line of the column with the families that is in sight.
+    pub side: usize,
 }
 impl Popup {
     pub const LINE: f32 = 20.;
     pub const HEAD: f32 = 58.;
     /// Width of the column with the families, where there is one.
-    pub const SIDE: f32 = 118.;
+    pub const SIDE: f32 = 138.;
+    /// The list as it is drawn on a canvas that may have changed its size since
+    /// it was drawn last.
+    pub fn on(&self, was: Area, now: Area) -> Cow<'_, Self> {
+        if was == now {
+            return Cow::Borrowed(self);
+        }
+        let mut p = self.clone();
+        p.fit(now);
+        Cow::Owned(p)
+    }
+    /// Take the place that there is for it on a canvas.
+    fn fit(&mut self, a: Area) {
+        let modules = self.families().is_some();
+        let w = if modules { 300. + Self::SIDE } else { 300. };
+        let h = if modules { 410f32 } else { 330. };
+        let (w, h) = (w.min(a.w), h.min(a.h - 8.).max(Self::HEAD + Self::LINE + 4.));
+        let Area { x, y, .. } = self.area;
+        self.area = Area {
+            x: x.clamp(a.x, (a.x + a.w - w).max(a.x)),
+            // On a canvas lower than one line it reaches over the buttons.
+            y: y.max(a.y + 4.).min(a.y + a.h - h - 4.),
+            w,
+            h,
+        };
+        self.most = h;
+        let pick = self.pick as i32;
+        self.find();
+        self.step(pick);
+    }
+    /// Whether what the marked module does stands above the rows. In a low
+    /// window the rows come first.
+    pub fn tells(&self) -> bool {
+        self.families().is_some() && self.most >= Self::HEAD + 18. + Self::LINE * 2. + 4.
+    }
+    /// How far down the rows begin.
+    pub fn head(&self) -> f32 {
+        Self::HEAD + if self.tells() { 18. } else { 0. }
+    }
     /// Families to choose from, if this is a list of modules.
     pub fn families(&self) -> Option<usize> {
         Canvas::families(self)
@@ -576,7 +618,7 @@ impl Popup {
         }
     }
     pub fn shown(&self) -> usize {
-        (((self.area.h - Self::HEAD - 4.) / Self::LINE) as usize).max(1)
+        (((self.area.h - self.head() - 4.) / Self::LINE) as usize).max(1)
     }
     /// Still without the rows that the project knows.
     fn waits(&self) -> bool {
@@ -646,8 +688,11 @@ impl Popup {
             Some(n) => self.rows.len().max(n + 1),
             None => self.rows.len().max(1),
         };
-        let lines = Self::HEAD + count as f32 * Self::LINE + 6.;
+        let lines = self.head() + count as f32 * Self::LINE + 6.;
         self.area.h = lines.min(self.most);
+        // The chosen family stays in sight.
+        let (at, shown) = (self.family.map_or(0, |f| f + 1), self.shown());
+        self.side = self.side.min(at).max((at + 1).saturating_sub(shown));
     }
     fn step(&mut self, d: i32) {
         let last = self.rows.len().saturating_sub(1) as i32;
@@ -2470,10 +2515,6 @@ impl Canvas {
 
     fn ask(&mut self, ask: Ask, title: &'static str, all: Vec<Row>) {
         let a = self.area;
-        let modules = matches!(ask, Ask::Add(..) | Ask::Into(..) | Ask::Swap(_));
-        let w = if modules { 300. + Popup::SIDE } else { 300. };
-        let h = if modules { 410f32 } else { 330. };
-        let (w, h) = (w.min(a.w), h.min(a.h - 8.).max(100.));
         let (x, y) = match self.pointer.filter(|(x, y)| a.has(*x, *y)) {
             Some(at) => at,
             None => {
@@ -2492,16 +2533,12 @@ impl Canvas {
             rows: vec![],
             pick: 0,
             top: 0,
-            area: Area {
-                x: x.clamp(a.x, (a.x + a.w - w).max(a.x)),
-                y: y.clamp(a.y + 4., (a.y + a.h - h - 4.).max(a.y + 4.)),
-                w,
-                h,
-            },
-            most: h,
+            area: Area { x, y, w: 0., h: 0. },
+            most: 0.,
             family: None,
+            side: 0,
         };
-        popup.find();
+        popup.fit(a);
         self.popup = Some(popup);
     }
     fn ask_add(&mut self, wire: Option<Loose>) {
@@ -2640,10 +2677,11 @@ impl Canvas {
             self.popup = None;
             return false;
         }
-        let row = ((y - popup.area.y - Popup::HEAD) / Popup::LINE).floor();
+        let row = ((y - popup.area.y - popup.head()) / Popup::LINE).floor();
         if let Some(n) = popup.families().filter(|_| x < popup.area.x + Popup::SIDE) {
-            if (0. ..=n as f32).contains(&row) {
-                popup.family = (row as usize).checked_sub(1);
+            let at = popup.side + row.max(0.) as usize;
+            if row >= 0. && (row as usize) < popup.shown() && at <= n {
+                popup.family = at.checked_sub(1);
                 popup.find();
             }
             return false;
@@ -2658,10 +2696,15 @@ impl Canvas {
         popup.pick = i;
         true
     }
-    pub fn popup_wheel(&mut self, up: f32) {
+    pub fn popup_wheel(&mut self, x: f32, up: f32) {
         if let Some(p) = &mut self.popup {
-            let last = p.rows.len().saturating_sub(p.shown());
             let by = (up * 3.).round() as i32;
+            if let Some(n) = p.families().filter(|_| x < p.area.x + Popup::SIDE) {
+                let last = (n + 1).saturating_sub(p.shown());
+                p.side = (p.side as i32 - by).clamp(0, last as i32) as usize;
+                return;
+            }
+            let last = p.rows.len().saturating_sub(p.shown());
             p.top = (p.top as i32 - by).clamp(0, last as i32) as usize;
             p.pick = p.pick.clamp(p.top, p.top + p.shown() - 1);
         }
@@ -3140,7 +3183,11 @@ impl Studio {
             w: h.w,
             h: h.h,
         };
-        std::mem::replace(&mut self.patch.area, area) == area
+        let stays = std::mem::replace(&mut self.patch.area, area) == area;
+        if let Some(p) = self.patch.popup.as_mut().filter(|_| !stays) {
+            p.fit(area);
+        }
+        stays
     }
     /// Before drawing: follow the selected track and collect what it plays.
     pub(super) fn patch_tick(&mut self) {
@@ -3566,7 +3613,7 @@ impl Studio {
         let m = self.midi.roll.mods;
         let c = &mut self.patch;
         match part {
-            Part::Popup => c.popup_wheel(up),
+            Part::Popup => c.popup_wheel(x, up),
             _ if m.ctrl => c.zoom(1.15f32.powf(up), x, y),
             _ if m.shift => c.pan(-up * 60. + across * 60., 0.),
             _ => c.pan(across * 60., -up * 60.),

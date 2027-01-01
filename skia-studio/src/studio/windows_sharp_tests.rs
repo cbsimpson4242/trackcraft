@@ -127,7 +127,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 69] = [
+pub const SHOWN: [(&str, Way); 70] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -326,6 +326,11 @@ pub const SHOWN: [(&str, Way); 69] = [
         run(a, "launcher.arm")
     }),
     ("keys for patches", |a| run(a, "help.patch")),
+    ("modules for a patch", |a| {
+        run(a, "go.patch")?;
+        seen(a);
+        run(a, "patch.add")
+    }),
     ("keys for events", |a| {
         seen(a);
         run(a, "audio.events")?;
