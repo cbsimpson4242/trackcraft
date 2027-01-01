@@ -217,6 +217,24 @@ fn an_input_that_was_late_once_gets_quick_again() -> Result<()> {
     assert!(listening.state.waits.load(std::sync::atomic::Ordering::Relaxed) < 2 * N as i64);
     Ok(())
 }
+/// A card that stops for a while tells what was missed when it is back. The take
+/// needs to know that, and whoever listens goes on with what comes now.
+#[test]
+fn an_input_that_was_gone_is_as_quick_as_before() -> Result<()> {
+    // How loud it is tells which frame it is.
+    const EACH: f32 = 1e-6;
+    let mut p = Player::new(&alone()?, N)?;
+    p.sing(&[0], |i| i as f32 * EACH)?;
+    let p = p.play(160, &[(60, Act::Gone(40))])?;
+    for k in [50, 59, 103, 110, 159] {
+        let at = k * N + N - 1;
+        let behind = at as f32 - p.heard[at][0] / EACH;
+        assert!(behind < (N + 1) as f32, "{behind} frames late in block {k}");
+    }
+    let gap = &p.heard[62 * N..100 * N];
+    assert!(gap.iter().all(|f| f[0] == 0.));
+    Ok(())
+}
 /// The input may run at a rate of its own, and the song may start and stop.
 #[test]
 fn an_input_at_another_rate_never_runs_dry() -> Result<()> {

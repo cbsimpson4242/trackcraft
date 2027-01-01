@@ -51,6 +51,13 @@ fn it_sounds_the_same_at_other_rates_as_well() -> Result<()> {
     }
     Ok(())
 }
+/// Frames on both sides of one that a converter looks at, and some more.
+const NEAR: usize = 128;
+/// Whether the song is over after so many frames of the device.
+fn over(s: &Session, chosen: Rate, start: u64, rate: u32, frames: usize) -> bool {
+    let long = (chosen.long(s.end()) - chosen.long(start)) as f64;
+    (frames + NEAR) as f64 >= long * rate as f64 / chosen.f64()
+}
 /// Plays so many songs at this rate, on a device that has it and on another
 /// one. Returns how often both were the same to the bit.
 fn sounds_the_same(chosen: Rate, seeds: u64) -> Result<usize> {
@@ -75,7 +82,20 @@ fn sounds_the_same(chosen: Rate, seeds: u64) -> Result<usize> {
                 assert_eq!(out.front().map_or(0, |f| f.missed()), 0, "seed {seed}");
                 Ok(all)
             };
-            let (a, b) = (hear(Roll::default())?, hear(live(&[some]))?);
+            let (mut a, mut b) = (hear(Roll::default())?, hear(live(&[some]))?);
+            // Where the song ends the live part goes on, and what sounds in it
+            // rings out. By itself a song is silent from there on.
+            let sounds = |f: &Frame| *f != [0.; 2];
+            let end = a.iter().rposition(sounds).map_or(0, |i| i + 1);
+            if bits_apart(&a, &b).is_some() && over(&s, chosen, start, rate, end) {
+                // A converter hears a little of what comes after.
+                let end = end.saturating_sub(if rate == chosen.hz() { 0 } else { NEAR });
+                let most = |all: &[Frame]| all.windows(2).fold(0f32, |m, w| m.max((w[1][0] - w[0][0]).abs()));
+                let (song, rest) = (most(&b[..end]), most(&b[end - 1..]));
+                assert!(rest <= song.max(carry::FAINT), "seed {seed}: a click of {rest} behind the end, {song} before");
+                a.truncate(end);
+                b.truncate(end);
+            }
             let apart = bits_apart(&a, &b);
             if rate == chosen.hz() {
                 same = apart.is_none();
