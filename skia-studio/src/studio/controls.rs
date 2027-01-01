@@ -726,7 +726,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Track", "Records", "goes back one", "Input, track, bus or port that this track records"),
             ("Track", "Kind", "goes back one", "Whether this track records notes, audio or both at once, a clip of each"),
             ("Track", "Channel", "goes back one", "MIDI channel that this track records"),
-            ("Track", "Heard", "goes back one", "Hear the input always, never, or while it is not in the way"),
+            ("Track", "Heard", "goes back one", "Hear the input, or the keys that you play, always, never, or as the track is armed"),
         ],
     ),
     (
@@ -977,6 +977,10 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Audio return", "Listen", "=", "Hear that input beside the mix. Use headphones"),
             ("Audio return", "Record return", "=", "Play the song and record the instrument to a new track"),
             ("Audio return", "Late by", "", "How late the instrument sounds. Its notes are sent so much earlier"),
+            ("Its part of the keyboard", "Lowest key", "", "The track takes no keys below this one, neither live nor in a recording"),
+            ("Its part of the keyboard", "Highest key", "", "The track takes no keys above this one, neither live nor in a recording"),
+            ("Its part of the keyboard", "Softest", "", "The track takes no keys that are struck softer than this"),
+            ("Its part of the keyboard", "Loudest", "", "The track takes no keys that are struck harder than this"),
         ],
     ),
     (

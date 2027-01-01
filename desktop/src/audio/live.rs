@@ -110,6 +110,8 @@ mod split_tests;
 mod through_tests;
 #[cfg(test)]
 mod stretch_tests;
+#[cfg(test)]
+mod crowd_tests;
 
 /// Which nodes, tracks first and then buses, belong to the live part.
 #[derive(Clone, Debug, Default, PartialEq)]

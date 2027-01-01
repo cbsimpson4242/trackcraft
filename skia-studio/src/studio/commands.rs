@@ -1195,6 +1195,9 @@ fn controllers(r: &mut Rows) {
     }
     r.section("Controllers", Context::Global, 0);
     r.add("midi.panic", &["Ctrl+Shift+P"], "All notes off", "Let go of every note, here and on instruments outside", Call(Studio::panic));
+    r.add("midi.heard", &[], "Next way to hear what you play", "Hear keys on the selected tracks as they are armed, always, or never", Call(Studio::keys_heard_step)).when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
+    r.add("midi.split", &[], "Split the keyboard", "The first of two selected tracks gets the keys below the one you played last, the second the rest, and both are armed", Call(Studio::split_keys)).when(Studio::keys_split_refusal);
+    r.add("midi.whole", &[], "Whole keyboard again", "The selected tracks take every key and every velocity", Call(Studio::whole_keys)).when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
     r.add("remote.next-page", &[], "Next remote page", "Put the eight knobs on the next page of the device, and after those on the pages of the track and the project", Call(|a| a.remote_turn(1))).when(devices);
     r.add("remote.previous-page", &[], "Previous remote page", "Put the eight knobs on the page before", Call(|a| a.remote_turn(-1))).when(devices);
     r.add("remote.next-device", &[], "Next remote device", "Put the eight knobs on the next device of the track", Call(|a| a.remote_device(1))).when(devices);
@@ -3102,12 +3105,9 @@ impl Studio {
             (Sheet::Modulators, ..) => return self.sway_missing(group, label),
             (Sheet::Takes, "Track", "Channel" | "Heard") => {
                 let t = self.now.session.tracks.get(self.now.track)?;
-                let [notes, audio] = session::mixed::Kind::ALL.map(|k| t.lane.records(k));
-                return match label {
-                    "Channel" if !notes => Some("This track records audio. Choose notes under Kind"),
-                    "Heard" if !audio => Some("Notes are heard through MIDI cue on F4"),
-                    _ => None,
-                };
+                let notes = t.lane.records(session::mixed::Kind::Notes);
+                let none = label == "Channel" && !notes;
+                return none.then_some("This track records audio. Choose notes under Kind");
             }
             (Sheet::Midi, "Instrument", "Preset" | "Listen") => true,
             (Sheet::Detail, "Touch", _) => true,

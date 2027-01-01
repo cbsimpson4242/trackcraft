@@ -62,7 +62,7 @@ pub struct Ear {
 impl Ear {
     /// `port` is None for keys of the program itself, which every track hears.
     fn hears(&self, port: Option<&str>, m: LiveMidi) -> bool {
-        port.is_none_or(|p| self.from.hears(p, m.channel()))
+        self.from.hears(port, m)
     }
 }
 /// A key that is down, and the one that a track got for it.
@@ -77,6 +77,8 @@ struct Down {
 struct Inner {
     line: Line,
     ears: Vec<Ear>,
+    /// The tracks that answer, also those that hear no keys now.
+    live: Vec<u16>,
     down: Vec<Down>,
     /// Channels whose pedal is down, and for whom.
     pedals: Vec<(u8, u16)>,
@@ -97,8 +99,15 @@ impl Board {
     }
     /// The tracks that are played from now on. Keys that are down stay with
     /// those that have them.
-    pub fn listen(&self, ears: Vec<Ear>) {
-        self.get().ears = ears;
+    /// `live` are all that would answer.
+    pub fn listen(&self, ears: Vec<Ear>, live: Vec<u16>) {
+        let mut all = self.get();
+        (all.ears, all.live) = (ears, live);
+    }
+    /// A note for one track, whoever hears the keys: something in the project is
+    /// listened to. False if that track is not played live.
+    pub fn sample(&self, track: u16, message: LiveMidi, at: Instant) -> bool {
+        self.get().sample(track, message, at)
     }
     /// Tracks that have to go on because of something that is held.
     pub fn held(&self) -> Vec<u16> {
@@ -124,6 +133,27 @@ impl Board {
     }
 }
 impl Inner {
+    fn sample(&mut self, track: u16, message: LiveMidi, at: Instant) -> bool {
+        use LiveMidi::*;
+        match message {
+            On { key, channel, velocity: 1.. } => {
+                self.play(None, Off { channel, key }, at);
+                if !self.line.open() || !self.live.contains(&track) {
+                    return false;
+                }
+                self.line.strike(track, message, at);
+                self.down.push(Down {
+                    channel,
+                    key,
+                    track,
+                    played: key,
+                });
+                true
+            }
+            // It comes up where it went down.
+            m => self.play(None, m, at),
+        }
+    }
     fn play(&mut self, port: Option<&str>, message: LiveMidi, at: Instant) -> bool {
         use LiveMidi::*;
         if !self.line.open() {

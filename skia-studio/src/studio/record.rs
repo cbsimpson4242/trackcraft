@@ -1296,7 +1296,8 @@ impl Studio {
 
     // ----------------------------------------------------------- afterwards
 
-    /// Make a clip of the last phrase that was played while nothing recorded.
+    /// Make a clip of the last phrase that was played while nothing recorded, on
+    /// every track that a recording would have written it to.
     pub fn capture_phrase(&mut self) -> Result<()> {
         ensure!(!self.live.running, "Stop the performance first");
         ensure!(!self.capturing(), commands::TAKING);
@@ -1304,11 +1305,14 @@ impl Studio {
         let tracks = &self.now.session.tracks;
         let notes = |t: &Track| t.lane.records(Holds::Notes);
         let own = tracks.get(i).is_some_and(notes);
-        let mut armed = self.armed_tracks().into_iter();
-        let armed = armed.find(|i| notes(&tracks[*i]));
-        let track = armed.or(own.then_some(i));
-        track.map_or(Ok(()), |i| self.recordable(i))?;
-        let heard = |p: &&Played| track.is_none_or(|i| self.hears(i, p.slot, p.message));
+        let mut on = self.armed_tracks();
+        on.retain(|i| notes(&tracks[*i]));
+        if on.is_empty() {
+            on.extend(own.then_some(i));
+        }
+        on.iter().try_for_each(|i| self.recordable(*i))?;
+        let mine = |i: usize, p: &Played| self.hears(i, p.slot, p.message);
+        let heard = |p: &&Played| on.is_empty() || on.iter().any(|i| mine(*i, p));
         let all: Vec<&Played> = self.tape.played.iter().filter(heard).collect();
         let hit = |p: &Played| matches!(p.message, LiveMidi::On { velocity: 1.., .. });
         // Back from the last key to the last long rest.
@@ -1347,81 +1351,88 @@ impl Studio {
             line = tempo::next_line(&map, line, Section::measure);
         }
         let long = line - zero as u64;
-        let bpm = match track {
-            Some(i) => self.keys_like(&s.tracks[i]).0,
-            None => tempo::at(&map, at).bpm_at(at),
-        };
-        let bend = track.and_then(|i| {
-            let q = s.tracks[i].lane.sequence.as_ref()?;
-            q.patch.as_ref()?.bend_range()
-        });
-        let bend = bend.unwrap_or(2.);
-        let phrase = phrase.iter().map(|p| (frame(p.at), p.message, p.pull));
-        let there = |f: f64| (zero + f).round().max(0.) as u64;
+        let fresh = tempo::at(&map, at).bpm_at(at);
+        let start = zero.round() as u64;
+        ensure!(start + long <= MAX_FRAMES, "At timeline limit");
+        let mut shots: Vec<(Option<usize>, Shot)> = vec![];
         // Nobody is asked about a track that is yet to be.
-        let own = track.unwrap_or(usize::MAX);
-        let phrase = self.corrected(own, phrase, there);
-        let ticks = s.counter(bpm, zero as u64);
-        let notes = struck(phrase.into_iter(), (0, long), &ticks, bend, true)?;
+        let none = on.is_empty().then_some(None);
+        for track in none.into_iter().chain(on.iter().copied().map(Some)) {
+            let bpm = track.map_or(fresh, |i| self.keys_like(&s.tracks[i]).0);
+            let bend = track.and_then(|i| {
+                let q = s.tracks[i].lane.sequence.as_ref()?;
+                q.patch.as_ref()?.bend_range()
+            });
+            let own = phrase.iter().filter(|p| track.is_none_or(|i| mine(i, p)));
+            let own = own.map(|p| (frame(p.at), p.message, p.pull));
+            let there = |f: f64| (zero + f).round().max(0.) as u64;
+            let own = self.corrected(track.unwrap_or(usize::MAX), own, there);
+            let ticks = s.counter(bpm, zero as u64);
+            let notes = struck(own.into_iter(), (0, long), &ticks, bend.unwrap_or(2.), true)?;
+            if notes.is_empty() {
+                continue;
+            }
+            let mut take = Take {
+                notes,
+                ..Take::default()
+            };
+            if let Some(i) = track {
+                self.unswing(&mut take.notes, &s.tracks[i], start)?;
+            }
+            let shot = Shot {
+                start,
+                len: long,
+                take,
+                over: !self.recorder().replace,
+            };
+            shots.push((track, shot));
+        }
         ensure!(
-            !notes.is_empty(),
+            !shots.is_empty(),
             "No notes were played since the last recording"
         );
-        let count = notes.len();
-        let start = zero.round() as u64;
-        let mut take = Take {
-            notes,
-            ..Take::default()
-        };
-        if let Some(i) = track {
-            let t = self.now.session.tracks[i].clone();
-            self.unswing(&mut take.notes, &t, start)?;
-        }
-        let shot = Shot {
-            start,
-            len: long,
-            take,
-            over: !self.recorder().replace,
-        };
-        ensure!(start + long <= MAX_FRAMES, "At timeline limit");
-        let mut hit = (0, 0);
+        let count = shots.iter().map(|s| s.1.take.notes.len()).sum();
+        let mut hits: Vec<(usize, usize)> = vec![];
         let like = self.usual_piece(Kind::Instrument).ok().flatten();
         let old = self.names_clips().then(|| self.now.session.clone());
         self.arrange_change("Capture what was played", |s| {
-            let i = match track {
-                Some(i) => i,
-                None => {
-                    ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
-                    let seq = session::Sequence::new(bpm, 1);
-                    match &like {
-                        Some(like) => {
-                            let i = Self::usual_into(s, Kind::Instrument, like)?;
-                            s.tracks[i] = s.tracks[i].playing(seq)?;
-                            s.tracks[i].lane.name = "MIDI take".into();
+            for (track, shot) in shots {
+                let i = match track {
+                    Some(i) => i,
+                    None => {
+                        ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
+                        let seq = session::Sequence::new(fresh, 1);
+                        match &like {
+                            Some(like) => {
+                                let i = Self::usual_into(s, Kind::Instrument, like)?;
+                                s.tracks[i] = s.tracks[i].playing(seq)?;
+                                s.tracks[i].lane.name = "MIDI take".into();
+                            }
+                            None => s.tracks.push(session::sequence_track(
+                                "MIDI take".into(),
+                                seq,
+                                Voice::Saw,
+                                0,
+                                &[],
+                            )?),
                         }
-                        None => s.tracks.push(session::sequence_track(
-                            "MIDI take".into(),
-                            seq,
-                            Voice::Saw,
-                            0,
-                            &[],
-                        )?),
+                        s.tracks.last_mut().unwrap().lane.clips = vec![Clip::blank()];
+                        s.tracks.len() - 1
                     }
-                    s.tracks.last_mut().unwrap().lane.clips = vec![Clip::blank()];
-                    s.tracks.len() - 1
-                }
-            };
-            controls(&mut s.tracks[i], std::slice::from_ref(&shot));
-            let j = s.lay_passes(i, &[shot])?;
-            hit = (i, j.first().copied().unwrap_or(0));
+                };
+                controls(&mut s.tracks[i], std::slice::from_ref(&shot));
+                let j = s.lay_passes(i, &[shot])?;
+                hits.push((i, j.first().copied().unwrap_or(0)));
+            }
             if let Some(old) = &old {
-                clips::patterns::name_fresh(s, old, &[hit]);
+                clips::patterns::name_fresh(s, old, &hits);
             }
             Ok(())
         })?;
-        (self.now.track, self.now.clip) = hit;
+        (self.now.track, self.now.clip) = hits[0];
         self.tape.played.clear();
-        self.quantize_new(&[hit.0], &[hit])?;
+        let tracks: Vec<usize> = hits.iter().map(|h| h.0).collect();
+        self.quantize_new(&tracks, &hits)?;
         self.rebuild()?;
         self.status = format!(
             "{} captured   •   Ctrl+Z to undo",

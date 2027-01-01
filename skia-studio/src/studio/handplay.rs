@@ -8,15 +8,23 @@
 //! Start and stop put one in the place of the other on the same device, and
 //! what is held sounds on.
 //!
+//! The tracks that hear the keys are those that a recording would write them
+//! to: the armed ones, or else the selected one. “Heard” of a track adds it
+//! always, or never lets it sound. Port, channel, keys and velocities of a track
+//! say what it hears, here as in a recording.
+//!
 //! Every key goes over one board (`audio/live/board.rs`), which remembers who
 //! got it. A track that nothing plays is heard as the plain tone of the MIDI
 //! cue, as is everything while hardware hangs on the project.
 use super::*;
 use crate::{
     audio::{takes::Roll, Board, Ear},
-    session::LiveMidi,
+    session::{mixed::Kind as Holds, takes::Monitor, LiveMidi},
 };
 use std::time::Duration;
+
+#[path = "handplay/part.rs"]
+mod part;
 
 /// A track that was chosen for so long is meant.
 const RESTED: Duration = Duration::from_millis(400);
@@ -44,6 +52,10 @@ pub(super) struct HandPlay {
     wired: std::cell::Cell<Option<(u64, bool)>>,
     /// The track that is chosen, and since when.
     chosen: Option<(usize, Instant)>,
+    /// Keys that are held as others on tracks that play instruments outside.
+    bent: std::collections::BTreeMap<usize, Vec<midi::notetools::Bent>>,
+    /// The key that went down last, on any keyboard.
+    last: Option<u8>,
 }
 impl HandPlay {
     /// How many keys are down.
@@ -59,6 +71,11 @@ impl HandPlay {
     pub(super) fn again(&mut self) {
         self.other = true;
     }
+    pub(super) fn struck(&mut self, m: LiveMidi) {
+        if let LiveMidi::On { key, velocity: 1.., .. } = m {
+            self.last = Some(key);
+        }
+    }
     pub(super) fn stand_cue(&mut self) -> Option<&mut audio::audition::Cue> {
         self.stand.as_mut().map(|s| &mut s.play.cue)
     }
@@ -68,7 +85,31 @@ impl Studio {
     /// that answers.
     fn hand_wanted(&self) -> bool {
         let own = self.playing.on || self.playing.panel || self.playing.holding();
-        self.midi.monitor || own || self.midi.heard.is_some() && self.play.is_none()
+        self.midi.monitor || own
+    }
+    /// The tracks that hear what is played on keys, whether or not something
+    /// there can play it. Those that are armed for notes are recorded, so they
+    /// are heard, and while there are any the selected one has to be one of them.
+    pub(super) fn hand_heard(&self) -> Vec<usize> {
+        if !self.hand_wanted() {
+            return vec![];
+        }
+        let s = &self.now.session;
+        let notes = |i: usize| s.tracks[i].lane.records(Holds::Notes) && self.notes_from(i).is_none();
+        let monitor = |i: usize| s.tracks[i].lane.record.monitor;
+        let any = (0..s.tracks.len()).any(|i| self.live.armed(i) && notes(i));
+        let hears = |i: &usize| {
+            let chosen = *i == self.now.track && !any;
+            match monitor(*i) {
+                // What is not heard, or always, is the sound of an input where
+                // the track takes no notes.
+                _ if !notes(*i) => chosen,
+                Monitor::On => true,
+                Monitor::Off => false,
+                Monitor::Auto => chosen || self.live.armed(*i),
+            }
+        };
+        (0..s.tracks.len()).filter(hears).collect()
     }
     /// Whether a track has something that plays notes here. What goes to an
     /// instrument outside is sent there at once, and comes back as sound.
@@ -90,35 +131,53 @@ impl Studio {
     pub(super) fn hand_tracks(&self) -> Vec<usize> {
         let s = &self.now.session;
         let held = self.handplay.board.held();
-        let held = |i: &usize| held.contains(&audio::track_number(s, *i));
-        let chosen = |i: usize| i == self.now.track && self.hand_wanted();
-        let all = (0..s.tracks.len()).filter(|i| chosen(*i) || held(i));
-        all.filter(|i| self.hand_can(*i)).collect()
+        let mut all = self.hand_heard();
+        // Something of the project is listened to on the selected track.
+        let sample = self.midi.heard.is_some() && self.play.is_none();
+        all.extend(Some(self.now.track).filter(|i| sample && *i < s.tracks.len()));
+        if !held.is_empty() {
+            let held = |i: &usize| held.contains(&audio::track_number(s, *i));
+            all.extend((0..s.tracks.len()).filter(held));
+        }
+        all.sort_unstable();
+        all.dedup();
+        all.retain(|i| self.hand_can(*i));
+        all
     }
     fn hand_ears(&self) -> Vec<Ear> {
         let s = &self.now.session;
-        let i = self.now.track;
         let pull = self.midi.roll.tools.correct;
         let at = self.play.as_ref().map_or(self.cursor, Playback::position);
-        let t = s.tracks.get(i).filter(|_| self.hand_wanted() && self.hand_can(i));
-        let ear = t.map(|t| {
+        let key = s.tonal.at(at);
+        let all = self.hand_heard().into_iter().filter(|i| self.hand_can(*i));
+        all.map(|i| {
+            let l = &s.tracks[i].lane;
             // Drums are no part of a key.
-            let drums = t.lane.sequence.as_ref().is_some_and(|q| q.percussive());
+            let drums = l.sequence.as_ref().is_some_and(|q| q.percussive());
             Ear {
                 track: audio::track_number(s, i),
-                from: t.lane.midi.input.clone(),
-                fit: s.tonal.at(at).zip(pull).filter(|_| !drums),
+                from: l.midi.input.clone(),
+                fit: key.zip(pull).filter(|_| !drums),
             }
-        });
-        ear.into_iter().collect()
+        })
+        .collect()
     }
     /// What plays now, or answers to keys while nothing does.
     pub(super) fn sounding(&self) -> Option<&Playback> {
         self.handplay.sounding(&self.play)
     }
-    /// Keys are heard through the track they are for.
+    /// Keys are heard through the tracks they are for.
     pub(super) fn hand_lives(&self) -> bool {
-        self.hand_can(self.now.track) && self.sounding().is_some_and(Playback::lives)
+        let can = |p: &Playback| {
+            p.lives() && self.hand_heard().into_iter().any(|i| self.hand_can(i))
+        };
+        self.sounding().is_some_and(can)
+    }
+    /// The selected track answers to notes that are only listened to.
+    pub(super) fn hand_samples(&self) -> bool {
+        let s = &self.now.session;
+        let mine = |p: &Playback| p.lives() && p.played(s).contains(&self.now.track);
+        self.hand_can(self.now.track) && self.sounding().is_some_and(mine)
     }
     /// The plain way for notes: a cue beside the mix.
     pub(super) fn cue(&mut self) -> Option<&mut audio::audition::Cue> {
@@ -131,8 +190,30 @@ impl Studio {
     pub(super) fn hand_play(&self, port: Option<&str>, m: LiveMidi, at: Instant) -> bool {
         self.handplay.board.play(port, m, at)
     }
+    /// A note of the project that is listened to, on the selected track alone.
+    pub(super) fn hand_sample(&self, m: LiveMidi) -> bool {
+        let track = audio::track_number(&self.now.session, self.now.track);
+        self.handplay.board.sample(track, m, Instant::now())
+    }
+    /// Instruments outside of the computer that the other tracks play get what
+    /// is played, too.
+    pub(super) fn hand_thru(&mut self, slot: usize, raw: LiveMidi) {
+        for i in self.hand_heard() {
+            let out = self.now.session.tracks[i].lane.midi.output.is_some();
+            if i == self.now.track || !out || !self.hears(i, slot, raw) {
+                continue;
+            }
+            let mut bent = self.handplay.bent.remove(&i).unwrap_or_default();
+            let m = self.corrects(i, &mut bent, self.cursor, raw);
+            if !bent.is_empty() {
+                self.handplay.bent.insert(i, bent);
+            }
+            self.control.external.thru(i, m);
+        }
+    }
     /// Everything that is held comes up.
-    pub(super) fn hand_hush(&self) {
+    pub(super) fn hand_hush(&mut self) {
+        self.handplay.bent.clear();
         self.handplay.board.silence();
     }
     /// The device is wanted for something else, or another project is.
@@ -152,13 +233,20 @@ impl Studio {
     pub(super) fn hand_stale(&mut self) {
         self.handplay.stale = true;
     }
-    /// Have the chosen track ready for keys now. False if they are heard
-    /// another way.
+    /// Have the tracks ready for keys now. False if they are heard another way.
     pub(super) fn hand_answers(&mut self) -> bool {
+        self.hand_now();
+        self.hand_lives()
+    }
+    /// The same for a note on the selected track that is only listened to.
+    pub(super) fn hand_answers_here(&mut self) -> bool {
+        self.hand_now();
+        self.hand_samples()
+    }
+    fn hand_now(&mut self) {
         if let Err(e) = self.hand_tick() {
             self.status = format!("{e:#}");
         }
-        self.hand_lives()
     }
     /// Keep the tracks that are played in step with what is chosen.
     pub(super) fn hand_tick(&mut self) -> Result<()> {
@@ -179,7 +267,10 @@ impl Studio {
             let passing = play.lives() && chosen.1.elapsed() < RESTED;
             let held = self.handplay.board.held();
             let s = &self.now.session;
-            let down = |i: &usize| held.contains(&audio::track_number(s, *i));
+            let down = |i: &usize| {
+                let meant = *i != self.now.track || self.live.armed(*i);
+                meant || held.contains(&audio::track_number(s, *i))
+            };
             let tracks: Vec<usize> = match passing {
                 true => tracks.into_iter().filter(down).collect(),
                 false => tracks,
@@ -199,7 +290,10 @@ impl Studio {
         }
         let line = self.sounding().map(Playback::keys).unwrap_or_default();
         self.handplay.board.connect(line);
-        self.handplay.board.listen(self.hand_ears());
+        let s = &self.now.session;
+        let live = self.sounding().map(|p| p.played(s)).unwrap_or_default();
+        let live = live.into_iter().map(|i| audio::track_number(s, i)).collect();
+        self.handplay.board.listen(self.hand_ears(), live);
         self.direct_tick(&self.handplay.board.clone());
         Ok(())
     }
@@ -407,3 +501,7 @@ impl Studio {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "handplay/part_tests.rs"]
+mod part_tests;

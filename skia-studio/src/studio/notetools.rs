@@ -607,7 +607,7 @@ impl Studio {
     /// The output for a preview is there, and the instrument of the track.
     fn tools_ready(&mut self) -> bool {
         self.tools_awake();
-        if self.hand_answers() {
+        if self.hand_answers_here() {
             return true;
         }
         if self.cue().is_none() {
@@ -638,7 +638,7 @@ impl Studio {
         self.midi.heard = Some(Instant::now());
     }
     fn tools_send(&mut self, m: LiveMidi) {
-        if self.hand_play(None, m, Instant::now()) {
+        if self.hand_sample(m) {
             return;
         }
         if let Some(cue) = self.cue() {

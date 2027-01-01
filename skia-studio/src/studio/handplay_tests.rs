@@ -15,7 +15,7 @@ use crate::{
 const N: usize = 128;
 
 /// A track without notes that an instrument plays.
-fn keys(name: &str, kind: Kind) -> Result<session::Track> {
+pub(super) fn keys(name: &str, kind: Kind) -> Result<session::Track> {
     let mut seq = Sequence::new(120, 2);
     seq.instrument = Instrument::Patch;
     seq.patch = Some(Patch::new(kind).into());
