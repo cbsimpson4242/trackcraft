@@ -186,6 +186,11 @@ impl Output {
         let next = self.speaker().relay.as_ref().and_then(|r| r.waiting());
         next.is_some() || self.front().is_none_or(|f| f.plays(tracks))
     }
+    /// The same, or the next block of the device goes on with it.
+    pub fn told(&self, tracks: &[u16]) -> bool {
+        let next = self.speaker().relay.as_ref().and_then(|r| r.waiting());
+        next.is_some() || self.front().is_none_or(|f| f.told(tracks))
+    }
     /// Wait until the renderer has nothing left to do.
     pub fn settle(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);
