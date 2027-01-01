@@ -136,6 +136,8 @@ const ANY: &str = "All wavetables";
 const OWN: &str = "Yours";
 /// The pointer draws a little past the edge as well.
 const RIM: f32 = 6.;
+/// Above it stands the name of the part.
+const NAME: f32 = 18.;
 const GONE: &str = "What played this wavetable is gone";
 pub(in crate::studio) const NONE: &str =
     "Choose an oscillator, a module or a modulator that reads a wavetable first";
@@ -158,9 +160,9 @@ impl Frame {
     pub fn of(hit: Hit) -> Self {
         Self {
             x: hit.x + RIM,
-            y: hit.y + RIM,
+            y: hit.y + NAME,
             w: hit.w - 2. * RIM,
-            h: hit.h - 2. * RIM,
+            h: hit.h - NAME - RIM,
         }
     }
     /// From 0 to 1 across, and from 0 at the foot to 1.

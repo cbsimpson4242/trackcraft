@@ -700,3 +700,33 @@ fn every_supplied_table_is_there_and_says_something_of_its_own() {
     assert_eq!((names.len(), sum), (74, SUM));
 }
 const SUM: u64 = 0x9ba2_b410_6ec6_7a51;
+/// Bars that are too loud together turn down their own cycle and no other, and
+/// what is filled in leaves both ends as they were.
+#[test]
+fn a_cycle_that_is_too_loud_leaves_the_others_alone() -> Result<()> {
+    let wave = |k: usize| -> Vec<f32> {
+        let x = |i: usize| (TAU * i as f64 / 2048.).sin() as f32;
+        (0..2048).map(|i| x(i) * (k + 1) as f32 / 6.).collect()
+    };
+    let own = Own::of("Steps", 2048, &(0..6).map(wave).collect::<Vec<_>>())?;
+    let same = |new: &Own, left: &[usize]| {
+        for i in (0..6).filter(|i| !left.contains(i)) {
+            let (a, b) = (own.cycle(i), new.cycle(i));
+            let far = a.iter().zip(&b).map(|(a, b)| (a - b).abs());
+            assert!(far.fold(0f32, f32::max) < 1e-4, "{i}");
+        }
+    };
+    let loud: Vec<_> = (1..=100).map(|h| (h, 0.9, 0.)).collect();
+    let barred = own.barred(1, &loud)?;
+    same(&barred, &[1]);
+    let peak = |c: Vec<f32>| c.iter().fold(0f32, |a, x| a.max(x.abs()));
+    assert!((peak(barred.cycle(1)) - 1.).abs() < 1e-3);
+    same(&own.redrawn(2, &[3., -3., 1.])?, &[2]);
+    for how in [sheet::Fill::Crossfade, sheet::Fill::Spectrum] {
+        let filled = barred.filled(1, 5, how)?;
+        same(&filled, &[1, 2, 3, 4]);
+        let (a, b) = (barred.cycle(1), filled.cycle(1));
+        assert!(a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-4));
+    }
+    Ok(())
+}

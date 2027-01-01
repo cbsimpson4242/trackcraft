@@ -855,3 +855,37 @@ fn nothing_without_a_table_opens_the_window() -> Result<()> {
     assert!(a.tables_open().is_err() && !a.milling());
     Ok(())
 }
+/// Tools and selections are about the project behind the window. They wait, by
+/// key and in the command palette, and the help is about the window.
+#[test]
+fn tools_and_hints_of_what_is_behind_it_wait() -> Result<()> {
+    use super::super::tools::{Editor, Tool};
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    at_place(&mut a, Place::First)?;
+    a.tool_pick(Editor::Arrange, Tool::Knife)?;
+    click(&mut a, Action::Tool(0))?;
+    a.desk.help.keyed = true;
+    assert!(a.help_focus().is_some());
+    a.perform(commands::index("table.edit"))?;
+    see(&mut a);
+    assert!(a.milling());
+    assert_eq!(a.help_focus(), None);
+    let (id, clips) = (a.now.id, a.arrange.clips.clone());
+    for (i, c) in commands::registry().list.iter().enumerate() {
+        let tool = c.id.starts_with("tool.");
+        if !tool && !["select.track", "select.to-end", "select.invert"].contains(&&*c.id) {
+            continue;
+        }
+        let why = a.blocked_in(i, &a.layers());
+        assert!(why.is_some_and(|w| w.contains("wavetable window")), "{}", c.id);
+        let _ = a.perform(i);
+        assert!(a.milling(), "{}", c.id);
+    }
+    assert_eq!(a.tool_of(Editor::Arrange), Some(Tool::Knife));
+    assert!(a.now.id == id && a.arrange.clips == clips);
+    key(&mut a, "Esc")?;
+    see(&mut a);
+    assert!(a.blocked_in(commands::index("select.track"), &a.layers()).is_none());
+    Ok(())
+}

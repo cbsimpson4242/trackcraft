@@ -134,7 +134,7 @@ impl Studio {
     }
     /// The control that the keys work on, where there is one on the screen.
     pub(in crate::studio) fn help_focus(&self) -> Option<Action> {
-        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() {
+        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() || self.milling() {
             return None;
         }
         if self.browsing() {
@@ -272,6 +272,9 @@ impl Studio {
         }
         if self.drawing() {
             return Place::topic("panel.curves");
+        }
+        if self.milling() {
+            return Place::topic("panel.wavetable");
         }
         if self.browsing() {
             return self.help_browser(self.browser_spot());

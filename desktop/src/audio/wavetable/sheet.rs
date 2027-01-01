@@ -70,6 +70,15 @@ fn turned((s, c): &Harmonics, by: f64) -> Harmonics {
         .unzip()
 }
 
+/// A cycle that is no louder than full scale. It is turned down by itself, as
+/// `Own::of` would turn down all of the table with it.
+fn held(mut cycle: Vec<f32>) -> Vec<f32> {
+    let peak = cycle.iter().fold(1f32, |a, x| a.max(x.abs()));
+    if peak > 1. {
+        cycle.iter_mut().for_each(|x| *x /= peak);
+    }
+    cycle
+}
 impl Own {
     /// One sine, to begin with.
     pub fn sine(name: &str) -> Result<Self> {
@@ -136,7 +145,7 @@ impl Own {
         self.there(i)?;
         ensure!(to.len() >= 2, "There is nothing drawn");
         self.change(|all| {
-            all[i] = files::sized(to, self.size());
+            all[i] = held(files::sized(to, self.size()));
             Ok(())
         })
     }
@@ -160,7 +169,7 @@ impl Own {
             (all.0[h], all.1[h]) = (level * cos, level * sin);
         }
         self.change(|cycles| {
-            cycles[i] = cycle(&all, self.size());
+            cycles[i] = held(cycle(&all, self.size()));
             Ok(())
         })
     }
@@ -210,7 +219,7 @@ impl Own {
                             let (sin, cos) = (TAU * (p + way * f)).xsin_cos();
                             (out.0[h], out.1[h]) = (level * cos, level * sin);
                         }
-                        cycle(&out, self.size())
+                        held(cycle(&out, self.size()))
                     }
                 };
             }
