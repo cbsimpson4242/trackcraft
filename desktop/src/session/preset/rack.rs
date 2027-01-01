@@ -1825,7 +1825,7 @@ impl Session {
         done.lost
             .extend(all.repoint(|id| new_of(&moved.buses, id), |_| None));
         let from = all.list.first().map_or(Home::Track, |m| m.home);
-        let known = automation::list(self, owner);
+        let known = automation::every(self, owner);
         let (old, keep) = match to {
             Put::Instead {
                 old: Which::Modulator(id),

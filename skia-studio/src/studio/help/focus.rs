@@ -75,7 +75,7 @@ pub fn of_param(p: &Param) -> Option<Place> {
         Param::Voice(_) => page("page.modulation"),
         Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. } => page("page.plugins"),
         Param::Send(_) | Param::Sidechain(_) => page("page.buses"),
-        Param::Room | Param::Tremolo | Param::AutoPan => page("page.mix"),
+        Param::Room | Param::Tremolo | Param::AutoPan => page("guide.older-pages"),
         Param::Volume | Param::Balance | Param::Mute => page("page.mixer"),
         Param::Insert { fx, knob, .. } => {
             named(Thing::Insert(*fx), knob_scale(*fx, *knob).map(|k| k.0))
@@ -332,7 +332,7 @@ impl Studio {
             Page::Tools(2) => "page.clip",
             Page::Tools(3) => "page.midi",
             Page::Tools(crate::studio::touch::board::KEYS) => "page.keys",
-            Page::Tools(5) => "page.mix",
+            Page::Tools(5) => "page.inserts",
             Page::Tools(6) => "page.sound",
             Page::Tools(7) => "guide.help",
             Page::Tools(8) => "page.time",

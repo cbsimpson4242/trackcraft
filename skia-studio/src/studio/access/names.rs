@@ -106,7 +106,7 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Color | F::ClipColor => "Its color in all views",
         F::Channel => "Which MIDI channel the track listens to",
         F::Arm => "The track records when recording begins",
-        F::Group => "Tracks with the same number share a fader",
+        F::Group => "A group of an older project",
         F::Volume => "Its level in the mix. At 0 decibels it plays as it is",
         F::Pan => "Its place between left and right",
         F::Mute | F::Silent | F::NoteMute => "Silences it",
@@ -178,7 +178,7 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Desk(_) => "From the mix alone to the cue alone, where they share an output",
             M::Law => "How the two sides are mixed on the way",
             M::Output(_) => "Where it plays to: the master, a bus or an output of the audio device",
-            M::Group(_) => "Tracks with the same number share a fader",
+            M::Group(_) => "A group of an older project",
             M::Send(..) => "How much of it goes there",
             M::Knob(..) => "A setting of the page of remote controls that this strip shows",
             M::Page(..) => "Which remote controls the strip shows",
@@ -1026,7 +1026,7 @@ impl Studio {
             }
             M::Group(n) => {
                 let (s, r) = own(n)?;
-                let mut c = Card::new(Role::Spin, "Group", r).value(&s.group);
+                let mut c = Card::new(Role::Spin, "Older group", r).value(&s.group);
                 c.steps = true;
                 c
             }
