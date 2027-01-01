@@ -194,8 +194,8 @@ Select some tracks and press <track.group> to put them into a new folder. Drag a
 # page.clip
 title: Clip page
 see: page.stretch, page.audio-clip, page.clips, panel.take-lanes
-Exact controls for the selected clip: slip, fades, gain, pan, stretch and simple comping between tracks.
-Slipping moves the audio inside its clip while the clip itself stays where it is. “Comp group” is an older way to choose between takes that lie on tracks of their own: tracks with the same number belong together, and “Comp region” silences the others during this clip. Newer recordings keep their takes in the clip, see [panel.take-lanes|take lanes].
+Exact controls for the selected clip: slip, fades, gain, pan and stretch.
+Slipping moves the audio inside its clip while the clip itself stays where it is. To choose between several takes of a part, use the [panel.take-lanes|take lanes] of the clip.
 “Consolidate” prints what is marked or selected into one new clip, and the rows under Bounce do more on the [page.bounce|Bounce page]. Do that before you hand a track to somebody else.
 ! go.clip
 

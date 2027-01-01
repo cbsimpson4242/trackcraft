@@ -33,14 +33,20 @@ macro_rules! old {
         )
     };
 }
-const ALL: [Old; 6] = [
+const ALL: [Old; 8] = [
     old!("groups", 5),
     old!("ducked", 5),
     old!("rooms", 5),
     old!("sines", 4),
     old!("desk", 5),
     old!("kept", 5),
+    old!("comps", 5),
+    old!("comps-kept", 5),
 ];
+/// Those of which something has to stay as it is.
+fn stays(name: &str) -> bool {
+    name.ends_with("kept")
+}
 fn bytes(old: &Old) -> Result<Vec<u8>> {
     file(old.1, &(0..old.3).collect::<Vec<_>>())
 }
@@ -97,10 +103,10 @@ fn brought_up_to_date_they_sound_the_same() -> Result<()> {
         let far = apart(&render(&before)?, &render(&after)?);
         println!("{}: {far:.1} dBFS, {said:#?}", old.0);
         assert!(far < -115., "{} moved by {far} dBFS", old.0);
-        assert_eq!(said.kept.is_empty(), old.0 != "kept");
+        assert_eq!(said.kept.is_empty(), !stays(old.0));
         let names: std::collections::HashSet<_> = after.routing.buses.iter().map(|b| &b.name).collect();
         assert_eq!(names.len(), after.routing.buses.len(), "{} has two buses of one name", old.0);
-        assert_eq!(after.has_old_parts(), old.0 == "kept");
+        assert_eq!(after.has_old_parts(), stays(old.0));
         // Twice is as good as once.
         let mut again = after.clone();
         assert!(again.bring_up_to_date().done.is_empty());
@@ -217,6 +223,52 @@ fn a_sine_is_worked_out_for_every_frame() -> Result<()> {
         assert_eq!(m.params[fine::OWN], if name == "Third" { 0.3 } else { 0. });
     }
     assert_eq!(said.done.len(), 4);
+    Ok(())
+}
+#[test]
+fn takes_on_tracks_become_takes_of_a_clip() -> Result<()> {
+    let (old, s, said) = renewed("comps")?;
+    // Each list counts the tracks that the merges before it left.
+    assert_eq!(said.merged, [vec![0, 1, 2], vec![1, 2]]);
+    let names: Vec<&str> = s.tracks.iter().map(|t| &*t.lane.name).collect();
+    assert_eq!(names, ["First", "Fourth"]);
+    let c = &track(&s, "First").clips[0];
+    let all = c.takes.as_deref().context("no takes")?;
+    let names: Vec<&str> = all.takes.iter().map(|t| &*t.name).collect();
+    assert_eq!(names, ["First", "Second", "Third"]);
+    // The same places come from the same takes.
+    let comp: Vec<_> = all.comp.iter().map(|r| (r.from, r.take)).collect();
+    assert_eq!(comp, [(0, Some(1)), (12_000, Some(2)), (26_001, Some(0))]);
+    // Any other take can be chosen, and is what lay on its track.
+    let mut other = s.clone();
+    let at = session::takes::Place::Clip(0);
+    other.edit_takes(0, at, |t| {
+        t.choose(5_000, 9_000, Some(2))?;
+        Ok(vec![(5_000, 9_000)])
+    })?;
+    let mut was = old.clone();
+    for (i, t) in was.tracks.iter_mut().enumerate().take(3) {
+        for (from, cut) in [(0, 5_000), (5_000, 9_000)] {
+            let k = t.lane.clips.iter().position(|c| c.start == from).context("no clip")?;
+            t.split(k, cut);
+        }
+        let c = t.lane.clips.iter_mut().find(|c| c.start == 5_000).context("no clip")?;
+        c.silent = i != 2;
+    }
+    // Away from the edges, where a comp fades.
+    let part = |s: &Session| Ok::<_, anyhow::Error>(render(s)?[12_000..16_000].to_vec());
+    assert!(apart(&part(&other)?, &part(&was)?) < -115.);
+    // What moved any of the tracks moves the one that they are now.
+    let ids: Vec<u16> = s.tracks.iter().map(|t| t.lane.routing.id).collect();
+    let to = |g: &Goal| match g {
+        Goal::Track(id, _) => *id,
+        _ => 0,
+    };
+    assert_eq!(s.mappings.iter().map(|m| to(&m.to)).collect::<Vec<_>>(), ids);
+    let slot = s.routing.master.remotes.0[0].slots[0].as_ref().unwrap();
+    assert!(matches!(slot.of, Some(Whose::Track(id)) if id == ids[0]));
+    let (_, _, said) = renewed("comps-kept")?;
+    assert_eq!((said.kept.len(), said.done.len()), (2, 1), "{said:?}");
     Ok(())
 }
 /// Each of them would be heard, so each has its reason instead.

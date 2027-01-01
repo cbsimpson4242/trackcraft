@@ -146,11 +146,9 @@ impl Studio {
             tool("Blend", "Fade out", ms(false), c.fade_out.is_some()),
             tool("Blend", "Crossfade", "Overlap", false),
             tool("Blend", "Clear fades", "Reset", false),
-            tool("Takes", "Comp group", l.comp_group, l.comp_group > 0),
-            tool("Takes", "Comp region", "Apply", false),
-            tool("Takes", "Stretch", "±10%", false),
+            tool("Length", "Stretch", "±10%", false),
             tool(
-                "Takes",
+                "Length",
                 "Fit to bar",
                 self.now.session.section(c.start).signature(),
                 false,
@@ -205,15 +203,15 @@ impl Studio {
     pub(super) fn clip_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
             1 => return self.action(Duplicate),
-            10 | 11 => return self.fit_length(k == 11, d),
-            15 => return self.stems(),
-            20 => return self.wave_normalize(d < 0),
-            21 => {
+            8 | 9 => return self.fit_length(k == 9, d),
+            13 => return self.stems(),
+            18 => return self.wave_normalize(d < 0),
+            19 => {
                 return self.wave_warp(Edit::Reverse, "Reversing", "Reversed   •   Ctrl+Z to undo")
             }
-            22 => return self.wave_extend_next(),
-            23 => return self.wave_consolidate(),
-            24..=28 => return self.bounce_row(k - 24),
+            20 => return self.wave_extend_next(),
+            21 => return self.wave_consolidate(),
+            22..=26 => return self.bounce_row(k - 22),
             _ => {}
         }
         let at = self.cursor;
@@ -252,11 +250,9 @@ impl Studio {
                     c.fade_in = None;
                     c.fade_out = None;
                 }
-                8 => t.lane.comp_group = (t.lane.comp_group as i32 + d).rem_euclid(17) as u8,
-                9 => s.edit(i, j, "Comp", 0)?,
-                12 | 13 => {
+                10 | 11 => {
                     for part in &mut t.lane.clips {
-                        let by = if k == 12 { -1. } else { 1. };
+                        let by = if k == 10 { -1. } else { 1. };
                         let to = tempo::beat(&map, part.start as f64) + by;
                         ensure!(to >= -1e-6, "Already at start");
                         let to = tempo::frame(&map, to);
@@ -264,12 +260,12 @@ impl Studio {
                         part.start = to;
                     }
                 }
-                14 => {
+                12 => {
                     s.tracks.remove(i);
                 }
-                16 => c.level.shape.0 = c.level.shape.0.step(d),
-                17 => c.level.shape.1 = c.level.shape.1.step(d),
-                18 => {
+                14 => c.level.shape.0 = c.level.shape.0.step(d),
+                15 => c.level.shape.1 = c.level.shape.1.step(d),
+                16 => {
                     let db = 20. * c.level.gain.max(1e-4).xlog10() + d as f32;
                     c.level.gain = if db < -72. {
                         0.
@@ -277,7 +273,7 @@ impl Studio {
                         10f32.xpowf(db / 20.).min(session::level::MAX_GAIN)
                     };
                 }
-                19 => {
+                17 => {
                     let pan = (c.level.pan * 100.).round() + d as f32 * 5.;
                     c.level.pan = (pan / 100.).clamp(-1., 1.);
                 }

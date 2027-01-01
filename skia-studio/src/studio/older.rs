@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// The older name, the one of today, and the key that the older one had.
 type Name = (&'static str, &'static str, &'static str);
 #[rustfmt::skip]
-const NAMES: [Name; 65] = [
+const NAMES: [Name; 71] = [
     ("go.launch", "go.launcher", "F5"),
     ("launch.slot.scene", "launcher.next", ""),
     ("launch.slot.scene.lower", "launcher.previous", ""),
@@ -81,6 +81,12 @@ const NAMES: [Name; 65] = [
     ("mix.add.delay", "inserts.add.delay", ""),
     ("mix.add.editor", "inserts.add.editor", ""),
     ("mix.add.editor.lower", "inserts.add.editor.lower", ""),
+    ("clip.takes.comp-group", "arrange.takes", ""),
+    ("clip.takes.comp-group.lower", "arrange.takes", ""),
+    ("clip.takes.comp-region", "arrange.takes", ""),
+    ("clip.takes.stretch", "clip.length.stretch", ""),
+    ("clip.takes.stretch.lower", "clip.length.stretch.lower", ""),
+    ("clip.takes.fit-to-bar", "clip.length.fit-to-bar", ""),
 ];
 /// The same for names of pages.
 const PAGES: [(&str, &str); 2] = [("launch", "grid"), ("mix", "mixer")];
@@ -127,6 +133,7 @@ impl Studio {
         }
         let base = self.now.clone();
         let said = self.now.session.bring_up_to_date();
+        self.renew_places(&said);
         if !said.done.is_empty() {
             self.saying = Some("Bring project up to date".into());
             self.commit(base);
@@ -147,9 +154,26 @@ impl Studio {
         }
         (!self.now.session.has_old_parts()).then_some("Nothing in this project is from an older release")
     }
+    /// Tracks have become one. What was chosen on one of them is on that now.
+    fn renew_places(&mut self, said: &session::older::Report) {
+        if said.merged.is_empty() {
+            return;
+        }
+        for all in &said.merged {
+            let at = self.now.track;
+            let at = if all.contains(&at) { all[0] } else { at };
+            self.now.track = at - all[1..].iter().filter(|i| **i < at).count();
+        }
+        let at = self.cursor;
+        let clips = self.now.session.tracks.get(self.now.track).map(|t| &t.lane.clips);
+        let here = clips.and_then(|c| c.iter().position(|c| (c.start..c.end()).contains(&at)));
+        self.now.clip = here.unwrap_or(0);
+        self.arrange.tracks.clear();
+    }
     /// The same for an edit that changed such a part, in the step of that edit.
     pub(super) fn renew_changed(&mut self, before: &Session) {
         let said = self.now.session.follow_old_parts(before);
+        self.renew_places(&said);
         if !said.is_empty() {
             self.mix.renewed = Some(said);
         }
