@@ -306,6 +306,38 @@ fn a_first_exchange(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     assert_eq!(music.tracks.len(), 1);
     assert_eq!(notes(&music.tracks[0]), notes(&s.tracks[1]));
 }
+/// A command goes on the bar and another key is given to it. Both are still
+/// there in the next run, and do what the command does.
+fn a_first_habit(home: &Path, start: impl Fn() -> Run, mut press: impl FnMut(&[&str])) {
+    let double = ["d", "u", "p", "l", "i", "c", "a", "t", "e", "space", "t", "r", "a", "c", "k", "Return"];
+    let key = ["ctrl+alt+shift+d"];
+    let mut app = start();
+    app.until("STATUS ");
+    press(&["ctrl+k", "p", "i", "n", "space", "a", "space", "c", "o", "m", "m", "a", "n", "d", "Return"]);
+    press(&double);
+    app.until("STATUS Duplicate track is on the bar");
+    press(&["ctrl+F8"]);
+    press(&double);
+    press(&key);
+    press(&["Escape"]);
+    press(&key);
+    app.until("STATUS Duplicate 1 track");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    drop(app);
+
+    let mut app = start();
+    app.until("STATUS ");
+    press(&key);
+    app.until("STEPS 1");
+    press(&["ctrl+k", "g", "o", "space", "t", "o", "space", "p", "i", "n", "Return", "Return"]);
+    app.until("STEPS 2");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    drop(app);
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    assert_eq!(s.tracks.len(), 4);
+}
 
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
@@ -388,6 +420,7 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             "Right" => 106,
             "Insert" => 110,
             "space" => 57,
+            "F8" => 66,
             "F10" => 68,
             _ => {
                 let row = ROWS.iter().find_map(|(at, row)| Some(at + row.find(key)? as u32));
@@ -540,4 +573,24 @@ fn a_song_goes_out_and_comes_back_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&song(home.path())));
     a_first_exchange(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_key_and_a_button_are_kept_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (home, song) = (home.path(), tone(home.path()));
+    a_first_habit(home, || on_x(&x, home, Some(&song)), |keys| by_x(&x, keys));
+}
+#[test]
+fn a_key_and_a_button_are_kept_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (home, song) = (home.path(), tone(home.path()));
+    let mut hand = hand(&mut w);
+    let press = |keys: &[&str]| by_hand(&mut hand, keys);
+    a_first_habit(home, || on_wayland(&w, home, Some(&song)), press);
 }
