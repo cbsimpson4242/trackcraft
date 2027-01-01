@@ -400,6 +400,28 @@ fn the_grid_shows_a_track_that_was_chosen_elsewhere() -> Result<()> {
     assert!(seen(&app), "{} at {}", app.now.track, app.live.top);
     Ok(())
 }
+/// A right click on the chosen slot clears it, and nobody is told otherwise.
+#[test]
+fn the_hint_of_a_slot_says_what_a_right_click_does() -> Result<()> {
+    use crate::paint::audit;
+    let mut app = studio()?;
+    let hint = |a: &mut Studio| -> String {
+        a.hover = Some(Grid(Part::Cell(0, 0)));
+        audit::begin();
+        super::shell_tests::see(a);
+        let all = audit::end().into_iter().map(|t| t.0);
+        all.filter(|t| t.contains("right-click")).collect()
+    };
+    app.grid_focus(1, 0);
+    assert!(hint(&mut app).contains("right-click for settings"));
+    app.grid_secondary(Part::Cell(0, 0))?;
+    assert_eq!(filled(&app, 0), [0]);
+    let says = hint(&mut app);
+    assert!(says.contains("right-click to clear"), "{says}");
+    app.grid_secondary(Part::Cell(0, 0))?;
+    assert!(filled(&app, 0).is_empty());
+    Ok(())
+}
 #[test]
 fn focus_moves_over_the_whole_project_and_stays_in_view() -> Result<()> {
     let mut app = studio()?;

@@ -843,6 +843,19 @@ fn carry(d: &mut Draw<'_>, at: (f32, f32), text: &str, hue: u32, w: f32) {
     d.text(x + 14., y + 11., 11., &text, TEXT);
 }
 
+/// What a right click on a full slot does. The settings of the chosen one are
+/// on show already.
+fn secondary(v: &View<'_>, rail: Rail, j: usize) -> &'static str {
+    let live = v.live;
+    let on = match rail {
+        Rail::Track(i) => !live.head && v.selected == i,
+        Rail::Bus(id) => live.bus == Some(id),
+    };
+    match on && live.slot == j && live.chip.is_none() {
+        true => "right-click to clear",
+        false => "right-click for settings",
+    }
+}
 /// Status line text for one part of the grid: what it does right now.
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let (s, live) = (v.session, v.live);
@@ -874,7 +887,8 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                     Some(turn) => format!("{is}{turn}, "),
                     None => is,
                 };
-                format!("{is}{mode}, drag to move, right-click for settings")
+                let more = secondary(v, Rail::Track(i), j);
+                format!("{is}{mode}, drag to move, {more}")
             }
             (_, None) if live.armed(i) => "click to record".into(),
             (_, None) if pinnable(v, i) => "click to pin the selected clip".into(),
