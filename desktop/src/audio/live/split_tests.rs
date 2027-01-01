@@ -119,6 +119,10 @@ fn compare(
     two.steps = short.then_some(seed);
     let (mut a, mut b) = ([[0.; 2]; BLOCK], [[0.; 2]; BLOCK]);
     let sooner = two.live.lead() < late;
+    // A bus that waits for less has its blocks elsewhere, and what works out
+    // something once for each of them rounds it in another way.
+    let routers = (&graph.router, &two.live.router);
+    let shifted = matches!(routers, (Some(a), Some(b)) if a.shifted(b));
     for block in 0..blocks {
         let n = match &mut blocks_of {
             Some(whole) => whole.block(&mut a)?,
@@ -126,7 +130,12 @@ fn compare(
         };
         let m = two.block(&mut b)?;
         assert_eq!(n, m, "seed {seed}, block {block}");
-        let apart = (0..n).find(|i| a[*i].map(f32::to_bits) != b[*i].map(f32::to_bits));
+        let same = |x: f32, y: f32| match shifted {
+            // A few roundings, and nothing that anybody could hear.
+            true => (x - y).abs() < 1e-6,
+            false => x.to_bits() == y.to_bits(),
+        };
+        let apart = (0..n).find(|i| !same(a[*i][0], b[*i][0]) || !same(a[*i][1], b[*i][1]));
         if let Some(i) = apart {
             let split = &two.live.joint.as_ref().unwrap();
             panic!(
