@@ -12,7 +12,7 @@ use crate::{
 const CLICK: &str = "Metronome";
 const ACCENTS: &str = "Accents";
 /// Rows of the page ahead of these.
-pub(super) const FIRST: usize = 12;
+pub(super) const FIRST: usize = 13;
 
 /// Which bar and which beat of it the page is about.
 #[derive(Clone, Copy, Debug, Default)]

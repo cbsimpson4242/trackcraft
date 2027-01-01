@@ -5,6 +5,7 @@ use super::tests::{spot, APPROVED, PROGRAM};
 use crate::{
     audio::{
         automation::{self as auto, Layer, Owner, Param},
+        instruments::{self, Patch},
         io::card_tests::card,
         plugins::{census::Census, use_config},
         sound::Kind,
@@ -12,8 +13,8 @@ use crate::{
     display::outgoing::desk_tests::{Run, Sway, Xvfb},
     session::{
         create, interchange,
-        sequence::{sequence_track, Note, Sequence},
-        Session, Track, Voice, RATE,
+        sequence::{instrument_track, sequence_track, Note, Sequence},
+        Instrument, Session, Track, Voice, RATE,
     },
     studio::shell_tests::render,
 };
@@ -411,6 +412,54 @@ fn a_first_habit(home: &Path, start: impl Fn() -> Run, mut press: impl FnMut(&[&
     assert_eq!(s.tracks.len(), 4);
 }
 
+/// Letters play the track while the song stands and while it plays, and it is
+/// heard as its strip has it, which is on the left alone.
+fn a_first_note(dir: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    press(&["ctrl+alt+p"]);
+    app.until("STATUS Letters play notes");
+    let out = dir.join("out.f32");
+    let mut from = 0;
+    let mut heard = |press: &mut dyn FnMut(&[&str])| {
+        let end = Instant::now() + MOST;
+        loop {
+            // One may come before the device is open.
+            press(&["a"]);
+            let all = std::fs::read(&out).unwrap_or_default();
+            let new = all.get(from..).unwrap_or_default();
+            let (new, _) = new.as_chunks::<4>();
+            let new: Vec<f32> = new.iter().map(|x| f32::from_le_bytes(*x)).collect();
+            let side = |c| new.iter().skip(c).step_by(2).fold(0f32, |m, x| m.max(x.abs()));
+            assert!(side(1) < 1e-6, "{} on the right", side(1));
+            if side(0) > 0.01 {
+                from = all.len() / 8 * 8;
+                return;
+            }
+            assert!(Instant::now() < end, "nothing is heard");
+        }
+    };
+    heard(&mut press);
+    press(&["space"]);
+    app.until("HALF ");
+    heard(&mut press);
+}
+/// A project with a track that only hands play, panned to the left.
+fn keys(home: &Path) -> PathBuf {
+    let mut seq = Sequence::new(120, 2);
+    seq.instrument = Instrument::Patch;
+    seq.patch = Some(Patch::new(instruments::Kind::Polysynth).into());
+    let mut t = instrument_track("Keys".into(), seq, 0, Default::default()).unwrap();
+    t.lane.pan = -1.;
+    let s = Session {
+        tracks: vec![t],
+        master: 1.,
+        ..Session::default()
+    };
+    let path = home.join("keys.tcs");
+    s.save(&path, false).unwrap();
+    path
+}
+
 /// Notes get louder and letters write two more by step input. What is saved,
 /// drawn and exported is the same.
 fn a_first_melody(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
@@ -446,6 +495,39 @@ fn a_first_melody(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
         let loud = |x: &[f32]| x.iter().fold(0f32, |m, x| m.max(x.abs()));
         assert!(loud(&heard[at..at + 2400]) > 0.02, "{}", n.tick);
         assert!(at == 0 || loud(&heard[at - 480..at]) < 0.01, "{}", n.tick);
+    }
+}
+/// Audio is moved onto a track with notes, and both become one clip. The song
+/// sounds as before all the time.
+fn a_first_join(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    let path = home.join("mix.tcs");
+    let before = render(&Session::open(&path).unwrap()).unwrap();
+    app.until("CLIP");
+    press(&["grave"]);
+    app.until("STATUS Keys go to the arrangement");
+    press(&["ctrl+x"]);
+    app.until("STATUS Cut 1 clip");
+    press(&["Down", "ctrl+v"]);
+    app.until("STATUS Paste 1 clip");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    let both = Session::open(&path).unwrap();
+    assert_eq!(both.tracks[1].lane.clips.len(), 2);
+    press(&["ctrl+a", "ctrl+alt+shift+j"]);
+    app.until("STATUS Consolidated into one clip   •   The notes were bounced for it");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let one = Session::open(&path).unwrap();
+    assert_eq!(one.tracks[1].lane.clips.len(), 1);
+    let after = as_exported(home, &one);
+    for heard in [render(&both).unwrap(), after] {
+        assert_eq!(heard.len(), before.len());
+        let off = before.iter().zip(&heard).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0., f32::max) < 1e-6);
     }
 }
 /// A project with one second of a tone on one track.
@@ -544,7 +626,10 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             mods |= bit;
         }
         hand.says(&format!("mods {mods}"));
-        hand.says(&format!("key {code}"));
+        // A finger stays down for a moment, and a note lasts as long as that.
+        hand.says(&format!("press {code}"));
+        std::thread::sleep(Duration::from_millis(30));
+        hand.says(&format!("release {code}"));
         for (_, code, _) in held {
             hand.says(&format!("release {code}"));
         }
@@ -589,6 +674,23 @@ fn a_first_song_is_recorded_saved_and_recovered_on_wayland() {
     let (home, mut hand) = (home.path(), hand(&mut w));
     let press = |keys: &[&str]| by_hand(&mut hand, keys);
     a_first_song(home, || on_wayland(&w, home, None), press);
+}
+#[test]
+fn letters_play_the_track_on_x11() {
+    let (Some(x), Some((home, dir))) = (Xvfb::open("1500x950x24"), home()) else {
+        return;
+    };
+    let app = on_x(&x, home.path(), Some(&keys(home.path())));
+    a_first_note(&dir, app, |keys| by_x(&x, keys));
+}
+#[test]
+fn letters_play_the_track_on_wayland() {
+    let (Some(mut w), Some((home, dir))) = (Sway::sized(1500, 950), home()) else {
+        return;
+    };
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&keys(home.path())));
+    a_first_note(&dir, app, |keys| by_hand(&mut hand, keys));
 }
 #[test]
 fn a_folder_is_copied_and_automated_on_x11() {
@@ -758,4 +860,23 @@ fn a_key_and_a_button_are_kept_on_wayland() {
     let mut hand = hand(&mut w);
     let press = |keys: &[&str]| by_hand(&mut hand, keys);
     a_first_habit(home, || on_wayland(&w, home, Some(&song)), press);
+}
+#[test]
+fn notes_and_audio_become_one_clip_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let app = on_x(&x, home.path(), Some(&song(home.path())));
+    a_first_join(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn notes_and_audio_become_one_clip_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&song(home.path())));
+    a_first_join(home.path(), app, |keys| by_hand(&mut hand, keys));
 }

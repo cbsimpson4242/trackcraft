@@ -67,6 +67,8 @@ pub mod station_pages;
 mod station_tests;
 #[path = "control/stations.rs"]
 pub mod stations;
+#[path = "control/stir.rs"]
+pub mod stir;
 #[path = "control/surface.rs"]
 pub mod surface;
 #[cfg(test)]
@@ -158,6 +160,8 @@ pub struct Control {
     pub stations: stations::Stations,
     pub net: net::host::Net,
     pub click: bool,
+    /// When something came from outside that is to be drawn.
+    stir: stir::Stir,
     /// What the threads for clock and instruments were told last.
     pub(super) clocked: Vec<String>,
     routed: Vec<((usize, Seat), session::control::Output, u64, u32)>,
@@ -198,6 +202,7 @@ impl Default for Control {
             stations: Default::default(),
             net: Default::default(),
             click: false,
+            stir: Default::default(),
             clocked: vec![],
             routed: vec![],
             posted: vec![],
@@ -498,6 +503,9 @@ impl Studio {
             self.status = format!("{e:#}");
         }
         let heard = self.control.ports.drain();
+        if !heard.is_empty() {
+            self.stirs();
+        }
         let own = |(at, m)| (at, m, piano::SLOT, false);
         let mut notes = vec![];
         self.stations_system();

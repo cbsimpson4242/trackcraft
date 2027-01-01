@@ -182,12 +182,12 @@ impl Studio {
     pub fn nested(&self) -> &Nest {
         &self.nest
     }
-    /// The chosen device among those of its chain, inserts first.
+    /// The chosen device among those of its chain, as the signal goes.
     pub fn chosen_card(&self) -> Option<usize> {
         let (row, l) = (self.chosen_device()?, self.lane()?);
         match row.item {
-            Item::Insert(i) => Some(i),
-            Item::Module(id) => Some(l.chain.len() + l.sound.index_of(id)?),
+            Item::Insert(i) => Some(l.sound.len() + i),
+            Item::Module(id) => l.sound.index_of(id),
             _ => None,
         }
     }

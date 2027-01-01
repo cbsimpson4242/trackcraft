@@ -354,7 +354,7 @@ fn settings_on_cards_take_modulators_on_the_devices_tab() -> Result<()> {
     a.tree_enter()?;
     for _ in 0..8 {
         a.tree_move(1, false)?;
-        if a.chosen_card() == Some(3) {
+        if a.chosen_card() == Some(0) {
             break;
         }
     }
