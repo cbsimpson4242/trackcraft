@@ -1031,7 +1031,7 @@ fn bounces(r: &mut Rows) {
         .when(Studio::bounce_refusal);
     r.add("bounce.files", &["Ctrl+Alt+Shift+F"], "Bounce selection to files", "Write the selection to audio files in the format of the Export page. The project stays as it is", Call(|a| a.bounce_go(bounce::Way::Files)))
         .when(Studio::bounce_refusal);
-    r.add("bounce.join", &["Ctrl+Alt+Shift+J"], "Consolidate selected clips", "Join the selected clips, or the marked time, into one clip on every track. Notes stay notes, unless audio is among them", Call(Studio::consolidate))
+    r.add("bounce.join", &["Ctrl+Alt+Shift+J"], "Consolidate selected clips", "Join the selected clips, or the marked time, into one clip on every track. Only notes alone stay notes", Call(Studio::consolidate))
         .when(Studio::bounce_refusal);
     r.add("bounce.cancel", &[], "Cancel bounce", "Stop the bounce that is running. Nothing changes", Call(Studio::bounce_cancel))
         .when(|a| (a.bounce.is_none() && !a.master_ending()).then_some("No bounce is running"));
