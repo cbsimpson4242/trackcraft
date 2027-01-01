@@ -690,6 +690,13 @@ impl Studio {
         }
         let keys = focus.is_some();
         let focus = focus.flatten();
+        let field = hits.iter().find(|h| h.action == Action::Arrange(arrange::Part::Field));
+        let below = field.map_or(f32::MAX, |f| f.y + f.h);
+        let strips = |h: &Hit| {
+            matches!(h.action, Volume(_) | Pan(_) | Mute(_) | Solo(_))
+                && self.mixer_shown()
+                && h.y >= below
+        };
         for h in hits {
             let a = h.action;
             if let Some(i) = self.made(a).and_then(|key| s.found(&key, h)) {
@@ -719,6 +726,12 @@ impl Studio {
             if let Some(i) = s.keys.get(&s.mark(&self.control_key(a))) {
                 // The same in a second place.
                 let i = *i;
+                // It lies where its name says: the fader of a track on the strip
+                // of the mixer below, and not beside the name of the track.
+                if strips(h) {
+                    s.tree.nodes[i].area = None;
+                    s.place(i, h);
+                }
                 s.meet(h, Some(i));
                 continue;
             }

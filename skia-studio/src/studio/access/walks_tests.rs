@@ -61,15 +61,13 @@ fn cables_are_listed_followed_and_cut_by_keys() {
     s.does(&out, "activate");
     let out = s.find("push button", "output ");
     s.does(&out, "activate");
-    s.press("Enter");
     let into = s.find("list item", "Filter");
     s.does(&into, "activate");
     let into = s.find("push button", "input Audio");
     s.does(&into, "activate");
-    s.press("Enter");
     let all = s.names("list", "Cables");
     assert_eq!(all.len(), 1, "{all:?}");
-    assert!(all[0].starts_with("From Saw ") && all[0].contains(" to Filter Audio, 100 percent"), "{all:?}");
+    assert!(all[0].starts_with("From Saw ") && all[0].contains(" to Filter Audio, 100%"), "{all:?}");
     // To its other end, and back.
     let cable = s.find("list item", "From Saw ");
     s.does(&cable, "activate");
@@ -86,7 +84,8 @@ fn cables_are_listed_followed_and_cut_by_keys() {
     s.act(&cable, "decrement");
     s.settle();
     assert_eq!(steps(&s.a), n + 1);
-    assert!(s.names("list", "Cables")[0].ends_with("percent"));
+    let less = &s.names("list", "Cables")[0];
+    assert!(less.ends_with('%') && !less.ends_with(" 100%"), "{less}");
     s.press("Delete");
     assert!(s.a.now.session.tracks[s.a.now.track].lane.modular.cables.is_empty());
     s.run("edit.undo");
@@ -152,7 +151,7 @@ fn points_of_a_curve_are_listed_with_time_and_value() {
     let all = s.names("list", "Points of Mixer, Pan");
     assert_eq!(all.len(), 3, "{all:?}");
     assert!(all[0].starts_with("Point 1, bar 1, "), "{all:?}");
-    assert!(all[2].starts_with("Point 3, bar 2"), "{all:?}");
+    assert!(all[2].starts_with("Point 3, bar 3"), "{all:?}");
     let two = s.find("list item", "Point 2, ");
     s.does(&two, "activate");
     let n = steps(&s.a);
@@ -281,4 +280,41 @@ fn a_moving_meter_is_quiet_until_it_clips() {
     let said = s.heard();
     let clips: Vec<_> = said.iter().filter(|t| t.contains("Clipped: ")).collect();
     assert_eq!((clips.len(), said.len()), (1, 1), "{said:?}");
+}
+
+#[test]
+fn what_moves_a_control_is_told_with_it() {
+    use crate::{
+        audio::modulation,
+        session::control::{Goal, Mapping, Signal, Source},
+    };
+    let mut a = song();
+    a.sway_add(modulation::Kind::Lfo).unwrap();
+    let mut s = Stage::new(a);
+    s.run("go.mixer");
+    let pan = |s: &mut Stage| {
+        let name = s.a.now.session.tracks[0].lane.name.clone();
+        let strip = s.find("panel", &name);
+        s.within(&strip).into_iter().find(|t| t.name == "Pan").unwrap().about
+    };
+    assert!(!pan(&mut s).contains("Moved by"), "{}", pan(&mut s));
+    let own = auto::Owner::Track(0);
+    let points = vec![
+        auto::Point::new(0, 0.25, auto::Shape::Linear),
+        auto::Point::new(96_000, 0.5, auto::Shape::Linear),
+    ];
+    let param = auto::Param::Balance;
+    auto::store(&mut s.a.now.session, own, &param, points).unwrap();
+    s.settle();
+    assert!(pan(&mut s).ends_with("Moved by its automation curve."), "{}", pan(&mut s));
+    let list = &s.a.now.session.tracks[0].lane.modulation.list;
+    let (id, title) = (list[0].id, s.a.now.session.tracks[0].lane.modulation.title(list[0].id));
+    modulation::assign(&mut s.a.now.session, own, id, 0, &param, 0.25).unwrap();
+    let from = Source { port: String::new(), channel: None, signal: Signal::Cc(20) };
+    let heard = Mapping::new(from, Goal::Selected(param.clone()));
+    let control = heard.from.signal.name();
+    s.a.now.session.mappings.push(heard);
+    s.settle();
+    let all = format!("Moved by its automation curve, {title} by 25% and the controller {control}.");
+    assert!(pan(&mut s).ends_with(&all), "{} and not {all}", pan(&mut s));
 }

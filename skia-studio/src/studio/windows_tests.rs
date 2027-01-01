@@ -18,6 +18,8 @@ mod small;
 mod told;
 #[path = "windows_seen_tests.rs"]
 mod seen;
+#[path = "windows_drags_tests.rs"]
+mod drags;
 #[path = "windows_sharp_tests.rs"]
 mod sharp;
 #[path = "pins_windows_tests.rs"]

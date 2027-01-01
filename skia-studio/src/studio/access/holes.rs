@@ -121,6 +121,10 @@ impl Studio {
     pub fn access_listen(&mut self) {
         self.access.reading = true;
     }
+    /// Make the tree, and say how much is in it.
+    pub fn access_made(&mut self) -> usize {
+        self.access_sheet(true).tree.nodes.len()
+    }
 }
 /// Looks at one window after it was drawn.
 pub struct Judge {

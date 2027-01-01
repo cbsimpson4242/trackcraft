@@ -218,8 +218,10 @@ pub(super) fn scene(
     }
     if live.head && live.folder == Some(f.id) && live.slot == j {
         // While the settings have the keys, only mark what they belong to.
-        let c = if live.chip.is_none() { TEXT } else { FAINT };
-        outline(d, bounds, c);
+        match live.chip.is_none() {
+            true => outline(d, bounds, TEXT),
+            false => corners(d, bounds, FAINT),
+        }
     }
 }
 

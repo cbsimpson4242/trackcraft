@@ -1062,14 +1062,14 @@ fn spectrum(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
             p.t + 7.,
             9.,
             names[0],
-            if own { accent } else { DIM },
+            if own { written(accent) } else { DIM },
         );
         d.right(
             p.r - 4.,
             p.t + 19.,
             9.,
             names[1],
-            if own { COOL } else { accent },
+            if own { COOL } else { written(accent) },
         );
     }
 }

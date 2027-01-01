@@ -466,7 +466,7 @@ fn slot(
             outline(d, bounds, TEXT);
         } else if focus {
             // The settings have the keys. Mark what they belong to.
-            outline(d, bounds, FAINT);
+            corners(d, bounds, FAINT);
         }
     };
     let frame = |d: &mut Draw<'_>, rim: u32, face: u32| {

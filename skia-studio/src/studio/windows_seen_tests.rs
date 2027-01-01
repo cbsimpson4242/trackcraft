@@ -37,7 +37,7 @@ fn least(t: Theme) -> f32 {
         _ => 4.5,
     }
 }
-fn shot(a: &mut Studio, id: u32) -> Bitmap {
+pub fn shot(a: &mut Studio, id: u32) -> Bitmap {
     shot_at(a, id, 1.)
 }
 fn shot_at(a: &mut Studio, id: u32, scale: f32) -> Bitmap {
@@ -66,7 +66,7 @@ impl Look<'_> {
     /// at its right, halfway down.
     fn framed(&self, h: &crate::bridge::Hit) -> bool {
         let y = (h.y + h.h / 2.) as i32;
-        let (l, r) = (h.x.floor() as i32 - 1, (h.x + h.w).ceil() as i32 + 1);
+        let (l, r) = (h.x.floor() as i32, (h.x + h.w).ceil() as i32);
         let row: Vec<u32> = (l..r).filter_map(|x| self.at(x, y)).collect();
         let (a, b) = row.split_at(row.len() / 2);
         let changes = |s: &[u32]| s.windows(2).any(|w| theme::ratio(w[0], w[1]) > NONE);
@@ -228,7 +228,7 @@ impl Walk {
         self.turn += 1;
         a.dress(theme, 0);
         a.access_listen();
-        let mut look = |a: &mut Studio| {
+        let look = |a: &mut Studio| {
             let _ = a.tick();
             a.hover = None;
             let id = a.window_ids()[0];
@@ -247,6 +247,13 @@ impl Walk {
                     self.moves += 1;
                     let n = differs(&old.0, &new.0, [x, y, w, h], scale);
                     if n < 12 {
+                        if let Ok(d) = std::env::var("SEEN_DIR") {
+                            for (k, i) in [("a", &old.0), ("b", &new.0)] {
+                                let png = i.as_image().encode(None, skia_safe::EncodedImageFormat::PNG, None).unwrap();
+                                std::fs::write(format!("{d}/f{}-{k}.png", self.moves), png.as_bytes())?;
+                            }
+                            println!("f{}: {}, {x} {y} {w} {h} at {scale}", self.moves, p.1);
+                        }
                         let at = format!("{n} points, {x} {y} {w} {h} at {scale}, {k}, {what}");
                         self.poor.entry(p.1.clone()).or_insert(at);
                     }
@@ -308,7 +315,7 @@ impl Signs {
     fn go(&mut self, a: &mut Studio, theme: Theme, what: &str) -> Result<()> {
         a.dress(theme, 0);
         a.access_listen();
-        let mut look = |a: &mut Studio| {
+        let look = |a: &mut Studio| {
             let _ = a.tick();
             a.hover = None;
             let id = a.window_ids()[0];

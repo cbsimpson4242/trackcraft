@@ -294,7 +294,7 @@ Everything that a page shows can be read: every text, value and control, and eve
 What opens over a page takes the focus, and the focus goes back to where it was when it closes.
 ## What is said by itself
 Levels and the position change all the time, so nobody is told of each change. Ask for them instead: the meters of a strip are in its group, and the position is at the top of the window. Said without being asked for is only what matters: a level that goes over full scale, a gap in the sound because the computer is too slow, and the end of a longer piece of work such as an export. Each is said once, when it begins.
-“Says” under “Screen reader” on the settings page chooses how much is said. Everything is the normal choice. What matters leaves out the line at the bottom and switches that were turned somewhere else. Errors is for errors and for what a search finds alone.
+“Announced” under “Screen reader” on the settings page chooses how much is said. Everything is the normal choice. What matters leaves out the line at the bottom and switches that were turned somewhere else. Errors is for errors and for what a search finds alone.
 ## What the reader can do
 Through the reader you can press, raise and lower controls, set a value, choose rows and change the text of a field. It does what the key or a click does, and one undo step takes it back.
 ## What is not told

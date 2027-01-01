@@ -253,12 +253,10 @@ pub(super) fn slot(
     let landing = over && live.grab.is_some_and(|g| g.moved);
     let focus = live.bus == Some(id) && live.slot == j;
     if landing || focus {
-        let c = if landing || live.chip.is_none() {
-            TEXT
-        } else {
-            FAINT
-        };
-        outline(d, bounds, c);
+        match landing || live.chip.is_none() {
+            true => outline(d, bounds, TEXT),
+            false => corners(d, bounds, FAINT),
+        }
     }
 }
 

@@ -1948,8 +1948,26 @@ fn lamp(d: &mut Draw<'_>, x: f32, y: f32, on: bool) {
         d.circle(x, y, 3., RED);
         d.circle(x - 0.7, y - 0.8, 1.1, SPARK);
     } else {
-        d.circle(x, y, 3.2, LAMP_OFF);
+        hollow(d, x, y, 4.);
     }
+}
+/// Where one was, while the keys are somewhere else: its corners, where the
+/// focus has all four sides.
+fn corners(d: &mut Draw<'_>, (x, y, w, h): (f32, f32, f32, f32), c: u32) {
+    let (x, y, w, h) = d.snap(x, y, w, h);
+    let (ux, uy) = d.unit();
+    let (l, t) = ((w / 4.).clamp(2. * ux, 6.), (h / 4.).clamp(2. * uy, 6.));
+    for (cx, lx) in [(x, x), (x + w - ux, x + w - l)] {
+        for (cy, ly) in [(y, y), (y + h - uy, y + h - t)] {
+            d.rect(lx, cy, l, uy, 0., c);
+            d.rect(cx, ly, ux, t, 0., c);
+        }
+    }
+}
+/// What is off is a ring and not only darker.
+fn hollow(d: &mut Draw<'_>, x: f32, y: f32, r: f32) {
+    d.circle(x, y, r, MID);
+    d.circle(x, y, r - 1.2, WELL);
 }
 
 // ------------------------------------------------------------ lower panel
@@ -2222,7 +2240,8 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
             let own = (cw - 8.) / parts as f32;
             for (n, (i, t)) in group.iter().enumerate() {
                 let (c, r) = ((n / deep) as f32, (n % deep) as f32);
-                tool(d, v, *i, t, x + 8. + c * own, top + 26. + r * row, own - 8., row - 5.);
+                let gap = (row - 18.).clamp(2.5, 5.);
+                tool(d, v, *i, t, x + 8. + c * own, top + 26. + r * row, own - 8., row - gap);
             }
             top += h + 10.;
         }
@@ -2255,8 +2274,9 @@ const NARROW: f32 = 200.;
 /// The narrowest card that is still easy to hit.
 const SLIM: f32 = 168.;
 const MANY: usize = 6;
-/// The lowest row that can still be read and hit, with the gap below it.
-const LOW: f32 = 23.;
+/// The lowest row that can still be read and hit, with the gap below it. Where
+/// rows are low the gap gives way first.
+const LOW: f32 = 20.5;
 /// The least height of a row whose text stays on its control.
 const FLAT: f32 = 18.5;
 /// What the settings need above the usual height, so that short cards can
