@@ -1603,7 +1603,7 @@ impl Studio {
     pub(super) fn roll_tick(&mut self) {
         self.roll_sync();
         if self.play.is_some() {
-            self.midi.roll.chase(self.prefs.set.follow);
+            self.midi.roll.chase(self.follows());
         }
         self.tools_tick();
         self.behind_tick();

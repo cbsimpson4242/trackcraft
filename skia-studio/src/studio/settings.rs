@@ -313,6 +313,8 @@ pub struct Settings {
     pub tilt: bool,
     /// The mixer: the law of the meters.
     pub law: Law,
+    /// Nothing moves on by itself, see `motion.rs`.
+    pub less_motion: bool,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -370,6 +372,7 @@ impl Default for Settings {
             barrel: Default::default(),
             tilt: false,
             law: Default::default(),
+            less_motion: false,
             other: Map::new(),
         }
     }
@@ -613,6 +616,7 @@ impl Studio {
             ),
             tool("Look", "Interface scale", self.scale_text(), s.scale != 0),
             tool("Look", "Track height", s.rows.name(), false),
+            tool("Look", "Motion", if s.less_motion { "Less" } else { "Full" }, s.less_motion),
             tool("Look", "Back to session", key("go.session"), false),
             tool(
                 "Saving",
@@ -802,6 +806,7 @@ impl Studio {
                 rows.step(d);
                 return self.rows_preset(rows);
             }
+            ("Look", "Motion") => self.prefer(|s| s.less_motion = !s.less_motion),
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
             (_, "Display system") => return self.open_display(),
@@ -877,6 +882,7 @@ impl Studio {
     }
 }
 
+mod motion;
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;
