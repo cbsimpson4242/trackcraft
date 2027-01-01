@@ -496,6 +496,7 @@ impl Playback {
         if count.is_some() {
             roll.begin = None;
         }
+        roll.carried = count.and_then(|count| self.carried(count, roll.slip));
         // What is played live in both sounds on.
         let on = self.lives() && !roll.live.is_empty() && !desk.bound();
         roll.tenant = on.then_some(self.tenant);

@@ -322,6 +322,9 @@ fn render(
     enter: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let mut graph = Graph::new(&show.session, show.from, false)?;
+    // What is stretched is made as it goes. Nobody here waits for a deadline, so
+    // all of it is as it should be.
+    graph.play_live(&Default::default())?;
     let own = show.session.rate;
     let mut convert = Resampler::new(own.hz(), rate);
     let end = own.long(2400);

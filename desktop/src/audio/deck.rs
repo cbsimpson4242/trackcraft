@@ -6,6 +6,10 @@
 //! timeline below them may loop or be over. `shift` is the distance between
 //! the two. Transitions happen on exact frames, also inside a block, and also
 //! while the track is muted, so nothing depends on what can be heard.
+mod ahead;
+mod resume;
+pub use ahead::prepare;
+pub use resume::{Before, On};
 use super::{
     aside::{Aside, Entry},
     live::{pages, report::Report},
@@ -55,10 +59,12 @@ pub struct Launch {
     pub void: bool,
     /// Somebody chose where it starts, so it takes over no position.
     pub sought: bool,
+    /// It was playing already, before the tempo of the song changed.
+    pub on: Option<On>,
     pub clip: Option<Arc<Clip>>,
 }
 impl Launch {
-    fn turn(&self) -> (u64, u64, u32) {
+    pub fn turn(&self) -> (u64, u64, u32) {
         (self.from, self.open, self.cycle)
     }
     /// Start from another place in the clip.
@@ -79,14 +85,14 @@ impl Launch {
 }
 /// How far a clip has got: the position in it, and how often it had played.
 #[derive(Clone, Copy)]
-struct At {
-    pos: u64,
-    cycle: u32,
-    open: u64,
+pub struct At {
+    pub pos: u64,
+    pub cycle: u32,
+    pub open: u64,
     /// See `Launch`.
-    first: u64,
+    pub first: u64,
 }
-fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
+pub fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
     let step = motion.at(turn.0, age)?;
     let round = motion.turn(turn, age);
     Some(At {
@@ -106,10 +112,16 @@ pub(super) struct Reel {
     tape: Option<session::Reader>,
     live: Option<session::Live>,
 }
-/// Only what it reads from files.
+/// Only what it reads from files, and nothing that makes stretched sound. That
+/// goes to one of them alone, see `mirror`.
 impl Clone for Reel {
     fn clone(&self) -> Self {
-        self.mirror()
+        let media = self.media.as_ref().filter(|_| self.live.is_none());
+        Self {
+            media: media.map(session::Reader::copy),
+            tape: self.tape.as_ref().map(session::Reader::copy),
+            live: None,
+        }
     }
 }
 impl Reel {
@@ -129,17 +141,17 @@ impl Reel {
         Self { tape, ..self }
     }
     /// What another one reads that goes along with this one.
-    pub fn mirror(&self) -> Self {
+    pub fn mirror(&mut self) -> Self {
         // Notes that are played as they are written need no file.
-        let media = self.media.clone().filter(|_| self.live.is_none());
+        let media = self.media.as_mut().filter(|_| self.live.is_none());
         Self {
-            media,
-            tape: self.tape.clone(),
+            media: media.map(session::Reader::scout),
+            tape: self.tape.as_mut().map(session::Reader::scout),
             live: None,
         }
     }
     /// The same, without the stored audio of notes that are played live.
-    pub fn scout(&self, played: bool) -> Self {
+    pub fn scout(&mut self, played: bool) -> Self {
         let mut new = self.mirror();
         new.media.take_if(|_| played);
         new
@@ -321,6 +333,7 @@ struct Voice {
     /// See `Wait`.
     passed: u64,
     since: u64,
+    before: u64,
 }
 impl Voice {
     fn turn(&self) -> (u64, u64, u32) {
@@ -332,6 +345,7 @@ impl Voice {
             from: self.from,
             passed: self.passed,
             since: self.since,
+            before: self.before,
         }
     }
     fn position(&self, frame: u64) -> Option<At> {
@@ -430,6 +444,8 @@ pub(super) struct Deck {
     /// The clip that plays has a newer version, but was about to end when that
     /// came.
     stale: bool,
+    /// See `deck/resume.rs`.
+    late: u64,
 }
 /// Slots as the engine keeps them.
 pub(super) fn bank(lane: &session::Lane) -> Vec<Option<Arc<Clip>>> {
@@ -439,8 +455,11 @@ pub(super) fn bank(lane: &session::Lane) -> Vec<Option<Arc<Clip>>> {
 }
 impl Deck {
     /// One that does the same from here on, and tells nobody.
-    pub fn mirror(&self) -> Self {
+    pub fn mirror(&mut self) -> Self {
         let mut deck = self.clone();
+        for (new, old) in deck.tails.iter_mut().zip(&mut self.tails) {
+            new.reel = old.reel.as_mut().map(Reel::mirror);
+        }
         deck.report = None;
         deck
     }
@@ -484,6 +503,7 @@ impl Deck {
             report: None,
             waited: None,
             stale: false,
+            late: 0,
         }
     }
     /// Everything before this frame has been decided.
@@ -859,9 +879,13 @@ impl Deck {
                     due: None,
                     passed: 0,
                     since: e.frame,
+                    before: e.on.map_or(0, |on| on.before),
                     clip,
                 };
-                v.due = self.due(&v);
+                v.due = match e.on {
+                    Some(on) => on.due,
+                    None => self.due(&v),
+                };
                 State::Playing(v)
             }
             (Some(_), None) => State::Stopped,
@@ -974,7 +998,8 @@ impl Deck {
                             State::Playing(v) => v.position(at),
                             _ => None,
                         };
-                        let e = self.event(slot, stop, at, old);
+                        let mut e = self.event(slot, stop, at, old);
+                        self.make_up(&mut e);
                         self.tell(&e);
                         changed |= self.enter(e, at);
                         turned = true;

@@ -54,6 +54,11 @@
 //! put aside beforehand (`memory`), files are read by others (`pages`), and
 //! only plug-ins in programs of their own are waited for.
 //!
+//! **Stretched clips.** Their sound may not be written yet. What makes it then
+//! belongs to the scout that goes ahead of each live track on the thread of the
+//! rest (`change`). It works the sound out there and hands over the frames, so
+//! that the callback never stretches and hears the bits that an export has.
+//!
 //! **Limits.** With hardware on a project (inputs and outputs of devices and
 //! patches), which runs in step with the mix far ahead, nothing is played live
 //! in this way.
@@ -98,6 +103,8 @@ mod hand_tests;
 mod reach_tests;
 #[cfg(test)]
 mod split_tests;
+#[cfg(test)]
+mod stretch_tests;
 
 /// Which nodes, tracks first and then buses, belong to the live part.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -459,7 +466,7 @@ impl Graph {
         hosted::neighbours(s);
         let parts = Part::both(&s.awake(), played, hold)?;
         let [mut rest, mut live] = {
-            let cut = |k: usize| Self::cut(s, start, cycle, (hold.lead[k], 0), Some(&parts[k]));
+            let cut = |k: usize| Self::cut(s, start, cycle, (hold.lead[k], 0), hold.past, Some(&parts[k]));
             [cut(0)?, cut(1)?]
         };
         let seam = {

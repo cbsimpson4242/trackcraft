@@ -42,6 +42,8 @@ pub(in crate::audio) struct Hold {
     pub buses: [Vec<(u16, usize)>; 2],
     /// What is live already: tracks by their place, and buses.
     pub live: (Vec<usize>, Vec<u16>),
+    /// It may begin behind the end of the song, where launched clips go on.
+    pub past: bool,
 }
 impl Hold {
     /// As the rest and the live part have it, which may be one graph.
@@ -215,7 +217,7 @@ pub(in crate::audio) struct Scout {
 }
 impl Graph {
     /// Give the scout of a track what the track gets.
-    pub(super) fn stock_scout(&mut self, b: &Bank) {
+    pub(super) fn stock_scout(&mut self, b: &mut Bank) {
         let there = self.sources.get(b.track()).is_some_and(|s| s.scout.is_some());
         if there {
             let (none, _) = std::sync::mpsc::channel();
@@ -231,7 +233,7 @@ impl Graph {
 }
 impl Source {
     /// Become the scout of another one, if that reads files.
-    pub(super) fn scout_for(&mut self, other: &Self) {
+    pub(super) fn scout_for(&mut self, other: &mut Self) {
         if !self.away || other.away {
             return;
         }
@@ -246,8 +248,8 @@ impl Source {
         self.clips = other.clips.clone();
     }
     /// Go on where another one is, which may be a scout as well. That one stays
-    /// as it is.
-    pub(in crate::audio) fn shadow(&mut self, old: &Self) {
+    /// as it is, except that it makes no stretched sound any more.
+    pub(in crate::audio) fn shadow(&mut self, old: &mut Self) {
         if self.scout.is_none() {
             return;
         }
@@ -301,7 +303,7 @@ impl Source {
             )?;
             at = until - shift;
         }
-        Ok(())
+        self.deck.look_ahead(end + shift, &self.clips, &mut self.reel)
     }
     /// Where a hand plays here and did so before, its notes sound on, and
     /// nothing begins anew.

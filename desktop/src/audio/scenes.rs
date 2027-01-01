@@ -28,6 +28,8 @@ struct Running {
     at: u64,
     /// When something follows it.
     due: Option<u64>,
+    /// It began in a playback before this one, where everybody heard of it.
+    on: bool,
     tx: Report,
 }
 pub(super) fn follows(s: &Session) -> Vec<Option<Follow>> {
@@ -47,8 +49,42 @@ impl Scenes {
     }
     /// The scene that was launched last, and the frame it begins on.
     pub fn latest(&self) -> Option<(i64, u16)> {
-        let run = self.running.as_ref()?;
+        let run = self.running.as_ref().filter(|run| !run.on)?;
         Some((run.at as i64, run.scene as u16))
+    }
+    /// The one that runs as one number, for other threads.
+    pub fn told(&self) -> u64 {
+        let run = self.running.as_ref();
+        run.map_or(0, |run| (run.at << 16 | run.scene as u64) + 1)
+    }
+    pub fn heard(told: u64) -> Option<(usize, u64)> {
+        let x = told.checked_sub(1)?;
+        Some((x as usize & 0xFFFF, x >> 16))
+    }
+    /// Go on with one that began at `at` in the playback before.
+    pub fn resume(
+        &mut self,
+        (scene, at): (usize, u64),
+        old: &deck::Before,
+        deck: &deck::Deck,
+        tx: &Report,
+    ) {
+        let bars = self.follow(scene).map(|f| f.bars);
+        let due = bars.map(|bars| {
+            let due = session::follow::after(old.map, old.lap, at, bars, 0).max(at + 1);
+            let due = match deck.quantum {
+                Quantum::Off => due,
+                q => session::launcher::rounds::line_after(old.map, old.lap, due - 1, q),
+            };
+            deck.near_line(old.frame(due, deck).0, deck.quantum)
+        });
+        self.running = Some(Running {
+            scene,
+            at: deck.begin,
+            due,
+            on: true,
+            tx: tx.clone(),
+        });
     }
     /// Nothing follows any more.
     pub fn end(&mut self) {
@@ -78,6 +114,7 @@ impl Scenes {
             scene,
             at,
             due: deck.and_then(|d| self.due(scene, at, d)),
+            on: false,
             tx: tx.clone(),
         });
     }

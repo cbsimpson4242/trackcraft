@@ -179,7 +179,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     tops(d, own, &stage, &s, hue);
     let carried = own.panel == Side::Curves;
     if own.lane.curved() && !carried {
-        curves(d, own, &stage, &s, hue);
+        curves(d, v, own, &stage, &s, hue);
     }
     outside(d, &stage, &s);
     if own.lane.curved() && !carried {
@@ -461,6 +461,7 @@ fn steps_of(lane: Lane) -> &'static [f32] {
     match lane {
         Lane::Pitch => &[1., 0.75, 0.5, 0.25, 0.],
         Lane::Gain => &[1., 0.5, 0.25],
+        Lane::Setting(s) => s.lines(),
         _ => &[1., 0.5, 0.],
     }
 }
@@ -476,12 +477,13 @@ fn scale(d: &mut Draw<'_>, lane: Lane, g: &Stage) {
     }
 }
 /// The curves of one kind. Chosen events show their points.
-fn curves(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
+fn curves(d: &mut Draw<'_>, v: &View<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
     let a = g.area;
     let uy = d.unit().1;
     let lane = own.lane;
     for m in steps_of(lane) {
-        let ink = if *m == 0.5 { LINE_BAR } else { LINE_HIGH };
+        let middle = *m == 0.5 && !matches!(lane, Lane::Setting(_));
+        let ink = if middle { LINE_BAR } else { LINE_HIGH };
         d.rect(a.x, d.py(g.y(*m)), a.w, uy, 0., ink);
     }
     for (k, e) in near(g, s.events()) {
@@ -496,11 +498,16 @@ fn curves(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
             }
             None => points(e, lane),
         };
+        // A setting that the mode of this event does not have.
+        let Ok(w) = v.session.warp_of(e) else { continue };
+        if !lane.is_in(&w) {
+            continue;
+        }
         if all.is_empty() && !on {
             continue;
         }
         let ink = mix(ink_of(e, hue), LIFT, if on { 0.7 } else { 0.35 });
-        curve(d, g, e, lane, &all, draft.map(|d| &d.points[..]), ink, on);
+        curve(d, g, e, lane, &all, draft.map(|d| &d.points[..]), (ink, lane.rest(&w)), on);
         if !on {
             continue;
         }
@@ -529,7 +536,7 @@ fn curves(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
 fn place(e: &mut Clip, lane: Lane, all: &[Point]) -> Vec<(f64, Point)> {
     let zero = e.start as f64 - e.offset as f64;
     match (lane, Warp::of(e)) {
-        (Lane::Pitch | Lane::Formant, Ok(w)) => {
+        (Lane::Pitch | Lane::Formant | Lane::Setting(_), Ok(w)) => {
             let at = |p: &Point| {
                 let seen = w.seen([p.at].into_iter())[0];
                 (e.start as f64 + w.time_of(seen as f64), *p)
@@ -548,7 +555,7 @@ fn curve(
     lane: Lane,
     all: &[(f64, Point)],
     draft: Option<&[Point]>,
-    ink: u32,
+    (ink, rest): (u32, f32),
     on: bool,
 ) {
     let a = g.area;
@@ -562,7 +569,7 @@ fn curve(
         None => all.iter().map(|p| p.1).collect(),
     };
     points.sort_by_key(|p| p.at);
-    let deep = matches!(lane, Lane::Pitch | Lane::Formant);
+    let deep = matches!(lane, Lane::Pitch | Lane::Formant | Lane::Setting(_));
     let w = deep.then(|| Warp::of(e).ok()).flatten();
     let value = |x: f32| {
         let at = g.at(x).clamp(e.start as f64, (e.end() - 1) as f64);
@@ -570,7 +577,7 @@ fn curve(
             Some(w) => w.source_at(at - e.start as f64).max(0.) as u64,
             None => (e.offset as f64 + at - e.start as f64) as u64,
         };
-        automation::value(&points, frame).unwrap_or(0.5)
+        lane.heard(automation::value(&points, frame).unwrap_or(rest))
     };
     // Steps of two pixels, and every point where it is.
     let mut xs: Vec<f32> = match points.len() {
@@ -919,7 +926,7 @@ pub(super) fn strip(
             own: true,
         };
         if own.lane.curved() {
-            curves(d, own, &first, &s, b.hue);
+            curves(d, v, own, &first, &s, b.hue);
         }
         ghost(d, own, &first);
     }

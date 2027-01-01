@@ -7,14 +7,18 @@ use super::{
 };
 use crate::{
     audio::{
+        instruments::{self, Pad, Way, Zone},
         modular,
         notes::curve_tests::{all, session, track},
         plugins::{guest_tests, studio_tests as hosted},
         sound::{Kind as Sound, Module},
     },
     session::{
+        bank,
         notefx::{self, Chain, Device},
         rig::{Kind, Rig},
+        sequence::{instrument_track, Sequence},
+        stretch::{Mode, Style},
         Lane, Note, STEP,
     },
 };
@@ -76,6 +80,12 @@ fn players() -> Result<Vec<(String, Session, u8)>> {
         s.tracks[0].lane.sequence.as_mut().unwrap().fx = Chain(vec![Device::new(kind)]);
         all_of_them.push((format!("Note effect: {}", kind.name()), s, 57));
     }
+    for mode in Mode::VOICES {
+        for kind in [instruments::Kind::Sampler, instruments::Kind::Drums] {
+            let name = format!("{kind:?}, stretched in {mode:?}");
+            all_of_them.push((name, session(stretched(kind, mode)?), 60));
+        }
+    }
     for (name, late) in [
         ("Ahead of a limiter that looks ahead", Module::new(Sound::TruePeak)),
         ("Ahead of a plug-in that is late", Module::host(hosted::studio("late"))),
@@ -87,6 +97,37 @@ fn players() -> Result<Vec<(String, Session, u8)>> {
         all_of_them.push((name.into(), s, 57));
     }
     Ok(all_of_them)
+}
+/// A track whose instrument plays a recording that follows the tempo.
+fn stretched(kind: instruments::Kind, mode: Mode) -> Result<crate::session::Track> {
+    use crate::audio::exact::Exact;
+    let sound = (0..48_000).flat_map(|n| [(n as f32 * 0.05).xsin() * 0.5; 2]);
+    let sound: Vec<f32> = sound.collect();
+    let style = Style {
+        mode,
+        ..Style::fresh()
+    };
+    let mut patch = instruments::Patch::new(kind);
+    if kind == instruments::Kind::Sampler {
+        patch.zones.push(Zone {
+            way: Way::Stretched,
+            stretch: Some(style),
+            beats: 2.,
+            ..Zone::new("x".into(), 0, 48_000, 60)
+        });
+    } else {
+        let k = patch.pad_of(60).context("No pad")?;
+        *patch.pad_mut(k) = Pad {
+            sample: Some(0),
+            stretch: Some(style),
+            beats: 2.,
+            ..Pad::default()
+        };
+        patch.set(&format!("pad{:02}.engine", k + 1), 1.);
+    }
+    let mut seq = Sequence::new(97, 2);
+    seq.play_with(patch);
+    instrument_track(format!("Stretched {kind:?}"), seq, 0, vec![bank::keep(&sound)?])
 }
 fn first(all: &[Frame]) -> Option<usize> {
     all.iter().position(|x| x[0].abs().max(x[1].abs()) > SOFT)

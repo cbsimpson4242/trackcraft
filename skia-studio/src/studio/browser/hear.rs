@@ -83,10 +83,10 @@ impl Stage {
             index: 0,
         };
         s.put_track(&sound, top)?;
-        let part = ClipSound::of(&self.song, self.track, clip)?;
+        let part = ClipSound::to_hear(&self.song, self.track, clip)?;
         let bars = s.section(self.at).measure() * BARS as f64;
         let most = s.ahead(self.at, bars) - self.at;
-        let (track, at, _) = s.put_clip(&part, Spot::Song(Some(0), self.at))?;
+        let (track, at, _) = s.hear_clip(&part, Spot::Song(Some(0), self.at))?;
         ensure!(track == 0, "This track cannot be heard alone");
         s.conform()?;
         let len = at.map_or(0, |at| s.tracks[0].lane.clips[at].len);
@@ -279,8 +279,10 @@ impl Stage {
             Origin::File(path) if item.what == What::Sample => {
                 let timed = self.fit.then(|| (take::frame_of(&self.song), self.at));
                 let mut s = self.bare();
-                let part = take::sample(item, path, timed)?;
-                let (track, clip, _) = s.put_clip(&part, Spot::Song(None, self.at))?;
+                // It is heard in the tempo of the song at once, and made as it
+                // plays.
+                let part = take::sample(item, path, timed, true)?;
+                let (track, clip, _) = s.hear_clip(&part, Spot::Song(None, self.at))?;
                 let len = s.tracks[track].lane.clips[clip.unwrap_or(0)].len;
                 return Ok(Self::show(s, self.at, len));
             }
@@ -312,7 +314,7 @@ impl Stage {
             Content::Whole(w) => inside::played(w.piece),
             Content::Clip(c) => {
                 let mut s = self.bare();
-                let (track, clip, _) = s.put_clip(&c, Spot::Song(None, self.at))?;
+                let (track, clip, _) = s.hear_clip(&c, Spot::Song(None, self.at))?;
                 s.conform()?;
                 let len = s.tracks[track].lane.clips[clip.unwrap_or(0)].len;
                 Ok(Self::show(s, self.at, len + TAIL / 4))
