@@ -83,7 +83,7 @@ impl Board {
 }
 const GAP: f32 = 4.;
 /// Its place among the tool pages.
-pub const KEYS: usize = 13;
+pub const KEYS: usize = 4;
 
 /// A finger that plays.
 #[derive(Clone, Copy, Debug, PartialEq)]

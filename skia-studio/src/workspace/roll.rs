@@ -1423,7 +1423,7 @@ pub(super) fn key_list(
         true => None,
         false => Some((room - sum(&needs)) / columns),
     };
-    let mut x = x + 24.;
+    let mut left = x + 24.;
     for ((keys, rows), (lead, words)) in keys.chunks(count).zip(all.chunks(count)).zip(needs) {
         // Keys that somebody chose can be longer than there is room for.
         let cw = spare.map_or(even, |s| match s >= 0. {
@@ -1431,6 +1431,7 @@ pub(super) fn key_list(
             false => even,
         });
         let lead = lead.min((cw - words).max(cw * 0.55));
+        let x = left;
         for (n, (keys, (ids, label))) in keys.iter().zip(rows).enumerate() {
             let cy = y + 30. + (n as f32 + 0.5) * row;
             if ids.is_empty() {
@@ -1446,7 +1447,7 @@ pub(super) fn key_list(
             let label = fit(d, label, size, cw - lead - 8.);
             d.text(x + lead, cy, size, &label, MID);
         }
-        x += cw;
+        left += cw;
     }
     d.hit(close, x + 12., y + 6., w - 24., h - 12.);
 }

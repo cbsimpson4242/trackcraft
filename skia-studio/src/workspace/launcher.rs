@@ -706,21 +706,13 @@ fn bars_of(
     }
 }
 
-/// How wide chips are in a row that has `each` for every one of them. One that
-/// needs more gets it from those that need less.
+/// How wide the settings of the project are in a row that has `each` for every
+/// one of them. One that needs more gets it from those that need less, by what
+/// they can say and not by what they say now: a click never moves them.
 fn widths(d: &Draw<'_>, chips: &[Chip], each: f32) -> Vec<f32> {
-    let need = |c: &Chip| match c.knob {
-        // What somebody wrote may be shortened.
-        Knob::Name | Knob::SceneName => 0.,
-        knob => {
-            // The colour stands behind its name.
-            let hue = match knob {
-                Knob::Color | Knob::SceneColor => 14.,
-                _ => 0.,
-            };
-            let value = d.measure(&c.value, 10.) + hue;
-            d.measure(c.label, 9.).max(value).ceil() + 17.
-        }
+    let need = |c: &Chip| {
+        let said = c.sayings().into_iter().map(|t| d.measure(&t, 10.));
+        said.fold(d.measure(c.label, 9.), f32::max).ceil() + 17.
     };
     let needs: Vec<f32> = chips.iter().map(need).collect();
     let over: f32 = needs.iter().map(|n| (n - each).max(0.)).sum();
@@ -767,18 +759,18 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
         put(d, part, x, y, w, h);
     }
     let ours = widths(d, &chips[own..], w);
-    let clips = widths(d, &chips[shown.clone()], each);
-    let (mut ours_x, mut clips_x) = (right, l.x);
+    let mut ours_x = right;
     for (k, c) in chips.iter().enumerate() {
         if !c.global && !shown.contains(&k) {
             continue;
         }
         let (x, w) = if c.global {
-            (&mut ours_x, ours[k - own])
+            let w = ours[k - own];
+            ours_x += w;
+            (ours_x - w, w)
         } else {
-            (&mut clips_x, clips[k - shown.start])
+            (l.x + (k - shown.start) as f32 * each, each)
         };
-        let x = std::mem::replace(x, *x + w);
         let part = Part::Chip(k);
         let w = w - 3.;
         if v.live.chip == Some(k) {
@@ -1004,6 +996,9 @@ fn about(knob: Knob, live: &Live) -> &'static str {
         Knob::Curves => "Show the automation curves of this clip",
         Knob::Automate => "Put a clip of automation curves into this slot",
         Knob::Alone => "Launch only the automation of the folder, without its tracks",
+        Knob::TrackThen => "What clips of this track do at their end, unless they say it themselves",
+        Knob::Pads => "The keys 36 to 51 of a MIDI input launch the scenes",
+        Knob::Clock => "Follow the clock of a MIDI input. A right click sends the clock instead",
         Knob::Print => "Write the performance into the arrangement when it stops",
     }
 }

@@ -303,7 +303,7 @@ impl Studio {
         let c = &registry().list[i];
         match c.run {
             Run::Control(s, group, label, _) if self.sheet() == Some(s) => {
-                let live = self.live.running && s != controls::Sheet::Launch;
+                let live = self.live.running;
                 live.then_some("Stop the performance first")
                     .or_else(|| self.capturing().then_some("Stop recording first"))
                     .or_else(|| self.missing(s, group, label))
