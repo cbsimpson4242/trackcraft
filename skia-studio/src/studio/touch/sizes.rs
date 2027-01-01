@@ -153,7 +153,7 @@ fn everything_is_nine_millimetres_large_for_a_finger_in_a_small_window() -> Resu
                     && a.hit(x, y).is_some_and(|t| matches!(t.action, Action::Carried(_)));
                 // What a window or the help lies over is worked when that is
                 // gone. Their own things and the keys for the other hand are not.
-                let over = |a: Action| matches!(a, Curves(_) | Action::Help(_) | Library(_));
+                let over = |a: Action| matches!(a, Curves(_) | Action::Tables(_) | Action::Help(_) | Library(_));
                 let own = over(h.action) || matches!(h.action, Action::Touch(_));
                 let below = !own && a.hit(x, y).is_some_and(|t| over(t.action));
                 if !aim::ground(h.action) && !fades(h.action) && !list && !below {

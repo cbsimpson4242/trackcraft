@@ -580,6 +580,8 @@ fn build(a: &mut Studio, n: usize) -> Result<()> {
         let most = layout.param(layout.find(id).unwrap()).max;
         assert!(patch.set(id, (n as f32).min(most)));
     }
+    // Behind the types come the oscillators that stand in place of one.
+    assert!(patch.set("more.type", n.saturating_sub(6) as f32));
     a.now.session.reinstrument(0, seq, vec![])?;
     a.refresh_tools(740.);
     Ok(())
@@ -1697,10 +1699,10 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
                 );
             }
         }
-        for n in 0..7 * usize::from(kind == Kind::Parts) {
+        for n in 0..10 * usize::from(kind == Kind::Parts) {
             build(&mut a, n)?;
             look(&mut a);
-            for _ in 0..5 {
+            for _ in 0..6 {
                 a.adjust(0, 1)?;
                 a.refresh_tools(740.);
                 look(&mut a);
@@ -2648,7 +2650,7 @@ fn the_palette_leads_to_every_control_of_every_instrument() -> Result<()> {
             a.action(Tab(Page::Devices))?;
             if let (Kind::Parts, Some(why)) = (kind, a.missing(sheet, group, label)) {
                 assert!(why.contains("type"), "{why}");
-                let shown = (0..7).any(|n| {
+                let shown = (0..10).any(|n| {
                     build(&mut a, n).unwrap();
                     a.missing(sheet, group, label).is_none()
                 });

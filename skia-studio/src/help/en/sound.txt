@@ -311,6 +311,42 @@ A drawn curve is part of a modulator, a module or a device, which reads it again
 ! shape.*
 ! board.*
 
+# panel.wavetable
+title: Wavetable window
+see: guide.wavetables, instrument.Wavetable, instrument.Parts, module.Wavetable, modulator.Scan, panel.curves, panel.preset-form
+One large window for every wavetable: that of an oscillator, a module of a patch or the Shape scan modulator. <table.edit> opens it for the one with the focus, as “Edit table” does on the pages. The table is played while you change it, and each change is one step to undo.
+At the top are all cycles in a row, and a click shows one. Below it is the wave of that cycle: drag to draw. Then come its first 128 harmonics as bars, how loud each is and where in its swing it begins. Small levels are drawn taller than they are, so that you can see them. A right click silences a harmonic, or lets it begin like a sine. Where the harmonics together would be louder than full scale, all of them are turned down by the same amount. The other cycles stay as they are.
+Where a built-in table plays, the first stroke begins with a sine.
+## By keys
+<bench.next> goes from the wave to the levels, the phases and the list. <bench.left> and <bench.right> go to another place or harmonic, <bench.up> and <bench.down> change it, and with Shift in small steps. The keys know 64 places of the wave, and draw straight lines from each to its neighbours.
+<bench.cycle> and <bench.cycle-back> show another cycle. So does the wheel over the wave.
+## Cycles in between
+<bench.add> puts a copy behind this cycle, and <bench.remove> takes it out. To fill the cycles between two, go to the first and press <bench.mark>, go to the last, and fill:
+- <bench.fade> mixes the two cycles, as a cross-fade does.
+- <bench.spectrum> moves the level and phase of each harmonic from one to the other, so none of them cancel halfway.
+Shift and a click in the row of cycles marks up to there.
+## All cycles at once
+- <bench.even> brings each cycle to full scale.
+- <bench.centre> lets each swing around zero.
+- <bench.start> turns each so that its first harmonic begins at zero and rises. The shapes stay.
+- <bench.agree> gives each harmonic one phase in all cycles. The shapes change, and nothing cancels between two of them any more.
+## From an expression
+<bench.formula> asks for an expression. In it, x is the phase and y the place in the table, both from 0 to 1, and pi and tau are numbers. It knows + - * / % ^, brackets, the comparisons < and >, and functions. A cycle of a sine is sin(tau * x).
+- saw, tri and square have one cycle for every whole number, so saw(x) is a saw.
+- sin, cos, tan, atan, tanh, exp, ln, sqrt, abs, sign, floor, ceil, round and fract are what they are in mathematics. rand gives each whole number a value of its own, the same each time.
+- min, max, mod and pow take two values, mix and clamp take three: mix(a, b, c) goes from a to b as c goes from 0 to 1, and clamp(a, b, c) keeps a between b and c.
+An expression has up to 500 characters. It is read before anything is worked out, and the message says where something is wrong. Values that are no numbers are refused.
+## From a clip
+<bench.clip> chooses a clip, and <bench.count> how many cycles come of it, up to 256 of them. A marked region of the clip counts alone.
+- <bench.cut> finds the pitch and turns each place of the sound into one cycle.
+- <bench.cut-spectrum> needs no pitch. Each cycle gets the spectrum that the sound has at its place. It sounds as the clip does at 55 Hz.
+## The list
+At the right are 74 tables that the program works out when you first use one, and those that you saved. Click one to use it here. <bench.sort> shows one family: shapes, harmonics, voices, sync and fold sweeps, metal and noise.
+<bench.listen> plays this table from its first cycle to its last. <bench.save> keeps it in your library. It is a preset like others: the [page.browser|browser] finds it under the kind “Wavetable”, plays it in the same way, and <browse.use> puts it on the oscillator, module or modulator with the focus, or on a track of its own.
+A table that you use is copied into the project. It stays as it is when the one in the library changes.
+! table.*
+! bench.*
+
 # panel.modulators
 title: Row of modulators
 see: page.modulation, panel.assigning, page.device

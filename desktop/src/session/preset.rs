@@ -76,9 +76,11 @@ pub enum Kind {
     Curve,
     /// A curve drawn for a modulator, a module or a device.
     Shape,
+    /// The cycles that an oscillator reads.
+    Table,
 }
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Device,
         Self::Instrument,
         Self::Kit,
@@ -93,6 +95,7 @@ impl Kind {
         Self::Pattern,
         Self::Curve,
         Self::Shape,
+        Self::Table,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -110,6 +113,7 @@ impl Kind {
             Self::Pattern => "Drum pattern",
             Self::Curve => "Automation curve",
             Self::Shape => "Drawn curve",
+            Self::Table => "Wavetable",
         }
     }
     /// The folder of a library that new files of this kind go to. It is the name,
@@ -216,6 +220,7 @@ impl Kind {
             ],
             Self::Curve => &["Rise", "Fall", "Pulse", "Wave", "Steps"],
             Self::Shape => crate::audio::curves::built_in::CATEGORIES,
+            Self::Table => crate::audio::wavetable::supply::CATEGORIES,
         }
     }
 }
@@ -319,7 +324,7 @@ pub struct Facts {
     pub notes: u32,
     #[serde(skip_serializing_if = "nil")]
     pub samples: u32,
-    /// Heights of a curve from 0 to 255, for a small picture.
+    /// Heights of a curve or a cycle from 0 to 255, for a small picture.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub picture: Vec<u8>,
 }

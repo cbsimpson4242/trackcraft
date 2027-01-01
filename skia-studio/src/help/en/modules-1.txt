@@ -346,7 +346,7 @@ A hollow wave whose tone depends on its width. In the middle it is a square; nea
 # module.Wavetable
 see: guide.wavetables, module.TableScan, module.PhaseTable, module.TableLfo
 Holds a table of waves and glides from one to the next as Position moves. Let an envelope or a slow wave move it, and the tone changes while a note sounds.
-Press <patch.record> on it to give it a table from a file, from audio, or one that the project has already.
+Press <patch.record> on it to give it a table from a file, from audio, one that comes with the program, or one that the project has already. “Edit table” opens the [panel.wavetable|wavetable window].
 = Tune
 = Fine
 = Level

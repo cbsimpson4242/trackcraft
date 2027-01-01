@@ -16,6 +16,7 @@ use crate::audio::{
     modular,
     modulation::{self, Home, Modulator},
     sound::{self, catalog, presets},
+    wavetable::supply,
 };
 use std::sync::OnceLock;
 
@@ -37,6 +38,8 @@ pub enum Thing {
     Modulator(modulation::Kind),
     /// A drawn curve.
     Shape(usize),
+    /// A wavetable, worked out when somebody takes it.
+    Table(usize),
 }
 const FROM: &str = "factory:";
 /// The words that tell a category, the first that fits.
@@ -98,6 +101,7 @@ impl Thing {
         out.extend((0..modular::PRESETS.len()).map(Self::Patch));
         out.extend(modulation::Kind::ALL.map(Self::Modulator));
         out.extend((0..built_in::all().len()).map(Self::Shape));
+        out.extend((0..supply::ALL.len()).map(Self::Table));
         out
     }
     /// Ready to be put into a project.
@@ -105,6 +109,10 @@ impl Thing {
         let mut rack = Rack::default();
         let kind = match self {
             Self::Shape(i) => return Ok(Content::Shape(built_in::all()[i].drawing.clone())),
+            Self::Table(i) => {
+                let own = supply::own(i).context("This wavetable is gone")?;
+                return Ok(Content::Table(own.clone()));
+            }
             Self::Module(kind, preset) => {
                 let mut m = sound::Module::new(kind);
                 if let Some(i) = preset {
@@ -195,7 +203,7 @@ impl Thing {
             Self::Patch(_) => Which::Patch,
             Self::Modulator(_) => Which::Modulator(1),
             // It is no part of one.
-            Self::Shape(_) => Which::All,
+            Self::Shape(_) | Self::Table(_) => Which::All,
         }
     }
     /// A plain device, not a setting of one.
@@ -222,6 +230,7 @@ impl Thing {
             Self::Patch(_) => Kind::Patch,
             Self::Modulator(_) => Kind::Modulator,
             Self::Shape(_) => Kind::Shape,
+            Self::Table(_) => Kind::Table,
             Self::Row(_) | Self::NoteRow(_) => Kind::Chain,
         }
     }
@@ -242,6 +251,7 @@ impl Thing {
             Self::Patch(i) => modular::PRESETS[i].into(),
             Self::Modulator(kind) => kind.name().into(),
             Self::Shape(i) => built_in::all()[i].name.into(),
+            Self::Table(i) => supply::ALL[i].name.into(),
         }
     }
     /// Lasting, as the user's notes are kept under it.
@@ -260,6 +270,7 @@ impl Thing {
             Self::Patch(_) => "patch".into(),
             Self::Modulator(kind) => return format!("{FROM}modulator:{kind:?}"),
             Self::Shape(_) => "curve".into(),
+            Self::Table(_) => "wavetable".into(),
         };
         format!("{FROM}{of}:{name}")
     }
@@ -328,6 +339,7 @@ impl Thing {
             Self::Patch(i) if modular::preset_is_effect(i) => "Effect",
             Self::Patch(_) => told(&self.name()),
             Self::Shape(i) => built_in::all()[i].category,
+            Self::Table(i) => supply::ALL[i].family(),
             Self::Modulator(kind) => {
                 use modulation::Kind as M;
                 match kind {
@@ -341,7 +353,21 @@ impl Thing {
             }
         }
     }
+    /// The entry of a wavetable, without the table itself.
+    fn table_item(self, i: usize) -> Item {
+        let mut about = About::named(&self.name());
+        about.category = self.category().into();
+        about.creator = "Factory".into();
+        about.tags = supply::ALL[i].tags.iter().map(|t| (*t).into()).collect();
+        let what = What::Preset(Kind::Table);
+        let mut item = Item::new(self.id(), Origin::Factory(self), what, about);
+        item.facts.picture = supply::ALL[i].picture(preset::PICTURE);
+        item
+    }
     fn item(self) -> Item {
+        if let Self::Table(i) = self {
+            return self.table_item(i);
+        }
         let content = self.content();
         let what = match &content {
             _ if self.plain() => What::Device,
