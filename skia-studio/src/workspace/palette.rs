@@ -372,71 +372,13 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
 }
 /// Box over the list that waits for a key or an answer.
 fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f32, f32, f32)) {
-    let (reg, map) = (registry(), &v.desk.map);
-    let name = |i: usize| reg.list[i].name.as_ref();
-    let choices = e.choices(map);
-    let (title, body, at) = match e.mode {
-        Mode::Browse => return,
-        Mode::Capture { command, add } => (
-            format!("Press the new keys for {}", name(command)),
-            if add {
-                "Its other keys stay. Esc cancels".to_string()
-            } else if map.keys(command).is_empty() {
-                "Hold Ctrl, Alt or Shift with another key if you like. Esc cancels".into()
-            } else {
-                let old: Vec<_> = map.keys(command).iter().map(Chord::to_string).collect();
-                format!("They replace {}. Esc cancels", old.join(", "))
-            },
-            0,
-        ),
-        Mode::Find => (
-            "Press the keys to look up".into(),
-            "The list then shows what they do on every page".into(),
-            0,
-        ),
-        Mode::Ask {
-            command,
-            chord,
-            other,
-            at,
-            ..
-        } => {
-            let place = match reg.list[command].context {
-                commands::Context::Global => String::new(),
-                place => format!("{}: ", place.name()),
-            };
-            match chord {
-                Some(k) => {
-                    let old = map.keys(command).first();
-                    let swap = old
-                        .filter(|_| choices.len() == 3)
-                        .map_or(String::new(), |o| {
-                            format!("Swap keys gives {o} to the other. ")
-                        });
-                    (
-                        format!("{k} already runs {}", name(other)),
-                        format!("{place}{swap}Use it here takes it from the other"),
-                        at,
-                    )
-                }
-                None => (
-                    format!("A default key of {} is in use", name(command)),
-                    format!("{place}it runs {} now", name(other)),
-                    at,
-                ),
-            }
-        }
-        Mode::ResetAll { at } => (
-            "Reset every shortcut?".into(),
-            match map.changes() {
-                _ if map.set().is_some() => {
-                    format!("The set {} stays, and can be chosen again", map.set_name())
-                }
-                1 => "The changed action goes back to its default keys".into(),
-                n => format!("{n} changed actions go back to their default keys"),
-            },
-            at,
-        ),
+    let choices = e.choices(&v.desk.map);
+    let Some((title, body)) = e.question(&v.desk.map) else {
+        return;
+    };
+    let at = match e.mode {
+        Mode::Ask { at, .. } | Mode::ResetAll { at } => at,
+        _ => 0,
     };
     d.veil(x + 1., y + 1., pw - 2., ph - 2., 150);
     d.hit(Action::Overlay(Spot::Field), x, y, pw, ph);

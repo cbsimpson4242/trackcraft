@@ -1206,6 +1206,20 @@ impl Studio {
             None => Owner::Track(self.now.track),
         }
     }
+    /// The setting behind the row with the focus, where it can be learned and
+    /// automated.
+    pub(super) fn inspected_param(&self) -> Option<(Owner, Param)> {
+        let own = |p| Some((self.inspected_owner(), p));
+        match self.inspected().ok()? {
+            Field::Volume => own(Param::Volume),
+            Field::Pan => own(Param::Balance),
+            Field::Mute => own(Param::Mute),
+            Field::Amount => self.parameter(Action::Amount(self.device_at())),
+            Field::Desk(k) => Some((Owner::PROJECT, Master::PARAMS.get(k)?.clone())),
+            Field::Knob(uid, id) => self.hosted_setting(uid, id),
+            _ => None,
+        }
+    }
     /// Show the page that edits what a property belongs to.
     pub fn inspect_open(&mut self) -> Result<()> {
         if let Some(why) = self.inspect_open_refusal() {

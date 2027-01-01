@@ -660,3 +660,41 @@ fn the_level_of_a_track_deep_in_folders_keeps_off_the_pan() -> Result<()> {
     }
     Ok(())
 }
+
+/// Where a control has no room for its name and its value, a value that could
+/// be anybody's, such as On or Open, gives way to the name.
+#[test]
+fn a_control_never_shows_a_lone_word_without_its_name() -> Result<()> {
+    let (mut low, mut bad) = (0, vec![]);
+    let all = commands::registry().list.iter().enumerate();
+    for (i, c) in all.filter(|(_, c)| c.id.starts_with("go.")) {
+        let mut a = in_layout("", Theme::Dark)?;
+        if a.blocked_in(i, &a.layers()).is_some() {
+            continue;
+        }
+        a.perform(i).context(&c.id)?;
+        // The bar of pinned commands takes some of the height of a page.
+        a.pins_toggle(commands::index("track.solo-only"))?;
+        a.windows_settle();
+        let id = a.window_ids()[0];
+        marked(&mut a, id, 1.);
+        let all = marked(&mut a, id, 1.);
+        for h in &a.hits {
+            let Action::Tool(n) = h.action else { continue };
+            let t = &a.panel.tools[n];
+            let lone = !t.value.contains(' ') && t.value.starts_with(char::is_alphabetic);
+            let on = Rect::from_xywh(h.x, h.y, h.w, h.h);
+            let says = |word: &str| {
+                all.iter().any(|m| matches!(m, Mark::Text { text, ink, .. }
+                    if text == word && holds(&on, ink, 1.)))
+            };
+            if lone && says(&t.value) && !says(&t.label) {
+                bad.push(format!("{}: {} says only {}", c.id, t.label, t.value));
+            }
+            low += usize::from(lone && says(&t.label) && !says(&t.value));
+        }
+    }
+    ensure!(bad.is_empty(), "{}", bad.join("\n"));
+    ensure!(low > 5, "only {low} controls had room for one of the two");
+    Ok(())
+}
