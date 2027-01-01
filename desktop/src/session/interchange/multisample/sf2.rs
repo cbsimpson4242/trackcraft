@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SoundFont 2: presets made of instruments, instruments made of zones, and
+//! SF2: presets made of instruments, instruments made of zones, and
 //! all samples in one block at the start.
 use super::*;
 use crate::audio::exact::Exact;
@@ -111,10 +111,10 @@ impl Font {
         file.rewind()?;
         let mut head = [0; 12];
         file.read_exact(&mut head)
-            .context("This is not a SoundFont")?;
+            .context("This is not an SF2 file")?;
         ensure!(
             &head[..4] == b"RIFF" && &head[8..] == b"sfbk",
-            "This is not a SoundFont 2 file"
+            "This is not an SF2 file"
         );
         let mut out = Self {
             file,
@@ -141,7 +141,7 @@ impl Font {
         }
         ensure!(
             out.wide.1 > 0 && out.phdr.len() > 1 && out.inst.len() > 1 && out.shdr.len() > 1,
-            "This SoundFont holds no presets"
+            "This SF2 file holds no presets"
         );
         Ok(out)
     }
@@ -185,7 +185,7 @@ impl Font {
                 _ => 0,
             };
             if size > 0 {
-                ensure!(len <= TABLE, "The tables of this SoundFont are too large");
+                ensure!(len <= TABLE, "The tables of this SF2 file are too large");
                 let mut data = vec![0; len as usize];
                 self.file.seek(SeekFrom::Start(body))?;
                 self.file.read_exact(&mut data)?;
@@ -350,7 +350,7 @@ pub(super) fn read(path: &Path, program: usize, progress: &Progress) -> Result<S
     let all = sorted(&font);
     let (at, program) = all
         .get(program.min(all.len().saturating_sub(1)))
-        .context("This SoundFont holds no presets")?;
+        .context("This SF2 file holds no presets")?;
     let mut report = Report::default();
     if font.mods {
         report.lost("Modulators");

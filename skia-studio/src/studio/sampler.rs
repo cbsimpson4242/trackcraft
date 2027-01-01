@@ -126,7 +126,7 @@ pub(super) fn load(paths: &[PathBuf], target: Target, program: usize) -> Result<
     let first = paths.first().context("No file")?;
     if let Target::Sound | Target::Track = target {
         let sound = multisample::read(first, program, &Default::default())?;
-        let font = Format::of(first) == Some(Format::SoundFont);
+        let font = Format::of(first) == Some(Format::Sf2);
         let programs = match font {
             true => multisample::programs(first)?,
             false => vec![],
@@ -417,7 +417,7 @@ pub(super) struct State {
     hit: (Vec<f32>, Vec<f32>),
     /// When the chosen zone was heard last, and on which key.
     pub heard: Option<(Instant, u8)>,
-    /// The SoundFont that was read last: its file, presets, and the one here.
+    /// The SF2 file that was read last: its file, presets, and the one here.
     font: Option<(PathBuf, Vec<Program>, usize)>,
     /// Zones that are worked on together, and pitches that were found.
     chosen: Chosen,
@@ -1832,11 +1832,11 @@ impl Studio {
         self.status = "Writing the sampler file…".into();
         Ok(())
     }
-    /// Another preset of the SoundFont that this sampler came from.
+    /// Another preset of the SF2 file that this sampler came from.
     pub(super) fn sampler_program(&mut self, d: i32) -> Result<()> {
         ensure!(!self.midi.inst.loading(), "Wait for the last samples");
         let font = self.midi.inst.more.font.as_mut();
-        let (path, all, at) = font.context("Drop a SoundFont here first")?;
+        let (path, all, at) = font.context("Drop an SF2 file here first")?;
         *at = cycle(*at, all.len(), d);
         let (path, program) = (path.clone(), *at);
         let track = self.now.track;

@@ -6,7 +6,7 @@ The default x86-64 desktop application uses Rust, Skia Ganesh with OpenGL, SDL2 
 
 Mark TrackCraft-0.3.0-alpha.7-x86_64.AppImage executable and launch it. Without FUSE, run it with `--appimage-extract-and-run`. Use `--install` to add TrackCraft to the application menu for your account. Launch with a .tcs session or audio file as the first argument to start with your own material. You can also drop a desktop .tcs project into a clean window, or drop audio to append a track at the beginning. Save pending changes before switching projects. File work on opening or dropping is synchronous.
 
-The AppImage needs a recent Linux desktop with SDL2 (or compatible runtime), OpenGL 3.3 core, Fontconfig, FreeType, a sans-serif font and ALSA. The binary was built on Debian 13. Select a default stereo output that supports 48 kHz. Audio imported at other rates or in compressed formats may require FFmpeg. Use trusted source files.
+The AppImage needs a recent Linux desktop with SDL2 (or compatible runtime), OpenGL 3.3 core, Fontconfig, FreeType, a sans-serif font and ALSA. Select a default stereo output that supports 48 kHz. Audio imported at other rates or in compressed formats may require FFmpeg. Use trusted source files.
 
 ## Try it
 

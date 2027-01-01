@@ -12,9 +12,9 @@ across, they print a `WARNING:` line on stderr.
 
 | Tool | What it does |
 | --- | --- |
-| `dawproject.py` | `.trackcraft` ⇄ [DAWproject](https://github.com/bitwig/dawproject) `.dawproject` ZIP |
+| `dawproject.py` | `.trackcraft` ⇄ DAWproject `.dawproject` ZIP |
 | `plugins.py` | Scan LADSPA, LV2 and CLAP plugins; render audio offline through LADSPA/LV2 |
-| `dj.py` | Read Traktor `.nml` crates and cue points; extract NI Stem (`.stem.mp4`) files |
+| `dj.py` | Read crates and cue points of DJ collections (`.nml`); extract the stems of `.stem.mp4` files |
 | `trackcraft_io.py` | Shared library: `.trackcraft` and WAV reading/writing |
 
 Every tool refuses to overwrite an existing output unless you pass `--force`,
@@ -114,7 +114,7 @@ python3 tools/dj.py stem-extract track.stem.mp4 stems/ --trackcraft stems.trackc
 ```
 
 * NML files are only read. Pass an exported copy of your collection if you
-  prefer; nothing is written back to Traktor.
+  prefer; nothing is written back to it.
 * `nml-markers` converts cue points (milliseconds) to TrackCraft markers at
   the project tempo. `--from-grid` measures from the first beatgrid marker,
   `--offset` shifts by beats, `--types` selects cue kinds. The track's own BPM
@@ -144,7 +144,7 @@ round trip of clips, automation, markers, mixer and exact audio; `--strict`
 mode; rejection of path traversal, absolute references, symlinks, entity
 expansion and compression bombs; foreign-project warnings and unit
 conversion; FLAC via FFmpeg; plugin scan of all three formats; crash
-isolation; LADSPA rendering via both engines with parameter control; Traktor
+isolation; LADSPA rendering via both engines with parameter control; NML
 crates, cues, CSV and marker import; stem extraction.
 
 ## Print a stereo CLAP or VST3 effect
@@ -154,15 +154,15 @@ Use only plugins you trust. Native plugins run with your account permissions. Th
 For CLAP, use a C++17 compiler and headers from the [CLAP SDK](https://github.com/free-audio/clap/tree/1.2.6). Start at the repository root.
 
     c++ -std=c++17 -O2 -I/path/to/clap/include tools/clap.cpp -ldl -o tools/trackcraft-clap
-    python3 tools/plugins.py info --clap /path/to/ZaMultiCompX2.clap
-    python3 tools/print_fx.py /path/to/ZaMultiCompX2.clap stem.wav printed.wav --id com.zamaudio.ZaMultiCompX2
+    python3 tools/plugins.py info --clap /path/to/effect.clap
+    python3 tools/print_fx.py /path/to/effect.clap stem.wav printed.wav --id com.example.effect
 
 The CLAP helper supports a stereo effect with an optional silent auxiliary input. It compensates up to ten seconds of reported plugin latency. It supplies a fixed 120 BPM transport. If an effect requires more than two restarts or does not support offline processing, choose another effect.
 
-For VST3, use the optional [Pedalboard host](https://spotify.github.io/pedalboard/reference/pedalboard.html) in a separate Python environment.
+For VST3, use an optional Python package that loads such effects, in a separate Python environment.
 
     python3 -m venv fx-env
     fx-env/bin/python -m pip install pedalboard==0.9.26
-    fx-env/bin/python tools/print_fx.py /path/to/ZaMultiCompX2.vst3 stem.wav printed.wav
+    fx-env/bin/python tools/print_fx.py /path/to/effect.vst3 stem.wav printed.wav
 
 Both paths print default effect settings at 48 kHz stereo, retain input duration and trim effect tails. Allow extra silence at the end of the input if needed. Each render is limited to ten minutes. VST3 loads the entire signal into memory. There is no support yet for plugin editors, plugin instruments or live inserts.

@@ -1841,7 +1841,7 @@ fn write_a_sample() -> Result<()> {
         &mut Report::default(),
     )
 }
-/// Cues, sides of the crossfader, comments, follow actions and all that is
+/// Cues, sides of the crossfader, comments, next actions and all that is
 /// deactivated.
 fn remarked() -> Result<Session> {
     use follow::{Follow, Then};

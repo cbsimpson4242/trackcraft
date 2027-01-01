@@ -245,7 +245,7 @@ fn scenes_follow_each_other_after_their_bars() -> Result<()> {
     // It plays on where the scene has nothing for it.
     let some: Vec<_> = want.into_iter().filter(|e| e.0 != Some(3)).collect();
     assert_eq!(slots(&got, 1), some);
-    // A stop ends all of them, and stopping by hand ends the follow action.
+    // A stop ends all of them, and stopping by hand ends what follows.
     s.launcher.scenes[1].follow = Some(Follow {
         then: Then::Stop,
         bars: 1,

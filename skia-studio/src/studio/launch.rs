@@ -1523,12 +1523,12 @@ impl Studio {
                     then: Then::ALL[k],
                     bars: now.map_or(4, |f| f.bars),
                 });
-                self.grid_change("Scene follow action changed", |s| {
+                self.grid_change("Scene next action changed", |s| {
                     s.scenes_mut()[j].follow = next;
                     Ok(())
                 })
             }
-            Knob::SceneBars => self.grid_change("Scene follow action changed", |s| {
+            Knob::SceneBars => self.grid_change("Scene next action changed", |s| {
                 if let Some(f) = &mut s.scenes_mut()[j].follow {
                     let by = if coarse { 4 * d } else { d };
                     f.bars = (f.bars as i32 + by).clamp(1, MAX_BARS as i32) as u16;

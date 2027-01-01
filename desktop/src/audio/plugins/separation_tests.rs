@@ -168,6 +168,8 @@ fn a_plugin_that_only_fails_leaves_its_process_to_the_others() -> Result<()> {
     }
     let why = failed(&all[0]);
     assert!(why.contains("invalid audio"), "{why}");
+    // Time for whoever would end the process on its account. None is to come,
+    // so there is nothing to wait for.
     thread::sleep(Duration::from_millis(200));
     hear(&mut out, 40);
     for i in &all[1..] {

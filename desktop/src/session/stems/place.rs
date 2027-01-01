@@ -9,6 +9,10 @@
 //!
 //! Only sound as it was recorded is taken apart. What the clips stretch or turn
 //! around is stretched again from each stem, by the same map.
+//!
+//! Clips of notes are printed first, in a copy of the project that nobody gets
+//! to see. The stems are of that, and the notes stay where they are, silenced
+//! like any other source. They are known again by what they play.
 use super::{
     hook::{self, Hook},
     job, Quality, Stem, Ways,
@@ -16,6 +20,7 @@ use super::{
 use crate::{
     audio::automation::{Owner, Param},
     session::{
+        bounce,
         events::{List, Reel},
         lanes::Shelf,
         media::Build,
@@ -57,10 +62,22 @@ struct Part {
     range: Option<(u64, u64)>,
     /// What is heard of them.
     heard: Vec<Clip>,
+    /// Some of them are notes, and `media` and `heard` are only known once these
+    /// are printed.
+    notes: bool,
+}
+/// What is printed for a split of notes.
+struct Sound {
+    /// The project as it was, where a range that is split is clips of its own.
+    from: Session,
+    order: bounce::Order,
+    /// The clips of every part with notes.
+    clips: Vec<(usize, usize)>,
 }
 /// Everything that a split needs, away from the project.
 pub struct Plan {
     parts: Vec<Part>,
+    sound: Option<Box<Sound>>,
     ways: Ways,
     quality: Quality,
 }
@@ -79,15 +96,21 @@ pub struct Split {
 }
 
 /// A track with these clips silenced, and those clips before that. `at` holds
-/// their positions, or the range is taken from every clip in it.
-fn taken(t: &Track, at: &[usize], range: Option<(u64, u64)>) -> Result<(Lane, Vec<Clip>)> {
+/// their positions, or the range is taken from every clip of audio in it, and
+/// with `notes` from those as well.
+fn taken(
+    t: &Track,
+    at: &[usize],
+    range: Option<(u64, u64)>,
+    notes: bool,
+) -> Result<(Lane, Vec<Clip>)> {
     let mut lane = t.lane.clone();
     let mut heard = vec![];
     match range {
         Some((from, to)) => {
             let mut clips = vec![];
             for c in &lane.clips {
-                let cut = c.slice(from, to).filter(|_| c.heard() && !t.keys(c));
+                let cut = c.slice(from, to).filter(|_| c.heard() && (notes || !t.keys(c)));
                 let Some(cut) = cut else {
                     clips.push(c.clone());
                     continue;
@@ -105,10 +128,6 @@ fn taken(t: &Track, at: &[usize], range: Option<(u64, u64)>) -> Result<(Lane, Ve
         None => {
             for &j in at {
                 let c = lane.clips.get_mut(j).context("Select a clip")?;
-                ensure!(
-                    t.lane.clips.get(j).is_some_and(|c| !t.keys(c)),
-                    "This clip has notes. Bounce it first, and split what that gives"
-                );
                 ensure!(c.heard(), "Select clips that are not silenced");
                 heard.push(c.clone());
                 c.silent = true;
@@ -129,29 +148,44 @@ fn same(a: &Clip, b: &Clip) -> bool {
             ..b.clone()
         }
 }
+/// The notes of a clip with their places in it.
+fn played(t: &Track, c: &Clip) -> Vec<(u64, u64, Note)> {
+    let mut all = vec![];
+    let bpm = t.sequence().map_or(120.into(), |s| s.bpm);
+    t.each_note(c, c.end(), |x| all.push((x.start - c.start, x.end - c.start, x.heard(bpm))));
+    all
+}
 
 impl Session {
-    /// Why a track has nothing to take apart, if so.
-    fn splits(&self, track: usize) -> Result<&Track> {
-        let t = self.tracks.get(track).context("Select a clip of audio")?;
-        ensure!(
-            t.sounds().is_some(),
-            "{} plays notes. Bounce it first, and split what that gives",
-            t.lane.name
-        );
-        ensure!(
-            !t.lane.rest.track,
-            "{} is deactivated. Reactivate it before splitting it",
-            t.lane.name
-        );
-        Ok(t)
-    }
     /// Look at what an order asks for. Fails without anything to split.
     pub fn split_plan(&self, order: &Order) -> Result<Plan> {
+        let mut parts = self.split_look(order)?;
+        let sound = match parts.iter().any(|p| p.notes) {
+            true => Some(Box::new(self.split_sound(&mut parts, order)?)),
+            false => None,
+        };
+        Ok(Plan {
+            parts,
+            sound,
+            ways: order.ways,
+            quality: order.quality,
+        })
+    }
+    /// Whether there is anything to split, without looking at whether its notes
+    /// can be printed.
+    pub fn splits(&self, order: &Order) -> Result<()> {
+        self.split_look(order).map(drop)
+    }
+    fn split_look(&self, order: &Order) -> Result<Vec<Part>> {
         let mut parts = vec![];
-        let mut add = |track: usize, at: Vec<usize>, range| -> Result<()> {
-            let t = self.splits(track)?;
-            let (_, heard) = taken(t, &at, range)?;
+        let mut add = |track: usize, at: Vec<usize>, range, notes| -> Result<()> {
+            let t = self.tracks.get(track).context("Select a clip")?;
+            ensure!(
+                !t.lane.rest.track,
+                "{} is deactivated. Reactivate it before splitting it",
+                t.lane.name
+            );
+            let (_, heard) = taken(t, &at, range, notes)?;
             let heard: Vec<Clip> = heard.into_iter().filter(|c| !c.is_blank()).collect();
             if !heard.is_empty() {
                 parts.push(Part {
@@ -160,6 +194,7 @@ impl Session {
                     name: t.lane.name.clone(),
                     clips: at.iter().map(|&j| t.lane.clips[j].clone()).collect(),
                     range,
+                    notes: heard.iter().any(|c| t.keys(c)),
                     heard,
                 });
             }
@@ -171,7 +206,7 @@ impl Session {
                 all.sort_unstable();
                 all.dedup();
                 for own in all.chunk_by(|a, b| a.0 == b.0) {
-                    add(own[0].0, own.iter().map(|c| c.1).collect(), None)?;
+                    add(own[0].0, own.iter().map(|c| c.1).collect(), None, true)?;
                 }
             }
             What::Range(tracks, range) => {
@@ -179,27 +214,68 @@ impl Session {
                 let mut all = tracks.clone();
                 all.sort_unstable();
                 all.dedup();
-                // Tracks with notes may lie between the others.
-                let audio = |i: &usize| self.splits(*i).is_ok();
-                let some: Vec<usize> = all.iter().copied().filter(audio).collect();
-                if let (true, Some(i)) = (some.is_empty(), all.first()) {
-                    self.splits(*i)?;
+                let rests = |i: &usize| self.tracks.get(*i).is_none_or(|t| t.lane.rest.track);
+                let awake: Vec<usize> = all.iter().copied().filter(|i| !rests(i)).collect();
+                if let (true, Some(i)) = (awake.is_empty(), all.first()) {
+                    add(*i, vec![], Some(*range), true)?;
                 }
-                for i in some {
-                    add(i, vec![], Some(*range))?;
+                // Notes may lie beside the audio and stay. They are meant where
+                // there is nothing else.
+                let plays = |i: &usize| {
+                    let t = &self.tracks[*i];
+                    let inside = |c: &&Clip| c.heard() && c.start < range.1 && c.end() > range.0;
+                    let mut all = t.lane.clips.iter().filter(inside);
+                    all.any(|c| !c.is_blank() && !t.keys(c))
+                };
+                let notes = !awake.iter().any(plays);
+                for i in awake {
+                    add(i, vec![], Some(*range), notes)?;
                 }
             }
         }
-        ensure!(!parts.is_empty(), "There is no audio here to split");
+        ensure!(!parts.is_empty(), "There is nothing here to split");
         ensure!(
             self.tracks.len() + parts.len() * order.ways.stems().len() <= MAX_TRACKS,
             "Track limit reached"
         );
-        Ok(Plan {
-            parts,
-            ways: order.ways,
-            quality: order.quality,
-        })
+        Ok(parts)
+    }
+    /// What to print for the parts with notes. Fails if that cannot be done.
+    fn split_sound(&self, parts: &mut [Part], order: &Order) -> Result<Sound> {
+        let mut from = self.phrased()?;
+        let mut clips = vec![];
+        for p in parts.iter().filter(|p| p.notes) {
+            let t = from.tracks.get_mut(p.track).context("Select a clip")?;
+            let Some((a, b)) = p.range else {
+                let What::Clips(all) = &order.what else {
+                    continue;
+                };
+                clips.extend(all.iter().filter(|c| c.0 == p.track));
+                continue;
+            };
+            t.cut_covered((a, b));
+            let mut all = vec![];
+            for c in std::mem::take(&mut t.lane.clips) {
+                match c.slice(a, b).filter(|_| c.heard()) {
+                    Some(cut) => {
+                        all.extend(c.slice(0, a));
+                        clips.push((p.track, all.len()));
+                        all.push(cut);
+                        all.extend(c.slice(b, MAX_FRAMES));
+                    }
+                    None => all.push(c),
+                }
+            }
+            t.lane.clips = all;
+        }
+        clips.sort_unstable();
+        clips.dedup();
+        for p in parts.iter_mut().filter(|p| p.notes) {
+            let own = clips.iter().filter(|c| c.0 == p.track);
+            p.clips = own.map(|c| from.tracks[c.0].lane.clips[c.1].clone()).collect();
+        }
+        let order = from.sound_order(&from.notes_among(&clips))?;
+        Ok(Sound { from, order, clips })
     }
     /// The same order for this state of the project, if what it is about is
     /// still there.
@@ -208,7 +284,7 @@ impl Session {
         let mut tracks = vec![];
         let mut range = None;
         for p in &plan.parts {
-            let (i, at) = self.find(p)?;
+            let (i, at) = self.find(p, plan.sound.as_deref())?;
             clips.extend(at.into_iter().map(|j| (i, j)));
             tracks.push(i);
             range = range.or(p.range);
@@ -223,24 +299,19 @@ impl Session {
         })
     }
     /// Where the track of a part and its clips are now.
-    fn find(&self, p: &Part) -> Result<(usize, Vec<usize>)> {
+    fn find(&self, p: &Part, from: Option<&Sound>) -> Result<(usize, Vec<usize>)> {
         let here = |i: usize| -> Option<Vec<usize>> {
             let t = self.tracks.get(i)?;
+            if let Some(from) = from.filter(|_| p.notes) {
+                return p.again(from.from.tracks.get(p.track)?, t);
+            }
             let media = t.sounds()?;
             if media.origin() != p.media.origin() {
                 return None;
             }
-            // Audio that was added behind it does not matter.
-            let kept = |c: &Clip| {
-                let mut used = vec![];
-                c.pieces()
-                    .iter()
-                    .for_each(|e| content::wanted(e, &mut used));
-                used.iter()
-                    .all(|&(a, b)| media.places(a, b) == p.media.places(a, b))
-            };
+            let kept = |c: &Clip| unmoved(c, media, &p.media);
             if p.range.is_some() {
-                let (_, heard) = taken(t, &[], p.range).ok()?;
+                let (_, heard) = taken(t, &[], p.range, false).ok()?;
                 let heard: Vec<_> = heard.iter().filter(|c| !c.is_blank()).collect();
                 let all = heard.len() == p.heard.len() && heard.iter().all(|c| kept(c));
                 return (all && heard.iter().zip(&p.heard).all(|(a, b)| **a == *b)).then(Vec::new);
@@ -256,11 +327,15 @@ impl Session {
             }
             Some(out)
         };
-        let all = std::iter::once(p.track).chain(0..self.tracks.len());
+        // Two tracks often play the same notes, so the one that goes by the name
+        // is asked first.
+        let named = |i: &usize| p.notes && self.tracks.get(*i).is_some_and(|t| t.lane.name == p.name);
+        let all = || std::iter::once(p.track).chain(0..self.tracks.len());
+        let all = all().filter(named).chain(all());
         let mut all = all.filter_map(|i| Some((i, here(i)?)));
         let name = &p.name;
         all.next()
-            .with_context(|| format!("The audio of {name} changed meanwhile. Split it again"))
+            .with_context(|| format!("What {name} plays changed meanwhile. Split it again"))
     }
 }
 
@@ -272,10 +347,19 @@ impl Plan {
             all => format!("{} tracks", all.len()),
         }
     }
+    /// The project and the order by which its notes are printed, if there are
+    /// any.
+    pub fn prints(&self) -> Option<(&Session, &bounce::Order)> {
+        self.sound.as_ref().map(|s| (&s.from, &s.order))
+    }
     /// The clips it is about, by the audio that they play, for a mark on them.
     pub fn about(&self, t: &Track, c: &Clip) -> bool {
         self.parts.iter().any(|p| {
-            t.media_of(c).origin() == p.media.origin()
+            let known = match p.notes {
+                true => t.lane.name == p.name,
+                false => !t.keys(c) && t.media_of(c).origin() == p.media.origin(),
+            };
+            known
                 && match p.range {
                     Some((a, b)) => c.heard() && c.start < b && c.end() > a,
                     None => p.clips.iter().any(|x| x == c || same(x, c)),
@@ -290,8 +374,16 @@ impl Plan {
         dir: &Path,
         progress: &Progress,
     ) -> Result<Split> {
+        let sounded = self.sound.as_ref().map(|s| {
+            let new = s.from.sounded(&s.order, &s.clips, dir, progress)?;
+            let part = |p: &Part| p.notes.then(|| p.sounded(&new));
+            anyhow::Ok(self.parts.iter().map(part).collect::<Vec<_>>())
+        });
+        let sounded = sounded.transpose()?.unwrap_or_default();
+        let part = |(k, p)| sounded.get(k).and_then(Option::as_ref).unwrap_or(p);
+        let parts: Vec<&Part> = self.parts.iter().enumerate().map(part).collect();
         let mut total = 0;
-        for p in &self.parts {
+        for p in &parts {
             let (used, _) = needed(&p.heard, p.media.frames);
             let sound = used.iter().map(|r| r.1 - r.0).sum();
             let renders = renders(&p.heard).iter().map(|w| w.1).sum::<u64>();
@@ -305,7 +397,7 @@ impl Plan {
             all: vec![],
             mono: 0,
         };
-        for part in &self.parts {
+        for part in parts {
             let done = part.run((ways, quality), hook, dir, progress)?;
             out.mono += usize::from(done.1);
             out.all.push(done.0);
@@ -361,7 +453,66 @@ fn renders(clips: &[Clip]) -> Vec<(elastic::Warp, u64, u64)> {
     out
 }
 
+/// Whether all that a clip plays is at the same place in both. Audio that was
+/// added behind it does not matter.
+fn unmoved(c: &Clip, a: &Media, b: &Media) -> bool {
+    let mut used = vec![];
+    c.pieces().iter().for_each(|e| content::wanted(e, &mut used));
+    used.iter().all(|&(x, y)| a.places(x, y) == b.places(x, y))
+}
+
 impl Part {
+    /// Where the clips of a part with notes are on a track, which was `old`. It
+    /// goes by what the notes play, as they are in no file. All of them may have
+    /// moved along the song, but only together.
+    fn again(&self, old: &Track, now: &Track) -> Option<Vec<usize>> {
+        let alike = |c: &Clip, x: &Clip| match old.keys(c) {
+            true => c.len == x.len && now.keys(x) && played(old, c) == played(now, x),
+            false => {
+                let (a, b) = (now.media_for(Kind::Audio), old.media_for(Kind::Audio));
+                let known = !now.keys(x) && (x == c || same(x, c));
+                known && a.origin() == b.origin() && unmoved(x, a, b)
+            }
+        };
+        if let Some((a, b)) = self.range {
+            let mut now = now.clone();
+            now.cut_covered((a, b));
+            let (_, heard) = taken(&now, &[], self.range, true).ok()?;
+            let heard: Vec<_> = heard.iter().filter(|c| !c.is_blank()).collect();
+            let mut pairs = self.clips.iter().zip(&heard);
+            let all = heard.len() == self.clips.len()
+                && pairs.all(|(c, x)| c.start == x.start && alike(c, x));
+            return all.then(Vec::new);
+        }
+        let mut out: Vec<usize> = vec![];
+        let mut by = None;
+        for c in &self.clips {
+            let free = |x: &(usize, &Clip)| {
+                let went = x.1.start as i64 - c.start as i64;
+                x.1.heard() && !out.contains(&x.0) && by.is_none_or(|by| by == went)
+            };
+            let all = || now.lane.clips.iter().enumerate().filter(free);
+            let stayed = all().find(|(_, x)| x.start == c.start && alike(c, x));
+            let (j, x) = stayed.or_else(|| all().find(|(_, x)| alike(c, x)))?;
+            by = Some(x.start as i64 - c.start as i64);
+            out.push(j);
+        }
+        Some(out)
+    }
+    /// The same part with the sound of its notes.
+    fn sounded(&self, by: &bounce::Sounded) -> Self {
+        let t = &by.session.tracks[self.track];
+        let own = by.clips.iter().filter(|c| c.0 == self.track);
+        Self {
+            track: self.track,
+            media: t.media_for(Kind::Audio).clone(),
+            name: self.name.clone(),
+            clips: self.clips.clone(),
+            range: self.range,
+            heard: own.map(|c| t.lane.clips[c.1].clone()).collect(),
+            notes: true,
+        }
+    }
     /// The stems, and whether its sides are the same.
     fn run(
         &self,
@@ -559,6 +710,7 @@ impl Session {
     /// are, from top to bottom.
     pub fn place_stems(&mut self, split: &Split) -> Result<Vec<(u16, Vec<usize>)>> {
         let mut next = self.clone();
+        let end = self.course();
         let plan = &split.plan;
         let stems = plan.ways.stems();
         ensure!(
@@ -567,18 +719,28 @@ impl Session {
         );
         let mut places = vec![];
         for (d, part) in split.all.iter().zip(&plan.parts) {
-            let (i, at) = next.find(part)?;
+            let (i, at) = next.find(part, plan.sound.as_deref())?;
             ensure!(
                 places.iter().all(|p: &(usize, _, _, _)| p.0 != i),
                 "The clips are on one track now. Split them again"
             );
-            places.push((i, at, d, part.range));
+            places.push((i, at, d, part));
         }
         // From the last one on, so that the places of others stay the same.
         places.sort_by_key(|p| std::cmp::Reverse(p.0));
         let mut out: Vec<(u16, Vec<usize>)> = vec![];
-        for (i, at, d, range) in places {
-            let (lane, heard) = taken(&next.tracks[i], &at, range)?;
+        for (i, at, d, part) in places {
+            if part.notes {
+                // What lies under them stays unheard.
+                next.keep_hidden([i]);
+                let t = &mut next.tracks[i];
+                let chosen: Vec<_> = match part.range {
+                    Some(range) => vec![range],
+                    None => at.iter().map(|&j| (t.lane.clips[j].start, t.lane.clips[j].end())).collect(),
+                };
+                chosen.into_iter().for_each(|span| t.cut_covered(span));
+            }
+            let (lane, heard) = taken(&next.tracks[i], &at, part.range, part.notes)?;
             let pace = next.pace();
             // The stems have nothing to do with notes that lie beside it.
             let source = next.tracks[i].heard_alone(pace)?.lane;
@@ -590,8 +752,13 @@ impl Session {
                 .map(|c| c.start)
                 .collect();
             let mut clips = d.clips.clone();
-            for (c, start) in clips.iter_mut().zip(heard) {
-                c.start = start;
+            if part.notes {
+                // Those that lay side by side are one print.
+                let was = part.clips.iter().find(|c| !c.is_blank()).map_or(0, |c| c.start);
+                let now = heard.first().copied().unwrap_or(was);
+                clips.iter_mut().for_each(|c| c.start = c.start + now - was);
+            } else {
+                clips.iter_mut().zip(heard).for_each(|(c, start)| c.start = start);
             }
             let folded = folds(&source, &clips);
             let tracks: Vec<Track> = stems
@@ -626,6 +793,9 @@ impl Session {
             out.push((id, new.iter().map(|k| map[*k]).collect()));
         }
         out.reverse();
+        if split.plan.sound.is_some() {
+            next.keep_course(end)?;
+        }
         next.settle_folders();
         next.check_whole()?;
         *self = next;

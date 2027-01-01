@@ -93,6 +93,20 @@ impl Run {
             }
         }
     }
+    /// The same, if it comes within this time.
+    fn soon(&mut self, what: &str, most: Duration) -> bool {
+        let end = Instant::now() + most;
+        loop {
+            let rest = end.saturating_duration_since(Instant::now());
+            let Ok(line) = self.lines.recv_timeout(rest) else {
+                return false;
+            };
+            self.heard.push(line.clone());
+            if line.starts_with(what) {
+                return true;
+            }
+        }
+    }
     /// Everything that it printed so far.
     pub fn all(&mut self) -> Vec<String> {
         self.heard.extend(self.lines.try_iter());
@@ -299,8 +313,9 @@ fn a_drop_waits_for_files_that_are_still_written() {
     s.leave(&x);
     x.tool("mousemove 480 380 mouseup 1");
     // It is let go already, and the pointer goes elsewhere.
-    std::thread::sleep(Duration::from_millis(100));
+    s.out.look_around();
     x.tool("mousemove 700 100");
+    // For as long as it would wait for the other program.
     std::thread::sleep(SHORT.taking);
     assert_eq!(s.out.news(), None);
     s.out.files(two());
@@ -347,8 +362,8 @@ fn refusal_silence_and_a_program_that_goes_away_end_a_drag_on_x11() {
         s.leave(&x);
         s.out.files(two());
         x.tool("mousemove 480 380");
-        to.until("OVER");
-        std::thread::sleep(Duration::from_millis(60));
+        // What it says to that is on its way before the button comes up.
+        to.until(if mode == "mute" { "OVER" } else { "SAID" });
         let since = Instant::now();
         x.tool("mouseup 1");
         assert_eq!(s.end(), want, "{mode}: {:?}", s.heard);
@@ -430,7 +445,7 @@ fn escape_cancels_and_a_drag_can_come_home_on_x11() {
     s.out.watch(vec![s.own]);
     s.out.begin(None, None, true);
     s.out.files(two());
-    std::thread::sleep(Duration::from_millis(80));
+    s.out.look_around();
     assert_eq!(s.out.news(), None);
     x.tool("mouseup 1");
     assert_eq!(s.end(), End::Refused);
@@ -596,9 +611,13 @@ fn a_window_to_drag_out_of() {
                 }
                 Event::MouseMotion { x, y, .. } => println!("MOTION {x} {y}"),
                 Event::DropFile { filename, .. } => println!("OWN {filename}"),
-                Event::Window { .. } if !ready => {
-                    ready = true;
-                    println!("READY");
+                Event::Window { win_event, .. } => {
+                    if !std::mem::replace(&mut ready, true) {
+                        println!("READY");
+                    }
+                    if matches!(win_event, sdl2::event::WindowEvent::FocusGained) {
+                        println!("FOCUS");
+                    }
                 }
                 _ => {}
             }
@@ -683,8 +702,7 @@ fn refusal_silence_and_a_program_that_goes_away_end_a_drag_on_wayland() {
         s.says("files");
         w.hand.says("move 700 300");
         w.hand.says("move 720 310");
-        to.until("OVER");
-        std::thread::sleep(Duration::from_millis(60));
+        to.until("SAID");
         let since = Instant::now();
         w.hand.says("up");
         assert_eq!(news(&mut s), format!("NEWS End({want})"), "{mode}");
@@ -704,6 +722,7 @@ fn a_drop_on_wayland_waits_for_files_that_are_still_written() {
     s.until("NEWS Over(true)");
     w.hand.says("up");
     to.until("DROP");
+    // For longer than it would wait for the other program.
     std::thread::sleep(SHORT.taking * 2);
     assert_eq!(to.got(), [""; 0]);
     s.says("files");
@@ -747,12 +766,21 @@ fn a_drag_on_wayland_can_be_cancelled_and_can_come_home() {
     w.hand.says("move 200 250");
     w.hand.says("move 210 260");
     while !s.until("NEWS Back").ends_with(", 210.0, 260.0)))") {}
-    std::thread::sleep(Duration::from_millis(60));
+    // SDL has to say that it takes them. It has heard of the pointer with the
+    // first answer, and with the second one its own word is out.
+    s.says("look");
+    s.says("look");
     w.hand.says("up");
     // SDL takes the files as it takes all that are dropped here. One comes
     // before the other.
-    let one = s.until("");
-    let mut both = [one, s.until(""), s.until("")];
+    let mut next = || loop {
+        // Only the clipboard asks who has the focus.
+        let line = s.until("");
+        if line != "FOCUS" {
+            return line;
+        }
+    };
+    let mut both = [next(), next(), next()];
     both.sort();
     let want = ["NEWS End(Home)", "OWN /tmp/a b.wav", "OWN /tmp/ü.mid"];
     assert_eq!(both, want);
@@ -798,18 +826,29 @@ fn copied_files_have_the_form_of_file_managers_on_wayland() {
             vec!["/tmp/a b.wav", "/tmp/ü.mid"],
         ),
     ] {
+        // It takes the focus for as long as it is there.
+        s.all();
         let mut r = w.run(Command::new(&w.receiver).args(["clipboard", kind]));
         r.until("DONE");
         assert_eq!(r.got(), want, "{kind}");
+        drop(r);
+        s.until("FOCUS");
     }
     // The program can read its own clipboard without waiting for itself. SDL
-    // drops a click that comes together with the focus.
-    std::thread::sleep(Duration::from_millis(200));
+    // drops clicks for a while after the focus came, so it is clicked until it
+    // says so.
     w.hand.says("move 110 300");
-    w.hand.says("down");
-    w.hand.says("up");
-    s.until("RELEASE");
+    let end = Instant::now() + MOST;
+    s.all();
+    loop {
+        w.hand.says("down");
+        w.hand.says("up");
+        if s.soon("RELEASE", Duration::from_millis(40)) {
+            break;
+        }
+        assert!(Instant::now() < end, "no click is heard: {:?}", s.heard);
+    }
     s.says("paste");
-    let last = s.heard[s.heard.len() - 2].clone();
-    assert_eq!(last, r#"PASTE Ok("/tmp/a b.wav\n/tmp/ü.mid")"#);
+    let last = s.heard.iter().rfind(|l| l.starts_with("PASTE"));
+    assert_eq!(last.unwrap(), r#"PASTE Ok("/tmp/a b.wav\n/tmp/ü.mid")"#);
 }
