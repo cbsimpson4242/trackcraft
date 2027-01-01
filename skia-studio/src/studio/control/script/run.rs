@@ -5,7 +5,7 @@
 use super::{
     super::{
         mapping::{self, Assembler, Grip},
-        mcu,
+        motors,
         places::{Aspect, Kind as Holds, Place},
         profile::Send,
     },
@@ -1114,7 +1114,7 @@ impl Run<'_> {
         };
         let m = mapped(b, c.takeover, reading);
         let place = if b.taper {
-            mcu::volume(x as f32)
+            motors::volume(x as f32)
         } else {
             x as f32
         };
@@ -1147,7 +1147,7 @@ impl Run<'_> {
             Value::Num(n) => {
                 let m = mapped(b, Takeover::Jump, Reading::Absolute);
                 let x = m.position(((n - low) / (high - low)) as f32);
-                Value::from(if b.taper { mcu::position(x) } else { x })
+                Value::from(if b.taper { motors::position(x) } else { x })
             }
             v => v,
         })
@@ -1980,8 +1980,8 @@ impl Run<'_> {
                 };
                 (v as f64).into()
             }
-            "taper" => Value::from(mcu::volume(num(self, 0)? as f32)),
-            "untaper" => Value::from(mcu::position(num(self, 0)? as f32)),
+            "taper" => Value::from(motors::volume(num(self, 0)? as f32)),
+            "untaper" => Value::from(motors::position(num(self, 0)? as f32)),
             "key_name" => match u8::try_from(whole(self, 0)?).ok().filter(|k| *k < 128) {
                 Some(k) => key::note_name(k, None).into(),
                 None => Value::None,

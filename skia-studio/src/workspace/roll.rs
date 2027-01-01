@@ -6,7 +6,9 @@ use crate::{
     session::{expression::Lane, key::note_name, PPQ},
     studio::{
         clips::Title,
-        roll::{deck::LANES, level, plural, tools::Act, Area, Frame, Key, Part, Roll, Way, Zone},
+        roll::{deck::LANES, level, plural,
+            tools::{Act, Tool as Pick},
+            Area, Frame, Key, Part, Roll, Way, Zone},
     },
 };
 
@@ -1031,8 +1033,12 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
             d.text(15., mid, 9., &label, ink_on(face));
         } else {
             let spare = if f.drums { 18. } else { 6. };
-            let label = fit(d, &label, 9., w - spare);
-            d.right(12. + w - spare + 3., mid, 9., &label, ink_on(face));
+            let (label, size) = match track.filter(|t| drums && of_a_sound(t, key as u8)) {
+                Some(_) => brief(d, &label, w - spare),
+                None => (fit(d, &label, 9., w - spare), 9.),
+            };
+            let label = if label.is_empty() { note_name(key as u8, tonal) } else { label };
+            d.right(12. + w - spare + 3., mid, size, &label, ink_on(face));
         }
     }
     layers::names(d, v, f, (12., w));
@@ -1044,6 +1050,35 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
         }
     }
     d.restore();
+}
+
+/// Whether the name of a row is that of the sound on its pad, which nobody has
+/// given it.
+fn of_a_sound(t: &Track, key: u8) -> bool {
+    let patch = t.lane.sequence.as_ref().and_then(|s| s.patch.as_ref());
+    let pad = patch.and_then(|p| Some((p, p.pad_of(key)?)));
+    pad.is_some_and(|(p, i)| p.pads.get(i).is_none_or(|p| p.name.is_empty()))
+}
+/// The name of a sound beside its row: whole, or with the first letters of all
+/// words but the last. Empty if there is no room for that either.
+fn brief(d: &Draw<'_>, name: &str, room: f32) -> (String, f32) {
+    let mut words: Vec<&str> = name.split(' ').collect();
+    let last = words.pop().unwrap_or_default();
+    let mut short = String::new();
+    for w in words {
+        let all = w.chars().count() < 3;
+        short.extend(w.chars().take(if all { 2 } else { 1 }));
+        short.push(' ');
+    }
+    short += last;
+    for text in [name, &short] {
+        for size in [9., 8.5, 8., 7.5] {
+            if d.measure(text, size) <= room {
+                return (text.into(), size);
+            }
+        }
+    }
+    (String::new(), 9.)
 }
 
 fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
@@ -1273,8 +1308,16 @@ fn pane(
         d.center(x + half / 2., y + kh / 2., 11., &label, ink);
         d.hit(a, x, y, half, kh);
     };
-    let tool = if roll.select { "Select" } else { "Draw" };
-    control(Key::Tool, x, 0., &format!("Tool {tool}"), roll.select);
+    // With another tool in hand, which the button below names, this one goes
+    // back to what it says.
+    let plain = roll.tools.tool == Pick::Plain;
+    let tool = match (plain, roll.select) {
+        (true, true) => "Tool Select",
+        (true, false) => "Tool Draw",
+        (false, true) => "To select",
+        (false, false) => "To draw",
+    };
+    control(Key::Tool, x, 0., tool, plain && roll.select);
     let step = crate::session::ranges::Step::Beats(roll.grid as f64 / PPQ as f64);
     let grid = match roll.grid {
         BAR => "Bar".into(),
@@ -1409,6 +1452,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         }
         Part::Grid => match (roll.focus(), roll.point) {
             (Some(n), _) => format!("{}: drag, or right-click to delete", tell(n)),
+            // The line above the notes says what another tool does.
+            (_, Some((tick, key))) if roll.tools.tool != Pick::Plain && !roll.mods.ctrl => {
+                format!("{} at {}", name(key, tick), roll.meters.place(tick))
+            }
             (_, Some((tick, key))) => {
                 let verb = if roll.select { "select" } else { "draw" };
                 format!(

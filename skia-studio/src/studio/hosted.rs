@@ -1928,7 +1928,7 @@ impl Studio {
     }
     pub(super) fn hosted_tick(&mut self) {
         // A place is meant for the next file, not for one much later.
-        if self.tab != Tab::Tools(4) && self.mix.pending.is_none() {
+        if self.tab != Tab::Tools(5) && self.mix.pending.is_none() {
             self.hosted.within = None;
         }
         self.plugs_tick();

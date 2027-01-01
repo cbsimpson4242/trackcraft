@@ -21,6 +21,8 @@ use std::collections::BTreeMap;
 
 pub mod bay;
 pub mod calibrate;
+#[cfg(test)]
+pub mod card_tests;
 pub mod checkup;
 pub mod claims;
 pub mod desk;

@@ -594,3 +594,34 @@ fn layers_and_pads_of_the_track_are_reached() -> Result<()> {
     assert!(h.stored() == before);
     Ok(())
 }
+
+/// Pads of controllers show the bank that the window shows, until they ask for
+/// a place of their own.
+#[test]
+fn pads_of_controllers_follow_the_bank() -> Result<()> {
+    let a = crate::studio::strips::unfold::tests::every_pad()?;
+    let mut h = Hand::new(a);
+    let before = h.stored();
+    let name = |h: &mut Hand, i: usize| h.text(&format!("drums.pad.{i}.name"));
+    assert!(h.yes("drums.ready") && h.num("drums.first") == 1.);
+    assert_eq!(name(&mut h, 2), "Sound 2");
+    for bank in 1..8 {
+        h.command("keys.bank-next");
+        assert_eq!(h.num("drums.first") as usize, bank * 16 + 1);
+        assert_eq!(name(&mut h, 2), format!("Sound {}", bank * 16 + 2));
+    }
+    // The last bank goes over the highest note, and on with the lowest.
+    let key = |h: &mut Hand, i: usize| h.num(&format!("drums.pad.{i}.key"));
+    assert_eq!((key(&mut h, 1), key(&mut h, 16)), (20., 35.));
+    h.put("drums.pad.16.hit", 1.);
+    h.put("drums.pad.16.hit", 0.);
+    h.put("drums.first", 100.);
+    assert_eq!(name(&mut h, 1), "Sound 100");
+    assert_eq!(key(&mut h, 1), ((36 + 99) % 128) as f64);
+    assert_eq!(name(&mut h, 30), Value::None.show());
+    // The window goes on to another bank, and the pads go with it.
+    h.command("keys.bank-next");
+    assert_eq!((h.num("drums.first"), name(&mut h, 3)), (1., "Sound 3".into()));
+    assert!(h.stored() == before);
+    Ok(())
+}

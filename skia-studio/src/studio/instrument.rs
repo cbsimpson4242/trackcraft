@@ -420,6 +420,25 @@ fn shifted(value: u8, d: i32, low: u8, high: u8) -> u8 {
 }
 
 impl Studio {
+    /// The built-in synth and drums play this track. They have no pages of
+    /// their own, so the way there leads to where another one is chosen.
+    fn plainly_played(&self) -> bool {
+        let own = self.own_sequence();
+        let boxed = self.lane().is_none_or(|l| l.rigged().is_some());
+        !boxed && own.is_ok_and(|s| s.0.patch.is_none())
+    }
+    /// Why `go.instrument` has nowhere to go.
+    pub fn instrument_refusal(&self) -> Option<&'static str> {
+        self.unplayed().filter(|_| !self.plainly_played())
+    }
+    pub fn go_instrument(&mut self) -> Result<()> {
+        if self.midi_recording() || !self.plainly_played() {
+            return self.open_instrument();
+        }
+        self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
+        self.status = "This instrument has no pages of its own   •   Enter takes the next one, Shift+Enter the one before".into();
+        Ok(())
+    }
     pub fn open_instrument(&mut self) -> Result<()> {
         ensure!(!self.midi_recording(), "Stop MIDI recording first");
         let seq = self.own_sequence().map(|s| s.0);
@@ -545,7 +564,6 @@ impl Studio {
                     p.kind.layout().param(2).show(p.at(2)),
                     false,
                 ));
-                let key = p.base() as usize + s.pad;
                 out.push(tool(
                     "Pad",
                     "Bank",
@@ -555,7 +573,7 @@ impl Studio {
                 out.push(tool(
                     "Pad",
                     "Pad",
-                    format!("{} {}", s.pad + 1, show_key(key.min(127) as u8)),
+                    format!("{} {}", s.pad + 1, show_key(p.key_of(s.pad))),
                     false,
                 ));
                 let name = sampler::pad_sound_name(sound);
@@ -973,7 +991,7 @@ impl Studio {
     fn inst_listen(&mut self) {
         let Some(s) = self.inst() else { return };
         let (key, velocity) = match s.page {
-            Page::Pads | Page::Mixer => ((s.patch.base() as usize + s.pad).min(127) as u8, 100),
+            Page::Pads | Page::Mixer => (s.patch.key_of(s.pad), 100),
             Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices => {
                 match s.patch.zones.get(s.zone) {
                     Some(z) => (z.root.clamp(z.low, z.high), z.loud.min(100).max(z.soft)),
@@ -1265,7 +1283,7 @@ impl Studio {
         if let Some(s) = self.inst() {
             self.status = match s.page {
                 Page::Pads | Page::Mixer => {
-                    let key = show_key((s.patch.base() as usize + s.pad).min(127) as u8);
+                    let key = show_key(s.patch.key_of(s.pad));
                     let name = s.patch.pad_name(s.pad).unwrap_or("Empty".into());
                     format!("Pad {}   •   {key}   •   {name}", s.pad + 1)
                 }

@@ -6,7 +6,7 @@
 //! thread of its own. Nothing here ever deletes or changes a project file.
 use super::{
     entry::{Ask, Matter, What},
-    projects::{bytes, stem, Version},
+    projects::{bytes, plain, stem, Version},
     *,
 };
 use session::catalog::{words, Found, Index, Order, Wish};
@@ -294,7 +294,7 @@ impl Studio {
         let saved = |v: &Version| {
             known.iter().any(|f| {
                 let at = UNIX_EPOCH + Duration::from_nanos(f.stamp.0);
-                !f.gone && f.name() == v.title && at >= v.time
+                !f.gone && plain(&f.name()) == v.title && at >= v.time
             })
         };
         let mut copies: Vec<Version> = vec![];

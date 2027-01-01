@@ -469,6 +469,98 @@ fn a_playing_project_gets_room_for_more_buses_without_a_gap() -> Result<()> {
     Ok(())
 }
 
+/// Tracks with a kit that has a sound for every note, and some with a chain for
+/// every second one. They play a few notes each, all over the kit.
+pub(crate) fn kits(tracks: usize) -> Result<Session> {
+    use super::rig::tests::many::full;
+    use session::{notefx, rig, sequence::Sequence, Note};
+    let mut s = Session::default();
+    for i in 0..tracks {
+        let mut seq = Sequence::new(120, 1);
+        seq.notes = (0..4)
+            .map(|n| Note {
+                tick: n * 24,
+                key: ((i as u32 * 7 + n * 37) % 128) as u8,
+                len: 12,
+                velocity: 90,
+                expression: Default::default(),
+                ops: Default::default(),
+            })
+            .collect();
+        seq.tidy();
+        // A note effect has the notes played while mixing, not ahead of it.
+        let fx = notefx::Device::new(notefx::Kind::Humanize);
+        seq.fx = notefx::Chain(vec![fx]);
+        seq.play_with(full(36));
+        let mut t = session::sequence::instrument_track(format!("Kit {i}"), seq, 0, vec![])?;
+        t.lane.volume = 0.05;
+        if i % 50 == 7 {
+            let mut r = rig::Rig::new(rig::Kind::Pads);
+            for pad in (0..128).step_by(2) {
+                r.add(session::Lane::cell(format!("Chain {pad}")));
+                r.cells.last_mut().context("no chain")?.pad = Some(pad);
+            }
+            ensure!(r.valid(), "a container that cannot be");
+            t.lane.rig = Some(Box::new(r));
+        }
+        s.tracks.push(t);
+    }
+    Ok(s)
+}
+#[test]
+fn kits_of_128_pads_on_many_tracks_play_save_and_reopen_the_same() -> Result<()> {
+    let s = kits(100)?;
+    let dir = tempdir()?;
+    let path = saved(&s, dir.path(), "kits")?;
+    let open = Session::open(&path)?;
+    assert!((open.tracks.iter().zip(&s.tracks)).all(|(a, b)| a.lane == b.lane));
+    let again = saved(&open, dir.path(), "again")?;
+    assert!(fs::read(&path)? == fs::read(&again)?);
+    let frames = 24_000;
+    let play = |threads: usize| -> Result<Vec<f32>> {
+        let mut g = Graph::new(&open, 0, false)?;
+        g.pool = pool::Pool::offline(threads);
+        let (mut all, mut out) = (vec![], [[0.; 2]; BLOCK]);
+        while all.len() < frames * 2 {
+            let n = g.block(&mut out)?;
+            all.extend_from_slice(out[..n].as_flattened());
+        }
+        Ok(all)
+    };
+    let one = play(1)?;
+    assert!(one.iter().any(|x| x.abs() > 0.01));
+    for threads in [2, 3, 4, 8] {
+        assert!(play(threads)? == one, "{threads} threads");
+    }
+    Ok(())
+}
+/// `cargo test --release kits_take -- --include-ignored --nocapture`
+#[test]
+#[ignore = "measures the memory and the speed of a thousand kits"]
+fn what_a_thousand_kits_take() -> Result<()> {
+    use instruments::{Kind, KNOWN, PADS};
+    for pads in [16, KNOWN, PADS] {
+        let mut s = kits(1_000)?;
+        for t in &mut s.tracks {
+            t.lane.rig = None;
+            let kit = t.lane.sequence.as_mut().and_then(|q| q.patch.as_mut());
+            let kit = kit.context("no kit")?;
+            let whole = std::mem::replace(&mut **kit, instruments::Patch::new(Kind::Drums));
+            for i in (0..pads).flat_map(|p| (0..instruments::PAD_SIZE).map(move |k| (p, k))) {
+                let at = instruments::pad_place(i.0, i.1);
+                kit.put(at, whole.at(at));
+            }
+        }
+        let before = memory();
+        let graph = Graph::new(&s, 0, true)?;
+        let engine = memory().saturating_sub(before);
+        drop(graph);
+        let (usual, slow) = load(&s, 1, 300)?;
+        println!("1000 kits of {pads} pads: engine {engine} MiB, {usual:.2} ms a block and {slow:.2} ms for one in a hundred");
+    }
+    Ok(())
+}
+
 /// Memory of this process in MiB, now.
 fn memory() -> u64 {
     let text = fs::read_to_string("/proc/self/statm").unwrap_or_default();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Factory sounds, made of settings only.
 use super::{
-    drums::{place, ACCENT, ENGINES, PADS},
+    drums::{place, ACCENT, ENGINES, KNOWN},
     percussion, Kind, Patch,
 };
 
@@ -572,7 +572,7 @@ pub fn classic_kit() -> Patch {
     p.name = "Classic kit".into();
     p.set("kit.soft", 1.);
     p.set("kit.base", 24.);
-    for i in 0..PADS {
+    for i in 0..KNOWN {
         let id = |x: &str| format!("pad{:02}.{x}", i + 1);
         p.set(&id("engine"), at("Classic") as f32);
         p.set(&id("key"), 24. + i as f32);

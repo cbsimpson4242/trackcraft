@@ -1033,6 +1033,24 @@ impl Studio {
         }
         gone
     }
+    /// Once a project has a file, the copies of its earlier work go by the name
+    /// of that file, or the start page takes them for work that was lost.
+    pub(super) fn copies_named(&mut self) {
+        let Some(name) = self.file.as_deref().map(stem).map(|n| plain(&n)) else {
+            return;
+        };
+        for old in std::mem::take(&mut self.keep.copies) {
+            let Some((time, title)) = version_of(&old) else {
+                continue;
+            };
+            let new = old.with_file_name(format!("Skia-{time}-{name}.tcs"));
+            // One that cannot be renamed stays as it is, which loses nothing.
+            if title != name && !new.exists() && fs::rename(&old, &new).is_err() && old.exists() {
+                self.keep.copies.push(old);
+            }
+        }
+        self.prune_titled(&name);
+    }
     /// Called once a snapshot has been written.
     pub(super) fn prune_versions(&self) {
         self.prune_titled(&self.title);
@@ -1067,6 +1085,7 @@ impl Studio {
         self.hosted_flush();
         self.now.session.save(&path, true)?;
         self.panel.copied(self.now.id);
+        self.keep.copies.push(path.clone());
         self.journal_note(self.key, self.lost(path));
         self.takes_settled(Some(self.key));
         self.prune_versions();
@@ -1091,6 +1110,7 @@ impl Studio {
         let (note, work) = match path {
             Ok(p) => {
                 let write = p.clone();
+                old.keep.copies.push(p.clone());
                 let work = std::thread::spawn(move || snapshot.save(&write, true));
                 (Ok(old.lost(p)), work)
             }
@@ -1157,6 +1177,7 @@ impl Studio {
         // It is in no file of its own yet.
         next.file = None;
         next.saved = u64::MAX;
+        next.keep.copies.push(path.into());
         self.tab_open(next)?;
         self.status = format!("Recovered {}   •   Save As keeps it", path.display());
         Ok(())

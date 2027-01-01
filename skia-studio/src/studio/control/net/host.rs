@@ -234,6 +234,7 @@ pub fn allowed(id: &str) -> bool {
         "track.new",
         "track.save-default",
         "launcher.set.edits",
+        "launcher.set.clock",
         // A key may be an input that nobody hears until then.
         "source.hear",
     ];
@@ -244,9 +245,9 @@ pub fn allowed(id: &str) -> bool {
     // expressions takes the place of a whole table, which is for whoever sees it.
     let pictures = [&pictures[..], &["table.choose", "bench."]].concat();
     kind && !matches!(c.run, commands::Run::Control(..))
-        && !files.iter().any(|f| id.contains(f))
-        && !blind.iter().any(|b| id.starts_with(b))
-        && !pictures.iter().any(|p| id.starts_with(p))
+        && !files.iter().any(|f| c.id.contains(f))
+        && !blind.iter().any(|b| c.id.starts_with(b))
+        && !pictures.iter().any(|p| c.id.starts_with(p))
 }
 
 impl Net {

@@ -13,7 +13,6 @@
 //! between the two counts is measured once, from the moments of many callbacks,
 //! and then stays as long as the device is open.
 use super::{
-    ports::MOST,
     wiring::{ways, Feed, Section, Way, STRANDS},
     *,
 };
@@ -409,7 +408,6 @@ impl Intake {
     /// Silence for as long as nothing was heard, so that a recording goes on
     /// where it should, as near as the clock of the computer can tell.
     fn skip(&mut self, now: Instant, frames: usize) {
-        static NOTHING: [f32; CHUNK * MOST] = [0.; CHUNK * MOST];
         let Some((end, then)) = self.health.heard.read().filter(|h| h.0 == self.at) else {
             return;
         };
@@ -418,14 +416,14 @@ impl Intake {
         let mut left = gone.saturating_sub(frames as u64);
         self.at = end + left;
         while left > 0 {
-            let n = (left as usize).min(NOTHING.len() / self.channels);
+            let n = (left as usize).min(CHUNK);
             for seat in self.seats.iter_mut().flatten() {
                 if let Listener::Ear(ear) = &mut **seat {
                     // Whoever came since then has missed nothing.
                     if ear.stats.born().is_none() {
                         continue;
                     }
-                    ear.hear(&NOTHING[..n * self.channels], None);
+                    ear.miss(n);
                 }
             }
             left -= n as u64;

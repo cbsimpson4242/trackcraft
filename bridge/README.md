@@ -8,13 +8,13 @@ Choose a completed stems folder containing vocals, melody, bass and drums in MP3
 
     python3 bridge/stems.py /path/to/stems song.trackcraft --bpm 124
 
-Open the resulting project in TrackCraft. The browser has a 256 MiB decoded-audio limit including all tracks, so start with short excerpts. For NI Stem files and Traktor NML cue markers see tools/README.md.
+Open the resulting project in TrackCraft. The browser has a 256 MiB decoded-audio limit including all tracks, so start with short excerpts. For single files that hold four stems, and for cue markers in NML files, see tools/README.md.
 
 ## Follow a clock
 
 Use only one source at a time. Choose an unused file each time. The new file contains only timing metadata and remains on disk after you quit. Keep the clock running while the file is selected.
 
-**Ableton Link.** Compile with a C++17 compiler, Ableton Link 3 headers and standalone Asio development headers. The optional helper is GPL-compatible source. No Link SDK, runtime or binary is bundled.
+**The shared beat of a local network.** Many music programs can join one beat over the local network under the name Link. The helper for that is optional. Compile it with a C++17 compiler, version 3 of the headers that `bridge/link.cpp` includes, and the development headers of the network library that they need, in the form that stands alone. The helper is GPL-compatible source. None of those headers, no library and no compiled program is bundled.
 
     bridge/build-link
     bridge/trackcraft-link --self-test
@@ -34,7 +34,7 @@ The wrapper forwards commands to the original engine through inherited stdin, pa
 
 To import only a section of four long stems add `--start 32 --duration 90` to the stems command. Times are in seconds. To reduce decoded memory use add `--rate 32000`. This resamples the audio and limits high frequencies.
 
-## Make a practice set from a Traktor playlist
+## Make a practice set from a playlist of a DJ library
 
 Use an exported NML and a folder of local copies. This works across machines with different drive letters. The helper uses filenames, rejects ambiguous or missing files, preserves playlist order, reads the first nonnegative grid point and the stored BPM, and trims to whole bars. Check the grids first. It assumes steady 4/4. The generated JSON contains relative file paths. Keep it private with your media.
 

@@ -2,7 +2,7 @@
 //! The language by itself, against a program that is only a table.
 use super::{
     super::{
-        mcu,
+        motors,
         places::{Aspect, Place},
     },
     run::{Effect, Index, Script, World, KEPT},
@@ -839,7 +839,7 @@ fn a_control_takes_over_the_way_it_is_told_to() {
     );
     assert_eq!(after(&mut knob("takeover jump from 0.2 to 0.8"), &[0]), 0.2);
     let v = after(&mut knob("takeover jump taper"), &[64]);
-    assert!((v - f64::from(mcu::volume(64. / 127.))).abs() < 1e-3, "{v}");
+    assert!((v - f64::from(motors::volume(64. / 127.))).abs() < 1e-3, "{v}");
     let mut b = Bench::with(
         "encoder a cc 1\nlet n = 32\nbind a to track.pan step n",
         &place,

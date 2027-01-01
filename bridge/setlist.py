@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare an ordered Traktor playlist for the disk-streaming Linux mixer."""
+"""Prepare an ordered playlist of a DJ library (NML) for the disk-streaming Linux mixer."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 import json

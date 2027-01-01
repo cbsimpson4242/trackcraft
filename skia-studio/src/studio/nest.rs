@@ -15,6 +15,8 @@ mod bus;
 pub mod edits;
 #[path = "nest/layers.rs"]
 mod layers;
+#[path = "nest/loops.rs"]
+pub mod loops;
 #[path = "nest/pads.rs"]
 mod pads;
 #[path = "nest/page.rs"]

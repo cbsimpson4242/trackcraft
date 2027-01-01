@@ -826,3 +826,37 @@ fn an_untouched_start_leaves_nothing_to_recover() -> Result<()> {
     assert!(b.desk.ask.is_none());
     Ok(())
 }
+
+/// Copies of work that had no file yet are not taken for lost work once it has
+/// one, whatever it is called.
+#[test]
+fn copies_of_saved_work_are_no_lost_work() -> Result<()> {
+    for name in ["Night Drive", "Take 2: loud?"] {
+        let dir = tempfile::tempdir()?;
+        let mut a = home(dir.path(), true)?;
+        keys(&mut a, "Esc")?;
+        a.action(Mute(0))?;
+        autosave(&mut a)?;
+        let front = |a: &mut Studio| -> Result<usize> {
+            a.open_start()?;
+            settle(a)?;
+            let limit = Instant::now() + Duration::from_secs(60);
+            see(a);
+            while a.start_active() {
+                ensure!(Instant::now() < limit, "the folders are still read");
+                std::thread::sleep(Duration::from_millis(2));
+                see(a);
+            }
+            Ok(a.front.copies.len())
+        };
+        assert_eq!(front(&mut a)?, 1);
+        keys(&mut a, "Esc")?;
+        keys(&mut a, "Ctrl+S")?;
+        a.type_text(name)?;
+        keys(&mut a, "Enter")?;
+        settle(&mut a)?;
+        assert!(!a.dirty());
+        assert_eq!(front(&mut a)?, 0, "{name}");
+    }
+    Ok(())
+}
