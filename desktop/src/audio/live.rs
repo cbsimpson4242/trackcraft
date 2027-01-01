@@ -101,6 +101,7 @@ pub(super) mod front;
 pub(super) mod hands;
 pub mod inputs;
 mod lean;
+pub mod log;
 pub(super) mod news;
 pub(super) mod memory;
 pub(crate) mod pages;

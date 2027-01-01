@@ -865,6 +865,7 @@ impl Studio {
             // The mix is ahead of what is heard, so all of it is there.
             pass.sent.extend(p.sent());
         }
+        self.handplay.heed(&self.play);
         pass.end = Some((end, now));
         let joined = pass.joined;
         let live = self.play.as_ref().is_some_and(|p| !p.done());
@@ -972,9 +973,12 @@ impl Studio {
         let t = self.now.session.tracks.get(i).context("Track removed")?;
         let (bpm, bend) = self.keys_like(t);
         let set = self.recorder();
+        let number = audio::track_number(&self.now.session, i);
         let frame = |at: Instant| {
-            let f = pass.clock.count_at(at).unwrap_or(pass.begin as f64);
-            f - pass.output
+            // Where it was heard, if it was, or else where the song was then.
+            let f = self.handplay.frame_of(number, at);
+            let f = f.or_else(|| pass.clock.count_at(at));
+            f.unwrap_or(pass.begin as f64) - pass.output
         };
         let mine: Vec<(f64, LiveMidi)> = match self.notes_from(i) {
             // A plug-in tells the very frame.

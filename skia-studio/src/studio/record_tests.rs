@@ -7,6 +7,8 @@ use audio::simulated::{Mouth, Output};
 
 #[path = "events/session_tests.rs"]
 mod events;
+#[path = "record/heard_tests.rs"]
+mod heard;
 #[path = "record/joint_session_tests.rs"]
 mod joint;
 #[path = "record/mixed_tests.rs"]

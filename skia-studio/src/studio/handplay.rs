@@ -18,10 +18,10 @@
 //! cue.
 use super::*;
 use crate::{
-    audio::{takes::Roll, Board, Ear},
+    audio::{takes::Roll, Board, Ear, Struck},
     session::{mixed::Kind as Holds, takes::Monitor, LiveMidi},
 };
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
 
 #[path = "handplay/part.rs"]
 mod part;
@@ -54,7 +54,12 @@ pub(super) struct HandPlay {
     bent: std::collections::BTreeMap<usize, Vec<midi::notetools::Bent>>,
     /// The key that went down last, on any keyboard.
     last: Option<u8>,
+    /// Where the last keys were heard, by track and moment, in the order in
+    /// which they came.
+    log: VecDeque<Struck>,
 }
+/// More than anybody plays in one recording is not needed.
+const LOGGED: usize = 1 << 18;
 impl HandPlay {
     /// How many keys are down.
     #[cfg(test)]
@@ -64,6 +69,20 @@ impl HandPlay {
     /// What plays now, or answers to keys while nothing does.
     pub(super) fn sounding<'a>(&'a self, play: &'a Option<Playback>) -> Option<&'a Playback> {
         play.as_ref().or(self.stand.as_ref().map(|s| &s.play))
+    }
+    /// Take in where the last keys were heard.
+    pub(super) fn heed(&mut self, play: &Option<Playback>) {
+        let new = self.sounding(play).map(Playback::struck).unwrap_or_default();
+        self.log.extend(new);
+        let over = self.log.len().saturating_sub(LOGGED);
+        self.log.drain(..over);
+    }
+    /// The performance frame that was heard when this was played on a track, if
+    /// it was heard there in time.
+    pub(super) fn frame_of(&self, track: u16, at: Instant) -> Option<f64> {
+        // They came nearly in the order of their moments.
+        let of = |s: &&Struck| s.track == track && s.at == at;
+        self.log.iter().rev().find(of).map(|s| s.frame as f64)
     }
     /// A plug-in came back, or has another latency.
     pub(super) fn again(&mut self) {
@@ -204,6 +223,12 @@ impl Studio {
             self.control.external.thru(i, m);
         }
     }
+    /// A key that came over a port, as the thread that reads it has it.
+    #[cfg(test)]
+    pub(super) fn hand_strike(&mut self, m: LiveMidi, at: Instant) -> bool {
+        self.hand_now();
+        self.handplay.board.play(None, m, at)
+    }
     /// Everything that is held comes up.
     pub(super) fn hand_hush(&mut self) {
         self.handplay.bent.clear();
@@ -248,6 +273,7 @@ impl Studio {
         if self.live.desk.is_none() {
             return Ok(());
         }
+        self.handplay.heed(&self.play);
         let tracks = self.hand_tracks();
         let chosen = self.handplay.chosen.filter(|c| c.0 == self.now.track);
         let chosen = *self

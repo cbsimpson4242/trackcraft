@@ -16,6 +16,7 @@
 use super::{
     hands::Hand,
     inputs::{Feeds, Inputs, Order},
+    log::Struck,
     memory::Aside,
     pages::{Reading, Sheet, Shelf},
     parcel::Parcel,
@@ -82,6 +83,7 @@ pub(in crate::audio) enum Word {
     Pulse(Pulse),
     Letter(Seat, Letter),
     Sent(Sent),
+    Struck(Struck),
     Fault(anyhow::Error),
 }
 /// What the callback is done with.
@@ -134,6 +136,8 @@ const PATIENCE: u64 = 24_000;
 pub(super) struct Waits {
     due: u64,
     late: u64,
+    /// Frames of the device from the key to where it is due.
+    block: u64,
     key: Key,
 }
 /// Keys on their way to the callback.
@@ -278,7 +282,12 @@ impl Front {
             let before = self.waiting.iter().rfind(|w| w.key.track == key.track);
             let (last, late) = before.map_or((0, 0), |w| (w.due, w.late));
             let due = last.max(sat + wait + late);
-            self.waiting.push_back(Waits { due, late, key });
+            self.waiting.push_back(Waits {
+                due,
+                late,
+                block: block as u64,
+                key,
+            });
         }
     }
     /// Hear what came in for the next frames.
@@ -750,7 +759,13 @@ impl Front {
     fn strike(&mut self, n: usize, sat: u64) {
         let now = self.graph.now;
         let mut next = 0;
-        while let Some(Waits { due, key, .. }) = self.waiting.get(next).copied() {
+        while let Some(Waits {
+            due,
+            late,
+            block,
+            key,
+        }) = self.waiting.get(next).copied()
+        {
             let at = (due.saturating_sub(sat) as f64 * self.ratio).round() as usize;
             if at >= n && due > sat {
                 next += 1;
@@ -770,6 +785,15 @@ impl Front {
                 more.for_each(|w| {
                     (w.due, w.late) = (w.due + sat - due, w.late + sat - due);
                 });
+            }
+            if late == 0 && due >= sat {
+                let heard = self.place() + at as i64 - self.graph.lead() as i64;
+                let frame = heard - (block as f64 * self.ratio).round() as i64;
+                let _ = self.ends.words.push(Word::Struck(Struck {
+                    track: key.track,
+                    at: key.at,
+                    frame,
+                }));
             }
             for (i, hand) in self.hands.iter_mut().filter(|h| h.1.track == key.track) {
                 if let Some(s) = self.graph.sources.get_mut(*i) {

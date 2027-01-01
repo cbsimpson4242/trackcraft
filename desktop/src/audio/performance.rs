@@ -95,6 +95,8 @@ pub struct Board {
     pub(super) letters: Mutex<VecDeque<(midiout::letters::Seat, midiout::letters::Letter)>>,
     /// What plug-ins sent, for a recording of it.
     pub(super) heard: Mutex<VecDeque<hosted::Sent>>,
+    /// What was played by hand, and where.
+    pub(super) struck: Mutex<VecDeque<super::live::log::Struck>>,
     pub recording: AtomicBool,
 }
 impl Board {

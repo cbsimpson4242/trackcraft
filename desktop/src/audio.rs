@@ -147,6 +147,7 @@ pub use hosted::Sent;
 pub use live::{
     board::{number as track_number, Board, Ear},
     inputs::{Listening, Voice as Listened},
+    log::Struck,
     urgent::granted as device_granted,
 };
 pub use performance::automation as curve_value;
