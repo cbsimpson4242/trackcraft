@@ -282,6 +282,7 @@ pub fn counts(s: &Sketch) -> String {
     if s.glance.frames > 0 {
         all.push(length(s.glance.frames));
     }
+    all.extend(s.glance.rate_name());
     match all.is_empty() {
         true => "No tracks".into(),
         false => all.join("  •  "),

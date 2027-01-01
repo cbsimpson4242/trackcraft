@@ -24,7 +24,7 @@ const DEPTH: usize = 16;
 /// While folders are read, the list grows this often.
 const SHOW: Duration = Duration::from_millis(400);
 const CACHE_BYTES: u64 = 256 << 20;
-const CACHE: u32 = 1;
+const CACHE: u32 = 2;
 
 /// Where to look for projects.
 #[derive(Clone, Debug, Default, PartialEq)]

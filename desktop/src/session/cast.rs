@@ -397,6 +397,17 @@ impl Session {
     pub fn run_at(&mut self, rate: Rate) {
         self.chosen = rate;
     }
+    /// How many tracks have clips of audio that is converted to the rate of the
+    /// project as it is read, because nothing has the frames for it. What notes
+    /// play is worked out at every rate.
+    pub fn converted(&self) -> usize {
+        let rate = self.chosen;
+        let far = |t: &Track| {
+            let clips = t.lane.all_clips().filter(|c| !t.keys(c) && !c.is_blank());
+            clips.into_iter().any(|c| !t.media_of(c).has_at(rate, c.offset, c.len))
+        };
+        self.tracks.iter().filter(|t| far(t)).count()
+    }
     /// This project for an engine that runs at `rate`. At the rate of files it
     /// is the project itself.
     pub fn at_rate(&self, rate: Rate) -> Cow<'_, Self> {
