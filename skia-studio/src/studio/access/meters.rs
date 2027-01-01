@@ -194,7 +194,7 @@ impl Studio {
                 key: "engine load".into(),
                 role: Role::Level,
                 name: "Load of the engine",
-                about: "The part of its time that the mix takes",
+                about: "The part of its time that the mix takes, or what you play if that is more",
                 value,
                 number: [0., 100., f64::from(r.now) * 100.],
             });

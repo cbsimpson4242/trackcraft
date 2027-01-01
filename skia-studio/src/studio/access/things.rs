@@ -636,7 +636,7 @@ impl Studio {
                 if let Some((o, p)) = known {
                     let moved = self.movers_of(o, &p);
                     about = format!("{about} {}", moved.by).trim().into();
-                    moves = moved.alone && self.play.is_some();
+                    moves = moved.alone && self.sounding().is_some();
                     if let Some((g, smooth)) = self.gauge(o, &p) {
                         k.number = Some(g);
                         if !smooth {

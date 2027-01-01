@@ -825,7 +825,7 @@ impl Studio {
         }
         let i = s.control(self.control_key(a), c, about, way, h);
         // What the song moves is asked for, as a meter is.
-        s.tree.nodes[i].moves = (moved.alone || a == Seek) && self.play.is_some();
+        s.tree.nodes[i].moves = (moved.alone || a == Seek) && self.sounding().is_some();
         i
     }
     /// What the node of a control goes by.
