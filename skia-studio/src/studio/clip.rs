@@ -4,6 +4,9 @@
 //! which may be negative for audio hidden before it. Drawing is in
 //! `workspace/clip.rs` and shares `Frame` with this module, so what is drawn is
 //! exactly what can be grabbed.
+#[path = "clip/ahead.rs"]
+mod ahead;
+
 use super::{roll::Area, *};
 use crate::session::{
     edits::Cut,
@@ -306,6 +309,7 @@ pub struct Wave {
     running: Option<Running>,
     queue: VecDeque<Task>,
     listen: Option<Listen>,
+    ahead: ahead::Ahead,
     heard: Option<(Heard, Analysis, Option<Tempo>)>,
     /// Audio that could not be read. It is not tried again.
     lost: Option<Heard>,
@@ -342,6 +346,7 @@ impl Default for Wave {
             running: None,
             queue: VecDeque::new(),
             listen: None,
+            ahead: Default::default(),
             heard: None,
             lost: None,
             usual: None,
@@ -748,7 +753,12 @@ impl Studio {
     pub(super) fn wave_submit(&mut self, task: Task) -> Result<()> {
         // What a refused edit was about is not left for the next one.
         let over = self.stretch_over(task.tempo.is_some());
-        ensure!(!self.live.running, "Stop the performance before editing");
+        // Clips that were launched go along with the tempo.
+        let along = task.tempo.is_some() && self.tempo_bound().is_none();
+        ensure!(
+            !self.live.running || along,
+            "Stop the performance before editing"
+        );
         ensure!(
             !self.recording() && !self.midi_recording(),
             "Stop recording first"
@@ -776,7 +786,8 @@ impl Studio {
         let Some(task) = self.wave.queue.pop_front() else {
             return Ok(());
         };
-        let progress = Arc::new(Progress::default());
+        // The sound is written after the edit, and plays while that is done.
+        let progress = Arc::new(Progress::later());
         let (session, shared) = (self.now.session.phrased()?, progress.clone());
         let media = session.tracks.iter().map(|t| t.media.clone()).collect();
         let work = task.work;
@@ -1024,6 +1035,7 @@ impl Studio {
         let result = result.and_then(|()| self.stretch_tick(true));
         // Onsets show in the arrangement too, for the selected clip.
         self.wave_listen();
+        self.wave_foresee();
         let here = self.wave_clip().map(|_| (self.now.track, self.now.clip));
         if here != self.wave.shown {
             self.wave.shown = here;

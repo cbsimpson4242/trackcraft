@@ -51,6 +51,7 @@ impl Score {
                 match order {
                     Order::Release(left) => s.end = s.end.min(end(left)),
                     Order::Fade(left) | Order::Stop(left) => s.end = s.end.min(end(left as u64)),
+                    Order::Cut => s.end = s.end.min(end(0)),
                     Order::Move { .. } => s.end = len,
                     _ => {}
                 }

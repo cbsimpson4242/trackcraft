@@ -152,7 +152,7 @@ Several pieces of sound inside one clip. Each event has a place, a gain, a pan, 
 <events.split> cuts the event under the cursor, <events.slice> cuts at every attack and <events.slice-grid> on the grid. The pieces stay in the clip. Drag an event to move it, drag an edge to trim it, and drag an edge with Ctrl held to stretch it against its neighbour. A drag at its top sets the gain, and at an upper corner the fade.
 Where there is no event the clip is silent. Events that lie on each other are both heard. With a crossfade the change from one to the next is smooth, and new cuts can get one by themselves.
 ## Curves of events
-“Edit” steps through what is on show: the events, or their gain, pan, pitch, formants or onsets. In a curve, a click adds a point and a right click removes it. Such a curve belongs to its event and goes wherever that goes.
+“Edit” steps through what is on show: the events, or their gain, pan, pitch and formants, the settings of their [page.stretch-modes|stretch mode], or their onsets. In a curve, a click adds a point and a right click removes it. Such a curve belongs to its event and goes wherever that goes.
 An event can also carry [page.event-curves|event curves] for any setting of its track, and [page.event-operators|operators] decide how likely and how often it plays. <events.panel> goes through the pages beside the events.
 ## Back to one recording
 <events.join> makes one event of the chosen ones. Pieces of the same recording that belong together become one again, others are printed. <events.bounce> prints the whole clip. The recording itself is never changed.

@@ -105,6 +105,8 @@ fn cases() -> Vec<(String, Patch)> {
             Way::Texture => &[("grains.window", 2.), ("spray.pitch", 3.)],
             Way::Fragments => &[("fragments.every", 6.), ("fragments.tail", 2.)],
             Way::Spectral => &[("spectral.formant", -5.), ("motion.speed", 40.)],
+            // It came after these were written down.
+            Way::Stretched => continue,
         };
         let usual = Patch::new(Kind::Sampler);
         for (name, zones, set) in [

@@ -250,3 +250,67 @@ fn previews_begin_on_the_beats_of_a_song_that_winds() -> Result<()> {
     }
     Ok(())
 }
+
+/// What is stretched to the tempo is heard before it is written, and it is what
+/// will be written.
+#[test]
+fn a_stretched_preview_is_made_as_it_plays() -> Result<()> {
+    use session::{
+        elastic::Edit,
+        stretch::{Hold, Mode, Progress},
+    };
+    let _hold = Hold::new();
+    let source = || {
+        let tone = |n: u64| ((n * 440 % u64::from(RATE)) as f32 / RATE as f32 - 0.5) * 0.3;
+        let hit = |n: u64| (-((n % 24_000) as f32) / 900.).exp() * 0.5;
+        session(track(3, move |n| tone(n) + hit(n) * if n % 3 == 0 { 1. } else { -1. }))
+    };
+    for mode in Mode::ALL {
+        if mode == Mode::Mix {
+            // It is heard as another mode until it is written.
+            continue;
+        }
+        let made = |progress: &Progress| -> Result<Session> {
+            let mut s = source();
+            let edits = [Edit::Mode(mode), Edit::Fit(4.5)];
+            s.adopt(s.warped(0, 0, &edits, progress)?)?;
+            Ok(s)
+        };
+        let (now, later) = (made(&Progress::default())?, made(&Progress::later())?);
+        let media = later.tracks[0].media.clone();
+        assert!(media.pending());
+        let frames = later.tracks[0].lane.clips[0].len;
+        assert_eq!(frames, 108_000);
+        let mut graph = Graph::new(&now, 0, false)?;
+        let (mut want, mut buf) = (vec![], [[0.; 2]; BLOCK]);
+        while want.len() < frames as usize {
+            let n = graph.step(&mut buf)?;
+            want.extend_from_slice(&buf[..n]);
+        }
+        let (mut booth, mut port) = Booth::pair(RATE);
+        booth.hear(
+            move || {
+                Ok(Show {
+                    session: later,
+                    from: 0,
+                    frames,
+                })
+            },
+            None,
+        );
+        wait(&booth, "ready", |x| *x == Phase::Sounding);
+        let mut heard = vec![];
+        while heard.len() < frames as usize {
+            port.waits(64);
+            port.drain(heard.len() as u64);
+            let at = heard.len() as u64;
+            heard.extend((0..64).map(|i| port.frame(at + i)));
+        }
+        assert!(media.pending(), "{mode:?} waited until it was written");
+        // The last twentieth of a second fades.
+        let end = frames as usize - 2_400;
+        assert!(heard[..end] == want[..end], "{mode:?}");
+        assert!(heard[..end].iter().any(|f| f[0].abs() > 0.1), "{mode:?}");
+    }
+    Ok(())
+}
