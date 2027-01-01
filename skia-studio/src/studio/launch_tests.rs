@@ -1685,6 +1685,36 @@ fn an_audio_take_keeps_what_a_hand_wrote_meanwhile() -> Result<()> {
 
 /// More settings than there is room for are on pages, and the one with the
 /// focus is always on show.
+/// The settings of the project share their row by need, and by what they can
+/// say: a click that makes one longer leaves all of them in their places.
+#[test]
+fn settings_of_the_project_stay_under_the_pointer() -> Result<()> {
+    use super::shell_tests::{click, look};
+    let mut app = studio()?;
+    for size in [(1160, 740), (1440, 900)] {
+        for label in ["Default", "Record for", "Edits", "Print", "Overdub"] {
+            look(&mut app, size);
+            let places = |a: &Studio| -> Vec<(f32, f32)> {
+                let chips = a.grid_chips();
+                let ours = chips.iter().enumerate().filter(|(_, c)| c.global);
+                let hit = |k| a.hits.iter().find(move |h| h.action == Grid(Part::Chip(k)));
+                ours.filter_map(|(k, _)| hit(k)).map(|h| (h.x, h.w)).collect()
+            };
+            let chips = app.grid_chips();
+            let k = chips.iter().position(|c| c.label == label);
+            let k = k.with_context(|| format!("no setting {label}"))?;
+            let there = places(&app);
+            assert!(there.len() > 5, "{size:?}");
+            for _ in 0..10 {
+                // One that cannot be changed now says why, and stays as well.
+                let _ = click(&mut app, Grid(Part::Chip(k)));
+                look(&mut app, size);
+                assert_eq!(places(&app), there, "{label} at {size:?}");
+            }
+        }
+    }
+    Ok(())
+}
 #[test]
 fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()> {
     use super::shell_tests::{click, find, keys, look, middle, steps};

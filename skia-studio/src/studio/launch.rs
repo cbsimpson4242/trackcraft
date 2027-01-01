@@ -279,6 +279,23 @@ pub struct Chip {
     /// Belongs to the project rather than to the focused slot.
     pub global: bool,
 }
+impl Chip {
+    /// Everything that a setting of the project can say, so that its place
+    /// does not move while it is changed. Numbers are as wide as zeros.
+    pub fn sayings(&self) -> Vec<String> {
+        let mut all: Vec<String> = match self.knob {
+            Knob::Global => Quantum::ALL.iter().map(|q| q.name().into()).collect(),
+            Knob::Rounds => session::takes::rounds::Rounds::ALL.iter().map(|r| r.name()).collect(),
+            Knob::Edits => settings::Edits::ALL.iter().map(|e| e.name().into()).collect(),
+            Knob::TakeBars => vec!["Open end".into(), "00 bars".into()],
+            Knob::Print => vec!["On stop".into()],
+            _ => vec![],
+        };
+        let zeros = |c: char| if c.is_ascii_digit() { '0' } else { c };
+        all.push(self.value.chars().map(zeros).collect());
+        all
+    }
+}
 
 #[derive(Clone)]
 pub enum Clipboard {
