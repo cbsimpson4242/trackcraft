@@ -9,6 +9,8 @@ use super::{
 };
 use session::{Clip, Rate, Track};
 
+mod change;
+
 /// Without optimization there is only time for a few of them.
 const SLOW: bool = cfg!(debug_assertions);
 /// Those with another way of working things out than the rate of files.
