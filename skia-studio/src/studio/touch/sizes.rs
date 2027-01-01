@@ -191,7 +191,7 @@ fn fades(a: Action) -> bool {
 fn sizes_for_fingers_are_drawn_well_in_every_theme_and_scale() -> Result<()> {
     let mut poor = vec![];
     for (name, mut a) in pages()? {
-        let few = ["Devices", "Mixer", "Notes", "Audio", "Session", "Launch", "Mix layout", "Keys"];
+        let few = ["Devices", "Mixer", "Notes", "Audio", "Session", "Mix layout", "Keys"];
         let line = ["Automation", "Curves", "Settings", "Operators", "Stretch", "Relative", "Curve", "Pictures", "Help", "Sync", "Strip"];
         let line = line.iter().any(|w| name.starts_with(w));
         if !line && !few.contains(&name.as_str()) {

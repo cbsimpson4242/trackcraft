@@ -325,7 +325,7 @@ impl Studio {
             Page::Tools(1) => "page.takes",
             Page::Tools(2) => "page.clip",
             Page::Tools(3) => "page.midi",
-            Page::Tools(4) => "page.launch",
+            Page::Tools(crate::studio::touch::board::KEYS) => "page.keys",
             Page::Tools(5) => "page.mix",
             Page::Tools(6) => "page.sound",
             Page::Tools(7) => "guide.help",

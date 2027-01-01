@@ -207,8 +207,8 @@ fn slots_are_independent_of_the_arrangement() -> Result<()> {
     let mut app = Studio::new(None)?;
     // As they are after a first edit, which gives them notes of their own.
     let before = app.now.session.phrased()?.tracks[0].lane.clips.clone();
-    app.launch_tool(1, 1)?;
-    app.launch_tool(3, -1)?;
+    app.pin(0, 0)?;
+    app.knob(Knob::Length, -1, false)?;
     let lane = &app.now.session.tracks[0].lane;
     assert_eq!(lane.clips, before);
     assert_eq!(lane.slot(0).unwrap().len, before[0].len - 6_000);

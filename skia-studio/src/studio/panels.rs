@@ -3,8 +3,8 @@ use super::*;
 use crate::bridge::Tool;
 use std::{fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
-    "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help", "Time", "Grid", "Auto",
-    "Patch", "Mod", "Keys",
+    "Session", "Takes", "Clip", "MIDI", "Keys", "Mix", "Sound", "Help", "Time", "Grid", "Auto",
+    "Patch", "Mod",
 ];
 pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
     Tool {
@@ -547,7 +547,6 @@ impl Studio {
             6 => self.sound_tools(),
             5 if self.routes => self.routing_tools(),
             5 => self.mix_tools(),
-            4 => self.launch_tools(),
             7 => self.quick_tools(),
             modulation::PAGE => self.sway_tools(),
             _ => vec![],
@@ -641,7 +640,7 @@ impl Studio {
         };
         ensure!(
             !self.live.running
-                || matches!(page, 4 | 7)
+                || page == 7
                 || self.engine_control(page, i)
                 || page == 0
                     && (self.prefs.page
@@ -743,7 +742,6 @@ impl Studio {
             (5, k) if self.routes => self.routing_tool(k, d)?,
             (5, 0) if d < 0 => self.open_routing()?,
             (5, k) => self.mix_tool(k, d)?,
-            (4, k) => self.launch_tool(k, d)?,
             (0, 0) => self.new_session()?,
             (0, 1) => self.browse(home()?)?,
             (0, 2) if d < 0 => self.save_as()?,

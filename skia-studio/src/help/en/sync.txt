@@ -18,7 +18,7 @@ An export or a bounce never waits for anyone and has the tempo of the song. The 
 
 # page.sync-midi
 title: MIDI clock and time code
-see: page.sync, page.ports, page.launch, page.tempo, device.MidiClock, device.MidiSong, device.VoltClock
+see: page.sync, page.ports, page.launcher, page.tempo, device.MidiClock, device.MidiSong, device.VoltClock
 Playing together with drum machines, recorders and video players over MIDI. The page says which port this program follows, how well that goes, and what is sent to each port.
 ## Following a device
 Choose the port with “Follow a port” and what to take from it with “Takes”: its tempo, its position, or both. A clock tells beats, so it can set the tempo. Time code tells hours, minutes, seconds and frames, so it says where the song is but not how fast it goes; the bars come from the tempo map of the song. If a port has both, time code leads.

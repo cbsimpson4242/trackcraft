@@ -42,7 +42,7 @@ mod before {
             (false, K::F2) => Tab(crate::bridge::Tab::Tools(1)),
             (false, K::F3) => Tab(crate::bridge::Tab::Tools(2)),
             (false, K::F4) => Tab(crate::bridge::Tab::Tools(3)),
-            (false, K::F5) => Tab(crate::bridge::Tab::Tools(4)),
+            (false, K::F5) => Tab(crate::bridge::Tab::Tools(9)),
             (false, K::F6) => Tab(crate::bridge::Tab::Tools(5)),
             (false, K::F7) => Tab(crate::bridge::Tab::Tools(6)),
             (false, K::F8) => Tab(crate::bridge::Tab::Tools(7)),
@@ -1223,7 +1223,7 @@ fn fuzzy_search_ranks_what_was_meant_first() -> Result<()> {
         ("stop all", "Stop all launched clips"),
         ("overdub", "Overdub notes"),
         ("legato", "Slot legato on or off"),
-        ("clock in", "Playback: Clock in"),
+        ("clock in", "Use it for: Clock input"),
         ("instrument pages", "Go to instrument pages"),
     ] {
         assert_eq!(first(query), want, "for {query}");
@@ -1274,6 +1274,7 @@ fn heavy(id: &str) -> bool {
             | "cue.outputs"
             // Need a MIDI port.
             | "sync.follow"
+            | "launcher.set.clock"
             | "sync.send"
     )
 }
@@ -1574,7 +1575,6 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
         Midi,
         Detail,
         NoteFx,
-        Launch,
         Mix,
         Buses,
         Sound,

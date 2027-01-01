@@ -191,7 +191,7 @@ fn counted() -> Vec<Counted> {
         ("drum.fm-clap", "from two to six", vec![2, 6]),
         ("page.lanes", "Seven tools", vec![strands::Tool::ALL.len()]),
         (
-            "page.launch",
+            "page.launcher",
             "the keys 36 to 51",
             vec![pads.clone().min().unwrap(), pads.max().unwrap()],
         ),
