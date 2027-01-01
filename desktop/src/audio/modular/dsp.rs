@@ -192,38 +192,52 @@ pub fn hermite(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
     b + t * (m + t * (-3. * v - 2. * m - n + t * (2. * v + m + n)))
 }
 
-/// Radix-2 transform in place, `sign` 1 for the inverse without scaling.
-pub fn fft(re: &mut [f64], im: &mut [f64], sign: f64) {
-    let n = re.len();
-    assert!(n.is_power_of_two() && im.len() == n);
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
+/// The turns of a transform, for lengths up to one. Whoever makes many of them
+/// keeps these, as they are most of the work.
+pub struct Turns(Vec<Vec<(f64, f64)>>);
+impl Turns {
+    /// `sign` is 1 for the inverse, which does not scale.
+    pub fn new(most: usize, sign: f64) -> Self {
+        let sizes = (1..=most.ilog2()).map(|bits| 1usize << bits);
+        let turns = |len: usize| {
+            let all = (0..len / 2).map(|k| (sign * TAU * k as f64 / len as f64).xsin_cos());
+            all.collect()
+        };
+        Self(sizes.map(turns).collect())
     }
-    let mut len = 2;
-    while len <= n {
-        let turns: Vec<(f64, f64)> = (0..len / 2)
-            .map(|k| (sign * TAU * k as f64 / len as f64).xsin_cos())
-            .collect();
-        for start in (0..n).step_by(len) {
-            for (k, (s, c)) in turns.iter().enumerate() {
-                let (a, b) = (start + k, start + k + len / 2);
-                let (x, y) = (re[b] * c - im[b] * s, re[b] * s + im[b] * c);
-                (re[b], im[b]) = (re[a] - x, im[a] - y);
-                (re[a], im[a]) = (re[a] + x, im[a] + y);
+    /// Radix-2 transform in place.
+    pub fn run(&self, re: &mut [f64], im: &mut [f64]) {
+        let n = re.len();
+        assert!(n.is_power_of_two() && im.len() == n);
+        let mut j = 0;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
             }
         }
-        len *= 2;
+        for turns in &self.0[..n.ilog2() as usize] {
+            let half = turns.len();
+            for start in (0..n).step_by(half * 2) {
+                for (k, (s, c)) in turns.iter().enumerate() {
+                    let (a, b) = (start + k, start + k + half);
+                    let (x, y) = (re[b] * c - im[b] * s, re[b] * s + im[b] * c);
+                    (re[b], im[b]) = (re[a] - x, im[a] - y);
+                    (re[a], im[a]) = (re[a] + x, im[a] + y);
+                }
+            }
+        }
     }
+}
+/// Radix-2 transform in place, `sign` 1 for the inverse without scaling.
+pub fn fft(re: &mut [f64], im: &mut [f64], sign: f64) {
+    Turns::new(re.len(), sign).run(re, im);
 }
 
 /// One cycle without anything above its highest harmonic. Three more points
@@ -273,7 +287,16 @@ impl Bank {
     }
     /// The same with so many points for one turn of the highest harmonic, and
     /// at most so many in all.
-    pub fn sized(sines: &[f64], cosines: &[f64], (fine, longest): (usize, usize)) -> Self {
+    pub fn sized(sines: &[f64], cosines: &[f64], size: (usize, usize)) -> Self {
+        Self::turned(sines, cosines, size, &Turns::new(size.1.max(256), 1.))
+    }
+    /// The same with turns that are there already.
+    fn turned(
+        sines: &[f64],
+        cosines: &[f64],
+        (fine, longest): (usize, usize),
+        turns: &Turns,
+    ) -> Self {
         let most = sines.len() - 1;
         let mut tops = vec![];
         let mut top = 1.;
@@ -296,7 +319,7 @@ impl Bank {
                     (re[h], im[h]) = (cosines[h] / 2., -sines[h] / 2.);
                     (re[n - h], im[n - h]) = (cosines[h] / 2., sines[h] / 2.);
                 }
-                fft(&mut re, &mut im, 1.);
+                turns.run(&mut re, &mut im);
                 let at = |i: usize| re[i % n] as f32;
                 Wave {
                     size: n as f32,
@@ -433,8 +456,9 @@ impl Table {
     /// Each wave as loud as the others, or all by one gain that brings the
     /// loudest to full scale.
     pub fn new(all: &[Harmonics], each: bool, size: (usize, usize)) -> Self {
+        let turns = Turns::new(size.1.max(256), 1.);
         let make = |all: &[Harmonics]| -> Vec<Bank> {
-            let banks = all.iter().map(|(s, c)| Bank::sized(s, c, size));
+            let banks = all.iter().map(|(s, c)| Bank::turned(s, c, size, &turns));
             banks.collect()
         };
         let mut waves = make(all);

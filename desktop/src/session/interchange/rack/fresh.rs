@@ -34,8 +34,14 @@ pub(super) fn fresh(p: &Param) -> bool {
                 _ => return false,
             },
         ),
-        // Drum voices of a third round.
-        Param::Patch { id, .. } => return id.ends_with(".latest"),
+        // Drum voices of a third round, and what came with tables that are made
+        // in the program.
+        Param::Patch { id, .. } => {
+            let group = id.split('.').next().unwrap_or_default();
+            return id.ends_with(".latest")
+                || id == "waves.moves"
+                || instruments::FURTHER.contains(&group);
+        }
         // Only a selector has so many.
         Param::Rig(param) => (*param as usize, 1 + notefx::nest::select::FREE),
         Param::Module { kind, param, .. } => (

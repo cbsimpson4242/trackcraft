@@ -111,6 +111,7 @@ const PARTS: &[Section] = &[
     ("Filter", &["filter", "tone", "filter_form", "filter_env"]),
     ("Amp, noise", &["amp_form", "amp_env", "noise", "out"]),
     ("Voices", &["voice", "stack", "touch"]),
+    ("Further", &["more", "cross", "levels"]),
 ];
 const KIT: &[Section] = &[("Voices", &["stack"])];
 /// Controls ahead of the settings on a page of settings.
@@ -216,7 +217,7 @@ pub(in crate::studio) struct Editor {
     open: bool,
     /// The page of an instrument container is in front instead.
     rack: bool,
-    page: usize,
+    pub(in crate::studio) page: usize,
     pub pad: usize,
     pub zone: usize,
     slot: usize,
@@ -1754,7 +1755,7 @@ mod tests {
                 "filter_form.type",
                 "amp_form.type",
             ];
-            let builds = if kind == Kind::Parts { 7 } else { 1 };
+            let builds = if kind == Kind::Parts { 10 } else { 1 };
             for (page, build) in
                 (0..Page::all(kind).len()).flat_map(|p| (0..builds).map(move |b| (p, b)))
             {
@@ -1765,6 +1766,8 @@ mod tests {
                             let most = kind.layout().param(kind.layout().find(id).unwrap()).max;
                             assert!(patch.set(id, (build as f32).min(most)));
                         }
+                        // Behind the types, what stands in place of one.
+                        assert!(patch.set("more.type", (build - 6).max(0) as f32));
                         Ok(())
                     })?;
                 }

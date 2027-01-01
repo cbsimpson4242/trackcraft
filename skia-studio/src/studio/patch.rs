@@ -12,7 +12,7 @@ use crate::audio::modular::{
     Sample, Signal, Trace, Unit, FEW, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE,
     MAX_SECONDS, MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
-use crate::audio::{io::Jack, wavetable::Own};
+use crate::audio::{io::Jack, wavetable::{supply, Own}};
 use session::preset;
 use std::{collections::HashMap, fs, sync::OnceLock};
 
@@ -424,6 +424,17 @@ pub enum Spot {
     Frame(usize),
     Corner(usize),
 }
+impl Spot {
+    /// The module that this is a part of.
+    pub fn node(self) -> Option<u16> {
+        match self {
+            Self::Node(id) | Self::Curve(id) | Self::Pad(id) => Some(id),
+            Self::In(id, _) | Self::Out(id, _) | Self::Knob(id, _) => Some(id),
+            Self::Step(id, _) | Self::Point(id, _) => Some(id),
+            _ => None,
+        }
+    }
+}
 /// The part of the focused node that the keys act on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum At {
@@ -493,6 +504,8 @@ pub enum Pick {
     Rename,
     /// Audio of a clip, by track and position.
     Clip(usize, usize),
+    /// A wavetable that comes with the program.
+    Supply(usize),
     /// Every zone of the sampler on a track.
     Zones(usize),
     /// A table of the project, and one that a file has.
@@ -3089,7 +3102,7 @@ impl Studio {
         let n = self.patch_now().ok()?.node(id)?;
         (n.kind == Kind::Sidechain).then_some(id)
     }
-    fn patch_now(&self) -> Result<&Patch> {
+    pub(in crate::studio) fn patch_now(&self) -> Result<&Patch> {
         let lane = self.lane().context("Select a track first")?;
         Ok(shown_of(lane, self.patch.home))
     }
@@ -3285,6 +3298,7 @@ impl Studio {
                         let own = (*own).clone();
                         self.waves_put(goal, Some(own))?;
                     }
+                    Pick::Supply(i) => self.waves_put(goal, supply::own(i).cloned())?,
                     _ => self.waves_put(goal, None)?,
                 }
             }
@@ -3438,6 +3452,9 @@ impl Studio {
             }
             for (track, clip, name) in self.waves_clips() {
                 rows.push(row(name, "Cut from audio".into(), Pick::Clip(track, clip)));
+            }
+            for (i, t) in supply::ALL.iter().enumerate() {
+                rows.push(row(t.name.into(), t.family().into(), Pick::Supply(i)));
             }
             rows
         } else if let Ask::Connect(id) = ask {

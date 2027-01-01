@@ -355,6 +355,7 @@ impl Studio {
         next.desk.editor = None;
         next.desk.comment = None;
         next.desk.board = None;
+        next.desk.bench = None;
         self.phones.pass_on(&mut next.phones);
         next.out = std::mem::take(&mut self.out);
         next.out.page = false;

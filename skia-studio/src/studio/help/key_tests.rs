@@ -154,6 +154,8 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("panel.curves", "Hold Ctrl and drag to bend", BENT),
     ("panel.curves", "Hold Shift to leave the grid", BENT),
     ("panel.curves", "The arrows move it from one line of the grid to the next, and with Shift in small steps", Keys(&[("Left", "board.left"), ("Right", "board.right"), ("Up", "board.up"), ("Down", "board.down"), ("Shift+Left", "board.left-fine"), ("Shift+Up", "board.up-fine")])),
+    ("panel.wavetable", "change it, and with Shift in small steps", Keys(&[("Left", "bench.left"), ("Right", "bench.right"), ("Up", "bench.up"), ("Down", "bench.down"), ("Shift+Up", "bench.up-fine"), ("Shift+Down", "bench.down-fine")])),
+    ("panel.wavetable", "Shift and a click in the row of cycles marks", Done("tables_tests.rs", "it_is_drawn_with_the_pointer")),
     ("page.remotes", "Alt+click a knob", Done("control/remote_tests.rs", "alt_and_a_click_show_the_curve_of_a_knob")),
     ("page.track-midi", "Enter by how much", Word("to type it")),
     ("panel.piano", "keys with Ctrl or Alt and the function keys still work", Done("piano_tests.rs", "letters_belong_to_the_piano_and_all_other_keys_to_the_page")),

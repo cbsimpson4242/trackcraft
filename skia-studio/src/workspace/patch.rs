@@ -243,6 +243,12 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
         curves::opener(d, v, right, y + 1.);
         at = right + 5.;
     }
+    if focus.is_some_and(|n| n.kind.tabled().is_some()) {
+        let wide = d.measure("Edit table", 10.) + 16.;
+        let right = (at + wide).min(x + w);
+        tables::opener(d, v, right, y + 1.);
+        at = right + 5.;
+    }
     let plural = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     let text = format!(
         "{}, {}",

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a preset holds: devices, a whole track, a clip, the notes of a drum
-//! clip, or the shape of a curve.
+//! clip, the shape of a curve, or a wavetable.
 use super::{
     rack::{similar, Freight},
     whole::Whole,
@@ -11,6 +11,7 @@ use crate::audio::{
     curves::Drawing,
     instruments::{key_pad, pad_key, PADS},
     routing::{Key, Output},
+    wavetable::Own,
 };
 
 type Tree = Map<String, Value>;
@@ -77,6 +78,7 @@ pub enum Content {
     Pattern(Pattern),
     Curve(Drawn),
     Shape(Drawing),
+    Table(Own),
 }
 /// Where a clip goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -461,6 +463,16 @@ pub fn picture(d: &Drawing) -> Vec<u8> {
     all.map(|v| (v * 255.).round() as u8).collect()
 }
 
+/// The same of a wavetable: the cycle in its middle.
+pub fn cycle_picture(w: &Own) -> Vec<u8> {
+    let all = w.cycle(w.cycles() / 2);
+    let peak = all.iter().fold(1e-6f32, |a, x| a.max(x.abs()));
+    let at = |i: usize| all.get(i * all.len().saturating_sub(1) / (PICTURE - 1));
+    (0..PICTURE)
+        .map(|i| ((at(i).map_or(0., |x| x / peak) + 1.) * 127.5).round() as u8)
+        .collect()
+}
+
 fn tree(x: &impl Serialize) -> Result<Tree> {
     match serde_json::to_value(x)? {
         Value::Object(map) => Ok(map),
@@ -499,6 +511,7 @@ impl Content {
             Self::Pattern(_) => Kind::Pattern,
             Self::Curve(_) => Kind::Curve,
             Self::Shape(_) => Kind::Shape,
+            Self::Table(_) => Kind::Table,
         }
     }
     pub fn rack(&self) -> Option<&Rack> {
@@ -562,6 +575,7 @@ impl Content {
             Self::Curve(d) => out.beats = d.beats,
             Self::Whole(w) => out = w.facts(),
             Self::Shape(d) => out.picture = picture(d),
+            Self::Table(w) => out.picture = cycle_picture(w),
             _ => {}
         }
         out
@@ -602,6 +616,7 @@ impl Content {
             Self::Whole(w) => w.tree(),
             Self::Curve(d) => tree(d)?,
             Self::Shape(d) => tree(d)?,
+            Self::Table(w) => tree(w)?,
         })
     }
     pub(super) fn read(
@@ -743,6 +758,11 @@ impl Content {
                 let d: Drawing = wire::read(Value::Object(std::mem::take(&mut map)), unknown)?;
                 d.check()?;
                 Self::Shape(d)
+            }
+            Kind::Table => {
+                let w: Own = wire::read(Value::Object(std::mem::take(&mut map)), unknown)?;
+                ensure!(w.valid() && w.cycles() > 0, "The cycles of this wavetable are damaged");
+                Self::Table(w)
             }
             kind => {
                 let rack = Rack::read(&mut map, freight, unknown)?;

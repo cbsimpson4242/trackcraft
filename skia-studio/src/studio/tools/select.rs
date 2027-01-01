@@ -35,6 +35,7 @@ const NO_EVENTS: Reason = "This clip has no events";
 const NO_POINTS: Reason = "This curve has no points yet";
 const ALL: Reason = "Everything is selected already";
 const ELSEWHERE: Reason = "Select clips, notes or events for this";
+const MILLING: Reason = "The wavetable window has one place at a time. Close it to select elsewhere";
 const DRAWING: Reason = "The curve window has one point at a time. Close it to select elsewhere";
 
 impl Studio {
@@ -77,6 +78,9 @@ impl Studio {
         }
         if self.drawing() {
             return Err(DRAWING);
+        }
+        if self.milling() {
+            return Err(MILLING);
         }
         if self.events_focused() {
             return self.select_events(what);

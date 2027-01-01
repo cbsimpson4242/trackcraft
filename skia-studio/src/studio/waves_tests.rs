@@ -120,6 +120,33 @@ fn an_oscillator_takes_a_file_from_the_list_or_a_drop() -> Result<()> {
     }
     Ok(())
 }
+/// A folder of single cycles, by one of its files from the list or by the
+/// folder itself, in the order of the numbers in the names.
+#[test]
+fn a_folder_of_cycles_is_one_table() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (k, name) in ["Wave 1.wav", "Wave 2.wav", "Wave 10.wav"].iter().enumerate() {
+        let sizes = [2048, 600, 337];
+        cycles(dir.path(), name, 1, sizes[k])?;
+    }
+    let mut a = studio(Kind::Wavetable)?;
+    while value(&a, "File holds") != "Its folder" {
+        control(&mut a, "File holds", 1)?;
+    }
+    a.drop_file(&dir.path().join("Wave 2.wav"))?;
+    let own = patch(&a).waves[0].clone().context("No table")?;
+    assert_eq!((own.cycles(), own.size()), (3, 2048), "{}", a.status);
+    assert!(a.status.contains("from 3 files of the folder"), "{}", a.status);
+    a.action(Undo)?;
+    assert!(patch(&a).waves[0].is_none());
+    // A folder needs no such choice.
+    while value(&a, "File holds") != "Guess" {
+        control(&mut a, "File holds", 1)?;
+    }
+    a.drop_file(dir.path())?;
+    assert_eq!(patch(&a).waves[0].as_ref().map(|o| o.cycles()), Some(3));
+    Ok(())
+}
 #[test]
 fn a_list_that_was_closed_wants_nothing_more() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -252,6 +279,11 @@ fn a_module_takes_a_table_from_its_list() -> Result<()> {
     choose(&mut a, 0, "built-in")?;
     assert_eq!(own(&a, 0), None);
     assert_ne!(text(&a), "One");
+    // Those that come with the program stand there as well.
+    let name = audio::wavetable::supply::ALL[5].name;
+    choose(&mut a, 0, name)?;
+    assert_eq!(own(&a, 0).as_deref(), Some(name));
+    a.action(Undo)?;
     // From a file, and back to the canvas.
     choose(&mut a, 0, "load a file")?;
     assert!(a.panel.browser.is_some() && !a.patch_ready());

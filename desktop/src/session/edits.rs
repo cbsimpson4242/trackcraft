@@ -405,8 +405,19 @@ impl Session {
     }
     /// A wavetable from what a clip sounds like, and the pitch it was cut at.
     pub fn clip_waves(&self, track: usize, clip: usize, count: usize) -> Result<(Own, f64)> {
+        let (name, sound) = self.clip_sound(track, clip)?;
+        wavetable::cut(&name, &sound, count)
+    }
+    /// The same for a clip without a pitch: each cycle is the spectrum at its
+    /// place.
+    pub fn clip_spectra(&self, track: usize, clip: usize, count: usize) -> Result<Own> {
+        let (name, sound) = self.clip_sound(track, clip)?;
+        wavetable::spectra(&name, &sound, count)
+    }
+    /// What a clip or its marked region sounds like, and the name of its track.
+    fn clip_sound(&self, track: usize, clip: usize) -> Result<(String, Vec<f32>)> {
         if let Some((s, Place::Clip(clip))) = self.aside(track, Place::Clip(clip))? {
-            return s.clip_waves(track, clip, count);
+            return s.clip_sound(track, clip);
         }
         self.written(track)?;
         let t = self.tracks.get(track).context("Select a clip")?;
@@ -419,7 +430,7 @@ impl Session {
         let mut source = vec![0f32; c.len as usize * 2];
         let mut scratch = source.clone();
         c.mix(&mut t.media.reader()?, c.offset, &mut source, &mut scratch)?;
-        wavetable::cut(&t.lane.name, &source, count)
+        Ok((t.lane.name.clone(), source))
     }
     /// A track with a synth on such a table, and one note as long as the clip
     /// at the pitch it had.

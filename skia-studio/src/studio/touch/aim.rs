@@ -53,6 +53,10 @@ pub(super) fn ground(a: Action) -> bool {
             use curves::Part as C;
             matches!(part, C::Back | C::Panel | C::Canvas)
         }
+        Action::Tables(part) => {
+            use tables::Part as T;
+            !matches!(part, T::Row(_) | T::Do(_))
+        }
         Action::Library(part) => {
             use browser::Part as B;
             matches!(part, B::Backdrop | B::Panel)
@@ -184,6 +188,7 @@ impl Studio {
                 What::List(View::Help)
             }
             Action::Curves(curves::Part::Row(_)) => What::List(View::Board),
+            Action::Tables(tables::Part::Row(_)) => What::List(View::Board),
             Action::Library(
                 browser::Part::Panel
                 | browser::Part::Column(_)
@@ -283,6 +288,7 @@ fn button(a: Action) -> bool {
         }
         Action::Inspect(inspector::Part::Fold) => true,
         Action::Curves(part) => part != curves::Part::Canvas,
+        Action::Tables(part) => matches!(part, tables::Part::Row(_) | tables::Part::Do(_)),
         Action::Help(part) => !matches!(part, help::Part::Edge),
         Action::Library(part) => part != browser::Part::Bar,
         Action::Window(part) => !matches!(part, windows::Part::Divider(_)),
