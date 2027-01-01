@@ -358,13 +358,14 @@ fn early(seed: u64) -> Result<(Session, bool)> {
         l.pan = d.real() as f64 * 2. - 1.;
         l.mute = d.one(9);
         l.solo = d.one(40);
-        l.group = d.of(3) as u16;
-        (l.bus, l.duck) = (d.one(5), d.one(5));
-        if d.one(3) {
-            l.send = d.real() as f64;
-        }
-        if d.one(4) {
-            (l.depth, l.pan_depth, l.period) = (d.real(), d.real(), 0.25);
+        // The parts of older projects are played from files of theirs, see
+        // `older_tests.rs`. Their dice still fall, so that the rest of each
+        // song stays as it was.
+        let _ = (d.of(3), d.one(5), d.one(5));
+        for (seldom, more) in [(3, 1), (4, 2)] {
+            if d.one(seldom) {
+                (0..more).for_each(|_| _ = d.real());
+            }
         }
         l.fx = d.pick(&[Fx::Dry, Fx::Dry, Fx::Filter, Fx::Drive, Fx::Delay]);
         if d.one(3) {

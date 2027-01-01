@@ -222,4 +222,9 @@ impl Waves {
         self.first.store(first, Relaxed);
         self.end.store(end, Relaxed);
     }
+    /// Take the frames of one lane over, after `follow`.
+    pub fn lend(&self, old: &Self, (to, from): (usize, usize)) {
+        let (first, end) = (self.first.load(Relaxed), self.end.load(Relaxed));
+        (first..end).for_each(|frame| self.put(to, frame, old.at(from, frame)));
+    }
 }

@@ -12,7 +12,7 @@ use super::{
     },
     *,
 };
-use crate::bridge::Tab;
+use crate::{bridge::Tab, session::interchange::Fate};
 
 const GRID: Tab = Tab::Tools(9);
 
@@ -47,7 +47,8 @@ fn every_older_name_reaches_a_command_of_today_and_none_is_used_again() {
         // A message from the network gets no further with it.
         assert_eq!(allowed(old), allowed(new), "{old}");
     }
-    assert!(!registry().list.iter().any(|c| c.id.starts_with("launch.")));
+    let gone = |id: &str| id.starts_with("launch.") || id.starts_with("mix.");
+    assert!(!registry().list.iter().any(|c| gone(&c.id)));
     for (old, new) in super::PAGES {
         assert!(page(old) == new && page(new) == new);
         assert!(displays::page_of(old) == displays::page_of(new));
@@ -65,6 +66,11 @@ fn the_keys_of_the_older_pages_open_those_of_today() -> Result<()> {
         key(&mut a, k)?;
         assert!(a.tab == GRID, "{k}");
     }
+    assert_eq!(map.keys(index("go.mixer")), chords(&["2", "F6"]));
+    let mut a = wide(4)?;
+    see(&mut a);
+    key(&mut a, "F6")?;
+    assert!(a.tab == Tab::Mixer);
     Ok(())
 }
 
@@ -154,8 +160,160 @@ fn controllers_and_scripts_reach_the_commands_of_today() -> Result<()> {
     assert_eq!(a.live.slot, before + 1, "{}", a.status);
     a.control_command("launch.playback.midi-pads");
     assert!(a.live.pads, "{}", a.status);
-    // None of them is a control on a page any more.
+    // The grid has commands of its own where that page had controls.
     let gone = |(_, new, _): &Name| !matches!(registry().list[index(new)].run, Run::Control(..));
-    assert!(NAMES.iter().all(gone));
+    assert!(NAMES.iter().filter(|n| n.0.starts_with("launch.")).all(gone));
+    Ok(())
+}
+
+// ---------------------------------------------------------- older projects
+
+const OLD: [&str; 6] = ["groups", "ducked", "rooms", "sines", "desk", "kept"];
+
+/// The editor with an older project open, and the file as it was.
+fn opened(name: &str) -> Result<(Studio, Vec<u8>)> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("old.tcs");
+    let bytes = audio::older_tests::project(name)?;
+    std::fs::write(&path, &bytes)?;
+    let mut a = wide(1)?;
+    a.open_project(&path)?;
+    see(&mut a);
+    Ok((a, bytes))
+}
+fn saved(a: &Studio) -> Result<Vec<u8>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("saved.tcs");
+    a.now.session.save(&path, false)?;
+    Ok(std::fs::read(&path)?)
+}
+
+#[test]
+fn looking_at_an_older_project_changes_nothing() -> Result<()> {
+    for name in OLD {
+        let (mut a, bytes) = opened(name)?;
+        for page in ["go.devices", "go.mixer", "go.launcher", "go.inserts", "go.routing", "go.modulators", "go.automation", "go.sound", "view.inspect"] {
+            a.perform(index(page))?;
+            see(&mut a);
+        }
+        for i in 0..a.now.session.tracks.len() {
+            a.action(Select(i))?;
+            see(&mut a);
+        }
+        assert!(a.undo.is_empty() && !a.dirty() && a.now.session.has_old_parts(), "{name}");
+        assert!(saved(&a)? == bytes, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn bringing_a_project_up_to_date_is_one_step() -> Result<()> {
+    for name in OLD {
+        let (mut a, bytes) = opened(name)?;
+        assert_eq!(a.renew_refusal(), None);
+        a.perform(index("file.renew"))?;
+        see(&mut a);
+        let kept = name == "kept";
+        assert_eq!(a.now.session.has_old_parts(), kept, "{name}");
+        assert_eq!(a.undo.len(), usize::from(!kept), "{name}");
+        // What stays says why.
+        assert!(!a.status.is_empty() && a.status.contains("stayed") == kept, "{}", a.status);
+        let told = &a.exchange.last.as_ref().unwrap().1;
+        let stayed = told.0.iter().filter(|l| l.0 == Fate::Stayed).count();
+        assert!(!told.0.is_empty() && (stayed > 0) == kept, "{name}");
+        if !kept {
+            assert!(a.renew_refusal().is_some());
+            a.action(Undo)?;
+        }
+        assert!(saved(&a)? == bytes, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_first_edit_of_an_older_part_brings_it_up_to_date() -> Result<()> {
+    let (mut a, bytes) = opened("rooms")?;
+    let edit = |a: &mut Studio, f: &dyn Fn(&mut Session)| -> Result<()> {
+        let base = a.now.clone();
+        f(&mut a.now.session);
+        a.commit(base);
+        a.rebuild()
+    };
+    // Something else leaves it as it is.
+    edit(&mut a, &|s| s.tracks[1].lane.volume = 0.3)?;
+    assert!(a.now.session.has_old_parts());
+    a.action(Undo)?;
+    assert!(saved(&a)? == bytes);
+    edit(&mut a, &|s| s.tracks[1].lane.send = 0.2)?;
+    assert!(!a.now.session.has_old_parts() && a.undo.len() == 1, "{}", a.status);
+    let l = &a.now.session.tracks[1].lane;
+    assert_eq!((l.send, l.routing.sends[0].level), (0., 0.2));
+    a.action(Undo)?;
+    assert!(saved(&a)? == bytes);
+    a.action(Redo)?;
+    assert!(!a.now.session.has_old_parts());
+    Ok(())
+}
+
+#[test]
+fn places_of_controllers_and_addresses_reach_the_successors() -> Result<()> {
+    use audio::automation::{Owner, Param};
+    let (mut a, _) = opened("desk")?;
+    let list = [(1, Param::Room), (2, Param::Tremolo), (3, Param::AutoPan)];
+    let before: Vec<_> = list.iter().map(|(i, p)| a.param_now(Owner::Track(*i), p)).collect();
+    a.perform(index("file.renew"))?;
+    for ((i, p), was) in list.iter().zip(before) {
+        let owner = Owner::Track(*i);
+        let now = a.param_now(owner, p).context("gone")?;
+        assert!((now - was.unwrap()).abs() < 1e-5, "{p:?}: {was:?} {now}");
+        // A controller that turns it moves what stands in for it.
+        let (to, _) = a.now.session.of_today(owner, p.clone(), 0.5);
+        assert!(!session::older::is_old(&to), "{p:?}");
+        let all = a.addresses(owner);
+        let mine = all.iter().filter(|x| x.1 == *p).count();
+        assert_eq!(mine, 1, "{p:?}");
+    }
+    Ok(())
+}
+
+/// A knob that somebody has on the room goes on working in a project that
+/// never had one: what it asks for is made once, and all of a turn is a step.
+#[test]
+fn a_knob_for_an_older_setting_makes_what_does_it_now() -> Result<()> {
+    use audio::automation::{Owner, Param};
+    for p in [Param::Room, Param::Tremolo, Param::AutoPan] {
+        let mut a = Studio::new(None)?;
+        let owner = Owner::Track(0);
+        for v in [0., 0.1, 0.3, 0.6] {
+            a.param_moved(owner, p.clone(), v)?;
+            assert!(!a.now.session.has_old_parts(), "{p:?} at {v}");
+            let now = a.param_now(owner, &p).context("gone")?;
+            assert!((now - v).abs() < 1e-5, "{p:?}: {now} at {v}");
+            assert_eq!(a.undo.len(), usize::from(v > 0.), "{p:?} at {v}");
+        }
+        a.action(Undo)?;
+        assert_eq!(a.param_now(owner, &p), Some(0.), "{p:?}");
+    }
+    Ok(())
+}
+
+/// A template of an earlier release begins a project as it is, and is never
+/// written itself. What was old in it follows with the first use.
+#[test]
+fn templates_from_before_are_used_and_left_alone() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let bytes = audio::older_tests::project("desk")?;
+    let path = root.path().join("Templates/Old desk.tcs");
+    std::fs::create_dir_all(path.parent().context("No folder")?)?;
+    std::fs::write(&path, &bytes)?;
+    let mut a = Studio::new(None)?;
+    a.shelf.root = Some(root.path().into());
+    assert_eq!(a.templates().len(), 1);
+    a.template_open("Old desk")?;
+    see(&mut a);
+    assert!(a.now.session.has_old_parts());
+    a.perform(index("file.renew"))?;
+    assert!(!a.now.session.has_old_parts(), "{}", a.status);
+    assert!(std::fs::read(&path)? == bytes);
     Ok(())
 }

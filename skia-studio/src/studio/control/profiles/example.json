@@ -97,6 +97,6 @@
   // that nothing here is rewritten. Channels count from 0 in this part.
   "mappings": [
     { "from": { "signal": { "cc": 1 }, "channel": 0 },
-      "to": { "selected": "Tremolo" }, "takeover": "scale", "high": 0.5 }
+      "to": { "selected": "Balance" }, "takeover": "scale", "high": 0.5 }
   ]
 }

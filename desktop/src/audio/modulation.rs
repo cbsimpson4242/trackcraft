@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod carried;
 mod cues;
+pub mod fine;
 pub(super) mod follow;
 pub mod kernel;
 pub mod keyed;
@@ -218,6 +219,9 @@ const LFO: &[Spec] = &[
     BOTH,
     START,
     time("Fade in", 10_000., LEAST),
+    // See `fine`. A length of its own takes the place of the one in the list.
+    pick("Every frame", &["No", "Yes"], 0).fixed(),
+    lin("Own length", 0., 64., 0., Unit::Number),
 ];
 const ADSR: &[Spec] = &[
     time("Attack", 20_000., 5.),
@@ -556,6 +560,9 @@ pub struct Route {
     /// Past the end of a setting whose ends meet it comes in at the other one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub around: bool,
+    /// It takes a share of a level instead of adding to it, see `fine`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub down: bool,
 }
 /// Another modulator that a maths modulator takes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1082,6 +1089,7 @@ impl Modulators {
                     output,
                     label: label.chars().take(200).collect(),
                     around: false,
+                    down: false,
                 });
             }
         })?;

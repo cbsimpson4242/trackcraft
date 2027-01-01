@@ -186,6 +186,8 @@ pub struct Line {
     pub quick: Option<bool>,
     /// Whether it goes on around the ends of a setting where these meet.
     pub around: Option<bool>,
+    /// Whether it takes a share of a level instead of adding to it.
+    pub down: Option<bool>,
 }
 
 /// Something on a keyboard that has a position.
@@ -517,7 +519,7 @@ impl Studio {
                 Some(k) => notes(k),
                 None => find(&|h| *h == Home::Instrument),
             },
-            Tab::Tools(5) if !self.routes && self.mix_inserts() => find(&|h| *h == Home::Plugin),
+            Tab::Tools(5) if !self.routes => find(&|h| *h == Home::Plugin),
             Tab::Tools(11) => match self.patch_home() {
                 super::patch::Home::Track => find(&|h| *h == Home::Patch),
                 super::patch::Home::Notes(k) => notes(k),
@@ -649,6 +651,7 @@ impl Studio {
                 output: (outputs.len() > 1).then(|| outputs[r.output as usize % outputs.len()]),
                 quick: self.sway_quick(m, &r.to).map(|q| q && !r.around),
                 around: model::round::meets(&r.to).then_some(r.around),
+                down: model::fine::meets(m.kind, &r.to).then_some(r.down),
             }
         };
         m.routes.iter().map(line).collect()
@@ -1447,6 +1450,10 @@ impl Studio {
             let how = if on { "Comes round" } else { "Stops" };
             out.push(tool(ROUTE, "Past the end", how, on));
         }
+        if let Some(on) = line.and_then(|l| l.down) {
+            let how = if on { "Only down" } else { "Up and down" };
+            out.push(tool(ROUTE, "Level goes", how, on));
+        }
         if m.kind == Kind::Signal {
             let how = match line.and_then(|l| l.quick) {
                 Some(true) => "On every frame",
@@ -1477,6 +1484,7 @@ impl Studio {
             return match label {
                 "Uses" => (m.kind.outputs().len() < 2).then_some(SINGLE),
                 "Past the end" => self.sway_around_refusal(),
+                "Level goes" => self.sway_down_refusal(),
                 "Acts" => {
                     (m.kind != Kind::Signal).then_some("Only a sound wave can act on every frame")
                 }
@@ -1707,10 +1715,12 @@ impl Studio {
                         let label = auto::info(s, owner, &whole).map(|i| i.label());
                         let list = model::all_mut_in(s, owner, way).context(NONE)?;
                         let old = list.clone();
-                        let r = &mut list.get_mut(id).context(NONE)?.routes[at];
+                        let m = list.get_mut(id).context(NONE)?;
+                        let (kind, r) = (m.kind, &mut m.routes[at]);
                         r.to = to.clone();
                         r.label = label.unwrap_or_default().chars().take(200).collect();
                         r.around &= model::round::meets(to);
+                        r.down &= model::fine::meets(kind, to);
                         if list.valid() {
                             auto::settle(s, owner, &whole);
                             return Ok(());
@@ -1737,6 +1747,7 @@ impl Studio {
             }
             "Active" => self.sway_switch(now.id),
             "Past the end" => self.sway_around(),
+            "Level goes" => self.sway_down(),
             "Acts" => {
                 self.status = "The setting itself decides how often it is looked at".into();
                 Ok(())

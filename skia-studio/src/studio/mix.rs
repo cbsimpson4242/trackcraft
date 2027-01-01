@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+//! The page of inserts: plug-in files that are found, approved and put on a
+//! track, and the small effects of its chain.
 use super::*;
 use crate::{
     audio::{
-        automation::{self as auto, Owner, Param, Point, Shape},
+        automation::{Owner, Param},
         plugins::{self, Plugin},
     },
     bridge::Tool,
 };
+
+const FILES: &str = "Files";
 
 #[derive(Default)]
 pub(super) struct MixState {
@@ -19,8 +23,8 @@ pub(super) struct MixState {
     confirm: Option<PathBuf>,
     param: usize,
     device: usize,
-    inserts: bool,
-    pan: bool,
+    /// What became of parts of an older project, until that was told.
+    pub renewed: Option<crate::session::older::Report>,
 }
 impl MixState {
     /// Device of the chain that the insert controls work on.
@@ -37,37 +41,23 @@ fn index(x: usize, d: i32, n: usize) -> usize {
 impl Studio {
     /// The parameter that control `k` sets.
     pub(super) fn mix_param(&self, k: usize) -> Option<Param> {
-        Some(match (self.mix.inserts, k) {
-            (false, 4) => Param::Room,
-            (false, 5) => Param::Tremolo,
-            (false, 6) => Param::AutoPan,
-            (true, 6 | 7) => {
-                let plugin = self.now.session.tracks.get(self.now.track)?;
-                let plugin = plugin.lane.plugin.as_ref()?;
-                Param::Plugin {
-                    plugin: plugin.id().into(),
-                    id: plugin.params().get(self.mix.param)?.id,
-                }
-            }
-            _ => return None,
+        if !matches!(k, 6 | 7) {
+            return None;
+        }
+        let plugin = self.now.session.tracks.get(self.now.track)?;
+        let plugin = plugin.lane.plugin.as_ref()?;
+        Some(Param::Plugin {
+            plugin: plugin.id().into(),
+            id: plugin.params().get(self.mix.param)?.id,
         })
     }
-    /// The page of inserts is open.
-    pub(super) fn mix_inserts(&self) -> bool {
-        self.mix.inserts
-    }
-    /// The envelope that the automation controls work on.
-    fn mix_envelope(&self) -> (Owner, Param, Vec<Point>) {
-        let owner = Owner::Track(self.now.track);
-        let param = if self.mix.pan {
-            Param::Pan
-        } else {
-            Param::Gain
-        };
-        let points = auto::points(&self.now.session, owner, &param).unwrap_or_default();
-        (owner, param, points)
-    }
     pub(super) fn mix_tick(&mut self) -> Result<()> {
+        // Behind what the edit itself has to say.
+        if self.drag.is_none() {
+            if let Some(said) = self.mix.renewed.take() {
+                self.renew_told(&said);
+            }
+        }
         if self.live.running
             || self.recording()
             || self.midi_recording()
@@ -172,28 +162,23 @@ impl Studio {
         };
         let l = &track.lane;
         let m = &self.mix;
-        let mut out = vec![tool(
-            "Mix",
-            "Page",
-            if m.inserts { "Inserts" } else { "Routing" },
-            false,
-        )];
-        if m.inserts {
+        {
             let path = m.candidates.get(m.pick);
             let plugin = l.plugin.as_ref();
             let param = plugin.and_then(|p| p.params().get(m.param));
             let dev = l.chain.get(m.device);
-            out.extend([
-                tool("Mix", "Find plugins", m.candidates.len(), false),
+            vec![
+                tool(FILES, "Buses and sends", "Show", false),
+                tool(FILES, "Find plugins", m.candidates.len(), false),
                 tool(
-                    "Mix",
+                    FILES,
                     "File",
                     path.and_then(|p| p.file_name())
                         .map_or("—".into(), |p| p.to_string_lossy()),
                     false,
                 ),
                 tool(
-                    "Mix",
+                    FILES,
                     "Trust & run",
                     if m.pending.is_some() {
                         "Scanning"
@@ -236,94 +221,16 @@ impl Studio {
                 tool("Add", "Drive", "+", false),
                 tool("Add", "Delay", "+", false),
                 tool("Add", "Editor / path", "Show", false),
-            ]);
-        } else {
-            let (_, param, points) = self.mix_envelope();
-            let at = points.iter().find(|p| p.at == self.cursor);
-            let held = points.first().map_or(l.stepped, |p| p.shape == Shape::Hold);
-            let show = |v: f32| if m.pan { v * 2. - 1. } else { v * 2. };
-            let bends = |p: &Point| matches!(p.shape, Shape::Curve(_) | Shape::Smooth(..));
-            let bent = points.iter().any(bends);
-            debug_assert!(param.envelope());
-            out.extend([
-                tool("Mix", "Group", l.group + 1, false),
-                tool(
-                    "Mix",
-                    "Route",
-                    if l.bus {
-                        "Group"
-                    } else if l.duck {
-                        "Duck"
-                    } else {
-                        "Master"
-                    },
-                    l.bus || l.duck,
-                ),
-                tool(
-                    "Mix",
-                    "Group gain",
-                    format!("{:.0}%", s.group_gain(l.group) * 100.),
-                    false,
-                ),
-                tool(
-                    "Channel",
-                    "Room send",
-                    format!("{:.0}%", l.send * 100.),
-                    l.send > 0.,
-                ),
-                tool(
-                    "Channel",
-                    "Tremolo",
-                    format!("{:.0}%", l.depth * 100.),
-                    l.depth > 0.,
-                ),
-                tool(
-                    "Channel",
-                    "Auto pan",
-                    format!("{:.0}%", l.pan_depth * 100.),
-                    l.pan_depth > 0.,
-                ),
-                tool("Channel", "Period", format!("{:.3} beats", l.period), false),
-                tool(
-                    "Automation",
-                    "Target",
-                    if m.pan { "Pan" } else { "Gain" },
-                    false,
-                ),
-                tool(
-                    "Automation",
-                    "At cursor",
-                    at.map_or("Add point".into(), |p| format!("{:.2}", show(p.value))),
-                    at.is_some(),
-                ),
-                tool(
-                    "Automation",
-                    "Curve",
-                    match (bent, held) {
-                        (true, _) => "Curve",
-                        (_, true) => "Hold",
-                        _ => "Linear",
-                    },
-                    held,
-                ),
-                tool("Automation", "Points", points.len(), false),
-                tool("Edit", "Previous", "‹", false),
-                tool("Edit", "Next", "›", false),
-                tool("Edit", "Remove point", "At cursor", false),
-                tool("Edit", "Clear lane", "Reset", false),
-            ]);
+            ]
         }
-        out
     }
     pub(super) fn mix_tool(&mut self, k: usize, d: i32) -> Result<()> {
-        let (owner, target, curve) = self.mix_envelope();
         let m = &mut self.mix;
         if k != 3 {
             m.confirm = None;
         }
         if k == 0 {
-            m.inserts = !m.inserts;
-            return Ok(());
+            return self.open_routing();
         }
         let l = &self
             .now
@@ -332,15 +239,11 @@ impl Studio {
             .get(self.now.track)
             .context("Choose a track")?
             .lane;
-        let at = self.cursor;
-        let pan = m.pan;
-        let ins = m.inserts;
         let dev = m.device;
         let param = m.param;
-        let points: Vec<_> = curve.iter().map(|p| p.at).collect();
-        match (ins, k) {
-            (true, 1) => self.mix_find()?,
-            (true, 2) => {
+        match k {
+            1 => self.mix_find()?,
+            2 => {
                 m.pick = index(m.pick, d, m.candidates.len());
                 self.status = m
                     .candidates
@@ -349,7 +252,7 @@ impl Studio {
                     .display()
                     .to_string();
             }
-            (true, 3) => {
+            3 => {
                 ensure!(m.pending.is_none(), "Scan pending");
                 let path = m
                     .candidates
@@ -385,16 +288,16 @@ impl Studio {
                     self.status = "Checking plugin in a helper process…".into();
                 }
             }
-            (true, 6) => {
+            6 => {
                 m.param = index(
                     param,
                     d,
                     l.plugin.as_ref().context("Attach a plugin")?.params().len(),
                 )
             }
-            (true, 8) => m.device = index(dev, d, l.chain.len()),
-            (true, 15) if d > 0 => self.plugin_window_now()?,
-            (true, 15) => {
+            8 => m.device = index(dev, d, l.chain.len()),
+            15 if d > 0 => self.plugin_window_now()?,
+            15 => {
                 self.status = l
                     .plugin
                     .as_ref()
@@ -403,40 +306,27 @@ impl Studio {
                     .display()
                     .to_string()
             }
-            (false, 8) => m.pan = !pan,
-            (false, 11..=13) => {
-                let x = match k {
-                    11 => points.iter().min_by_key(|p| p.abs_diff(at)),
-                    12 => points.iter().rev().find(|p| **p < at),
-                    _ => points.iter().find(|p| **p > at),
-                }
-                .copied()
-                .context("No point in this direction")?;
-                self.pause()?;
-                self.cursor = x.min(self.now.session.end());
-                self.start = self.cursor.saturating_sub(self.span / 2);
-            }
             _ => {
                 let mut selected = dev;
                 self.change(|s, i, _| {
                     let l = &mut s.tracks[i].lane;
-                    match (ins, k) {
-                        (true, 4) => {
+                    match k {
+                        4 => {
                             ensure!(l.plugin.is_some(), "No plugin");
                             l.bypass = !l.bypass;
                         }
-                        (true, 5) => {
+                        5 => {
                             l.plugin = None;
                             l.bypass = false;
                         }
-                        (true, 7) => {
+                        7 => {
                             let plugin = l.plugin.as_mut().context("Attach a plugin")?;
                             let p = plugin.params().get(param).context("Select a parameter")?;
                             let step =
                                 (p.max - p.min) / if p.steps == 0 { 100. } else { p.steps as f64 };
                             plugin.set(p.id, p.value + step * d as f64)?;
                         }
-                        (true, 9..=11) => {
+                        9..=11 => {
                             ensure!(dev < l.chain.len(), "Select a device");
                             if k == 9 {
                                 l.chain[dev].enabled = !l.chain[dev].enabled;
@@ -450,107 +340,19 @@ impl Studio {
                                 selected = dev.min(l.chain.len().saturating_sub(1));
                             }
                         }
-                        (true, 12..=14) => {
+                        12..=14 => {
                             ensure!(l.chain.len() < 8, "Eight devices per chain");
                             selected = l.chain.len();
                             l.chain
                                 .push(Device::new([Fx::Filter, Fx::Drive, Fx::Delay][k - 12]));
                         }
-                        (false, 1) => {
-                            l.group = index(l.group as usize, d, session::MAX_GROUPS) as u16
-                        }
-                        (false, 2) => {
-                            let next = index(
-                                if l.bus {
-                                    1
-                                } else if l.duck {
-                                    2
-                                } else {
-                                    0
-                                },
-                                d,
-                                3,
-                            );
-                            l.bus = next == 1;
-                            l.duck = next == 2;
-                        }
-                        (false, 3) => {
-                            let g = l.group as usize;
-                            let gain = if g == 0 {
-                                &mut s.bus_gain
-                            } else {
-                                if s.extra_groups.len() < g {
-                                    s.extra_groups.resize(g, 1.);
-                                }
-                                &mut s.extra_groups[g - 1]
-                            };
-                            *gain = (*gain + d as f32 * 0.05).clamp(0., 2.);
-                        }
-                        (false, 4) => l.send = (l.send + d as f64 * 0.05).clamp(0., 1.),
-                        (false, 5) => l.depth = (l.depth + d as f32 * 0.05).clamp(0., 1.),
-                        (false, 6) => l.pan_depth = (l.pan_depth + d as f32 * 0.05).clamp(0., 1.),
-                        (false, 7) => l.period = (l.period * 2f32.powi(d)).clamp(0.125, 16.),
-                        (false, 9 | 10 | 14 | 15) => {
-                            let mut pts = curve;
-                            let held = pts.first().map_or(l.stepped, |p| p.shape == Shape::Hold);
-                            let shape = |held| if held { Shape::Hold } else { Shape::Linear };
-                            match k {
-                                15 => pts.clear(),
-                                14 => pts.retain(|p| p.at != at),
-                                10 => {
-                                    // Kept for the first points of an empty curve.
-                                    if pts.is_empty() {
-                                        l.stepped = !l.stepped;
-                                    }
-                                    pts.iter_mut().for_each(|p| p.shape = shape(!held));
-                                }
-                                _ => match pts.binary_search_by_key(&at, |p| p.at) {
-                                    // A twentieth of the plain unit, as ever.
-                                    Ok(j) => {
-                                        let v = pts[j].value + d as f32 * 0.025;
-                                        pts[j].value = v.clamp(0., 1.);
-                                    }
-                                    Err(j) => pts.insert(j, Point::new(at, 0.5, shape(held))),
-                                },
-                            }
-                            auto::store(s, owner, &target, pts)?;
-                        }
-                        _ => anyhow::bail!("Unknown mix control"),
+                        _ => anyhow::bail!("Unknown control"),
                     }
                     Ok(())
                 })?;
                 self.mix.device = selected;
             }
         }
-        Ok(())
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn routing_and_pan_automation_round_trip() -> Result<()> {
-        let mut a = Studio::new(None)?;
-        a.mix_tool(1, 1)?;
-        a.mix_tool(2, 1)?;
-        a.mix_tool(3, -1)?;
-        a.mix_tool(8, 1)?;
-        a.mix_tool(9, 1)?;
-        a.mix_tool(9, -1)?;
-        a.cursor = 500;
-        a.mix_tool(9, 1)?;
-        a.mix_tool(10, 1)?;
-        a.mix_tool(0, 1)?;
-        a.mix_tool(12, 1)?;
-        a.mix_tool(10, -1)?;
-        assert_eq!(a.mix_tools().len(), 16);
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("mix.tcs");
-        a.now.session.save(&path, false)?;
-        let loaded = Session::open(&path)?;
-        assert_eq!(loaded.group_gain(1), 0.95);
-        assert_eq!(loaded.tracks[0].lane.pan_curve, vec![(0, -0.05), (500, 0.)]);
-        assert_eq!(loaded.tracks[0].lane, a.now.session.tracks[0].lane);
         Ok(())
     }
 }

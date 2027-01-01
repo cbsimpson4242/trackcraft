@@ -81,6 +81,7 @@ fn follower() -> Modulator {
         output: 0,
         label: String::new(),
         around: false,
+        down: false,
     });
     m
 }

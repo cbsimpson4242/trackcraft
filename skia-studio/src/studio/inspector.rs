@@ -875,13 +875,16 @@ impl Studio {
                 (_, true) => format!("{} ducks it", l.group + 1),
                 _ => "None".to_string(),
             };
-            row(
-                T,
-                Field::Group,
-                "Group",
-                agree(all().map(|l| group(&l)), String::clone),
-                true,
-            );
+            // Only projects that could not be brought up to date have them.
+            if all().any(|l| l.bus || l.duck) {
+                row(
+                    T,
+                    Field::Group,
+                    "Older group",
+                    agree(all().map(|l| group(&l)), String::clone),
+                    true,
+                );
+            }
             let from = tracks.iter().map(|i| self.source_name(*i));
             row(
                 T,
@@ -1986,31 +1989,10 @@ impl Studio {
                     let p = tall(l.look.percent())?;
                     l.look.set_percent(p);
                 }
-                (Field::Group, Change::Set(t)) => match number(t) {
-                    Ok((n, _)) => {
-                        let most = session::MAX_GROUPS;
-                        let known = (1. ..=most as f64).contains(&n);
-                        ensure!(known, "Groups go from 1 to {most}");
-                        l.group = n as u16 - 1;
-                        l.bus |= !l.duck;
-                    }
-                    Err(_) => (l.bus, l.duck) = (false, false),
-                },
-                (Field::Group, Change::Add(_)) => anyhow::bail!(NO_AMOUNT),
-                (Field::Group, Change::Step(d, _)) => {
-                    let now = if l.bus || l.duck {
-                        l.group as i32 + 1
-                    } else {
-                        0
-                    };
-                    let next = (now + d).rem_euclid(session::MAX_GROUPS as i32 + 1);
-                    if next == 0 {
-                        (l.bus, l.duck) = (false, false);
-                    } else {
-                        l.group = (next - 1) as u16;
-                        l.bus |= !l.duck;
-                    }
+                (Field::Group, Change::Set(t)) if number(t).is_ok() => {
+                    anyhow::bail!("Groups with a number are from older projects. Give the track a bus")
                 }
+                (Field::Group, _) => (l.bus, l.duck) = (false, false),
                 _ if i != self.now.track => {}
                 (Field::Power, _) => {
                     let d = l

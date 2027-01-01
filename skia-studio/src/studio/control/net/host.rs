@@ -852,6 +852,11 @@ impl Studio {
             return vec![trouble(format!("There is no {whose}"))];
         };
         let all = self.addresses(owner);
+        // Names of what older projects had are understood, and told only where
+        // something has it.
+        let known = auto::list(&self.now.session, owner);
+        let told = |p: &Param| !crate::session::older::is_old(p) || known.contains(p);
+        let all: Vec<_> = all.iter().filter(|x| told(&x.1)).collect();
         let mut out = vec![];
         for (address, param) in all.iter().take(ANSWERS - 1) {
             let name = auto::info(&self.now.session, owner, param).map(|i| i.name);

@@ -58,7 +58,7 @@ const READS: [(&str, usize, &str); 42] = [
     ("desktop/src/audio/plugins/helper.rs", 1, "until the first place is told"),
     ("desktop/src/audio/sound/filters.rs", 1, "where a circuit ends, in hertz"),
     ("desktop/src/audio/sound/fx/crush.rs", 1, "where a setting does nothing"),
-    ("desktop/src/audio/sound/impulse.rs", 16, "rooms are made as files are and then converted"),
+    ("desktop/src/audio/sound/impulse.rs", 17, "rooms are made as files are and then converted, and shown as files are"),
     ("desktop/src/audio/sound/impulse/spaces.rs", 11, "rooms are made as files are and then converted"),
     ("desktop/src/audio/sound/impulse/suit.rs", 4, "converts them"),
     ("desktop/src/audio/sound/mids.rs", 1, "pictures"),

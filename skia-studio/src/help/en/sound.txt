@@ -3,7 +3,7 @@ order: 25
 
 # page.mixer
 title: Mixer
-see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.mix, page.buses, panel.track-head, page.automation
+see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation
 A strip for every track, folder and bus, and the master at the right. Each has a fader, a pan, a meter, mute, solo, its output, sends and the devices that are inserted. The cue and the side of the [page.cue|crossfader] are there as well.
 Drag a fader up and down, and right-click it for 0 dB. The number above the meter is the highest peak so far. It turns red once the level went over 0 dB; a click clears it. Inserts are listed from top to bottom in the order in which the sound passes them. Click one to open it, drag it to another place, right-click it to switch it off.
 On the keyboard, <mixer.left> and <mixer.right> choose a strip, <mixer.next-part> goes through its controls, and Up and Down change them.
@@ -102,20 +102,20 @@ Drag a control to the left or right, or go to it with <mixer.next-part> and use 
 - Layers, pads and stem types have no remote controls of their own.
 ! mixer.knobs*
 
-# page.mix
-title: Mix page
-see: page.mixer, page.buses, page.plugins, panel.plugin-approval
-Two sheets for the selected track. The first has the numbered groups, a send to the room reverb, tremolo and auto pan, and simple curves for gain and pan. The second lists the inserts and finds plug-in files.
-The groups are the quick way to give several tracks one fader: choose the same number on each of them. The numbers go up to 4096. For more than that, use a [page.folders|folder] or a [page.buses|bus].
-The curves here are the same as those on the [page.automation|automation page], which shows them as a graph.
-! go.mix
+# page.inserts
+title: Inserts page
+see: page.mixer, page.buses, page.plugins, panel.plugin-approval, page.devices
+Plug-in files, and the small effects of the selected track.
+“Find plugins” lists the plug-in files of this computer, “File” goes through them, and “Trust & run” approves the chosen one and puts it on the channel. The [page.plugins|plug-in pages] and the browser lead here when a file was never approved.
+“Filter”, “Drive” and “Delay” add a small effect at the end of the chain. The [page.sound|Sound page] has devices that can do more.
+! go.inserts
 
 # page.buses
 title: Buses and sends
 see: page.mixer, page.folders, page.devices, page.export, guide.listening
 A bus collects the sound of several tracks or other buses, treats it once, and passes it on. Use one to compress all drums together, or for a reverb that many tracks share.
 “New group” adds a bus and sends the output of the track there. “New return” adds a bus and gives the track a send to it, so that the track itself still goes to the master. A send before the fader keeps its level when the fader moves; one behind it follows the fader.
-“Key” under Sidechain lets another track drive the dynamics of this one, for example a bass drum that turns the bass down. It is also what every device on this channel hears that has [guide.listening|no source of its own]. The sheet “Listening” shows who listens to whom. There can be up to 1024 buses, and every channel can have up to 64 sends. A bus cannot feed itself, not even by way of others, so such choices are left out.
+“Key” under Sidechain lets another track drive the dynamics of this one, for example a bass drum that turns the bass down. “Mode” chooses what happens then: “Compress” turns down what is above the threshold, “Gate” what is below it, and “Duck” has no threshold and turns down by more the louder the key is. It is also what every device on this channel hears that has [guide.listening|no source of its own]. The sheet “Listening” shows who listens to whom. There can be up to 1024 buses, and every channel can have up to 64 sends. A bus cannot feed itself, not even by way of others, so such choices are left out.
 A track or a bus can also play straight to an [panel.track-ports|output of the audio device]. It is then no longer part of the master.
 ! go.routing
 
@@ -170,7 +170,7 @@ Every device has factory settings under “Preset”. They are good places to st
 
 # page.plugins
 title: Plug-in pages
-see: panel.plugin-approval, page.sound, page.mix, page.automation, page.remotes
+see: panel.plugin-approval, page.sound, page.inserts, page.automation, page.remotes
 Hosted CLAP and VST3 plug-ins on a track or bus: their parameters, presets, latency and connections, and the way to their own windows.
 Plug-ins run outside of this program, at first each in a process of its own. If one crashes, the song goes on without it, “Health” says why, and “Reload” starts it again with the sound it had. One that does not answer in time is left out until it does, and stopped after about two seconds. <plugin.bring-back> does this for all that have stopped. Under “This plug-in” several can share a process, which saves memory; a crash then takes all of them along. They can share it with all others, with those of the same track, or with those of the same maker.
 “Page” steps through what there is about a plug-in: the plug-in as a whole, its parameters by eights, its connections, its process and window, its ports, its programs, its messages and its side inputs.
@@ -196,7 +196,7 @@ Some plug-ins that stand for a hardware device speak with exclusive MIDI message
 
 # panel.plugin-approval
 title: Approving a plug-in
-see: page.plugins, page.mix
+see: page.plugins, page.inserts
 Plug-ins are programs. They run with your permissions and can read and change your files. That is why no plug-in file is started before you have approved it on this computer.
 “Find plugins” lists the files in the usual folders. Choose one with “File”, which also shows where it lies, and click “Trust & run”. The first click only asks; the second one approves the file and starts it. If the file changes later, for example after an update, it has to be approved again.
 A process of its own protects the song from a crash. It does not protect you from a harmful plug-in, so approve only files from makers that you trust. A project that names a plug-in you have not approved opens without it and says so.
@@ -289,7 +289,7 @@ Some settings end where they begin, such as the phase of a slow wave, the root o
 In a built-in instrument each note can have a movement of its own. Elsewhere there is one movement for the whole track.
 A drawn modulator shows its curve or steps. Click for a point and drag it, and right-click to remove it. “Edit curve” opens the [panel.curves|curve window], with more room, a grid and pictures of other curves.
 ! go.modulators
-! modulator.point-add modulator.point-remove modulator.name-knob modulator.around
+! modulator.point-add modulator.point-remove modulator.name-knob modulator.around modulator.down
 ## Kinds to add
 ! modulator.new.*
 

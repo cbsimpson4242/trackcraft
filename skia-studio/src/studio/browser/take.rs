@@ -714,7 +714,7 @@ impl Studio {
                 return self.take_files(vec![path], false);
             }
             (What::Plugin, Some(path)) if !plugins::trusted(&path) => {
-                // Only the Mix page asks for trust.
+                // Only the Inserts page asks for trust.
                 self.browser_done()?;
                 let owner = target.owner().unwrap_or(Owner::Track(self.now.track));
                 self.plugin_offer(path, owner)?;
