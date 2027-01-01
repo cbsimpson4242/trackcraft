@@ -2088,7 +2088,7 @@ fn canvas(r: &mut Rows) {
 
     r.section("Patch: files and view", here, 0);
     r.add("patch.load", &["P"], "Load patch", "Choose a factory patch or one of your own", P(Nodes::Load));
-    r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in Music/TrackCraft/Skia/Patches", P(Nodes::Save));
+    r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in your library under a name", P(Nodes::Save));
     r.add("patch.home", &["Y"], "Note patch or track patch", "Show the patch among the track's note effects, which makes and changes notes, or the track's own", P(Nodes::Home)).loose(SHIFT);
     r.add("patch.full", &["O"], "Whole window", "Use the whole window for the canvas, or give the arrangement back", P(Nodes::Full)).loose(SHIFT);
     r.add("patch.list", &["V"], "Patch as rows of controls", "Edit the patch with rows of controls instead of the canvas", P(Nodes::List)).loose(SHIFT);
