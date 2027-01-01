@@ -2061,6 +2061,7 @@ impl Studio {
     /// A control outside of the screen sets a parameter. Moves of one control
     /// are one undo step.
     pub(super) fn param_moved(&mut self, owner: Owner, param: Param, v: f32) -> Result<()> {
+        let (param, v) = self.now.session.of_today(owner, param, v);
         if self.tape_move(owner, &param, v) {
             return Ok(());
         }
@@ -2080,12 +2081,20 @@ impl Studio {
         let gesture = Some((self.now.id, owner, param.clone()));
         let fresh = self.midi.moved != gesture && !self.touch_joins();
         let fresh = fresh || self.saved == self.now.id;
+        // The first use of something from before is a step that replaces it.
+        let old = crate::session::older::is_old(&param);
+        let fresh = fresh || old && auto::read(&self.now.session, owner, &param) == Some(0.);
+        if old && fresh && v == 0. {
+            return Ok(());
+        }
         let base = fresh.then(|| self.now.clone());
         auto::write(&mut self.now.session, owner, &param, v)?;
         strips::unfold::neat(&mut self.now.session, owner, &param);
+        let (mut param, mut v) = (param, v);
         if let Some(base) = base {
             self.commit(base);
-            self.midi.moved = gesture.map(|g| (self.now.id, g.1, g.2));
+            (param, v) = self.now.session.of_today(owner, param, v);
+            self.midi.moved = Some((self.now.id, owner, param.clone()));
         }
         if let Some(i) = auto::info(&self.now.session, owner, &param) {
             self.status = format!("{}   •   {}", i.label(), i.scale.show(v));

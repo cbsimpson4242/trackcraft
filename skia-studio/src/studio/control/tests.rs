@@ -118,7 +118,12 @@ impl Rig {
     }
 }
 pub(super) fn at(a: &Studio, track: usize, p: &Param) -> f32 {
-    auto::read(&a.now.session, Owner::Track(track), p).unwrap()
+    let (s, owner) = (&a.now.session, Owner::Track(track));
+    // Older names stand for what does the same now.
+    match s.successor(owner, p) {
+        Some(m) => m.back(auto::read(s, owner, &m.to).unwrap()),
+        None => auto::read(s, owner, p).unwrap(),
+    }
 }
 pub(super) fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 2e-3, "{a} is not {b}");

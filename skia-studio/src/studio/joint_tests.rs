@@ -253,7 +253,7 @@ fn every_setting_there_is_has_a_lane_that_is_kept() -> Result<()> {
     }
     for sort in [
         "on Tempo ", "on Crossfade ", "on CueLevel ", "on CueMix ", "on Global ",
-        "on Volume ", "on Rig ", "on Edge ", "in Rig ", "in Volume ", "on Room ",
+        "on Volume ", "on Rig ", "on Edge ", "in Rig ", "in Volume ",
         "on Module HardwareFx", "in Module HardwareSynth", "on Patch stack", "in Patch stack",
         "on Trim ",
     ] {

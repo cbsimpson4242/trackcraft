@@ -78,6 +78,8 @@ mod reshape_tests;
 #[cfg(test)]
 mod shaped_tests;
 #[cfg(test)]
+pub(crate) mod older_tests;
+#[cfg(test)]
 pub(crate) mod stage_tests;
 #[cfg(test)]
 mod tail_tests;

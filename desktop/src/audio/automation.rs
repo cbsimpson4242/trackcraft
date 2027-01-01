@@ -1589,11 +1589,20 @@ fn built(patch: &sound::Patch, param: &Param) -> Option<&'static str> {
 
 /// Every parameter of a track or bus in signal order.
 pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
+    gather(s, owner, false)
+}
+/// The same with what only older projects have, wherever it could be. Files for
+/// other programs count all of it, and what was stored with one comes to tracks
+/// that have none. The edit that brings it turns it over.
+pub fn every(s: &Session, owner: Owner) -> Vec<Param> {
+    gather(s, owner, true)
+}
+fn gather(s: &Session, owner: Owner, all: bool) -> Vec<Param> {
     if let Owner::Slot(rail, _) = owner {
-        return list(s, rail.owner());
+        return gather(s, rail.owner(), all);
     }
     if let Owner::Clip(..) = owner {
-        let mut out = list(s, owner.host());
+        let mut out = gather(s, owner.host(), all);
         out.retain(|p| !p.strip());
         return out;
     }
@@ -1640,10 +1649,10 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
                 return out;
             };
-            listed(l, &mut out);
+            listed(l, &mut out, all);
         }
     }
-    fn listed(l: &Lane, out: &mut Vec<Param>) {
+    fn listed(l: &Lane, out: &mut Vec<Param>, all: bool) {
         {
             out.extend([
                 Param::Gain,
@@ -1651,10 +1660,20 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                 Param::Volume,
                 Param::Balance,
                 Param::Mute,
-                Param::Room,
             ]);
+            // Those of older projects are there while something uses them.
+            let used = |p: &Param| match p {
+                Param::Room => l.send != 0.,
+                Param::Tremolo => l.depth != 0.,
+                _ => l.pan_depth != 0.,
+            };
+            let old = [Param::Room, Param::Tremolo, Param::AutoPan];
+            let lies = |p: &Param| all || used(p) || params(l).into_iter().any(|q| q.base() == p);
+            let old = old.into_iter().filter(lies);
+            let (room, motion): (Vec<_>, Vec<_>) = old.partition(|p| *p == Param::Room);
+            out.extend(room);
             sends(out, &l.routing.sends);
-            out.extend([Param::Tremolo, Param::AutoPan]);
+            out.extend(motion);
             // With a container in its place, the track's own one is silent.
             let plays = l.rigged().is_none();
             if plays {
@@ -1690,7 +1709,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                     let edges = 0..rig::EDGES.len() as u8;
                     out.extend(edges.map(|edge| Param::Edge { cell: c.id, edge }));
                     let mut own = vec![];
-                    listed(&c.lane, &mut own);
+                    listed(&c.lane, &mut own, all);
                     own.extend(modulation::list(&c.lane.modulation));
                     own.retain(rig::reaches);
                     out.extend(own.into_iter().map(|p| Param::Within {
@@ -3226,8 +3245,18 @@ impl Line {
     /// frame. The sum stays within the range.
     fn swayed(&self, v: f32, frame: i64) -> f32 {
         match &self.sway {
-            Some(sway) => sway.round(self.within_range(v, sway.at(frame)), frame),
+            Some(sway) => {
+                let v = self.within_range(v, sway.at(frame));
+                sway.round(self.lowered(v, sway.left(frame)), frame)
+            }
             None => v,
+        }
+    }
+    /// A level that waves have turned down. Its range begins at silence.
+    fn lowered(&self, v: f32, left: f32) -> f32 {
+        match left == 1. {
+            true => v,
+            false => (v * left).clamp(0., if self.data.plain { 2. } else { 1. }),
         }
     }
     fn within_range(&self, v: f32, add: f32) -> f32 {
@@ -3725,6 +3754,7 @@ impl Line {
                 let add = sway.next(now);
                 let sway = self.sway.as_ref();
                 let v = self.within_range(v, add);
+                let v = self.lowered(v, sway.map_or(1., |s| s.left(now)));
                 sway.map_or(v, |s| s.round(v, now))
             }
             None => v,

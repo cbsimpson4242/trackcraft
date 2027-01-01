@@ -106,6 +106,7 @@ pub fn extended(s: &Session, owner: Owner) -> Option<Cow<'_, Modulators>> {
             // Like automation it stops at the ends. Only a route of its own
             // leads around them, and that goes on from what this comes to.
             around: false,
+            down: false,
         });
         all.list.push(m);
     }
