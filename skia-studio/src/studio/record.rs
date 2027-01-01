@@ -838,6 +838,10 @@ impl Studio {
         let Some(pass) = &self.tape.pass else {
             return true;
         };
+        if end <= pass.begin {
+            // It ended in the count-in.
+            return true;
+        }
         (0..pass.reels.len()).all(|k| {
             let place = self.tape_place(k);
             place.is_some_and(|p| p + pass.reels[k].received() as i64 >= end as i64)
@@ -1165,6 +1169,10 @@ impl Studio {
                 if !names.contains(&target.name) {
                     names.push(target.name.clone());
                 }
+                continue;
+            }
+            if end <= pass.begin {
+                // It ended in the count-in, perhaps before anything came in.
                 continue;
             }
             let reel = &pass.reels[target.reel];
