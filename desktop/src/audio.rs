@@ -983,6 +983,7 @@ impl Graph {
         if let Some(router) = &mut router {
             router.prepare(&mut mixer);
             router.spare = spare;
+            router.exact = part.is_some_and(|p| p.side == live::Side::Live);
             router.floor = part.map_or(vec![], |p| p.floor.clone());
             ahead = router.line_up(&mut sources, lead);
         }

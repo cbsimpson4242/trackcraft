@@ -156,8 +156,6 @@ pub(in crate::audio) struct Front {
     room: usize,
     /// What is left of the count-in.
     counting: u64,
-    /// Frames of this block that belong to the song.
-    done: usize,
     /// Put in the place of the queue once the song is over.
     dead: Option<Producer<Frame>>,
     over: bool,
@@ -207,7 +205,6 @@ impl Front {
             due_by: Instant::now(),
             room,
             counting,
-            done: 0,
             dead: Some(RingBuffer::new(1).0),
             over: false,
             fed,
@@ -438,6 +435,7 @@ impl Front {
     fn turn(&mut self, n: usize, buf: &mut [Frame; BLOCK]) -> (usize, Option<usize>) {
         let graph = &mut *self.graph;
         let at = graph.joint.as_ref().map_or(0, |j| j.beat.at);
+        let n = graph.ahead.room(n);
         if let Some(j) = &mut graph.joint {
             j.beat.most = n;
         }
@@ -462,15 +460,13 @@ impl Front {
             here.for_each(|(i, _)| costs.count(i, graph.mixer.spent(i)));
         }
         let stepped = graph.stepped;
-        let valid = graph.ahead.part(at, stepped, now);
+        let valid = graph.due(now);
         if at == 0 {
             self.loud = [0., self.loud[0]];
         }
         let all = buf[..stepped].as_flattened().iter();
         self.loud[0] = all.fold(self.loud[0], |m, x| m.max(x.abs()));
-        self.done += now;
         if at + stepped >= BLOCK {
-            graph.due(std::mem::take(&mut self.done));
             self.turned = None;
             self.ends.bond.busy.store(graph.busy(), Relaxed);
         }

@@ -45,6 +45,11 @@ impl Graph {
                 left -= n;
             }
             self.ahead.filled();
+            if let Some(j) = &mut self.joint {
+                // Blocks stay where the rest has them.
+                j.beat.at = (late - left) % BLOCK;
+                j.beat.fresh = j.beat.at > 0;
+            }
         }
         let anew = Anew {
             was: old.now,

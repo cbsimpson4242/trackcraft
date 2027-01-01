@@ -1201,6 +1201,8 @@ pub(super) struct Router {
     pub lead: usize,
     /// Frames of that which nothing needs yet.
     pub spare: usize,
+    /// It may be any number of them, and not only whole blocks.
+    pub exact: bool,
     /// How late some buses take their input at least, by number.
     pub floor: Vec<(u16, usize)>,
     desk: Desk,
@@ -1389,6 +1391,7 @@ impl Router {
             silence: [0.; BLOCK * 2],
             lead: 0,
             spare: 0,
+            exact: false,
             floor: vec![],
             desk: Desk::new(),
         };

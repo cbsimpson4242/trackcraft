@@ -13,7 +13,7 @@ use crate::{
         routing::{Dynamics, Key, Mode, Output as Way, Send},
         sound::{Kind, Module, Patch},
         takes::Roll,
-        Playback, BLOCK,
+        Playback,
     },
     session::{
         notefx::{self, Chain, Device},
@@ -299,9 +299,7 @@ fn a_late_bus_is_waited_for_only_where_live_sound_meets_it() -> Result<()> {
                 level: 0.5,
                 pre: false,
             }];
-            // What meets on buses is lined up in steps of the engine.
-            let steps = delay.next_multiple_of(BLOCK);
-            assert_eq!(took(&sends, block, false)?, plain + steps);
+            assert_eq!(took(&sends, block, false)?, plain + delay);
             assert_eq!(took(&sends, block, true)?, plain);
             // It is on the track itself.
             let mut own = s.clone();

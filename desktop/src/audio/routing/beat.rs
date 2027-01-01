@@ -16,10 +16,17 @@ pub(in crate::audio) struct Beat {
     pub at: usize,
     /// The longest step that is wanted.
     pub most: usize,
+    /// It goes on from another graph within a block, whose beginning is still
+    /// to be made up for.
+    pub fresh: bool,
 }
 impl Default for Beat {
     fn default() -> Self {
-        Self { at: 0, most: BLOCK }
+        Self {
+            at: 0,
+            most: BLOCK,
+            fresh: false,
+        }
     }
 }
 impl Beat {
@@ -32,6 +39,7 @@ impl Beat {
     }
     pub fn go_on(&mut self, frames: usize) {
         self.at = (self.at + frames) % BLOCK;
+        self.fresh = false;
     }
 }
 /// A place of a node that somebody hears a block late.

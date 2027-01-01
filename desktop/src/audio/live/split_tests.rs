@@ -12,6 +12,9 @@ pub(super) struct Two {
     /// Steps of any length, or whole blocks.
     pub steps: Option<u64>,
     cue: [Frame; BLOCK],
+    /// Heard, but not yet enough for a block: the mix and the cue.
+    left: VecDeque<[Frame; 2]>,
+    over: bool,
 }
 impl Two {
     pub fn new(
@@ -38,10 +41,12 @@ impl Two {
             free,
             steps: None,
             cue: [[0.; 2]; BLOCK],
+            left: VecDeque::new(),
+            over: false,
         }
     }
     pub fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
-        loop {
+        while self.left.len() < BLOCK && !self.over {
             let joint = self.live.joint.as_mut().unwrap();
             let (back, ahead) = joint.reach();
             let need = self.live.now as i64 + ahead + BLOCK as i64;
@@ -58,40 +63,29 @@ impl Two {
                     break;
                 }
             }
-            let due = match &mut self.steps {
-                None => {
-                    let due = self.live.stride(out)?;
-                    self.cue = *self.live.cue;
-                    due
-                }
-                Some(seed) => {
-                    let (mut done, mut all) = (0, 0);
-                    while done < BLOCK {
-                        *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(7);
-                        let (kind, x) = ((*seed >> 33) as usize % 3, (*seed >> 40) as usize);
-                        let most = 1 + x % [8, 64, BLOCK][kind];
-                        self.live.joint.as_mut().unwrap().beat.most = most;
-                        let (mut part, before) = ([[0.; 2]; BLOCK], self.live.now);
-                        all += self.live.turn(&mut part)?;
-                        let n = (self.live.now - before) as usize;
-                        if n == 0 {
-                            break;
-                        }
-                        out[done..done + n].copy_from_slice(&part[..n]);
-                        self.cue[done..done + n].copy_from_slice(&self.live.cue[..n]);
-                        done += n;
-                    }
-                    self.live.due(all)
-                }
-            };
+            let most = self.steps.as_mut().map_or(BLOCK, |seed| {
+                *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(7);
+                let (kind, x) = ((*seed >> 33) as usize % 3, (*seed >> 40) as usize);
+                1 + x % [8, 64, BLOCK][kind]
+            });
+            self.live.joint.as_mut().unwrap().beat.most = most;
+            let (mut part, before) = ([[0.; 2]; BLOCK], self.live.now);
+            if let Some(n) = self.live.stride(&mut part)? {
+                // The last step of the song is the one that is not full.
+                self.over = n < (self.live.now - before) as usize || n == 0;
+                let both = part[..n].iter().zip(&self.live.cue[..n]);
+                self.left.extend(both.map(|(a, b)| [*a, *b]));
+            }
             let joint = self.live.joint.as_mut().unwrap();
             while let Some(p) = joint.window.done(self.live.now as i64 + back) {
                 self.free.push_back(p);
             }
-            if let Some(n) = due {
-                return Ok(n);
-            }
         }
+        let n = self.left.len().min(BLOCK);
+        for (i, [a, b]) in self.left.drain(..n).enumerate() {
+            (out[i], self.cue[i]) = (a, b);
+        }
+        Ok(n)
     }
 }
 
