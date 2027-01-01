@@ -737,6 +737,15 @@ impl Studio {
                 | curves::Part::Canvas
                 | curves::Part::Row(_) => return None,
             },
+            Action::Tables(part) => match part {
+                tables::Part::Do(k) => {
+                    let mut all = commands::registry().list.iter();
+                    let own = all.find(|c| matches!(c.run, commands::Run::Bench(b) if b == k));
+                    let name = own.map_or_else(spoken, |c| c.name.to_string());
+                    Card::new(Role::Button, name, vec![room("bench", Role::Dialog, "")])
+                }
+                _ => return None,
+            },
             Action::Rows(part) => self.steps_card(part)?,
             Action::Hand(part) => self.hand_card(part, &spoken())?,
             Action::Touch(part) => self.touch_card(part)?,

@@ -15,6 +15,7 @@ use crate::{
         modulation::{self, kinds},
         routing::{MAX_BUSES, MAX_SENDS},
         sound::{self, contour, midi_out::control},
+        wavetable,
     },
     session::{
         carried, folders,
@@ -102,6 +103,10 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("page.notefx", "up to # of them", notefx::MAX_DEVICES),
         ("page.folders", "up to # folders", folders::MAX_FOLDERS),
         ("panel.curves", "up to # points", curves::MOST),
+        ("panel.wavetable", "up to # characters", wavetable::formula::TEXT),
+        ("panel.wavetable", "up to # of them", wavetable::MOST),
+        ("guide.wavetables", "up to # cycles", wavetable::MOST),
+        ("guide.wavetables", "up to # MB", wavetable::HEAVY >> 20),
         ("guide.audition", "up to # copies", spray::MOST),
         ("page.windows", "one to # panels", windows::PANES),
         ("guide.screens", "up to # windows", windows::MOST),

@@ -129,12 +129,12 @@ impl Studio {
         let first = *self.layers_below().first()?;
         use Context::*;
         let line = matches!(first, Blocks | Carried | Stretch);
-        let own = line || matches!(first, Strands | Events | Takes | Board);
+        let own = line || matches!(first, Strands | Events | Takes | Board | Bench);
         own.then(|| Place::topic(pages::of_context(first)))
     }
     /// The control that the keys work on, where there is one on the screen.
     pub(in crate::studio) fn help_focus(&self) -> Option<Action> {
-        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() {
+        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() || self.milling() {
             return None;
         }
         if self.browsing() {
@@ -272,6 +272,9 @@ impl Studio {
         }
         if self.drawing() {
             return Place::topic("panel.curves");
+        }
+        if self.milling() {
+            return Place::topic("panel.wavetable");
         }
         if self.browsing() {
             return self.help_browser(self.browser_spot());
@@ -468,6 +471,7 @@ impl Studio {
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
             Action::Curves(_) => page("panel.curves".into()),
+            Action::Tables(_) => page("panel.wavetable".into()),
             Action::Hand(_) | Action::Carried(_) | Action::Touch(_) => self.help_line(a),
             Action::Event(_) => self.help_line(a),
             Grid(launch::Part::Comp(_) | launch::Part::Lanes) => page("panel.take-lanes".into()),

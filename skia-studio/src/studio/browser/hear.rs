@@ -3,8 +3,10 @@
 //! what sounds is a small session that a thread makes for it. It leaves the
 //! program through the port in `audio/preview.rs` and nowhere else.
 use super::*;
+use crate::studio::midi::instrument::waves;
+use crate::audio::wavetable::Own;
 use crate::audio::{
-    automation::Owner,
+    automation::{self as auto, Owner},
     instruments,
     preview::{Booth, Phase, Show},
 };
@@ -162,6 +164,40 @@ impl Stage {
         let len = self.alone(&mut s, clip)?;
         Ok((s, len))
     }
+    /// A wavetable as the instrument that reads them plays it: one long note on
+    /// the way from the first cycle to the last.
+    pub(in crate::studio) fn swept(&self, own: Own) -> Result<Show> {
+        let mut s = self.bare();
+        let mut sound = waves::wavetable_sound(own, "Preview")?;
+        sound.keys = true;
+        sound.lane.volume = 0.7;
+        let top = folders::Place {
+            folder: 0,
+            index: 0,
+        };
+        s.put_track(&sound, top)?;
+        let seq = s.tracks[0].sequence()?;
+        let note = Note {
+            tick: 0,
+            key: 48,
+            len: session::sequence::BAR * 2,
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        };
+        let len = session::Sequence::new(seq.bpm, 2).frames();
+        let clip = s.tracks[0].append_notes(vec![note], len)?;
+        let len = self.alone(&mut s, clip)?;
+        let patch = s.tracks[0].sequence()?.patch.context("No instrument")?;
+        let place = auto::Param::Patch {
+            kind: patch.kind,
+            id: "osc1.position".into(),
+        };
+        let point = |at: u64, value: f32| auto::Point::new(at, value, auto::Shape::Linear);
+        let way = vec![point(self.at, 0.), point(self.at + len, 1.)];
+        auto::store(&mut s, Owner::Track(0), &place, way)?;
+        Ok(Self::show(s, self.at, len + TAIL / 4))
+    }
     /// The same strike four times, louder and softer.
     fn strikes(&self, rack: Rack) -> Result<(Session, u64)> {
         let (mut s, _) = self.phrase(rack, false)?;
@@ -298,6 +334,7 @@ impl Stage {
                 let len = self.alone(&mut s, clip)?;
                 Ok(Self::show(s, self.at, len + TAIL / 4))
             }
+            Content::Table(own) => self.swept(own),
             Content::Curve(_) | Content::Shape(_) => {
                 anyhow::bail!("A curve is heard once it moves something. Enter draws it")
             }
@@ -366,6 +403,11 @@ impl Studio {
             };
             Ok(Stage::show(s, stage.at, len + TAIL))
         })
+    }
+    /// Hear a wavetable that is in the project.
+    pub(in crate::studio) fn hear_table(&mut self, name: String, own: Own) -> Result<()> {
+        let stage = self.stage();
+        self.hear(name, move || stage.swept(own))
     }
     pub(super) fn hear(
         &mut self,

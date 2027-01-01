@@ -114,7 +114,7 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 53] = [
+pub const SHOWN: [(&str, Way); 57] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -268,6 +268,20 @@ pub const SHOWN: [(&str, Way); 53] = [
         drawn_curve(a)?;
         a.curves_key(curves::Key::Side)
     }),
+    ("wavetable window", |a| wavetable(a, tables::Face::Wave)),
+    ("pictures of wavetables", |a| {
+        wavetable(a, tables::Face::Tables)
+    }),
+    ("instrument with further oscillators", |a| {
+        sounding(a, audio::instruments::Kind::Parts)?;
+        // The first page has the oscillator.
+        a.midi.inst.page = 0;
+        Ok(())
+    }),
+    ("expression for a wavetable", |a| {
+        wavetable(a, tables::Face::Wave)?;
+        run(a, "bench.formula")
+    }),
     ("step rows", |a| steps(a, session::notefx::Kind::Rows)),
     ("strokes", |a| steps(a, session::notefx::Kind::Strum)),
     ("histograms", |a| {
@@ -389,6 +403,40 @@ fn drawn_curve(a: &mut Studio) -> Result<()> {
     seen(a);
     run(a, "shape.edit")
 }
+/// The window for wavetables, over a modulator that reads one of its own.
+fn wavetable(a: &mut Studio, face: tables::Face) -> Result<()> {
+    use crate::audio::modulation::{Home, Kind, Modulator};
+    let l = &mut a.now.session.tracks[0].lane;
+    l.modulation.add(Modulator::new(Kind::Scan, Home::Track))?;
+    a.tidy();
+    a.now.track = 0;
+    a.action(Tab(Tab::Tools(modulation::PAGE)))?;
+    seen(a);
+    run(a, "table.edit")?;
+    seen(a);
+    ensure!(a.milling(), "No window: {}", a.status);
+    // A table of several cycles, with one of them marked.
+    let goal = a.tables_here().context("No focus")?;
+    let own = audio::wavetable::supply::own(40).context("No such table")?;
+    tables::own_set(&mut a.now.session, goal, Some(own.clone()))?;
+    a.tables_follow();
+    run(a, "bench.mark")?;
+    while a.desk.bench.as_ref().is_some_and(|b| b.face != face) {
+        run(a, "bench.next")?;
+    }
+    Ok(())
+}
+/// The page of an instrument of this kind.
+fn sounding(a: &mut Studio, kind: audio::instruments::Kind) -> Result<()> {
+    a.now.track = 1;
+    let notes = session::sequence::Sequence::new(120, 1);
+    let seq = a.now.session.tracks[1].lane.sequence.get_or_insert(notes);
+    seq.play_with(audio::instruments::Patch::new(kind));
+    a.tidy();
+    a.open_instrument()?;
+    seen(a);
+    Ok(())
+}
 #[test]
 fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> {
     let mut wrong = vec![];
@@ -397,7 +445,10 @@ fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> 
         for (name, open) in SHOWN {
             let mut a = made(profile, theme::Theme::Dark)?;
             a.window_pane(w, pane);
-            let above = ["curve", "pal", "proj", "help", "brow", "comm", "pic", "form", "ring"];
+            let above = [
+                "curve", "pal", "proj", "help", "brow", "comm", "pic", "form", "ring", "wavetable",
+                "expression",
+            ];
             let lies = if above.iter().any(|n| name.starts_with(n)) { OVER } else { " in " };
             let what = format!("{name}{lies}{profile:?}");
             open(&mut a).with_context(|| what.clone())?;

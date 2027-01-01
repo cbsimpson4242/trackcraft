@@ -17,7 +17,8 @@
 //! the size of a block changes nothing.
 use super::{
     automation::{self, Place},
-    modular::dsp::Table,
+    curves::{places, Drawing},
+    modular::{dsp::Table, part, Kind as Module, Node},
     wavetable::Own as Waves,
 };
 use crate::audio::exact::Exact;
@@ -68,7 +69,8 @@ pub use groups::COUNT as GROUP_COUNT;
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
 pub use parts::{
-    draw as parts_picture, shows, unfold, STACKED, TABLED,
+    draw as parts_picture, shows, unfold, FURTHER,
+    STACKED, TABLED,
 };
 #[cfg(test)]
 pub use parts::Unfolded;
@@ -169,6 +171,11 @@ impl Kind {
         self.last_round(id)
             || group == "stack"
             || paired && (group == "waves" || deeper::GROUPS.contains(&group))
+            || self == Self::Parts && FURTHER.contains(&group)
+    }
+    /// Whether it has an oscillator whose cycle is drawn.
+    pub fn draws(self) -> bool {
+        self == Self::Parts
     }
     /// The settings that choose a wavetable. Each oscillator can have one of
     /// the user's own instead.
@@ -253,6 +260,8 @@ pub struct Patch {
     pub pads: Vec<Pad>,
     /// Wavetables of the user's own, by oscillator.
     pub waves: [Option<Waves>; 2],
+    /// One cycle of its drawn wave, where that is not the one to begin with.
+    pub drawn: Option<Drawing>,
     /// Pages of remote controls, where they are not the usual ones.
     pub remotes: Book,
 }
@@ -271,6 +280,8 @@ struct Stored {
     pads: Vec<Pad>,
     #[serde(default, skip_serializing_if = "waveless")]
     waves: [Option<Waves>; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    drawn: Option<Drawing>,
     #[serde(default, skip_serializing_if = "Book::is_empty")]
     remotes: Book,
 }
@@ -291,6 +302,7 @@ impl From<Patch> for Stored {
             zones: p.zones,
             pads: p.pads,
             waves: p.waves,
+            drawn: p.drawn,
             remotes: p.remotes,
         }
     }
@@ -309,7 +321,9 @@ impl TryFrom<Stored> for Patch {
             p.values[i] = value;
         }
         (p.name, p.zones, p.pads) = (s.name, s.zones, s.pads);
-        (p.remotes, p.waves) = (s.remotes, s.waves);
+        (p.remotes, p.waves, p.drawn) = (s.remotes, s.waves, s.drawn);
+        ensure!(p.drawn.is_none() || p.kind.draws(), "This instrument draws no wave");
+        p.drawn.as_ref().map_or(Ok(()), |d| d.check())?;
         let tables = p.kind.tables().len();
         let own = p.waves.iter().enumerate();
         ensure!(
@@ -339,8 +353,25 @@ impl Patch {
             zones: vec![],
             pads: vec![],
             waves: [None, None],
+            drawn: None,
             remotes: Book::default(),
         }
+    }
+    /// Whether it plays its drawn wave as it is set now.
+    pub fn draws(&self) -> bool {
+        self.kind.draws() && self.get("more.type") == Some(parts::DRAWN)
+    }
+    /// The module of the canvas that plays its drawn wave.
+    pub fn drawn_node(&self) -> Option<Node> {
+        let mut node = self.kind.draws().then(|| Node::new(Module::DrawnWave))?;
+        if let Some(d) = &self.drawn {
+            places::to_node(&mut node, d).ok()?;
+        }
+        Some(node)
+    }
+    /// The same as it is played at this rate.
+    fn drawn_wave(&self, rate: Rate) -> Option<Vec<f32>> {
+        self.drawn_node().map(|n| part::drawn(&n, rate))
     }
     pub fn values(&self) -> &[f32] {
         &self.values
@@ -544,6 +575,8 @@ pub struct Program {
     waves: Vec<Wave>,
     /// Wavetables of the user's own, by oscillator.
     tables: [Option<Arc<Table>>; 2],
+    /// Its drawn wave as it is played.
+    drawn: Option<Vec<f32>>,
     set: Set,
 }
 /// How the tempo runs under voices while it changes.
@@ -610,6 +643,7 @@ impl Program {
             pulse: None,
             waves,
             tables: [0, 1].map(|i| patch.waves[i].as_ref().and_then(Waves::table)),
+            drawn: patch.drawn_wave(rate),
             set,
         };
         out.refresh();
@@ -641,6 +675,7 @@ impl Program {
             pulse: None,
             waves: vec![source],
             tables: [None, None],
+            drawn: None,
             set: Set::Classic(Box::new(classic::Set::new(seq, voice, rate))),
         }
     }

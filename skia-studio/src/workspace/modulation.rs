@@ -605,6 +605,9 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
     if crate::audio::curves::places::modulator_limits(m).is_some() {
         end = curves::opener(d, v, end, y + 2.) - 8.;
     }
+    if m.kind == Kind::Scan {
+        end = tables::opener(d, v, end, y + 2.) - 8.;
+    }
     // Beside the name, or in a line of its own below it.
     let (note, beside) = (m.kind.about(), end - x - used - 1.);
     let below = d.measure(note, 9.) > beside;

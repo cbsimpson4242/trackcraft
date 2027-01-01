@@ -923,6 +923,24 @@ pub fn others() -> Result<Vec<(String, Studio)>> {
         assert!(a.drawing(), "{name}: {}", a.status);
         all.push((name.into(), a));
     }
+    for name in ["Wavetable window", "Pictures of wavetables"] {
+        let mut a = wide(4)?;
+        a.now.session.tracks[0].lane.modulation.add(Modulator::new(Kind::Scan, Home::Track))?;
+        a.tidy();
+        a.now.track = 0;
+        a.action(Action::Tab(Tab::Tools(modulation::PAGE)))?;
+        settle(&mut a);
+        a.perform(index("table.edit"))?;
+        settle(&mut a);
+        if name.starts_with("Pictures") {
+            a.perform(index("bench.previous"))?;
+        } else {
+            a.perform(index("bench.new"))?;
+        }
+        settle(&mut a);
+        assert!(a.milling(), "{name}: {}", a.status);
+        all.push((name.into(), a));
+    }
     for (name, id) in [
         ("Help panel", "help.focus"),
         ("Help window", "help.manual"),

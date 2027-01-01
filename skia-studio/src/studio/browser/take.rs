@@ -10,6 +10,7 @@ use crate::audio::{
     modulation::Home,
     plugins::{self, Plugin},
 };
+use crate::studio::midi::instrument::waves;
 use crate::studio::nest::{edits::Where, tree::Item as Entry};
 use session::{
     elastic,
@@ -59,6 +60,10 @@ pub enum Target {
     Curve,
     /// The drawn curve in its window or with the focus.
     Drawn,
+    /// The wavetable in its window or with the focus, and that of an
+    /// oscillator, a module or a modulator.
+    Table,
+    Wave(waves::Goal),
 }
 /// What was read for it.
 enum Cargo {
@@ -521,6 +526,8 @@ impl Studio {
             _ if beside => new,
             (_, Some(Kind::Curve)) => Target::Curve,
             (_, Some(Kind::Shape)) => Target::Drawn,
+            (_, Some(Kind::Table)) if self.tables_goal().is_some() => Target::Table,
+            (_, Some(Kind::Table)) => new,
             (_, Some(Kind::Track)) => on,
             (What::Sample, _) | (_, Some(Kind::Clip | Kind::Pattern)) => {
                 match self.grid_ready() && !self.live.head {
@@ -720,6 +727,14 @@ impl Studio {
                 let owner = target.owner().unwrap_or(Owner::Track(self.now.track));
                 self.plugin_offer(path, owner)?;
                 self.plugin_there(self.plugin_row(target));
+                return Ok(());
+            }
+            (What::Sample, Some(path)) if matches!(target, Target::Wave(_)) => {
+                if let Target::Wave(goal) = target {
+                    self.waves_file(goal, &path)?;
+                }
+                self.browser_done()?;
+                self.browser_used(&item.id);
                 return Ok(());
             }
             (What::Sample, Some(path)) => {
@@ -927,6 +942,7 @@ impl Studio {
                 ("the curve".to_string(), Done::default())
             }
             Content::Shape(d) => (self.curves_take(&d)?, Done::default()),
+            Content::Table(own) => (self.waves_land(own, &name, target)?, Done::default()),
         };
         self.browser_used(&item.id);
         let status = format!("{name} on {place}{}   •   Ctrl+Z to undo", report(&done));
@@ -992,6 +1008,7 @@ impl Studio {
                 ((Owner::Track(i), way).into(), put)
             }
             Target::Curve | Target::Drawn => anyhow::bail!("Only a curve goes there"),
+            Target::Table | Target::Wave(_) => anyhow::bail!("Only a wavetable goes there"),
             Target::New(to, _) => {
                 ensure!(
                     kind != Kind::Modulator,
@@ -1145,7 +1162,9 @@ impl Studio {
             | Target::Channel(_)
             | Target::Row(..)
             | Target::Curve
-            | Target::Drawn => Spot::Song(Some(self.now.track), self.cursor),
+            | Target::Drawn
+            | Target::Table
+            | Target::Wave(_) => Spot::Song(Some(self.now.track), self.cursor),
         };
         let label = format!("Add clip {name}");
         let count = self.now.session.tracks.len();

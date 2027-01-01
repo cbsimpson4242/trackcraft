@@ -32,7 +32,7 @@ fn pictures_of(p: &Patch, groups: &'static [&'static str]) -> Vec<Picture> {
     let mut out = vec![];
     for g in groups {
         let next = match *g {
-            "osc" | "osc1" => Picture::Wave(1),
+            "osc" | "osc1" | "more" => Picture::Wave(1),
             "osc2" => Picture::Wave(2),
             "op1_bend" => Picture::Wave(1),
             "op2_bend" => Picture::Wave(2),
@@ -92,7 +92,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
             Page::Wave => sampler::wave(d, v, s, (x, y, side, h), accent, true),
             Page::Slices => slices::page(d, v, s, (x, y, side, h), accent),
             Page::Mixer => sampler::mixer(d, v, s, (x, y, side, h), accent),
-            Page::Waves => waves::stack(d, s, (x, y, side, h), accent),
+            Page::Waves => waves::stack(d, v, s, (x, y, side, h), accent),
             _ => zones(d, v, s, x, y, side, h, accent),
         }
         return;
@@ -107,7 +107,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
             Picture::Cloud => sampler::cloud(d, s, area, accent),
             Picture::Window => sampler::window(d, s.patch, area, accent),
             Picture::Hit => sampler::hit(d, s, area, accent),
-            picture => paint(d, s.patch, *picture, area, accent),
+            picture => {
+                paint(d, s.patch, *picture, area, accent);
+                if matches!(picture, Picture::Wave(_)) && s.patch.draws() {
+                    curves::opener(d, v, x + side - 3., y + 1.);
+                }
+            }
         }
     }
 }
@@ -160,7 +165,14 @@ fn part(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) 
     };
     match picture {
         Picture::Wave(_) => {
-            let area = frame(d, area, "Oscillator", &show("osc.type"));
+            let further = p.get("more.type").unwrap_or(0.) > 0.;
+            let id = if further { "more.type" } else { "osc.type" };
+            let name = show(id);
+            // The button for the curve window stands at the other end.
+            let area = match p.draws() {
+                true => frame(d, area, &name, ""),
+                false => frame(d, area, "Oscillator", &name),
+            };
             let (x, y, w, h) = area;
             d.rect(x, y + h / 2., w, 1., 0., LINE_ZERO);
             let wave = parts_picture::cycle(p);

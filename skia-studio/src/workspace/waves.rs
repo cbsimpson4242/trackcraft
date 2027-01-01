@@ -33,18 +33,24 @@ fn title(p: &Patch, osc: usize) -> (String, String) {
     let name = name.map(|i| layout.param(i).show(p.at(i)));
     (name.unwrap_or_default(), "Built in".into())
 }
-pub(super) fn stack(d: &mut Draw<'_>, s: &Shown<'_>, area: Area, accent: u32) {
+pub(super) fn stack(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, accent: u32) {
     let (p, osc) = (s.patch, s.osc);
     let (name, note) = title(p, osc);
-    let room = area.2 * 0.5;
-    let name = fit(d, &name, 10., room);
-    let (x, y, w, h) = frame(d, area, &name, &note);
+    let (x, y, w, h) = frame(d, area, "", "");
+    let end = tables::opener(d, v, area.0 + area.2 - 3., area.1 + 1.);
+    let room = end - area.0 - 20.;
+    let name = fit_bold(d, &name, 10., room * 0.55);
+    d.bold(area.0 + 8., area.1 + 10., 10., &name, MID);
+    let used = d.measure_bold(&name, 10.) + 8.;
+    let note = fit(d, &note, 10., room - used);
+    d.text(area.0 + 8. + used, area.1 + 10., 10., &note, DIM);
     if w < 40. || h < 40. {
         return;
     }
     let count = p.waves[osc].as_ref().map_or(16, |o| o.cycles());
     if count == 0 {
-        d.text(x, y + h / 2., 11., "This table is damaged", MID);
+        let (text, size) = snug(d, "Damaged. The built-in table plays instead", 11., w);
+        d.text(x, y + h / 2., size, &text, MID);
         return;
     }
     let lines = count.min(LINES);
