@@ -32,7 +32,7 @@ pub fn ports(s: &Session) -> Vec<Jack> {
 }
 
 /// Whether any device of a project reaches out of the computer.
-fn wired(s: &Session) -> bool {
+pub fn wired(s: &Session) -> bool {
     !bay::spots(s).is_empty() || !volts::leads(s).is_empty()
 }
 
@@ -168,6 +168,10 @@ pub(in crate::audio) struct Strands {
     fold: Vec<Jack>,
 }
 impl Strands {
+    /// How many there are.
+    pub fn len(&self) -> usize {
+        self.feeds.len()
+    }
     /// Whether the cue has a strand of its own.
     pub fn apart(&self) -> bool {
         self.feeds.contains(&Feed::Cue)

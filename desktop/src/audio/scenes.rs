@@ -5,7 +5,8 @@
 //! is the same for any number of threads. Tracks then report it like any other
 //! launch, which is how a recorded performance has it as well.
 use super::{
-    deck::{draw, Launch},
+    deck::draw,
+    live::report::Report,
     *,
 };
 use session::{
@@ -20,6 +21,7 @@ pub(super) struct Scenes {
     /// Room to list the scenes with something in them.
     filled: Vec<usize>,
 }
+#[derive(Clone)]
 struct Running {
     scene: usize,
     /// Performance frame it began on.
@@ -28,7 +30,7 @@ struct Running {
     due: Option<u64>,
     /// It began in a playback before this one, where everybody heard of it.
     on: bool,
-    tx: mpsc::Sender<Launch>,
+    tx: Report,
 }
 pub(super) fn follows(s: &Session) -> Vec<Option<Follow>> {
     s.launcher.scenes.iter().map(|x| x.follow).collect()
@@ -65,7 +67,7 @@ impl Scenes {
         (scene, at): (usize, u64),
         old: &deck::Before,
         deck: &deck::Deck,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) {
         let bars = self.follow(scene).map(|f| f.bars);
         let due = bars.map(|bars| {
@@ -106,7 +108,7 @@ impl Scenes {
         scene: usize,
         at: u64,
         deck: Option<&deck::Deck>,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) {
         self.running = Some(Running {
             scene,
@@ -140,10 +142,18 @@ impl Scenes {
         self.running = Some(run);
     }
     /// Go on from another graph with the scene that plays.
-    pub fn adopt(&mut self, old: &mut Self, deck: Option<&deck::Deck>, now: u64) {
-        let new = std::mem::replace(&mut self.follows, std::mem::take(&mut old.follows));
-        (self.seed, self.running) = (old.seed, old.running.take());
+    pub fn adopt(&mut self, old: &Self, deck: Option<&deck::Deck>, now: u64) {
+        let new = std::mem::replace(&mut self.follows, old.follows.clone());
+        (self.seed, self.running) = (old.seed, old.running.clone());
         self.change(new, deck, now);
+    }
+}
+impl Scenes {
+    /// What follows is told here from now on.
+    pub fn tell_to(&mut self, report: &Report) {
+        if let Some(r) = &mut self.running {
+            r.tx = report.clone();
+        }
     }
 }
 impl Graph {

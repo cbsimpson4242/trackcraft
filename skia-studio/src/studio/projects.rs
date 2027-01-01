@@ -265,7 +265,7 @@ impl Studio {
         // A control that is being learned was meant for this project.
         self.control_cancel_learn();
         self.pause()?;
-        self.midi.idle_cue = None;
+        self.hand_close();
         self.elastic.active = false;
         self.sway.assign = false;
         self.peaks.iter_mut().for_each(|p| *p = 0.);

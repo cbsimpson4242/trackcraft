@@ -225,6 +225,14 @@ impl Plan {
     /// A pass without notes that takes them from elsewhere and never ends. The
     /// song begins at frame `zero` of the clock, and it is `now`.
     pub fn open(&self, zero: u64, now: u64) -> Pass {
+        self.opened(zero, now, hash(self.seed, 0x0FE2))
+    }
+    /// The same for what is played by hand. Its dice are those that a clip has
+    /// when it plays for the first time.
+    pub fn by_hand(&self, zero: u64, now: u64) -> Pass {
+        self.opened(zero, now, hash(hash(self.seed, 0), 0xF0))
+    }
+    fn opened(&self, zero: u64, now: u64, seed: u64) -> Pass {
         // Its notes lie anywhere on the timeline, so it runs along all of it.
         let flow = Flow::whole(&self.sections);
         let timing = self.straight.along(flow.as_ref());
@@ -245,7 +253,7 @@ impl Plan {
         let setup = Setup {
             fx: self.fx.clone(),
             moving: self.moving.clone(),
-            seed: hash(self.seed, 0x0FE2),
+            seed,
             bpm: self.bpm,
             rate: self.rate(),
             flow,
@@ -276,6 +284,12 @@ impl Stage {
     }
 }
 impl Pass {
+    /// The tick at which a recording would have a note that begins at this
+    /// frame of the clock.
+    pub fn tick(&self, frame: u64) -> u64 {
+        let local = (frame + self.span.from).saturating_sub(self.span.start);
+        (self.timing.time(local).max(0) as u64 + SUB as u64 / 2) / SUB as u64
+    }
     /// Hand it a note that comes in at a receiver, or ahead of all devices. It
     /// must not lie before what has been played.
     pub fn give(&mut self, place: Option<usize>, t: &Told) {

@@ -1409,6 +1409,10 @@ impl Host {
     pub(crate) fn unguided(&mut self) -> Option<Box<Guide>> {
         self.guide.take()
     }
+    /// The clock that events use is so far ahead of the performance from now on.
+    pub(crate) fn move_to(&mut self, ahead: i64) {
+        self.guide.iter_mut().for_each(|g| g.move_to(ahead));
+    }
     /// What comes next is at this frame of the clock that events use.
     pub(crate) fn place(&mut self, clock: u64) {
         if let Some(g) = &mut self.guide {

@@ -38,6 +38,34 @@ use std::{
 
 /// How long the mix waits for a block that is late.
 const PATIENCE: u32 = if cfg!(test) { 1000 } else { 20 };
+/// However late the callback of the device is, a plugin gets so long in it.
+const LEAST: Duration = Duration::from_millis(1);
+thread_local! {
+    /// When this thread has to be done, if it is the callback.
+    static DUE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+/// While this lives, no plugin is waited for after that moment. The mix far
+/// ahead has more time than the callback, where all that is played has to be
+/// done before the device is out of sound.
+pub(in crate::audio) struct Due(Option<Instant>);
+impl Due {
+    pub fn by(at: Instant) -> Self {
+        Self(DUE.replace(Some(at)))
+    }
+    fn within(patience: u32) -> Duration {
+        let all = Duration::from_millis(patience.into());
+        // Most tests let a loaded machine take its time.
+        match DUE.get().filter(|_| !cfg!(test) || patience != PATIENCE) {
+            Some(at) => all.min(at.saturating_duration_since(Instant::now()).max(LEAST)),
+            None => all,
+        }
+    }
+}
+impl Drop for Due {
+    fn drop(&mut self) {
+        DUE.set(self.0);
+    }
+}
 /// After so long without an answer a plugin is ended.
 pub const HANG: Duration = Duration::from_secs(2);
 /// How long playback waits at its start for plugins that are still loading.
@@ -274,11 +302,21 @@ pub(super) struct Lease {
     /// The first one of this playback.
     pub fresh: bool,
 }
+impl Lease {
+    /// Whether another one has the same instance.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.of, &other.of)
+    }
+}
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut tenant = locked(&self.of.tenant);
         tenant.1 = tenant.1.saturating_sub(1);
     }
+}
+/// The mix that is being prepared plays.
+pub(super) fn on_stage() -> bool {
+    TENANT.get() != 0
 }
 /// None if the mix that is being prepared does not play.
 pub(super) fn lease(plugin: &Plugin, wanted: Wanted) -> Option<Lease> {
@@ -382,7 +420,7 @@ impl Lease {
         let Some(a) = audio.as_mut() else {
             return false;
         };
-        let patience = Duration::from_millis(i.patience.load(Relaxed).into());
+        let patience = Due::within(i.patience.load(Relaxed));
         #[cfg(test)]
         let began = Instant::now();
         let done = a.block(message, outs, pcm, to, patience);
@@ -828,7 +866,11 @@ impl Drop for Instance {
         if let Some((process, who)) = locked(&self.home).as_ref().filter(|h| h.0.is_shared()) {
             process.leave(*who);
         }
-        if let Some(audio) = audio.take() {
+        if let Some(mut audio) = audio.take() {
+            // One that stopped by itself, and was told of, unloads nothing.
+            if let (Way::Line(link), Status::Failed(_)) = (&mut audio.way, self.status()) {
+                link.failed |= link.process.wait(Duration::ZERO).is_some();
+            }
             let close = move || drop(audio);
             // Tests notice a child that ends in the wrong way.
             if cfg!(test) {

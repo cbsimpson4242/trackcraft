@@ -110,6 +110,8 @@ pub(super) struct Tap {
     seen: usize,
     /// Energy and number of blocks by loudness, for the two gates.
     bins: Vec<(f64, u64)>,
+    /// Who measures the loudness, where this is no place for it.
+    pub away: Option<rtrb::Producer<Frame>>,
 }
 fn lufs(energy: f64) -> f64 {
     if energy <= 0. {
@@ -130,16 +132,32 @@ impl Tap {
             meter: Meter::new(rate.hz(), 2, true),
             seen: 0,
             bins: vec![(0., 0); BINS],
+            away: None,
         }
     }
     pub fn hear(&mut self, mixer: &BlockMixer, router: Option<&Router>, mix: &[Frame]) {
-        let n = mix.len();
+        self.strips(mixer, router, mix.len());
+        let now = square(mix.iter().copied(), mix.len());
+        self.follow(mix.len())(&self.out.master, now);
+        match &mut self.away {
+            None => self.mix(mix),
+            Some(tx) => mix.iter().for_each(|f| {
+                let _ = tx.push(*f);
+            }),
+        }
+    }
+    fn follow(&self, n: usize) -> impl Fn(&AtomicU32, f32) {
         let k = 1. - (-(n as f32) / (self.rate.f32() * WINDOW)).xexp();
-        let follow = |cell: &AtomicU32, now: f32| {
+        move |cell, now| {
             let old = f32::from_bits(cell.load(Relaxed));
             let next = old + (now - old) * k;
             cell.store(if next < 1e-10 { 0f32 } else { next }.to_bits(), Relaxed);
-        };
+        }
+    }
+    /// The tracks and buses that are played here, without the mix.
+    pub fn strips(&mut self, mixer: &BlockMixer, router: Option<&Router>, n: usize) {
+        let follow = self.follow(n);
+        let away = |i: usize| router.is_some_and(|r| r.away(i));
         let stem = |s: &[f32]| square(s.chunks_exact(2).take(n).map(|f| [f[0], f[1]]), n);
         for (i, cell) in self.out.tracks.iter().enumerate() {
             let heard = match router {
@@ -147,16 +165,23 @@ impl Tap {
                 None => mixer.stem(i),
             };
             let Some(s) = heard else { break };
-            follow(cell, stem(s));
+            if !away(i) {
+                follow(cell, stem(s));
+            }
         }
         if let Some(r) = router {
-            for i in r.tracks()..r.len() {
+            for i in (r.tracks()..r.len()).filter(|i| !away(*i)) {
                 if let Some(cell) = self.out.buses.get(i - r.tracks()) {
                     follow(cell, stem(r.stem(i)));
                 }
             }
         }
-        self.out.ears.hear(n, |at| match (at, router) {
+        let here = |at| match (at, router) {
+            (At::Track(i), _) => !away(i),
+            (At::Bus(i), Some(r)) => !away(r.tracks() + i),
+            _ => true,
+        };
+        self.out.ears.hear(n, here, |at| match (at, router) {
             (At::Track(i), Some(r)) => (i < r.tracks()).then(|| r.stem(i)),
             (At::Track(i), None) => mixer.stem(i),
             (At::Bus(i), r) => {
@@ -164,10 +189,9 @@ impl Tap {
                 Some(r.stem(r.tracks() + i))
             }
         });
-        follow(&self.out.master, square(mix.iter().copied(), n));
-        self.mix(mix);
     }
-    fn mix(&mut self, mix: &[Frame]) {
+    /// Measure the loudness of the mix.
+    pub fn mix(&mut self, mix: &[Frame]) {
         if self.out.again.swap(false, Relaxed) {
             self.meter = Meter::new(self.rate.hz(), 2, true);
             self.seen = 0;

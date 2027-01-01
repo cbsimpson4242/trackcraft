@@ -605,6 +605,17 @@ impl Rack {
         let desk = self.hosted.iter_mut();
         desk.flat_map(|d| d.slots.iter_mut().map(|s| &mut s.host))
     }
+    /// Go on with everything that is under way in another rack of the same
+    /// devices, where nothing is heard again beforehand. False if it is another
+    /// one.
+    pub(in crate::audio) fn go_on(&mut self, old: &mut Self) -> bool {
+        let same = self.made.is_some() && self.made == old.made && self.delay() == old.delay();
+        let done = same && self.ears().eq(old.ears()) && self.resume(old);
+        if done {
+            self.notes.go_on();
+        }
+        done
+    }
     /// Go on with what waits for its key in the rack that this one takes the
     /// place of. A rack that is not held back by a key is ahead and hears the
     /// last moments again. False if what waits is of no use here, so that there

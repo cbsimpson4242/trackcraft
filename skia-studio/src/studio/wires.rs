@@ -792,7 +792,7 @@ impl Studio {
             print: Some(print.clone()),
             ..Default::default()
         };
-        self.midi.idle_cue = None;
+        self.hand_close();
         self.hear_leave();
         let play = Playback::on(&self.rig(), &s, 0, false, None, roll);
         self.play = Some(play.context("The real-time pass cannot start")?);
@@ -981,7 +981,7 @@ impl Studio {
     fn wires_lost(&mut self, why: &str) {
         self.wires.counts = [None, None];
         self.wires.tried = Some(self.device());
-        self.midi.idle_cue = None;
+        self.hand_close();
         self.control.listen = None;
         if self.play.is_some() && !self.recording() && self.wires.pass.is_none() {
             let _ = self.pause();
@@ -1646,7 +1646,7 @@ impl Studio {
         (self.wires.probe, self.wires.found) = (None, None);
         self.wires.check.stop();
         self.tuner_stop();
-        self.midi.idle_cue = None;
+        self.hand_close();
         self.wires.tried = None;
         self.wires.report = Report::default();
         self.panel.output_rate = None;

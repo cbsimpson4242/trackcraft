@@ -159,7 +159,7 @@ fn change(s: &Session, all: &[(f64, Command)], turn: f64) -> Result<()> {
     };
     let graph = Graph::open_at(&other, begin, false, (0, 0), true)?;
     let mut got = Run::new(graph, begin);
-    got.graph.carry_on(&carried, &got.tx);
+    got.graph.carry_on(&carried, &(&got.tx).into());
     let got = play(got, new, turn, until)?;
     // The edges of its beats may lie a frame beside those, and so may the
     // pieces of a second that lie around them where sound is turned.
