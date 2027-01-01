@@ -507,7 +507,7 @@ fn device_rates_are_negotiated() -> Result<()> {
             .map(|&r| range(2, r, r, SampleFormat::I32))
             .collect()
     };
-    let pick = |rates: &[u32], want| negotiate(false, &fixed(rates), want).map(|x| x.0);
+    let pick = |rates: &[u32], want| negotiate(false, &fixed(rates), (want, Rate::FILE)).map(|x| x.0);
     assert_eq!(pick(&resample::RATES, 0)?, 48_000);
     assert_eq!(pick(&[44_100, 88_200, 96_000, 192_000], 0)?, 96_000);
     assert_eq!(pick(&[44_100, 88_200, 176_400], 0)?, 88_200);
@@ -524,11 +524,21 @@ fn device_rates_are_negotiated() -> Result<()> {
         range(2, 44_100, 96_000, SampleFormat::F32),
         range(2, 44_100, 96_000, SampleFormat::I16),
     ];
-    let (rate, best) = negotiate(true, &mixed, 0)?;
+    let (rate, best) = negotiate(true, &mixed, (0, Rate::FILE))?;
     assert_eq!((rate, best.channels()), (48_000, 2));
     assert_eq!(best.sample_format(), SampleFormat::F32);
-    assert_eq!(negotiate(true, &mixed, 192_000)?.1.channels(), 1);
+    assert_eq!(negotiate(true, &mixed, (192_000, Rate::FILE))?.1.channels(), 1);
+    // A project at another rate asks for its own first.
+    let near = |rates: &[u32], own| negotiate(false, &fixed(rates), (0, own)).map(|x| x.0);
+    for own in Rate::ALL {
+        assert_eq!(near(&resample::RATES, own)?, own.hz());
+        assert_eq!(near(&[48_000], own)?, 48_000);
+    }
+    let all = Rate::ALL.map(|own| near(&[48_000, 176_400, 192_000], own));
+    let all = all.into_iter().collect::<Result<Vec<_>>>()?;
+    assert_eq!(all, [176_400, 48_000, 176_400, 192_000, 176_400, 192_000]);
     let offer = Offer {
+        near: Rate::FILE,
         input: true,
         options: mixed.to_vec(),
     };

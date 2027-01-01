@@ -89,7 +89,7 @@ impl Studio {
     pub(in crate::studio) fn pool_tick(&mut self, wanted: &[Which]) {
         let mut pool = std::mem::take(&mut self.mixer.pool);
         let bpm = self.now.session.bpm_at(self.cursor);
-        let rate = self.now.session.rate;
+        let rate = self.now.session.chosen;
         let mut old = std::mem::take(&mut pool.all);
         let mut fresh = 0;
         pool.late = false;

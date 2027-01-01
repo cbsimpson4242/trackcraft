@@ -92,7 +92,8 @@ impl Track {
 }
 
 impl Session {
-    /// The tempo, the meter and the key of this project, and nothing in it.
+    /// The tempo, the meter, the key and the rate of this project, and nothing
+    /// in it.
     pub fn frame(&self) -> Self {
         Self {
             play: self.play,
@@ -102,6 +103,7 @@ impl Session {
             bpm: self.bpm,
             quantum: self.quantum,
             tonal: self.tonal.clone(),
+            chosen: self.chosen,
             ..Self::default()
         }
     }

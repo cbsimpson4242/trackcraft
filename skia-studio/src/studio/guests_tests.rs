@@ -414,7 +414,7 @@ fn channels_are_chosen_and_a_tail_follows() -> Result<()> {
 fn bypass_is_left_to_a_plugin_that_can_do_it() -> Result<()> {
     let _dir = setup();
     let (mut a, mut out) = started(&[guest_vst3(3), guest("purpose")])?;
-    let lag = |a: &Studio, k: usize| a.now.session.seats()[k].2.latency();
+    let lag = |a: &Studio, k: usize| a.now.session.seats()[k].2.latency(session::Rate::FILE);
     let on = |a: &Studio, k: usize| a.now.session.seats()[k].1;
     // It asks for the time that it needs from now on.
     a.hosted.uid = uid(&a, 0);

@@ -258,7 +258,8 @@ static bool activate(const clap_plugin_t *p, double rate, uint32_t lo, uint32_t 
     need(!s->active && lo == 1 && hi == 256);
     s->delay = (uint32_t)(s->kind == LATE ? s->values[0] : 0);
     memset(s->ring, 0, sizeof s->ring);
-    return s->active = rate == 48000;
+    /* One of them is for one rate alone. */
+    return s->active = s->kind == PLACE ? rate == 48000 : runs_at(rate);
 }
 static void deactivate(const clap_plugin_t *p) { need(self(p)->active && !self(p)->running); self(p)->active = false; if (self(p)->kind == SIDES) self(p)->order = (uint32_t)self(p)->values[1]; }
 static bool start(const clap_plugin_t *p) { on_audio(self(p), true); return self(p)->running = self(p)->active; }

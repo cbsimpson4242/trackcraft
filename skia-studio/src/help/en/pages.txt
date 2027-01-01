@@ -124,7 +124,7 @@ A line that is marked is worth a look. Click it, or press <focus.raise>, to read
 - “Real-time priority” is the right to go ahead of everything else that the computer does. Most systems give it to the members of a group for audio. The page tells whether the threads that mix and the processes of plug-ins got it, which is only known after something has played.
 - “Limits of the user” are what the system allows you to have: memory that is kept from the disk, open files, and processes. Every plug-in needs some.
 - “Processor and timer” says whether the processor slows down to save power, and how exactly the system can wake a thread.
-- “The device as asked” compares the rate and the block of the [page.audio-device|device] with what you chose, and names other programs that have a sound card open.
+- “The device as asked” compares the rate and the block of the [page.audio-device|device] with what you chose, and names other programs that have a sound card open. “Project rate” says whether the device runs at the rate of the [page.project|project] or everything that it plays and records is converted.
 - “MIDI ports” lists the ports that are used for something and could not be opened.
 ## The silent test
 “Silent test” sends a tone through the device for five seconds, at no level at all, and counts the times that it ran dry. Stop playback first. If there are gaps, choose a larger buffer, then look at the lines that are marked. No gap in a silent test does not promise one for a large song: look at “Dropouts” and at the [page.engine|load] while it plays.
@@ -188,6 +188,7 @@ title: Export page
 see: guide.stem-types, guide.export-files, page.bounce, page.exchange, page.session, page.audio-hardware
 Writes the song to an audio file, or measures its loudness without writing one. <file.export> uses the same settings without opening the page.
 Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth, then the range: the whole song, the time of the selected clip, or from one place of the playhead to another. “Effect tail” keeps some seconds after the end, so that echoes and reverb can fade.
+The sample rate is that of the [page.project|project] until you choose another one. A file at the rate of the project has just the frames that you hear; at any other it is converted.
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
 “Parts”, “File names” and “Tags” decide [guide.export-files|what becomes a file, what it is called and what it says about itself].
 - Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
@@ -252,7 +253,15 @@ Notes about the piece, its files on disk, templates, and the ways back to an ear
 “Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away; the project stays in its own. Plug-ins themselves cannot be collected; the page names those that the project needs.
 A template is a project to start new ones from, with its tracks, devices and routing; the [page.templates|templates page] shows them all. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
 Undo reaches back up to 1000 steps, and the history lists them with their names.
+## The sample rate
+“Sample rate” is the rate at which the whole project is worked out: every instrument, effect and mix. A new project has 48 kHz. There are six rates, from 44,100 to 192,000 samples in a second. Double the rate is about double the work for the processor.
+Set it at any time. Nothing in the project moves, because clips, notes and points keep their places. The sound stays the same but for what depends on the rate itself, such as the highest frequencies and what distortion folds back into them. With the rate of the device on Auto the [page.audio-device|device] follows the project if it can; otherwise what it plays is converted, and the footer names both rates.
+- A take, a bounce and a file that you import while the project has the rate keep their own frames. Audio from before is converted when it is played.
+- An [page.export|export] has the rate of the project and is not converted, unless you choose another one there.
+- Settings that count in samples, such as the delay of hardware, mean those of 48 kHz in every project, so they last as long as before.
+- Older versions of the program refuse a project at another rate than 48 kHz, and leave it as it is.
 ! project.page project.collect project.templates project.versions project.snapshot
+! project.rate-up project.rate-down
 ! edit.undo edit.redo edit.history
 
 # page.settings
@@ -359,7 +368,7 @@ Each row is something that can go out. Drag it, click it to copy the files, or r
 - “Preset” is the device that the last page was about, or all devices of the track. “Browser item” is the chosen file of the browser as it is.
 - “Made lately” lists what exports and bounces have made since the program began.
 ## How files are made
-“Audio” decides what an audio clip becomes. “As recorded” is the part of the recording that the clip shows, sample for sample. “Printed” has its fades, gain and stretch; joined tracks and the loop range always have them. The devices of the track are in neither; [page.bounce|bounce] the clip for that. All audio in a project has 48,000 samples in a second and 32 bits, also when its file had others, and so do these files.
+“Audio” decides what an audio clip becomes. “As recorded” is the part of the recording that the clip shows, sample for sample. “Printed” has its fades, gain and stretch; joined tracks and the loop range always have them. The devices of the track are in neither; [page.bounce|bounce] the clip for that. All audio in a project has 48,000 samples in a second and 32 bits, also when its file had others, and so do these files. In a project at another [page.project|sample rate] they have that one.
 “Notes” decides whether a note clip is a MIDI file as it is written, or as the note effects play it, though without note plug-ins. The file holds the tempo and the key.
 “Names” takes the same fields as an [page.export|export]. {marker} is the name of the clip, if it has one of its own.
 Files are written while you drag, and long ones show how far they are. If you let go earlier, the other program waits for them. “Cancel” stops the writing.

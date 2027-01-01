@@ -244,6 +244,9 @@ pub struct Plugin {
         serialize_with = "sides::thin"
     )]
     has: Opened,
+    /// The rate that it ran at then, at which its frames are counted there.
+    #[serde(default, skip_serializing_if = "plain")]
+    paced: Rate,
     /// The source of its first side input, and those of all others.
     #[serde(default, skip_serializing_if = "plain")]
     pub key: Option<Tap>,
@@ -277,6 +280,8 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "plain")]
     pub held: bool,
 }
+/// The most seconds that one may be late.
+const LATEST: u32 = 2;
 /// The usual limit for a tail, in seconds, and the longest one.
 const RING: u16 = 10;
 pub const MAX_RING: u16 = 60;
@@ -419,13 +424,27 @@ impl Plugin {
             self.renew();
         }
     }
-    pub fn latency(&self) -> u32 {
-        self.has.latency
+    /// In frames of an engine at this rate. If it last ran at another one, that
+    /// is what it can be expected to have. It is asked as soon as it runs.
+    pub fn latency(&self, rate: Rate) -> u32 {
+        self.paced(self.has.latency, rate)
+    }
+    /// How long it wants to ring on, in the same way.
+    pub fn tail(&self, rate: Rate) -> u32 {
+        self.paced(self.has.tail, rate)
+    }
+    fn paced(&self, n: u32, rate: Rate) -> u32 {
+        // The largest number stands for a tail that never ends.
+        if self.paced == rate || n == u32::MAX {
+            return n;
+        }
+        let n = (f64::from(n) * rate.f64() / self.paced.f64()).round();
+        n.min(f64::from(u32::MAX - 1)) as u32
     }
     /// Frames of this rate that it rings on for, as far as it may.
     pub fn rings(&self, rate: Rate) -> u64 {
         let most = u64::from(self.ring) * rate.u64();
-        u64::from(self.has.tail).min(most)
+        u64::from(self.tail(rate)).min(most)
     }
     pub fn state(&self) -> &State {
         &self.state
@@ -444,7 +463,7 @@ impl Plugin {
             && self.params.iter().all(known)
             && self.remotes.valid()
             && self.valid_sides()
-            && self.has.latency <= crate::session::RATE * 2
+            && self.has.latency <= LATEST * Rate::ALL[5].hz()
             && self.scale.is_none_or(|s| (50..=800).contains(&s))
             && self.ring <= MAX_RING
             && self.stack as usize <= super::instruments::MAX_STACK
@@ -474,7 +493,7 @@ impl Plugin {
             &old.further,
             old.side_bits(),
             &old.controls,
-        ) && self.has.latency == old.has.latency
+        ) && (self.has.latency, self.paced) == (old.has.latency, old.paced)
     }
     /// Takes over the parameters as the plugin lists them now. The curves on
     /// them stay where they are, by the plugin's own numbers.
@@ -506,8 +525,13 @@ impl Plugin {
         let stack = (self.stack.max(1) as usize).min(voices);
         (voices > 0).then(|| (voices / stack, stack))
     }
+    #[cfg(test)]
     pub fn note(&mut self, has: Opened) {
-        self.has = has;
+        self.note_at(has, Rate::FILE);
+    }
+    /// What it told while it ran at this rate.
+    pub fn note_at(&mut self, has: Opened, rate: Rate) {
+        (self.has, self.paced) = (has, rate);
         self.refind_sides();
     }
     /// The parameter that switches the plugin off, if it has one.
@@ -624,6 +648,7 @@ impl Plugin {
             params: p.params,
             state: p.state,
             has: p.has,
+            paced: p.paced,
             ..self.clone()
         }
     }

@@ -99,12 +99,12 @@ fn same(name: &str, a: &[Frame], b: &[Frame]) {
 fn both(name: &str, mut s: Session, key: u8) -> Result<()> {
     let notes = notes(key);
     put(&mut s, notes.clone())?;
-    let a = written(&s, 400)?;
-    let score = score(&s.tracks[0].sequence()?, &notes, s.rate);
+    let a = written(&s.at_own(), 400)?;
+    let score = score(&s.tracks[0].sequence()?, &notes, s.chosen);
     put(&mut s, vec![])?;
     for steps in [None, Some(3)] {
-        let b = play(&s, 0, &score, 400, steps)?;
-        same(&format!("{name} {steps:?}"), &a, &b[..a.len()]);
+        let b = play(&s.at_own(), 0, &score, 400, steps)?;
+        same(&format!("{name} {steps:?} {:?}", s.chosen), &a, &b[..a.len()]);
     }
     Ok(())
 }
@@ -113,6 +113,17 @@ fn both(name: &str, mut s: Session, key: u8) -> Result<()> {
 fn a_hand_plays_every_instrument_as_a_clip_does() -> Result<()> {
     for (name, key) in all() {
         both(&name, session(track(&name, Default::default())?), key)?;
+    }
+    Ok(())
+}
+#[test]
+fn a_hand_plays_as_a_clip_does_at_other_rates() -> Result<()> {
+    for rate in OTHERS {
+        for (name, key) in all() {
+            let mut s = session(track(&name, Default::default())?);
+            s.chosen = rate;
+            both(&name, s, key)?;
+        }
     }
     Ok(())
 }
