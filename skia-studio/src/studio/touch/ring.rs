@@ -83,6 +83,13 @@ things! {
         "board.time" "board.level" "board.next" "board.sort"
         "board.time-back" "board.level-back" "board.previous" "board.other"
     ]
+    /// A cycle in the wavetable window.
+    Table "Wavetable" "wavetable" [
+        "bench.add" "bench.mark" "bench.fade" "bench.spectrum"
+        "bench.remove" "bench.zero" "bench.close" "bench.formula"
+        "bench.even" "bench.centre" "bench.start" "bench.agree"
+        "bench.cut" "bench.listen" "bench.save" "bench.new"
+    ]
     /// A clip in the audio editor that has no events yet.
     Audio "Audio clip" "audio" [
         "audio.normalize" "audio.reverse" "audio.crop" "audio.slice"
@@ -380,6 +387,15 @@ impl Studio {
                 self.curves_near(x, y);
                 (Under::Drawn, None)
             }
+            Action::Tables(
+                part @ (tables::Part::Strip
+                | tables::Part::Wave
+                | tables::Part::Level
+                | tables::Part::Phase),
+            ) => {
+                self.tables_near(part, x, y);
+                (Under::Table, None)
+            }
             Action::Patch(patch::Part::Canvas) => {
                 self.patch_choose(x, y)?;
                 (Under::Patch, None)
@@ -458,6 +474,7 @@ impl Studio {
         let there = |h: &Hit| match keys {
             Some(C::Stretch) => false,
             Some(C::Board) => h.action == Action::Curves(curves::Part::Canvas),
+            Some(C::Bench) => matches!(h.action, Action::Tables(_)) && aim::ground(h.action),
             Some(C::Carried) => h.action == Action::Carried(carried::Part::Area),
             Some(C::Blocks | C::Strands) => graph(h.action),
             _ => true,
@@ -470,6 +487,7 @@ impl Studio {
         let under = self.layers_below().into_iter().find_map(|c| {
             Some(match c {
                 C::Board => Under::Drawn,
+                C::Bench => Under::Table,
                 C::Arrange if self.picked().is_empty() => Under::Empty,
                 C::Arrange => Under::Clip,
                 C::Notes if self.midi.roll.count() > 0 => Under::Note,

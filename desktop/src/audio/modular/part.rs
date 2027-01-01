@@ -7,7 +7,7 @@ use super::{
     dsp,
     engine::{self, Board, Io, Lane, Now},
     run::{self, Space, Work, LINES_MOST},
-    Kind, MAX_INS,
+    Kind, Node, MAX_INS,
 };
 use crate::session::rate::Rate;
 pub use super::{
@@ -87,6 +87,17 @@ pub struct State<'a> {
     pub fast: &'a mut [Rates],
     /// A wavetable of the user's own.
     pub table: Option<&'a Table>,
+    /// What [`drawn`] gives, for a drawn wave.
+    pub drawn: &'a [f32],
+}
+/// Settings of a drawn wave with all its points, as they are played.
+pub const DRAWN: usize = 4 + 1 + super::POINTS * super::POINT + 1 + super::POINTS;
+/// A drawn wave as it is played. Its first settings are those of a recipe.
+pub fn drawn(node: &Node, rate: Rate) -> Vec<f32> {
+    let specs = node.kind.info().params;
+    let all = (node.params.iter().zip(specs))
+        .map(|(v, s)| engine::prepared(node.kind, s, *v, rate.f32()));
+    all.chain(node.ways.codes()).collect()
 }
 /// Which frames are worked on, and how.
 #[derive(Clone, Copy)]
@@ -108,9 +119,19 @@ pub fn play(r: &Recipe, state: State, span: Span, x: &Ins, out: &mut [Buf]) {
     static BOARD: Board = Board::NEW;
     static NOTHING: [Buf; 2] = [[0.; FRAMES]; 2];
     let mut none = Space::None;
+    let mut all = [0.; DRAWN];
+    let p = match r.kind {
+        Kind::DrawnWave if state.drawn.len() >= 4 => {
+            let n = state.drawn.len().min(DRAWN);
+            all[4..n].copy_from_slice(&state.drawn[4..n]);
+            all[..4].copy_from_slice(&r.ready[..4]);
+            &all[..n]
+        }
+        _ => &r.ready[..r.kind.info().params.len().min(SETTINGS)],
+    };
     let mut work = Work {
         kind: r.kind,
-        p: &r.ready[..r.kind.info().params.len().min(SETTINGS)],
+        p,
         cells: std::slice::from_mut(state.cell),
         space: &mut none,
         fast: state.fast,

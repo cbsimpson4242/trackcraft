@@ -8,7 +8,7 @@ use crate::{
         curves, device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest,
         pace, patch, piano, pins, projects,
         roll::{self, Part},
-        rows, sampler, start, templates, tools, touch, windows,
+        rows, sampler, start, tables, templates, tools, touch, windows,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +63,8 @@ pub enum Action {
     Piano(piano::Part),
     /// The window for drawn curves.
     Curves(curves::Part),
+    /// The window for wavetables.
+    Tables(tables::Part),
     /// What is only there for fingers.
     Touch(touch::Part),
     Tempo(pace::Part),

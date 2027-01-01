@@ -184,12 +184,14 @@ pub(super) enum Inset {
     /// window remembers of them is a `Sketch`.
     Curve,
     Pictures,
+    /// The window for wavetables, which lies over them in the same way.
+    Table,
 }
 impl Inset {
     /// The page that it is shown in place of.
     pub fn tab(self) -> Option<Tab> {
         match self {
-            Self::None | Self::Curve | Self::Pictures => None,
+            Self::None | Self::Curve | Self::Pictures | Self::Table => None,
             Self::Audio(_)
             | Self::Cue
             | Self::Out
@@ -236,6 +238,7 @@ impl Inset {
             Self::Control(kind) => Some(kind.title()),
             Self::Curve => Some("Curve window"),
             Self::Pictures => Some("Pictures of curves"),
+            Self::Table => Some("Wavetable window"),
         }
     }
     /// Those that take the place of a page.
@@ -305,6 +308,7 @@ impl Inset {
             | Self::Control(_)
             | Self::Curve
             | Self::Pictures
+            | Self::Table
             | Self::Stems => &[],
             Self::Audio(_) => &[AUDIO],
             Self::Cue => &[CUE],
@@ -500,6 +504,7 @@ struct Shell {
     comment: Option<comment::Writing>,
     /// The window for drawn curves.
     board: Option<curves::Board>,
+    bench: Option<tables::Bench>,
     sketch: displays::Sketch,
     tools: displays::InHand,
     pins: pins::Bar,
@@ -864,6 +869,7 @@ impl Studio {
         swap(&mut self.desk.entry, &mut o.entry);
         swap(&mut self.desk.comment, &mut o.comment);
         swap(&mut self.desk.board, &mut o.board);
+        swap(&mut self.desk.bench, &mut o.bench);
         swap(&mut self.desk.sketch, &mut o.sketch);
         swap(&mut self.desk.pins, &mut o.pins);
         self.trade_tools(&mut o.tools);
@@ -942,6 +948,7 @@ impl Studio {
             w.shell.entry = None;
             w.shell.comment = None;
             w.shell.board = None;
+            w.shell.bench = None;
             w.shell.manual = None;
             w.shell.form = None;
             w.shell.popup = false;
@@ -1480,6 +1487,13 @@ impl Studio {
         };
         let board = board.as_ref().filter(|b| self.curves_there(b));
         out.extend(Inset::above(board).name());
+        let bench = match seat {
+            Some((at, _)) if at == w => &self.desk.bench,
+            _ => &self.windows.list[w].shell.bench,
+        };
+        if bench.as_ref().is_some_and(|b| self.tables_there(b)) {
+            out.extend(Inset::Table.name());
+        }
         out
     }
     /// The panels of a window, for its title and for whoever reads it aloud.
@@ -2205,6 +2219,7 @@ impl Studio {
             if a.help_wheel(x, y, up)
                 || a.browser_wheel(x, y, up)
                 || a.curves_wheel(x, y, up)
+                || a.tables_wheel(x, y, up)
                 || a.wave_wheel(x, y, across, up)
                 || a.shell_wheel(x, y, across, up)
             {
@@ -2231,7 +2246,10 @@ impl Studio {
         }
         let done = self.within(w, area, (x, y), |a, x, y| {
             a.motion(x, y);
-            a.offer(path)
+            a.waves_over(Some((x, y)));
+            let done = a.offer(path);
+            a.waves_over(None);
+            done
         });
         self.windows_settle();
         self.settle_down();
@@ -2970,6 +2988,7 @@ impl Studio {
         let mut comment = main.shell.comment.take();
         let form = main.shell.form.take();
         let mut board = main.shell.board.take();
+        let mut bench = main.shell.bench.take();
         let sketch = main.shell.sketch.clone();
         let tools = main.shell.tools;
         let mut pins = Some(main.shell.pins.kept.clone());
@@ -3035,6 +3054,7 @@ impl Studio {
         self.windows.list[0].shell.entry = entry;
         self.windows.list[0].shell.comment = comment;
         self.windows.list[0].shell.board = board.take();
+        self.windows.list[0].shell.bench = bench.take();
         self.windows.list[0].shell.form = form;
         // There is one browser, whatever a file says.
         let mut one = false;

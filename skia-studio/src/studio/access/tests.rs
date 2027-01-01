@@ -1122,6 +1122,52 @@ fn the_window_of_a_drawn_curve_is_a_dialog_with_its_points() {
     assert!(!s.a.drawing());
 }
 #[test]
+fn the_window_of_a_wavetable_is_a_dialog_with_its_cycles_and_harmonics() {
+    let mut a = song();
+    a.action(Tab(Tab::Tools(modulation::PAGE))).unwrap();
+    a.sway_new(crate::audio::modulation::Kind::Scan).unwrap();
+    a.action(Tab(Tab::Tools(modulation::PAGE))).unwrap();
+    let mut s = Stage::new(a);
+    let said = s.run("table.edit");
+    assert!(said[0].contains("A built-in table plays"), "{said:?}");
+    let d = s.find("dialog", "Wavetable");
+    assert!(d.is("modal"));
+    // A new one is a sine, whose cycle has its place and a button: its crest is a quarter of the way through.
+    s.press("W");
+    let all = s.all();
+    let count = |p: &str| all.iter().filter(|t| t.name.starts_with(p)).count();
+    assert_eq!((count("Cycle 1 of 1"), count("At 25%, level 100%")), (2, 1));
+    let said = s.press("Right");
+    assert!(said[0].starts_with("At 26.6%, level 99.5%, 18 of 64"), "{said:?}");
+    let said = s.press("Tab");
+    assert!(said[0].starts_with("Harmonic 1, level 100%"), "{said:?}");
+    let said = s.press("Right");
+    assert!(said[0].starts_with("Harmonic 2, level 0%"), "{said:?}");
+    let said = s.press("Up");
+    assert!(said[0].starts_with("Harmonic 2, level"), "{said:?}");
+    let said = s.press("Tab");
+    assert!(said[0].starts_with("Harmonic 2, phase"), "{said:?}");
+    // The reader goes to another harmonic and to another table.
+    let all = s.all();
+    let fifth = all.iter().find(|t| t.name.starts_with("Harmonic 5, level"));
+    let said = s.does(fifth.unwrap(), "activate");
+    assert!(said[0].starts_with("Harmonic 5, level 0%"), "{said:?}");
+    s.press("Tab");
+    s.press("Tab");
+    let name = crate::audio::wavetable::supply::ALL[1].name;
+    let all = s.all();
+    let second = all.iter().find(|t| t.name.starts_with(name));
+    let said = s.does(second.unwrap(), "activate");
+    assert!(said.iter().any(|x| x.contains(name)), "{said:?}");
+    let d = s.find("dialog", "Wavetable");
+    let mut buttons = s.all();
+    buttons.retain(|t| t.parent == d.path && t.role == "push button");
+    assert!(buttons.len() > 20, "{}", buttons.len());
+    let close = buttons.iter().find(|t| t.name.starts_with("Close"));
+    s.act(close.unwrap(), "activate");
+    assert!(!s.a.milling());
+}
+#[test]
 fn playing_is_announced() {
     let mut s = stage();
     s.a.live.desk = Some(vec![]);

@@ -274,6 +274,7 @@ impl Hands {
 /// Where tools do not work.
 const NOT_HERE: &str = "This tool has nothing to do in this editor";
 const DRAWING: &str = "Tools do not work in the curve window. Its buttons choose lines and steps";
+const MILLING: &str = "Tools do not work in the wavetable window. Drag to draw in it";
 
 impl Studio {
     /// Another window has the seat, with tools of its own in hand.
@@ -378,12 +379,15 @@ impl Studio {
         Ok(())
     }
     pub fn tool_choose(&mut self, tool: Tool) -> Result<()> {
-        ensure!(!self.drawing(), DRAWING);
+        if let Some(why) = self.tool_elsewhere() {
+            anyhow::bail!(why);
+        }
         self.tool_pick(self.tool_editor(), tool)
     }
     /// Why no tool can be chosen or used by a command now.
     pub(super) fn tool_elsewhere(&self) -> Option<&'static str> {
-        self.drawing().then_some(DRAWING)
+        let curves = self.drawing().then_some(DRAWING);
+        curves.or(self.milling().then_some(MILLING))
     }
     /// Why a tool that not every editor has cannot be chosen.
     pub(super) fn tool_missing(&self, tool: Tool) -> Option<&'static str> {
@@ -673,7 +677,9 @@ impl Studio {
         Ok(())
     }
     fn tool_used(&mut self, second: bool) -> Result<()> {
-        ensure!(!self.drawing(), DRAWING);
+        if let Some(why) = self.tool_elsewhere() {
+            anyhow::bail!(why);
+        }
         // While it sounds, the same key ends it.
         let sounded = self.listens();
         self.release()?;

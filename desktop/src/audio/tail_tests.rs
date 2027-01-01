@@ -719,6 +719,13 @@ fn instruments_ring_out(rate: Rate, all: &mut Report) {
         for p in instruments::factory(kind).into_iter().take(fewer) {
             one(p.name.clone(), p);
         }
+        if kind == instruments::Kind::Parts {
+            for more in 1..=3u8 {
+                let mut p = instruments::Patch::new(kind);
+                p.set("more.type", f32::from(more));
+                one(format!("with further oscillator {more}"), p);
+            }
+        }
         let layout = kind.layout();
         for round in 3..5 {
             let mut p = instruments::Patch::new(kind);

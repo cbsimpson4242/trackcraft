@@ -169,6 +169,9 @@ const LINES: &[(&str, Is)] = &[
     ("shape.choose", Text("The pictures in the window for drawn curves")),
     ("shape.edit", Text("“Edit curve” beside the drawn curve")),
     ("shape.save", Text("“Save” in the window for drawn curves")),
+    ("table.choose", Text("The list in the window for wavetables")),
+    ("table.edit", Text("“Edit table” beside the wavetable")),
+    ("table.save", Text("“Save” in the window for wavetables")),
     ("stem.solo", Text("S on the strip of the type in the stems view of the mixer")),
     ("stem.mute", Text("M on the strip of the type in the stems view of the mixer")),
     ("stem.trim-*", Text("The fader of the type in the stems view of the mixer")),
@@ -342,6 +345,7 @@ fn rest(place: Context) -> Is {
         Context::Modulators => Text("The modulators beside the device, and their page"),
         Context::Assigning => Text("Drag the handle of the modulator onto the control"),
         Context::Board => Text("Click, drag or right-click in the window for drawn curves"),
+        Context::Bench => Text("Click, drag or right-click in the window for wavetables"),
         Context::ZoneMap | Context::Sample => Text("Click and drag in the picture of the sample or the zones"),
         Context::Sheet(_) => Text("The controls of its page"),
     }

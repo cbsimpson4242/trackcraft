@@ -243,8 +243,9 @@ fn the_factory_has_every_device_and_all_of_it_can_be_used() {
         let content = thing
             .content()
             .unwrap_or_else(|e| panic!("{}: {e:#}", i.id));
-        // A drawn curve is a picture and no device.
-        let drawn = matches!(content, preset::Content::Shape(_));
+        // A drawn curve is a picture and no device, and so is a wavetable.
+        use preset::Content as C;
+        let drawn = matches!(content, C::Shape(_) | C::Table(_));
         assert!(!i.about.name.is_empty(), "{}", i.id);
         assert_eq!(i.devices.is_empty(), drawn, "{}", i.id);
         assert_eq!(i.facts.picture.is_empty(), !drawn, "{}", i.id);
