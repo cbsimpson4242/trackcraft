@@ -110,7 +110,7 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 52] = [
+pub const SHOWN: [(&str, Way); 53] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -249,6 +249,11 @@ pub const SHOWN: [(&str, Way); 52] = [
         drawn_curve(a)?;
         a.curves_key(curves::Key::Side)
     }),
+    ("texts and frames", |a| {
+        written(a)?;
+        run(a, "patch.fit")?;
+        run(a, "patch.next-mark")
+    }),
     ("step rows", |a| steps(a, session::notefx::Kind::Rows)),
     ("strokes", |a| steps(a, session::notefx::Kind::Strum)),
     ("histograms", |a| {
@@ -330,6 +335,41 @@ fn kit(a: &mut Studio) -> Result<()> {
     a.now.track = 0;
     a.midi.inst.pad = PADS - 1;
     a.tidy();
+    Ok(())
+}
+/// A patch with modules, two texts and two frames.
+fn written(a: &mut Studio) -> Result<()> {
+    use crate::audio::modular::{Kind, Node, Patch, Region, Remark};
+    let mut p = Patch {
+        enabled: true,
+        ..Patch::default()
+    };
+    for (i, kind) in [Kind::Saw, Kind::Vca, Kind::Output].into_iter().enumerate() {
+        let mut n = Node::new(kind);
+        n.at = Some([i as i16 * 20, 12]);
+        p.add(n)?;
+    }
+    let text = |at, text: &str, large| Remark {
+        at,
+        text: text.into(),
+        large,
+    };
+    p.remarks = vec![
+        text([0, 0], "Strings", true),
+        text([24, 0], "Open it slowly\nin the second half", false),
+    ];
+    let frame = |at, title: &str, colour| Region {
+        at,
+        size: [18, 20],
+        colour,
+        title: title.into(),
+    };
+    p.regions = vec![frame([-1, 8], "Source", 1), frame([19, 8], "", 4)];
+    a.now.track = 0;
+    a.now.session.tracks[0].lane.modular = p;
+    run(a, "go.patch")?;
+    seen(a);
+    seen(a);
     Ok(())
 }
 /// So many commands on the bar.

@@ -53,6 +53,8 @@ pub use factory::{effect as preset_is_effect, notes as preset_is_notes, PRESETS}
 use kinds::Info;
 pub use kinds::{Family, Kind, Normal, Port, Signal, FEW, POINT, POINTS, STEPS, STEP_HEAD, TABLES};
 pub use many::Many;
+#[cfg(test)]
+pub use remarks::MAX_REMARKS;
 pub use remarks::{Frame as Region, Note as Remark, MAX_TEXT};
 pub use run::{curve, rough, sixteen, spoken};
 pub use sample::{Sample, MAX_SECONDS};
@@ -746,7 +748,7 @@ impl Patch {
                 ..*c
             });
         }
-        next.join_remarks(piece, by);
+        next.join_remarks(piece, by)?;
         next.check()?;
         *self = next;
         Ok(new)

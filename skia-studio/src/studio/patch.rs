@@ -23,7 +23,7 @@ mod fingers;
 #[path = "patch/marks.rs"]
 mod marks;
 pub use marks::{
-    frame_area, lines, mark_text, shown_of, text_area, Home, Mark, BAR, CORNER, LINE_H,
+    frame_area, lines, mark_text, mark_whole, shown_of, text_area, Home, Mark, BAR, CORNER, LINE_H,
 };
 
 #[cfg(test)]
@@ -1084,6 +1084,9 @@ impl Canvas {
                     | Key::Adjust(..)
                     | Key::Toggle
                     | Key::Delete
+                    | Key::Copy
+                    | Key::Cut
+                    | Key::Duplicate
             );
             if own {
                 return None;
@@ -2019,11 +2022,7 @@ impl Canvas {
                 self.clip = Some(marks::piece(&next, &ids));
                 self.pasted = 0;
                 if k == Key::Cut {
-                    for id in &ids {
-                        if let Some(i) = next.index_of(*id) {
-                            next.remove(i);
-                        }
-                    }
+                    marks::cut(&mut next, &ids);
                     self.chosen.clear();
                     (self.focus, self.at) = (None, At::Body);
                     return Ok(edit("Nodes cut", next));
@@ -2040,9 +2039,7 @@ impl Canvas {
                     // Under the pointer, or beside the last copy.
                     Some((x, y)) => {
                         let (x, y) = self.world(x, y);
-                        let all: Vec<_> = piece.nodes.iter().filter_map(|n| n.at).collect();
-                        let left = all.iter().map(|a| a[0]).min().unwrap_or(0);
-                        let top = all.iter().map(|a| a[1]).min().unwrap_or(0);
+                        let [left, top] = marks::corner(&piece);
                         [snap(x).saturating_sub(left), snap(y).saturating_sub(top)]
                     }
                     None => [self.pasted; 2],
@@ -2174,10 +2171,20 @@ impl Canvas {
         label: &'static str,
     ) -> Result<Outcome> {
         settle(&mut next);
-        if next.nodes.is_empty() {
+        // What is only written down switches nothing on.
+        if next.nodes.is_empty() && !piece.nodes.is_empty() {
             next.enabled = true;
         }
         self.chosen = next.insert(piece, by)?;
+        // A frame that comes alone, or a text, has the focus afterwards.
+        if piece.nodes.is_empty() {
+            self.mark_on(match piece.regions.is_empty() {
+                true => Mark::Text(next.remarks.len() - 1),
+                false => Mark::Frame(next.regions.len() - 1),
+            });
+            return Ok(edit(label, next));
+        }
+        self.mark = None;
         if let Some(&id) = self.chosen.first() {
             (self.focus, self.at) = (Some(id), At::Body);
             self.reveal(&next, id);

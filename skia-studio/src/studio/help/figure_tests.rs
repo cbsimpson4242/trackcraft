@@ -244,6 +244,7 @@ fn counted() -> Vec<Counted> {
         ("module.Math", "the five sums", vec![choices("module.Math", "Do")]),
         ("module.Sub", "Three more waves", vec![choices("module.Sub", "More shapes") - 1]),
         ("module.Colour", "five colors", vec![choices("module.Colour", "Colour")]),
+        ("page.modular", "room for 256 texts", vec![modular::MAX_REMARKS]),
         ("module.Sample", "twenty seconds", vec![modular::many::MAX_NUMBERS / 2 / 48000]),
         (
             "module.Svf",
