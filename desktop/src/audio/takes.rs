@@ -596,14 +596,11 @@ impl Ear {
 }
 impl Ear {
     /// Nothing came for so many frames, because the stream had stopped. A tape
-    /// tells of it as it tells of what a slow disk has cost.
+    /// tells of it as it tells of what a slow disk has cost. Whoever listens was
+    /// silent for as long, and would only be that much later from now on.
     pub fn miss(&mut self, frames: usize) {
-        let at = self.stats.frames.load(Relaxed);
         if let Some(tape) = &mut self.pipes[TAPE] {
             tape.miss(frames);
-        }
-        if let Some(thru) = &mut self.pipes[THRU] {
-            thru.put(at, frames, |_, _| 0.);
         }
         self.stats.advance(frames, 0.);
         self.stats.pulse.beat(self.stats.frames.load(Relaxed));

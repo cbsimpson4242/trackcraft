@@ -54,6 +54,8 @@ pub(super) enum Act {
     Gate(bool),
     /// What comes in is late, and there with the next callback.
     Deaf,
+    /// The input stops for so many blocks, and tells of it with the next one.
+    Gone(usize),
 }
 /// Somebody at the inputs, whose two channels are this and its opposite at half
 /// the level, by the frame of the input.
@@ -65,6 +67,7 @@ pub(super) struct Voices {
     rate: u32,
     sung: usize,
     deaf: bool,
+    gone: usize,
 }
 pub(super) struct Player {
     s: Session,
@@ -123,6 +126,7 @@ impl Player {
             rate,
             sung: 0,
             deaf: false,
+            gone: 0,
         });
         Ok(())
     }
@@ -170,6 +174,7 @@ impl Player {
                 v.listening.gate(0, on);
             }
             Act::Deaf => self.voices.as_mut().context("nobody sings")?.deaf = true,
+            Act::Gone(calls) => self.voices.as_mut().context("nobody sings")?.gone = calls + 1,
             Act::Start(at) => self.go(at, false)?,
             Act::Stop => {
                 self.p.rest()?;
@@ -188,14 +193,23 @@ impl Player {
             for (_, act) in acts.iter().filter(|a| a.0 == k) {
                 self.act(*act)?;
             }
-            if let Some(v) = self.voices.as_mut().and_then(|v| (!std::mem::take(&mut v.deaf)).then_some(v)) {
+            let hears = |v: &mut Voices| !std::mem::take(&mut v.deaf) && v.gone < 2;
+            if let Some(v) = self.voices.as_mut().and_then(|v| hears(v).then_some(v)) {
                 let own = self.s.chosen.u64() as usize;
                 let until = (self.sat + self.block) * v.rate as usize / own;
+                if std::mem::take(&mut v.gone) > 0 {
+                    let from = self.sat * v.rate as usize / own;
+                    v.mouth.miss(from - v.sung);
+                    v.sung = from;
+                }
                 let sides = |i| [(v.song)(i), (v.song)(i) / -2.];
                 let data: Vec<f32> = (v.sung..until).flat_map(sides).collect();
                 v.mouth.hear(&data, 2, 0, Instant::now());
                 v.sung = until;
                 assert!(v.listening.serves(&self.p.keys()), "nobody listens any more");
+            }
+            if let Some(v) = self.voices.as_mut().filter(|v| v.gone > 1) {
+                v.gone -= 1;
             }
             self.out.waits(self.block);
             let at = self.sat as f64 / self.s.chosen.f64();
