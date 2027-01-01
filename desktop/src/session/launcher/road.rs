@@ -92,17 +92,6 @@ impl Gauge {
             None => at / self.rate.times(),
         }
     }
-    /// How far the performance is ahead of the timeline, in frames of the
-    /// project: whole rounds of the loop, or any other distance.
-    pub fn shift(&self, by: u64) -> u64 {
-        if self.rate == Rate::FILE {
-            return by;
-        }
-        match self.laps.filter(|(_, b)| b.len() > 0) {
-            Some((a, b)) => by / b.len() * a.len() + self.rate.back(by % b.len()),
-            None => self.rate.back(by),
-        }
-    }
     /// The pass of dice for a launch at a frame of the project, as the engine
     /// throws them. It knows its own frames alone.
     pub fn launched(&self, at: u64) -> Pass {
@@ -269,7 +258,6 @@ mod tests {
                     assert_eq!(there, k * own.len() + rate.long(lap.from + gone));
                     assert!(g.back(there).abs_diff(at) <= u64::from(rate < Rate::FILE));
                     assert!((g.back_at(there as f64) - at as f64).abs() <= 0.6);
-                    assert_eq!(g.shift(k * own.len()), k * lap.len());
                     assert!(g.own(g.over(there)) >= there && g.own(g.under(there)) <= there);
                 }
             }
