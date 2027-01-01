@@ -132,7 +132,7 @@ fn a_pad_sends_behind_its_own_strip() -> Result<()> {
 fn envelope(p: &Param) -> bool {
     matches!(
         p.inmost(),
-        Param::Gain | Param::Pan | Param::Tremolo | Param::AutoPan
+        Param::Gain | Param::Pan | Param::Tremolo | Param::AutoPan | Param::Room
     )
 }
 /// Every chain without one inside sends all of itself.

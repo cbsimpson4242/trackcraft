@@ -174,6 +174,41 @@ fn a_thousand_strips_with_all_that_they_show_are_drawn_quickly() -> Result<()> {
 }
 
 /// What a click costs that changes one thing among a thousand.
+/// Kits with a sound on every pad: their strips, and the page of the pads.
+#[test]
+fn kits_of_128_pads_on_many_tracks_are_drawn_quickly() -> Result<()> {
+    let fonts = fonts();
+    let one = strips::unfold::tests::every_pad()?;
+    let kit = one.now.session.tracks[0].clone();
+    let mut a = huge(64, 8, 2)?;
+    for t in &mut a.now.session.tracks {
+        let name = t.lane.name.clone();
+        *t = kit.clone();
+        t.lane.name = name;
+    }
+    a.layout_show(Kind::Mix)?;
+    a.arrange.focus = false;
+    let open = a.now.session.tracks.iter().enumerate();
+    let open = open.map(|(track, t)| strips::unfold::Open {
+        track,
+        way: Default::default(),
+        name: t.lane.name.clone(),
+    });
+    a.mixer.own.open = open.collect();
+    let still = |_: &mut Studio, _: usize| Ok(());
+    quick("Strips of 128 pads", frames(&mut a, &fonts, still)?);
+    assert!(a.mixer.strips.len() >= 64 * 129);
+    let took = frames(&mut a, &fonts, |a, _| {
+        a.mixer_wheel(0., -50.);
+        Ok(())
+    })?;
+    quick("Strips of 128 pads, scrolling", took);
+    a.layout_show(Kind::Arrange)?;
+    a.action(Action::Tab(Tab::Tools(3)))?;
+    let took = frames(&mut a, &fonts, |a, _| a.pad_bank_step(1))?;
+    quick("Banks of pads", took);
+    Ok(())
+}
 #[test]
 fn edits_among_a_thousand_tracks_are_quick() -> Result<()> {
     let fonts = fonts();

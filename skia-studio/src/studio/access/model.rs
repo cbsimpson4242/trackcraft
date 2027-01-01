@@ -52,6 +52,8 @@ pub(super) enum Way {
     Input(usize),
     /// A module of the patch, and what is on it.
     Module(u16, patch::At),
+    /// A text or a frame on the canvas of the patch.
+    Mark(patch::Mark),
     /// The point that the keys move in the window for drawn curves, and a
     /// picture beside it.
     Shape(usize),

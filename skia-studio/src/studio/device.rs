@@ -902,7 +902,9 @@ impl Studio {
         let note = |i: &usize| {
             let m = patch.as_ref()?.module(*i)?;
             let volts = self.volts_note(owner, way, m);
-            volts.or_else(|| self.sender_note(owner, way, m))
+            volts
+                .or_else(|| self.sender_note(owner, way, m))
+                .or_else(|| super::nest::loops::note(m, bpm, rate))
         };
         let mut notes: Vec<_> = wanted.iter().map(note).collect();
         // A track that was moved is found again by its name.

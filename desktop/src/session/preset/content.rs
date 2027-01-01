@@ -9,7 +9,7 @@ use super::{
 use crate::audio::{
     automation::{self, Curve, Owner, Point, Shape},
     curves::Drawing,
-    instruments::PADS,
+    instruments::{key_pad, pad_key, PADS},
     routing::{Key, Output},
     wavetable::Own,
 };
@@ -380,11 +380,11 @@ impl Pattern {
         // One round of what repeats, and nothing that the clip does not show.
         let (from, to) = t.played(&own, &c).context("Select a clip with notes")?;
         let part = own.part(from, to);
-        let notes = part.iter().filter_map(|n| {
-            let key = n.key.checked_sub(base)?;
-            (usize::from(key) < PADS).then_some(Note { key, ..*n })
-        });
-        let notes: Vec<Note> = notes.collect();
+        let pad = |n: &Note| Note {
+            key: key_pad(base, n.key) as u8,
+            ..*n
+        };
+        let notes: Vec<Note> = part.iter().map(pad).collect();
         ensure!(!notes.is_empty(), "This clip plays no pads");
         Ok(Self {
             bars: (to - from).div_ceil(BAR),
@@ -394,11 +394,11 @@ impl Pattern {
     }
     /// The same notes for a kit whose first pad is on this key.
     pub fn played(&self, base: u8) -> Vec<Note> {
-        let up = |n: &Note| {
-            let key = n.key.checked_add(base).filter(|k| *k < 128)?;
-            Some(Note { key, ..*n })
+        let up = |n: &Note| Note {
+            key: pad_key(base, n.key.into()),
+            ..*n
         };
-        self.notes.iter().filter_map(up).collect()
+        self.notes.iter().map(up).collect()
     }
 }
 /// The key of the first pad.

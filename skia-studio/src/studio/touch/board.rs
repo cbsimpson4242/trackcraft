@@ -113,22 +113,47 @@ fn way(d: f32, still: f32) -> f32 {
     eased.copysign(d)
 }
 
+/// Pads of a kit that are shown together.
+const BANK: usize = 16;
+pub const NO_KIT: &str = "Choose a track with a drum machine first";
+
 impl Studio {
     /// The key that pads follow: that of the project, or C major.
     pub fn board_scale(&self) -> Scale {
         self.key_here().unwrap_or_default()
     }
-    /// First pad of a drum kit on this track, and what they are called.
-    fn board_kit(&self) -> Option<(u8, &audio::instruments::Patch)> {
+    /// The drum kit on this track.
+    fn board_kit(&self) -> Option<&audio::instruments::Patch> {
         let t = self.now.session.tracks.get(self.now.track)?;
         let p = t.lane.sequence.as_ref()?.patch.as_ref()?;
-        (p.kind == Sound::Drums).then(|| (p.base(), &**p))
+        Some(&**p).filter(|p| p.kind == Sound::Drums)
     }
     /// What a pad plays, for its label.
     pub fn board_name(&self, key: u8) -> Option<String> {
-        let (base, p) = self.board_kit()?;
-        let n = usize::from(key.checked_sub(base)?);
-        p.pad_name(n).filter(|_| n < PADS)
+        let p = self.board_kit()?;
+        p.pad_name(p.pad_of(key)?)
+    }
+    /// The bank of the kit here whose pads are played with fingers, on
+    /// controllers and on the page of the pads, from the first one on.
+    pub fn pad_bank(&self) -> Option<usize> {
+        self.board_kit().map(|_| self.midi.inst.pad.min(PADS - 1) / BANK)
+    }
+    /// Go on by so many banks, around the end.
+    pub(in crate::studio) fn pad_bank_step(&mut self, d: i32) -> Result<()> {
+        let bank = self.pad_bank().context(NO_KIT)?;
+        let next = (bank as i32 + d).rem_euclid((PADS / BANK) as i32) as usize;
+        self.midi.inst.pad = next * BANK + self.midi.inst.pad % BANK;
+        let kit = self.board_kit().context(NO_KIT)?;
+        let from = next * BANK;
+        let key = |pad: usize| piano::name(kit.key_of(pad));
+        self.status = format!(
+            "Pads {} to {}   •   {} to {}",
+            from + 1,
+            from + BANK,
+            key(from),
+            key(from + BANK - 1)
+        );
+        Ok(())
     }
     /// The keys of the page in this place.
     pub fn board(&self, x: f32, y: f32, w: f32, h: f32) -> Board {
@@ -147,12 +172,16 @@ impl Studio {
             _ => (fits(w, PAD.0).clamp(4, 16), fits(h, PAD.1).clamp(2, 6)),
         };
         let scale = self.board_scale();
+        let from = self.pad_bank().unwrap_or(0) * BANK;
         let key = |col: usize, row: usize| -> i32 {
             let (col, row) = (col as i32, row as i32);
             match shape {
                 // A row is a fourth above the one below it.
                 Shape::Fourths => low + col + row * 5,
-                Shape::Kit => kit.map_or(low, |k| k.0.into()) + col + row * cols as i32,
+                Shape::Kit => {
+                    let n = col + row * cols as i32;
+                    kit.map_or(low + n, |k| k.key_of(from + n as usize).into())
+                }
                 _ => scale.nth(scale.index(low + i32::from(scale.root)) + col + row * 3),
             }
         };

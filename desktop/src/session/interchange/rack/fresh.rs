@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The settings that things got in the latest round. Exchange files count the
-//! parameters of a device, so these stand behind all that an earlier build
-//! wrote. The next round needs a list of its own behind this one.
+//! The settings that things got in the latest two rounds. Exchange files count
+//! the parameters of a device, so these stand behind all that an earlier build
+//! wrote. The next round needs a list of its own behind these.
 use super::*;
 use crate::{
     audio::{instruments, modular, modulation},
@@ -53,7 +53,8 @@ pub(super) fn fresh(p: &Param) -> bool {
                 sound::Kind::DelayPlus
                 | sound::Kind::DualDelay
                 | sound::Kind::PingPong
-                | sound::Kind::FourTap => kind.specs().len() - 1,
+                // "In time" behind it is of the round after that.
+                | sound::Kind::FourTap => kind.specs().len() - 2,
                 // Behind the shape of each of the first bands.
                 sound::Kind::EqPlus => kind.first() + 8,
                 // Behind the shaper of an earlier round.
@@ -64,4 +65,28 @@ pub(super) fn fresh(p: &Param) -> bool {
         _ => return false,
     };
     from.0 >= from.1
+}
+/// The round after that: how sweeps go by the song, loops in time, and the pads
+/// of a kit behind the first ones.
+pub(super) fn newer(p: &Param) -> bool {
+    match p.inmost() {
+        Param::Module { kind, param, .. } => {
+            let count = match kind {
+                sound::Kind::Chorus | sound::Kind::Flanger => 3,
+                sound::Kind::Phaser | sound::Kind::Tremolo => 1,
+                sound::Kind::Echo
+                | sound::Kind::DelayPlus
+                | sound::Kind::DualDelay
+                | sound::Kind::PingPong
+                | sound::Kind::FourTap => 1,
+                _ => return false,
+            };
+            *param as usize >= kind.specs().len() - count
+        }
+        Param::Patch { kind, id } => {
+            let at = kind.layout().find(id).and_then(|i| instruments::pad_at(*kind, i));
+            at.is_some_and(|(pad, _)| pad >= instruments::KNOWN)
+        }
+        _ => false,
+    }
 }

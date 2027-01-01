@@ -138,6 +138,7 @@ pub(super) fn trail(p: &[f32], points: usize, rate: Rate) -> (Vec<f32>, f32) {
         sources: [0.; 8],
         frame: 0,
         origin: 0.,
+        bar: [0., 4.],
         bpm: 120.,
         snap: true,
         jumped: true,

@@ -209,6 +209,13 @@ impl Tape {
         let n = d as usize;
         self.point(n, (d - n as f64) as f32, ch)
     }
+    /// The same after `behind` more writes, to the bit.
+    #[inline]
+    pub fn behind(&self, d: f64, behind: usize, ch: usize) -> f32 {
+        let d = d.clamp(3., self.longest() as f64 - behind as f64);
+        let n = d as usize;
+        self.point(n + behind, (d - n as f64) as f32, ch)
+    }
     #[inline]
     fn point(&self, n: usize, t: f32, ch: usize) -> f32 {
         let y = |k: usize| self.past(n + k - 2)[ch];

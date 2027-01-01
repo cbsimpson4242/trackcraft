@@ -502,6 +502,19 @@ impl Studio {
             r.chosen = c.chosen.contains(&n.id);
             r
         });
+        let texts = (0..p.remarks.len()).map(patch::Mark::Text);
+        let frames = (0..p.regions.len()).map(patch::Mark::Frame);
+        let marks: Vec<_> = texts.chain(frames).collect();
+        if !marks.is_empty() {
+            let all = room("patch marks", Role::List, "Texts and frames");
+            let here = c.mark.and_then(|m| marks.iter().position(|a| *a == m));
+            s.list(page, &all, marks.len(), here, |i| {
+                let name = say::line(&patch::mark_whole(p, marks[i]));
+                let mut r = Row::new(format!("patch mark {i}"), name, Way::Mark(marks[i]));
+                r.about = self.about(&help::Place::topic("page.modular"));
+                r
+            });
+        }
         if let Some(k) = c.panel {
             let part = match k.checked_sub(patch::SETTINGS.len()) {
                 None => patch::Part::Setting(k),
@@ -509,10 +522,8 @@ impl Studio {
             };
             return Some(Focus::Hit(Action::Patch(part)));
         }
-        if let Some(m) = c.mark {
-            let name = say::line(&patch::mark_text(p, m));
-            let place = help::Place::topic("page.modular");
-            return Some(self.tell_spot_of(s, "patch mark", name, &place));
+        if let Some(i) = c.mark.and_then(|m| marks.iter().position(|a| *a == m)) {
+            return Some(Focus::Key(format!("patch mark {i}")));
         }
         let Some(n) = c.focus.and_then(|id| p.node(id)) else {
             let name = match p.nodes.len() {
