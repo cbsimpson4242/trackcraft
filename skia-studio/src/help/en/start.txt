@@ -105,7 +105,7 @@ A synthesizer works the same way with a [device.HardwareSynth|hardware instrumen
 # guide.tempo
 title: Changing tempo and meter in a song
 see: page.tempo, page.time, page.stretch, page.automation, page.markers
-From one steady tempo to a song that slows down, speeds up and has a bar of another length. Stop recording and performing first; playback can go on.
+From one steady tempo to a song that slows down, speeds up and has a bar of another length. Stop recording first; playback can go on, and so can clips that you have launched.
 ## Set the first tempo
 Go to the start of the song with <transport.stop> and press <tempo.type>. Type a number such as 96 or 124.5, and confirm. As long as there is only one tempo, it holds for the whole song.
 ## Change it later on

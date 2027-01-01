@@ -421,7 +421,9 @@ impl Studio {
             },
             Sway(part) => self.help_sway(part),
             Action::Cell(_) => match self.inst().map(|s| s.page) {
-                Some(InstrumentPage::Pads | InstrumentPage::Mixer) => self.help_pad(a),
+                Some(
+                    InstrumentPage::Pads | InstrumentPage::Mixer | InstrumentPage::PadStretch,
+                ) => self.help_pad(a),
                 _ => page("page.sampler".into()),
             },
             Action::Sampler(sampler::Part::Strip(..)) => page("page.pads".into()),

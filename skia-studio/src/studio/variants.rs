@@ -99,7 +99,7 @@ impl Studio {
         let zones = self.inst()?.patch.zones.len();
         let chosen = self.midi.inst.zone;
         let to = match (page, self.hover) {
-            (Page::Pads | Page::Mixer, _) => {
+            (Page::Pads | Page::Mixer | Page::PadStretch, _) => {
                 let busy =
                     |t: &Target| matches!(t, Target::Join(j) if Joins::PadMore(pad).with(*j));
                 let e = &self.midi.inst;
@@ -109,14 +109,14 @@ impl Studio {
                     false => Joins::Pad(pad),
                 }
             }
-            (Page::Zones, Some(Action::Cell(i))) => Joins::Zone(i),
+            (Page::Zones | Page::ZoneStretch, Some(Action::Cell(i))) => Joins::Zone(i),
             (
                 Page::Map,
                 Some(Action::Sampler(
                     sampler::Part::Zone(i) | sampler::Part::Edge(i, _) | sampler::Part::Root(i),
                 )),
             ) => Joins::Zone(i as usize),
-            (Page::Wave | Page::Setup | Page::Slices, _) => Joins::Zone(chosen),
+            (Page::Wave | Page::Setup | Page::Slices | Page::ZoneStretch, _) => Joins::Zone(chosen),
             _ => return None,
         };
         match to {

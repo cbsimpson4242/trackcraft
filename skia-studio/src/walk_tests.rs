@@ -137,7 +137,14 @@ fn a_first_mix(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     let bus = Owner::Bus(s.folders[1].bus);
     let curve = |layer| auto::points(&s, bus, &Param::Volume.kind(layer)).unwrap_or_default();
     assert_eq!((curve(None).len(), curve(Some(Layer::Add)).len()), (1, 1));
-    let heard = render(&s).unwrap();
+    let heard = as_exported(home, &s);
+    // Two of them, one a little lower.
+    let loudest = heard.iter().fold(0f32, |m, x| m.max(x.abs()));
+    assert!((0.1..0.25).contains(&loudest), "{loudest}");
+}
+/// What a project sounds like, which is what the program has exported.
+fn as_exported(home: &Path, s: &Session) -> Vec<f32> {
+    let heard = render(s).unwrap();
     let all = std::fs::read_dir(home.join("Music/TrackCraft/Skia")).unwrap();
     let wav = |p: &PathBuf| p.extension().is_some_and(|e| e == "wav");
     let file = all.flatten().map(|f| f.path()).find(wav).expect("an export");
@@ -149,9 +156,41 @@ fn a_first_mix(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     let off = file.iter().zip(&heard).map(|(a, b)| (a - b).abs());
     // Apart from the noise of 24 bits.
     assert!(off.fold(0., f32::max) < 1e-6);
-    // Two of them, one a little lower.
-    let loudest = heard.iter().fold(0f32, |m, x| m.max(x.abs()));
-    assert!((0.1..0.25).contains(&loudest), "{loudest}");
+    heard
+}
+/// A clip goes into the launcher, a copy of it is launched, and what was played
+/// is printed into the arrangement.
+fn a_first_launch(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    press(&["F10", "i"]);
+    app.until("STEPS 1");
+    press(&["ctrl+d"]);
+    app.until("STATUS Slot duplicated");
+    press(&["ctrl+k", "p", "e", "r", "f", "o", "r", "m", "a", "n", "c", "e", "Return"]);
+    app.until("STATUS Print on stop");
+    press(&["Return"]);
+    app.until("STATUS Launching");
+    app.until("HALF 1");
+    app.until("HALF 0");
+    press(&["space"]);
+    app.until("STATUS Performance printed");
+    app.until("STEPS 3");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let lane = &s.tracks[0].lane;
+    let full = (0..4).filter(|j| lane.slot(*j).is_some());
+    assert_eq!(full.collect::<Vec<_>>(), [0, 1]);
+    // It went round, for longer than the clip is.
+    assert!(lane.clips.len() > 1 && s.end() > RATE as u64, "{:?}", lane.clips);
+    let heard = as_exported(home, &s);
+    let second = &heard[RATE as usize..];
+    let loudest = second.iter().fold(0f32, |m, x| m.max(x.abs()));
+    assert!((0.05..0.2).contains(&loudest), "{loudest}");
 }
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
@@ -192,6 +231,8 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             "Up" => 103,
             "Down" => 108,
             "2" => 3,
+            "space" => 57,
+            "F10" => 68,
             _ => {
                 let row = ROWS.iter().find_map(|(at, row)| Some(at + row.find(key)? as u32));
                 row.unwrap_or_else(|| panic!("no key {key}"))
@@ -268,4 +309,22 @@ fn a_folder_is_copied_and_automated_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&tone(home.path())));
     a_first_mix(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_slot_is_launched_and_printed_on_x11() {
+    let (Some(x), Some((home, _))) = (Xvfb::open("1500x950x24"), home()) else {
+        return;
+    };
+    let home = home.path();
+    let app = on_x(&x, home, Some(&tone(home)));
+    a_first_launch(home, app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_slot_is_launched_and_printed_on_wayland() {
+    let (Some(mut w), Some((home, _))) = (Sway::sized(1500, 950), home()) else {
+        return;
+    };
+    let (home, mut hand) = (home.path(), hand(&mut w));
+    let app = on_wayland(&w, home, Some(&tone(home)));
+    a_first_launch(home, app, |keys| by_hand(&mut hand, keys));
 }

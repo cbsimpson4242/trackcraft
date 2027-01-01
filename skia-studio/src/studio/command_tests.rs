@@ -1822,6 +1822,15 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
     a.open_modulators()?;
     a.refresh_tools(740.);
     look(&mut a);
+    // One to the level of a track may only turn it down.
+    let mut a = fresh()?;
+    a.sway_add(modulation::Kind::Lfo)?;
+    let owner = Owner::Track(a.now.track);
+    let from = a.now.session.tracks[a.now.track].lane.modulation.list[0].id;
+    modulation::assign(&mut a.now.session, owner, from, 0, &Param::Gain, 0.2)?;
+    a.open_modulators()?;
+    a.refresh_tools(740.);
+    look(&mut a);
     let dir = tempfile::tempdir()?;
     for i in 0..12 {
         std::fs::create_dir(dir.path().join(format!("{i}")))?;

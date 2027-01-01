@@ -163,7 +163,8 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
     p.set("more.layers", 1. + d.of(7) as f32);
     for i in 0..2 + d.of(6) {
         let mut z = Zone::new(format!("{i}"), d.of(2) as u16, 40_000, 40 + d.of(30) as u8);
-        z.way = d.pick(&Way::ALL);
+        // Zones that stretch as clips do come from `marks`.
+        z.way = d.pick(&Way::ALL[..5]);
         z.low = d.of(50) as u8;
         z.high = z.low.max(60 + d.of(60) as u8);
         z.repeat = d.one(2).then_some((8_000, 30_000));
@@ -181,6 +182,7 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
         ensure!(z.valid(), "a zone that cannot be");
         p.zones.push(z);
     }
+    marks::stretches(&mut p);
     Ok((p, bank))
 }
 fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
@@ -235,6 +237,7 @@ fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
             points,
         });
     }
+    out.retain(|c| !session::older::is_old(&c.param));
     out
 }
 
@@ -294,7 +297,10 @@ fn movers(
             // refused.
             let by = (d.real() - 0.5) * 0.6;
             let output = d.of(kind.outputs().len()) as u8;
-            let _ = modulation::assign(s, owner, id, output, &d.pick(&targets), by);
+            let to = d.pick(&targets);
+            if !session::older::is_old(&to) {
+                let _ = modulation::assign(s, owner, id, output, &to, by);
+            }
         }
     }
     Ok(())
@@ -1011,7 +1017,8 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         let g = Graph::new(&s, 0, false)?;
         let way = g.router.as_ref().map_or(0, |r| 1 + (r.lead > 0) as usize);
         ways[way] += 1;
-        keys[0] += g.routed as usize;
+        // What older projects had is played in `older_tests.rs`.
+        keys[0] += !g.routed as usize;
         keys[1] += g.sources.iter().any(|s| !s.synth.found().is_empty()) as usize;
         keys[2] += g.sources.iter().any(|s| s.rack.listens()) as usize;
         keys[3] += assert_same(&s, seed, LEN as usize / 3, 1)? as usize;

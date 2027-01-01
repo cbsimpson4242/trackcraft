@@ -2477,6 +2477,10 @@ impl Plan {
             // The audio of a clip ends with it.
             || t.lane.all_clips().any(Clip::rings)
     }
+    /// How the tempo runs under it.
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
     pub(crate) fn new(seq: &Sequence, swing: u8, play: Play, sections: Arc<[Section]>) -> Self {
         Self::leaning(seq, swing, (play, None), sections)
     }

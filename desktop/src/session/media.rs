@@ -4,11 +4,17 @@
 //! append-only scratch file, so rendering part of a clip again writes only that
 //! part, and earlier revisions keep reading what they always did. Projects
 //! still store each track as one plain WAV file.
-use super::*;
+use super::{
+    stretch::live::{Fresh, Haste, Live, Sort},
+    *,
+};
 use std::{
     os::unix::fs::FileExt,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
+
+mod peaks;
+pub use peaks::Peaks;
 
 /// What is said when a track has no room for more audio.
 pub(super) const LONG: &str = "A track holds up to 24 hours of audio";
@@ -67,14 +73,27 @@ struct Piece {
     len: u64,
     from: u64,
     file: Option<Arc<Scratch>>,
+    /// It lies where this is being written.
+    fresh: Option<Arc<Fresh>>,
 }
 impl Piece {
+    /// Who still writes it, and where it lies there.
+    fn pending(&self, at: u64) -> Option<(&Arc<Fresh>, u64)> {
+        let fresh = self.fresh.as_ref().filter(|f| !f.done())?;
+        Some((fresh, self.from + at - self.at - fresh.first()))
+    }
     fn follows(&self, next: &Piece) -> bool {
         let same = match (&self.file, &next.file) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
+        let same = same
+            && match (&self.fresh, &next.fresh) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
         same && self.from + self.len == next.from
     }
 }
@@ -103,6 +122,7 @@ impl Media {
                 len: self.frames,
                 from: 0,
                 file: None,
+                fresh: None,
             },
         }
     }
@@ -111,11 +131,71 @@ impl Media {
         let found = wave::open(&self.path)?;
         let whole = self.layout.base.as_ref().map_or(self.frames, |b| b.frames);
         ensure!(found.frames == whole, "Source audio changed on disk");
+        let pieces = self.layout.pieces.clone();
         Ok(Reader {
             frames: self.frames,
-            pieces: self.layout.pieces.clone(),
+            fresh: pieces.iter().any(|p| p.fresh.is_some()),
+            pieces,
             ..Reader::plain(found)
         })
+    }
+    /// Have all audio between two frames written, if some of it still is not.
+    pub(super) fn settle_range(&self, from: u64, to: u64) -> Result<()> {
+        let pieces = self.layout.pieces.iter();
+        for p in pieces.filter(|p| p.at < to && p.at + p.len > from) {
+            let (a, b) = (from.max(p.at), to.min(p.at + p.len));
+            if let Some((fresh, at)) = p.pending(a) {
+                fresh.settle(at, at + b - a)?;
+            }
+        }
+        Ok(())
+    }
+    /// The same for all of it. Its peaks are true then.
+    pub(super) fn settle(&self) -> Result<()> {
+        self.settle_range(0, self.frames)?;
+        self.look_again();
+        Ok(())
+    }
+    /// Whether some of its audio is still being written.
+    pub fn pending(&self) -> bool {
+        let mut pieces = self.layout.pieces.iter();
+        pieces.any(|p| {
+            let fresh = p.pending(p.at);
+            fresh.is_some_and(|(f, at)| !f.written(at, at + p.len))
+        })
+    }
+    /// Find the true peaks once all is written.
+    pub(super) fn look_again(&self) {
+        if !self.peaks.exact() && !self.pending() {
+            // Without them those of the source stay.
+            if let Ok((all, true)) = self.summary(self) {
+                self.peaks.set(all);
+            }
+        }
+    }
+    /// The audio up to a frame, for whoever only reads it.
+    pub(super) fn view(&self, to: u64) -> Result<Arc<Self>> {
+        let mut pieces = self.layout.pieces.clone();
+        pieces.retain(|p| p.at < to);
+        for p in &mut pieces {
+            p.fresh = None;
+        }
+        let base = self.layout.base.as_ref().map_or(self.frames, |b| b.frames);
+        ensure!(to <= self.frames, "Choose audio to stretch");
+        Ok(Arc::new(Media {
+            path: self.path.clone(),
+            rate: self.rate,
+            frames: pieces.last().map_or(self.frames, |p| p.at + p.len),
+            bytes: self.bytes,
+            peaks: Peaks::default(),
+            layout: Layout {
+                base: self.layout.base.clone(),
+                pieces,
+            },
+            _scratch: None,
+            loaded: Default::default(),
+        }))
+        .inspect(|m| debug_assert!(!m.layout.pieces.is_empty() || m.frames == base))
     }
     /// Interleaved stereo frames.
     pub fn samples(&self, from: u64, len: u64) -> Result<Vec<f32>> {
@@ -128,6 +208,7 @@ impl Media {
         if self.layout.pieces.is_empty() {
             return Ok(io::copy(&mut File::open(&self.path)?, out)?);
         }
+        self.settle()?;
         let mut reader = self.reader()?;
         let head = header(self.frames)?;
         let mut out = BufWriter::with_capacity(1 << 18, out);
@@ -148,6 +229,7 @@ impl Media {
     }
     /// Write the first `keep` frames to a file that goes on behind them.
     pub(super) fn copy(&self, keep: u64, out: &mut wave::Writer) -> Result<()> {
+        self.settle()?;
         let mut reader = self.reader()?;
         let mut block = vec![0f32; 1 << 15];
         for at in (0..keep).step_by(block.len() / 2) {
@@ -216,6 +298,10 @@ pub struct Reader {
     data: u64,
     frames: u64,
     pieces: Vec<Piece>,
+    /// Some of it may still be written.
+    fresh: bool,
+    /// What plays that as it goes.
+    live: Option<Box<Live>>,
     /// Frames already fetched, from frame `at` on.
     at: u64,
     ahead: Vec<f32>,
@@ -228,9 +314,74 @@ impl Reader {
             data: found.data,
             frames: found.frames,
             pieces: vec![],
+            fresh: false,
+            live: None,
             at: 0,
             ahead: Vec::with_capacity(AHEAD * 2),
         }
+    }
+    /// Play what is not written yet instead of waiting for it. Everything that
+    /// takes is made here.
+    pub fn play_live(&mut self, haste: &Haste) -> Result<()> {
+        let mut all: Vec<Arc<Fresh>> = vec![];
+        for (fresh, _) in self.pieces.iter().filter_map(|p| p.pending(p.at)) {
+            if !all.iter().any(|f| Arc::ptr_eq(f, fresh)) {
+                all.push(fresh.clone());
+            }
+        }
+        self.live = match all.is_empty() {
+            true => None,
+            false => Some(Box::new(Live::new(all, haste.clone())?)),
+        };
+        Ok(())
+    }
+    /// Whether it may have to make some of what it reads.
+    pub fn waits(&self) -> bool {
+        self.live.is_some()
+    }
+    /// Frame `at` will be read in so many frames.
+    pub fn expect(&mut self, at: u64, far: u64) -> Result<()> {
+        let i = self.pieces.partition_point(|p| p.at <= at);
+        let fresh = i.checked_sub(1).and_then(|i| self.pieces[i].pending(at));
+        match (fresh, &mut self.live) {
+            (Some((fresh, at)), Some(live)) => live.expect(fresh, at, far),
+            _ => Ok(()),
+        }
+    }
+    /// Make what is needed to go on from frame `at`, however long that takes.
+    pub fn prepare(&mut self, at: u64) -> Result<()> {
+        let i = self.pieces.partition_point(|p| p.at <= at);
+        let fresh = i.checked_sub(1).and_then(|i| self.pieces[i].pending(at));
+        match (fresh, &mut self.live) {
+            (Some((fresh, at)), Some(live)) => live.prepare(fresh, at),
+            _ => Ok(()),
+        }
+    }
+    /// `read` where some of it may not be written yet.
+    fn read_fresh(&mut self, mut at: u64, mut out: &mut [f32]) -> Result<()> {
+        while !out.is_empty() {
+            let i = self.pieces.partition_point(|p| p.at <= at);
+            let Some(p) = i.checked_sub(1).map(|i| &self.pieces[i]) else {
+                bail!("Read past the end of the audio");
+            };
+            let n = (p.at + p.len - at).min(out.len() as u64 / 2);
+            let (part, rest) = out.split_at_mut(n as usize * 2);
+            match (p.pending(at), &mut self.live) {
+                (Some((fresh, from)), Some(live)) => live.read(fresh, from, part, at)?,
+                (Some((fresh, from)), None) => {
+                    fresh.settle(from, from + n)?;
+                    fresh.read(from, part)?;
+                }
+                (None, _) => {
+                    self.read_ahead(at, part, n)?;
+                    if let Some(live) = &mut self.live {
+                        live.join(at, Sort::True, part);
+                    }
+                }
+            }
+            (out, at) = (rest, at + n);
+        }
+        Ok(())
     }
     /// The file that holds a frame, its byte, and how many frames follow it.
     fn place(&self, at: u64) -> (&File, u64, u64) {
@@ -260,12 +411,20 @@ impl Reader {
         Ok(())
     }
     /// Fill `out` with interleaved frames from `at` on.
-    pub fn read(&mut self, mut at: u64, mut out: &mut [f32]) -> Result<()> {
+    pub fn read(&mut self, at: u64, out: &mut [f32]) -> Result<()> {
         ensure!(
             at.checked_add(out.len() as u64 / 2)
                 .is_some_and(|end| end <= self.frames),
             "Read past the end of the audio"
         );
+        match self.fresh {
+            true => self.read_fresh(at, out),
+            false => self.read_ahead(at, out, self.frames - at),
+        }
+    }
+    /// The same where `left` frames from there on are written.
+    fn read_ahead(&mut self, mut at: u64, mut out: &mut [f32], left: u64) -> Result<()> {
+        let end = at + left;
         while !out.is_empty() {
             let have = self.at..self.at + self.ahead.len() as u64 / 2;
             if have.contains(&at) {
@@ -277,7 +436,7 @@ impl Reader {
             } else if out.len() >= AHEAD * 2 {
                 return self.fetch(at, out);
             } else {
-                let n = (self.frames - at).min(AHEAD as u64) as usize * 2;
+                let n = (end - at).min(AHEAD as u64) as usize * 2;
                 let mut ahead = std::mem::take(&mut self.ahead);
                 ahead.resize(n, 0.);
                 let done = self.fetch(at, &mut ahead);
@@ -301,6 +460,31 @@ pub(super) struct Slot {
     len: u64,
 }
 impl Slot {
+    /// Its first frame in the file.
+    pub fn first(&self) -> u64 {
+        self.from
+    }
+    /// Frames that have been written.
+    pub fn read(&self, at: u64, mut out: &mut [f32]) -> Result<()> {
+        ensure!(
+            at + out.len() as u64 / 2 <= self.len,
+            "Read past the end of the audio"
+        );
+        let mut byte = (self.from + at) * 8;
+        let mut bytes = [0u8; 1 << 13];
+        while !out.is_empty() {
+            let n = out.len().min(bytes.len() / 4);
+            let bytes = &mut bytes[..n * 4];
+            let file = &self.file.file;
+            file.read_exact_at(bytes, byte).context("Truncated audio")?;
+            let (part, rest) = out.split_at_mut(n);
+            for (x, b) in part.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                *x = f32::from_le_bytes(*b);
+            }
+            (out, byte) = (rest, byte + n as u64 * 4);
+        }
+        Ok(())
+    }
     /// Fill it with silence.
     pub fn rest(&self) -> Result<()> {
         let none = vec![0f32; self.len.min(1 << 14) as usize * 2];
@@ -363,7 +547,13 @@ impl Build {
     pub fn frames(&self) -> u64 {
         self.frames
     }
-    fn push(&mut self, len: u64, from: u64, file: Option<Arc<Scratch>>) {
+    fn push(
+        &mut self,
+        len: u64,
+        from: u64,
+        file: Option<Arc<Scratch>>,
+        fresh: Option<Arc<Fresh>>,
+    ) {
         if len == 0 {
             return;
         }
@@ -372,6 +562,7 @@ impl Build {
             len,
             from,
             file,
+            fresh: fresh.filter(|f| !f.done()),
         };
         self.frames += len;
         match self.pieces.last_mut() {
@@ -387,7 +578,7 @@ impl Build {
             let p = old.piece(from);
             let skip = from - p.at;
             let n = (p.len - skip).min(end - from);
-            self.push(n, p.from + skip, p.file);
+            self.push(n, p.from + skip, p.file, p.fresh);
             from += n;
         }
     }
@@ -397,7 +588,7 @@ impl Build {
         ensure!(from + len <= frames, "Truncated take");
         // Later renders go behind it.
         tape.0.len.fetch_max(frames, Relaxed);
-        self.push(len, from, Some(tape.0.clone()));
+        self.push(len, from, Some(tape.0.clone()), None);
         Ok(())
     }
     /// Go on with `len` frames that are written later.
@@ -407,8 +598,21 @@ impl Build {
             None => self.scratch.insert(Scratch::new()?).clone(),
         };
         let from = file.len.fetch_add(len, Relaxed);
-        self.push(len, from, Some(file.clone()));
+        self.push(len, from, Some(file.clone()), None);
         Ok(Slot { file, from, len })
+    }
+    /// A place for `len` frames that `settle` or others write later. They come
+    /// in with `place`.
+    pub fn aside(&mut self, len: u64) -> Result<Slot> {
+        let (frames, pieces) = (self.frames, self.pieces.clone());
+        let slot = self.reserve(len);
+        (self.frames, self.pieces) = (frames, pieces);
+        slot
+    }
+    /// Go on with `len` frames from `at` on of what is being written.
+    pub fn place(&mut self, fresh: &Arc<Fresh>, slot: &Slot, at: u64, len: u64) {
+        let file = Some(slot.file.clone());
+        self.push(len, slot.from + at, file, Some(fresh.clone()));
     }
     /// Call once every reserved part is written.
     pub fn finish(self) -> Result<Media> {
@@ -445,7 +649,7 @@ impl Build {
             rate: base.rate,
             frames: self.frames,
             bytes: header(self.frames)?.len() as u64 + self.frames * 8,
-            peaks: vec![],
+            peaks: Peaks::default(),
             layout: Layout {
                 base: Some(base),
                 pieces: self.pieces,
@@ -453,14 +657,21 @@ impl Build {
             _scratch: None,
             loaded: Default::default(),
         };
-        out.peaks = out.summary(&self.old)?;
+        let (peaks, exact) = out.summary(&self.old)?;
+        out.peaks = match exact {
+            true => peaks.into(),
+            false => Peaks::rough(peaks),
+        };
         Ok(out)
     }
 }
 impl Media {
     /// Peaks of the whole audio. Bins that read the same places in `old` keep
-    /// their values, so a small change costs little.
-    fn summary(&self, old: &Media) -> Result<Vec<f32>> {
+    /// their values, so a small change costs little. Also tells whether all of
+    /// them are true, which they are not where audio is still being written.
+    fn summary(&self, old: &Media) -> Result<(Vec<f32>, bool)> {
+        let trusted = old.peaks.exact();
+        let mut exact = true;
         let mut reader = self.reader()?;
         let mut block = vec![0f32; PEAK * 2];
         let mut peaks = Vec::with_capacity(self.frames.div_ceil(PEAK as u64) as usize);
@@ -477,7 +688,9 @@ impl Media {
                     (None, None) => true,
                     _ => false,
                 };
-                if file && x == y {
+                let known = trusted || a.fresh.is_none() && b.fresh.is_none();
+                let open = a.pending(at).is_some_and(|(f, x)| !f.written(x, x + a.at + a.len - at));
+                if file && x == y && known && !open {
                     same = (a.at + a.len).min(b.at + b.len) - at;
                 }
             }
@@ -488,12 +701,30 @@ impl Media {
                 at += bins * PEAK as u64;
                 continue;
             }
+            // Of every piece in this window, where some of it is missing.
+            let (mut from, mut most, mut open) = (at, 0f32, false);
+            while from < at + len {
+                let p = self.piece(from);
+                let to = (p.at + p.len).min(at + len);
+                let open_here = p.pending(from);
+                if let Some((fresh, x)) = open_here.filter(|(f, x)| !f.written(*x, x + to - from)) {
+                    most = most.max(fresh.guess(x, x + to - from));
+                    open = true;
+                }
+                from = to;
+            }
+            if open {
+                peaks.push(most);
+                exact = false;
+                at += len;
+                continue;
+            }
             let block = &mut block[..len as usize * 2];
             reader.read(at, block)?;
             peaks.push(block.iter().fold(0f32, |p, x| p.max(x.abs())));
             at += len;
         }
-        Ok(peaks)
+        Ok((peaks, exact))
     }
 }
 

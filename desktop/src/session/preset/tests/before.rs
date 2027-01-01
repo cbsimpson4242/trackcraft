@@ -48,7 +48,7 @@ fn placed(c: &Content) -> Session {
 /// Every setting with what it shows.
 fn told(s: &Session) -> Vec<(String, String)> {
     let at = Owner::Track(s.tracks.len() - 1);
-    let all = auto::list(s, at);
+    let all = auto::every(s, at);
     let one = |p: &Param| {
         let i = auto::info(s, at, p)?;
         Some((i.label(), i.scale.show(auto::read(s, at, p)?)))

@@ -2,6 +2,7 @@
 //! What a preset holds: devices, a whole track, a clip, the notes of a drum
 //! clip, the shape of a curve, or a wavetable.
 use super::{
+    super::stretch::Progress,
     rack::{similar, Freight},
     whole::Whole,
     wire, *,
@@ -167,6 +168,14 @@ impl ClipSound {
     /// these need, and with its loop and its curves. Its takes stay behind, and
     /// what it plays of them comes along. It is linked to nothing.
     pub fn of(s: &Session, track: usize, c: &Clip) -> Result<Self> {
+        Self::taken(s, track, c, false)
+    }
+    /// The same for a session that is only heard, see `Session::hear_clip`. It
+    /// shares the audio of the track, with what is still being written.
+    pub fn to_hear(s: &Session, track: usize, c: &Clip) -> Result<Self> {
+        Self::taken(s, track, c, true)
+    }
+    fn taken(s: &Session, track: usize, c: &Clip, hear: bool) -> Result<Self> {
         let t = s.tracks.get(track).context("Select a clip")?;
         ensure!(!c.is_blank() && c.len > 0, "Select a clip");
         if let Some(why) = s.played(t).filter(|_| !t.takes_notes()) {
@@ -193,6 +202,18 @@ impl ClipSound {
         clip.takes = None;
         clip.audio = false;
         let own = t.media_of(c);
+        // On a track with notes it would be copied as a whole further on.
+        if hear && !t.takes_notes() {
+            clip.start = 0;
+            return Ok(Self {
+                clip,
+                slot,
+                swing: 0,
+                bpm: s.bpm_at(c.start),
+                matter: Matter::Audio(own.clone()),
+                rack,
+            });
+        }
         let mut used = vec![];
         clip.pieces().iter().for_each(|e| wanted(e, &mut used));
         used.iter_mut().for_each(|r| r.1 = r.1.min(own.frames));
@@ -867,6 +888,23 @@ impl Session {
     /// along with the devices it had. Returns its track, and its number there
     /// unless it is in a slot.
     pub fn put_clip(&mut self, c: &ClipSound, to: Spot) -> Result<(usize, Option<usize>, Done)> {
+        self.place_clip(c, to, false)
+    }
+    /// The same in a session that is only heard and never kept. Its audio is not
+    /// copied, and what is stretched to the tempo here is written while it plays.
+    pub fn hear_clip(&mut self, c: &ClipSound, to: Spot) -> Result<(usize, Option<usize>, Done)> {
+        self.place_clip(c, to, true)
+    }
+    fn place_clip(
+        &mut self,
+        c: &ClipSound,
+        to: Spot,
+        hear: bool,
+    ) -> Result<(usize, Option<usize>, Done)> {
+        let progress = &match hear {
+            true => Progress::later(),
+            false => Progress::default(),
+        };
         let from = c.track(c.name().into())?;
         let (track, at) = match to {
             Spot::Song(track, at) => (track, at),
@@ -922,7 +960,15 @@ impl Session {
             _ => own.clone(),
         };
         let bpm = self.pace();
-        let mut clip = self.tracks[track].lay(&from, &own, bpm)?;
+        let t = &mut self.tracks[track];
+        let bare = !t.takes_notes() && t.lane.all_clips().all(Clip::is_blank);
+        let mut clip = match hear && bare && !from.takes_notes() {
+            true => {
+                t.media = from.media.clone();
+                own.unprinted()
+            }
+            false => t.lay(&from, &own, bpm)?,
+        };
         clip.start = at;
         // Curves find the settings they move on this track.
         let known = automation::every(self, Owner::Track(track));
@@ -947,14 +993,15 @@ impl Session {
                 l.clips.retain(|c| !c.is_blank());
                 l.clips.push(clip);
                 let at = l.clips.len() - 1;
-                self.refit_here(track, at)?;
-                self.refit_events(track, &Default::default())?;
+                self.refit_here(track, at, progress)?;
+                self.refit_events(track, progress)?;
                 Some(at)
             }
             Spot::Slot(_, slot) => {
                 // It is worked on as if it lay in the arrangement.
                 self.tracks[track].lane.clips.push(clip);
-                let done = self.refit_here(track, self.tracks[track].lane.clips.len() - 1);
+                let last = self.tracks[track].lane.clips.len() - 1;
+                let done = self.refit_here(track, last, progress);
                 let clip = self.tracks[track]
                     .lane
                     .clips

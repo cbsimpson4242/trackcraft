@@ -1380,8 +1380,6 @@ pub(super) fn key_list(
     (close, ids): (Action, [&str; 2]),
     (x, w, y, h): (f32, f32, f32, f32),
 ) {
-    let columns = if w >= 1150. { 4 } else { 3 };
-    let count = all.len().div_ceil(columns);
     d.bezel(x + 12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
     d.bold(x + 24., y + 18., 11., title, TEXT);
     let map = &v.desk.map;
@@ -1390,15 +1388,50 @@ pub(super) fn key_list(
         k => format!("{} closes this list", k.replace(", ", " or ")),
     };
     d.right(x + w - 24., y + 18., 11., &leave, MID);
-    let row = ((h - 40.) / count as f32).min(22.);
-    let size = if row >= 14. { 11. } else { 10. };
-    let cw = (w - 48.) / columns as f32;
     let keys: Vec<_> = all.iter().map(|(ids, _)| map.labels(ids)).collect();
-    for (c, (keys, rows)) in keys.chunks(count).zip(all.chunks(count)).enumerate() {
-        let x = x + 24. + c as f32 * cw;
-        // Each column is as wide as its own keys need.
-        let widest = keys.iter().map(|k| d.measure(k, size)).fold(60., f32::max);
-        let lead = widest.min(cw * 0.55) + 10.;
+    let room = w - 48.;
+    // So many columns: how many lines each has, how high those are, how large
+    // the text, and what the keys and what the words of each need, with a gap
+    // after both. A line without keys has all of its column.
+    let plan = |columns: usize| {
+        let count = all.len().div_ceil(columns);
+        let row = ((h - 40.) / count as f32).min(22.);
+        let size = if row >= 14. { 11. } else { 10. };
+        let wide = |t: &str| d.measure(t, size) + 10.;
+        let columns = keys.chunks(count).zip(all.chunks(count));
+        let needs = columns.map(|(keys, rows)| {
+            let lead = keys.iter().map(|k| wide(k)).fold(70., f32::max);
+            let need = |(ids, label): &Line| match ids.is_empty() {
+                true => wide(label) - lead,
+                false => wide(label),
+            };
+            (lead, rows.iter().map(need).fold(0., f32::max))
+        });
+        (count, row, size, needs.collect::<Vec<(f32, f32)>>())
+    };
+    let sum = |needs: &[(f32, f32)]| needs.iter().map(|(a, b)| a + b).sum::<f32>();
+    // As many as there is room for, unless the lines get too low.
+    let most = if w >= 1150. { 4 } else { 3 };
+    let fewer = (1..=most).rev().map(plan);
+    let best = fewer.take_while(|p| p.1 >= 12.).find(|p| sum(&p.3) <= room);
+    let (count, row, size, needs) = best.unwrap_or_else(|| plan(most));
+    let columns = needs.len() as f32;
+    let even = room / columns;
+    // Columns are as wide as each other if everything fits into them, and else
+    // as wide as they need to be.
+    let spare = match needs.iter().all(|(a, b)| a + b <= even) {
+        true => None,
+        false => Some((room - sum(&needs)) / columns),
+    };
+    let mut left = x + 24.;
+    for ((keys, rows), (lead, words)) in keys.chunks(count).zip(all.chunks(count)).zip(needs) {
+        // Keys that somebody chose can be longer than there is room for.
+        let cw = spare.map_or(even, |s| match s >= 0. {
+            true => lead + words + s,
+            false => even,
+        });
+        let lead = lead.min((cw - words).max(cw * 0.55));
+        let x = left;
         for (n, (keys, (ids, label))) in keys.iter().zip(rows).enumerate() {
             let cy = y + 30. + (n as f32 + 0.5) * row;
             if ids.is_empty() {
@@ -1411,9 +1444,10 @@ pub(super) fn key_list(
                 k => (fit(d, k, size, lead - 8.), TEXT),
             };
             d.text(x, cy, size, &keys, ink);
-            let label = fit(d, label, size, cw - lead - 10.);
+            let label = fit(d, label, size, cw - lead - 8.);
             d.text(x + lead, cy, size, &label, MID);
         }
+        left += cw;
     }
     d.hit(close, x + 12., y + 6., w - 24., h - 12.);
 }

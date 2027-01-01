@@ -10,7 +10,7 @@ use super::{
 use crate::{
     audio::{
         curves,
-        instruments::{MAX_VOICES, MAX_ZONES},
+        instruments::{stretched, MAX_VOICES, MAX_ZONES},
         io, modular,
         modulation::{self, kinds},
         routing::{MAX_BUSES, MAX_SENDS},
@@ -21,6 +21,7 @@ use crate::{
         carried, folders,
         notefx::{self, nest, rows, Operators},
         range::Info,
+        stretch::Style,
         MAX_FRAMES, MAX_TRACKS, RATE,
     },
     studio::{browser, history, keymap, pins, projects, tools::spray, windows},
@@ -91,6 +92,13 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
             MAX_VOICES,
         ),
         ("page.sampler", "up to # zones", MAX_ZONES),
+        ("sampler-mode.Stretched", "up to # of these voices", stretched::VOICES),
+        ("sampler-mode.Stretched", "up to # steps", stretched::TEMPOS),
+        (
+            "sampler-mode.Stretched",
+            "in the mode Stretch counts as #",
+            Style::fresh().weight().into(),
+        ),
         ("page.notefx", "up to # of them", notefx::MAX_DEVICES),
         ("page.folders", "up to # folders", folders::MAX_FOLDERS),
         ("panel.curves", "up to # points", curves::MOST),

@@ -27,7 +27,8 @@ fn drums(model: usize) -> instruments::Patch {
 pub(super) fn sampled(way: usize) -> Result<session::Track> {
     use instruments::{Kind as I, Patch, Way, Zone};
     let mut p = Patch::new(I::Sampler);
-    p.zones = Way::ALL
+    // The last way of all is added by `marks`.
+    p.zones = Way::ALL[..5]
         .iter()
         .enumerate()
         .map(|(i, w)| {
@@ -38,7 +39,7 @@ pub(super) fn sampled(way: usize) -> Result<session::Track> {
             z
         })
         .collect();
-    p.zones.rotate_left(way % Way::ALL.len());
+    p.zones.rotate_left(way % 5);
     let tone = |i: usize| (i as f32 * 0.031).xsin() * 0.4 * (1. - (i % 12_000) as f32 / 12_000.);
     let bank = vec![session::bank::keep(
         &(0..48_000).map(tone).collect::<Vec<_>>(),
@@ -232,6 +233,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     marks::lilts(&mut Dice::new(16_000 + n as u64), &mut s)?;
     marks::ranges(&mut Dice::new(15_000 + n as u64), &mut s)?;
     marks::keys(&mut Dice::new(17_000 + n as u64), &mut s)?;
+    marks::stretched_zone(n, &mut s.tracks[first]);
     if n > 0 {
         winds(d, &mut s)?;
     }
@@ -287,7 +289,10 @@ pub(super) fn mover(
             continue;
         }
         let by = (d.real() - 0.5) * 0.5;
-        let _ = modulation::assign(s, owner, id, (n % outs) as u8, &d.pick(list), by);
+        let to = d.pick(list);
+        if !session::older::is_old(&to) {
+            let _ = modulation::assign(s, owner, id, (n % outs) as u8, &to, by);
+        }
     }
     Ok(())
 }
