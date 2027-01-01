@@ -46,7 +46,7 @@ fn draw(a: &mut Studio, w: f32, h: f32) -> Result<()> {
     Ok(())
 }
 /// A studio with a track of notes and nothing on it, and its list open.
-fn studio() -> Result<Studio> {
+pub(super) fn studio() -> Result<Studio> {
     thread_local!(static DEMO: std::cell::RefCell<Option<Session>> = const { std::cell::RefCell::new(None) });
     let mut s = DEMO.with_borrow_mut(|demo| {
         if demo.is_none() {

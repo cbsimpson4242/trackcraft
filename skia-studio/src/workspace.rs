@@ -383,6 +383,7 @@ fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
     }
     #[cfg(test)]
     crate::paint::marks::short(label, &short);
+    crate::paint::words::short(label, &short);
     short
 }
 #[cfg_attr(test, track_caller)]
@@ -850,6 +851,9 @@ fn control(
     d.center(cx + r * 0.98, cy + r * 1.2, 10., ends.1, DIM);
     let y = cy + r * 1.28 + 11.;
     let rim = if hot > 0. { FAINT } else { RULE };
+    if v.studio.plain_focus() == Some(a) {
+        d.bezel(cx - 39., y - 3., 78., 26., 5., TEXT, WELL);
+    }
     d.bezel(cx - 36., y, 72., 20., 4., rim, WELL);
     d.center(cx, y + 10., 11., readout, TEXT);
     d.hit(

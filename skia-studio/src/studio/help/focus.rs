@@ -150,6 +150,9 @@ impl Studio {
             let row = self.inspector.at;
             return Some(Action::Inspect(inspector::Part::Row(row)));
         }
+        if let Some(a) = self.plain_focus() {
+            return Some(a);
+        }
         if self.arrange.focus {
             if self.help_within().is_some() {
                 return None;

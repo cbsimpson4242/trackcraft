@@ -66,7 +66,7 @@ pub fn texts(all: &[Mark]) -> Vec<Seen> {
 }
 /// The words of a text, as they are said.
 pub fn words(text: &str) -> Vec<String> {
-    let text = say::line(&say::value(text)).replace('−', "-");
+    let text = say::line(&say::value(&text.replace('−', "-")));
     text.split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '-' | '%' | '#' | '\''))
         .map(|w| w.trim_matches(['.', '\'']).trim_end_matches('-').to_lowercase())
         .filter(|w| !w.is_empty())
@@ -113,6 +113,12 @@ fn path(t: &Tree, mut i: usize) -> String {
     all.split_first().map_or(String::new(), |(_, rest)| rest.join(" > "))
 }
 
+impl Studio {
+    /// Draw from now on as if somebody listened.
+    pub fn access_listen(&mut self) {
+        self.access.reading = true;
+    }
+}
 /// Looks at one window after it was drawn.
 pub struct Judge {
     sheet: Sheet,
@@ -179,6 +185,11 @@ impl Judge {
             };
             let under = met.iter().rev().filter(|m| on(&m.hit)).filter_map(|m| m.node);
             let under: Vec<usize> = under.collect();
+            // The first letter of a word of its name stands for it on a button.
+            let sign = |i: usize| super::words::stands_for(&s.text, &t.nodes[i].name);
+            if under.first().is_some_and(|i| sign(*i)) {
+                continue;
+            }
             if under.iter().any(|i| knows(*i, &own)) || nodes.iter().any(|i| knows(*i, &own)) {
                 continue;
             }
@@ -215,9 +226,13 @@ impl Judge {
                     c.role == d.role && c.name == d.name && c.value == d.value
                 };
                 let other = n.children[..k].iter().find(same);
-                let row = matches!(t.nodes[*c].role, Role::ListItem | Role::TreeItem);
+                let row = matches!(t.nodes[*c].role, Role::ListItem | Role::TreeItem | Role::Cell);
+                // A readout may well show the same twice.
+                let row = row || t.nodes[*c].role == Role::Label;
                 if other.is_some() && !row {
-                    say(format!("told twice: {:?}", t.nodes[*c].role), path(t, *c));
+                    let at = [other, Some(c)].map(|i| i.and_then(|i| t.nodes[*i].area));
+                    let what = format!("{} at {at:?}", path(t, *c));
+                    say(format!("told twice: {:?}", t.nodes[*c].role), what);
                 }
             }
             self.order(i, &mut say);
@@ -227,7 +242,14 @@ impl Judge {
     /// What comes later is not above or beside what came before.
     fn order(&self, i: usize, say: &mut impl FnMut(String, String)) {
         let t = &self.sheet.tree;
-        let placed = |i: &usize| t.nodes[*i].area.map(|a| (*i, a));
+        // A list goes by its own order: a bank of pads begins in its lowest
+        // row, and a ring at its top.
+        if matches!(t.nodes[i].role, Role::List | Role::Tree | Role::Table) {
+            return;
+        }
+        // What lies over the rest is told after it.
+        let over = |i: &usize| t.nodes[*i].role == Role::Dialog;
+        let placed = |i: &usize| t.nodes[*i].area.filter(|_| !over(i)).map(|a| (*i, a));
         let kids: Vec<_> = t.nodes[i].children.iter().filter_map(placed).collect();
         for (k, (a, x)) in kids.iter().enumerate() {
             for (b, y) in kids.iter().skip(k + 1) {

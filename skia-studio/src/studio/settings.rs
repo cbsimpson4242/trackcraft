@@ -139,6 +139,14 @@ choices! {
     }
 }
 choices! {
+    /// What a screen reader is told of by itself.
+    Says {
+        #[default] All "Everything",
+        Main "What matters",
+        Errors "Errors",
+    }
+}
+choices! {
     /// Where the help panel goes.
     Side {
         #[default] Free "Opposite",
@@ -264,6 +272,7 @@ pub struct Settings {
     /// and whether the tour was taken or declined.
     pub hints: Hints,
     pub reader: Reader,
+    pub says: Says,
     pub help_side: Side,
     pub help_width: u16,
     pub language: String,
@@ -335,6 +344,7 @@ impl Default for Settings {
             octaves: 4,
             hints: Default::default(),
             reader: Default::default(),
+            says: Default::default(),
             help_side: Default::default(),
             help_width: help::WIDTH,
             language: String::new(),
@@ -744,6 +754,7 @@ impl Studio {
                 s.reader != Reader::Off,
             ),
             tool("Screen reader", "Listening", self.access_line(), false),
+            tool("Screen reader", "Says", s.says.name(), s.says != Says::All),
             tool("Playing notes", "Computer keys", key("keys.piano"), play.on),
             tool("Playing notes", "Octave", play.octave_name(), false),
             tool("Playing notes", "Velocity", play.velocity, false),
@@ -849,6 +860,7 @@ impl Studio {
             (_, "Network control") => return self.perform(commands::index("go.network")),
             (_, "Hints") => self.prefer(|s| s.hints.step(d)),
             ("Screen reader", "Support") => self.prefer(|s| s.reader.step(d)),
+            ("Screen reader", "Says") => self.prefer(|s| s.says.step(d)),
             (_, "Listening") => return self.access_help(),
             (_, "Help panel") => self.prefer(|s| s.help_side.step(d)),
             (_, "Language") => return self.language_step(d),

@@ -42,6 +42,18 @@ impl Studio {
     pub(in crate::studio) fn shown_over(&self, w: usize) -> Vec<Hit> {
         self.windows.list[w].over.clone()
     }
+    /// Whether a pane shows a page, below the arrangement or alone.
+    pub(in crate::studio) fn shown_page(&self, w: usize, p: usize) -> bool {
+        let pane = &self.windows.list[w].panes[p];
+        !pane.rect.folded && pane.show != Show::Upper && !self.layout.mixing()
+    }
+    pub(in crate::studio) fn shown_high(&self, w: usize) -> f32 {
+        self.windows.list[w].size.1
+    }
+    /// What is written in a window, as far as it can be seen.
+    pub(in crate::studio) fn shown_words(&self, w: usize) -> Vec<crate::paint::words::Word> {
+        self.windows.list[w].words.words()
+    }
     /// The keys go to a pane, as with a click into it.
     pub(in crate::studio) fn shown_enter(&mut self, (w, p): (usize, usize)) {
         if w < self.windows.list.len() && p < self.windows.list[w].panes.len() {

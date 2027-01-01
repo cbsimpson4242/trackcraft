@@ -12,6 +12,7 @@ struct Found(BTreeMap<String, BTreeMap<String, BTreeSet<String>>>, usize);
 impl Found {
     fn look(&mut self, a: &mut Studio, what: &str) {
         let _ = a.tick();
+        a.access_listen();
         for (w, id) in a.window_ids().into_iter().enumerate() {
             // What was drawn first may be laid out for another size.
             marked(a, id, 1.);

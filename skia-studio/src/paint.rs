@@ -85,6 +85,7 @@ impl Draw<'_> {
         let rect = self.pixels(x, y, w, h, r <= 0.);
         #[cfg(test)]
         marks::fill(self.canvas, rect);
+        words::fill(self.canvas, rect, (self.sx, self.sy));
         let mut p = fill(c);
         if r > 0. {
             self.canvas.draw_round_rect(rect, r, r, &p);
@@ -126,6 +127,7 @@ impl Draw<'_> {
         let rect = self.pixels(x, y, w, h, false);
         #[cfg(test)]
         marks::fill(self.canvas, rect);
+        words::fill(self.canvas, rect, (self.sx, self.sy));
         let colors = [argb(top), argb(bottom)];
         let mut p = fill(top);
         p.set_anti_alias(false)
@@ -324,6 +326,8 @@ impl Draw<'_> {
         );
         #[cfg(test)]
         marks::text(self.canvas, &font, (self.px(x), base / self.sy), label);
+        let at = (self.px(x), base / self.sy);
+        words::text(self.canvas, &font, at, label, (self.sx, self.sy));
         self.canvas
             .draw_str(label, (self.px(x), base / self.sy), &font, &fill(color));
     }
@@ -401,6 +405,8 @@ pub fn draft(
     Some(caret)
 }
 
+#[path = "paint/words.rs"]
+pub mod words;
 #[cfg(test)]
 #[path = "paint/marks.rs"]
 pub mod marks;

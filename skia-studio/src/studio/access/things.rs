@@ -37,6 +37,14 @@ impl Search {
     }
 }
 
+/// What can have the keys on a page.
+#[derive(Default)]
+pub(super) struct Page {
+    own: Option<Focus>,
+    stretch: Option<Focus>,
+    carried: Option<Focus>,
+}
+
 /// What a clip holds, where the clips of its track are not all of one kind.
 pub(super) fn holds(l: &session::Lane, c: &session::Clip) -> &'static str {
     match l.kind(c) {
@@ -109,8 +117,9 @@ impl Studio {
             word(!c.comment.is_empty(), "with a comment"),
         ])
     }
-    /// The tracks with their folders, and the clips of the selected one.
-    pub(super) fn tell_tracks(&self, s: &mut Sheet) {
+    /// The tracks with their folders, and the clips of the selected one and of
+    /// all that are in view.
+    pub(super) fn tell_tracks(&self, s: &mut Sheet, hits: &[Hit]) {
         use session::folders::Row as Line;
         let (own, a) = (&self.now.session, &self.arrange);
         let word = |on: bool, word: &'static str| if on { word } else { "" };
@@ -151,18 +160,16 @@ impl Studio {
         });
         let i = self.now.track;
         let Some(t) = own.tracks.get(i) else { return };
-        let name = format!("Clips of {}", t.lane.name);
-        let shown = |j: &usize| !t.lane.clips[*j].is_blank();
-        let clips: Vec<usize> = (0..t.lane.clips.len()).filter(shown).collect();
-        let at = clips.iter().position(|j| *j == self.now.clip);
-        let all = room("clips", Role::List, name);
-        s.list(s.frame, &all, clips.len(), at, |n| {
-            let j = clips[n];
-            let key = format!("clip {i} {j}");
-            let mut r = Row::new(key, self.clip_name(i, j), Way::Clip(i, j));
-            r.chosen = a.clips.contains(&(i, j));
-            r
-        });
+        self.tell_clips(s, i);
+        let mut seen = vec![i];
+        for h in hits {
+            if let Clip(k, _) = h.action {
+                if !seen.contains(&k) {
+                    seen.push(k);
+                    self.tell_clips(s, k);
+                }
+            }
+        }
         if let Some(c) = t.lane.clips.get(self.now.clip) {
             if let Some(k) = c.takes.as_ref().filter(|_| a.lanes_of.is_open(i)) {
                 let j = self.now.clip;
@@ -180,6 +187,28 @@ impl Studio {
                 });
             }
         }
+    }
+    /// The clips of a track in time.
+    fn tell_clips(&self, s: &mut Sheet, i: usize) {
+        let own = &self.now.session;
+        let Some(t) = own.tracks.get(i) else { return };
+        let here = i == self.now.track;
+        let same = |u: &&session::Track| u.lane.name == t.lane.name;
+        let name = match own.tracks.iter().filter(same).count() {
+            1 => format!("Clips of {}", t.lane.name),
+            _ => format!("Clips of {}, track {}", t.lane.name, i + 1),
+        };
+        let shown = |j: &usize| !t.lane.clips[*j].is_blank();
+        let clips: Vec<usize> = (0..t.lane.clips.len()).filter(shown).collect();
+        let at = clips.iter().position(|j| here && *j == self.now.clip);
+        let all = room(format!("clips {i}"), Role::List, name);
+        s.list(s.frame, &all, clips.len(), at, |n| {
+            let j = clips[n];
+            let key = format!("clip {i} {j}");
+            let mut r = Row::new(key, self.clip_name(i, j), Way::Clip(i, j));
+            r.chosen = self.arrange.clips.contains(&(i, j));
+            r
+        });
     }
     /// The time that is marked, with what it is about.
     fn tell_time(&self, s: &mut Sheet, (from, to): (u64, u64)) -> Focus {
@@ -258,9 +287,19 @@ impl Studio {
 
     // --------------------------------------------------------- the clip page
 
+    /// Audio events that are opened in the arrangement, with no page below.
+    pub(super) fn tell_opened(&self, s: &mut Sheet, hits: &[Hit]) {
+        let drawn = |h: &Hit| matches!(h.action, Action::Event(events::Part::Clip(..)));
+        if s.known("events").is_none() && hits.iter().any(drawn) {
+            self.tell_events(s);
+        }
+    }
     fn tell_events(&self, s: &mut Sheet) -> Option<Focus> {
         let scene = self.events_scene().ok()?;
-        let page = s.rooms(&[self.page_room()]);
+        let page = match self.events_shown() {
+            true => s.rooms(&[self.page_room()]),
+            false => s.frame,
+        };
         let all = room("events", Role::List, "Audio events");
         let secs = |f: i64| say::value(&format!("{:.3} s", f as f64 / RATE as f64));
         let first = self.events.picks.first().copied();
@@ -304,7 +343,7 @@ impl Studio {
         let point = point.map_or(String::new(), |(k, (at, v))| {
             let v = match w.lane {
                 clip::Lane::Gain => clip::decibels(*v),
-                _ => format!("{v:+.2} st"),
+                _ => format!("{:+.2} st", v / 100.),
             };
             let of = points.len();
             format!(
@@ -608,6 +647,9 @@ impl Studio {
             s.tree.nodes[at].state |= State::MODAL;
             let caret = w.text[..w.at].chars().count();
             s.caret(at, "comment text", "Comment", &w.text, caret, false);
+            let keep = ("Keep", "Keeps this text. Key: Ctrl+Enter");
+            let leave = ("Cancel", "Closes this and keeps the text from before. Key: Esc");
+            self.tell_choices(s, at, &[(0, keep), (1, leave)]);
             focus = Some(Focus::Key("comment text".into()));
         }
         if let Some(e) = &d.entry {
@@ -617,10 +659,15 @@ impl Studio {
             s.tree.nodes[at].about = say::line(&e.note);
             let caret = e.text.chars().count();
             s.caret(at, "entry text", &e.title, &e.text, caret, e.fresh);
-            for (n, name) in ["Accept", "Cancel"].into_iter().enumerate() {
-                let b = s.node(&format!("choice {n}"), Role::Button, name);
-                s.put(at, b, Way::Choice(n));
+            let mut all = vec![
+                (0, ("Accept", "Uses what is written. Key: Enter")),
+                (1, ("Cancel", "Closes this and changes nothing. Key: Esc")),
+            ];
+            if e.adds {
+                let about = "Adds the number to each of the values. Key: Ctrl+Enter";
+                all.insert(0, (2, ("Add to each", about)));
             }
+            self.tell_choices(s, at, &all);
             focus = Some(Focus::Key("entry text".into()));
         }
         if let Some(e) = &d.editor {
@@ -638,7 +685,8 @@ impl Studio {
             s.tree.nodes[at].state |= State::MODAL;
             s.tree.nodes[at].about = say::line(&a.lines.join(" "));
             for (n, name) in a.choices.iter().enumerate() {
-                let b = s.node(&format!("choice {n}"), Role::Button, *name);
+                let mut b = s.node(&format!("choice {n}"), Role::Button, *name);
+                b.about = answers::about(name, &a.lines.join(" "));
                 s.put(at, b, Way::Choice(n));
             }
             focus = Some(Focus::Key(format!("choice {}", a.at)));
@@ -653,6 +701,14 @@ impl Studio {
             s.label(at, "tour text", &text);
         }
         focus
+    }
+    /// The buttons of a question, by their numbers.
+    fn tell_choices(&self, s: &mut Sheet, at: usize, all: &[(usize, (&str, &str))]) {
+        for (n, (name, about)) in all {
+            let mut b = s.node(&format!("choice {n}"), Role::Button, *name);
+            b.about = (*about).into();
+            s.put(at, b, Way::Choice(*n));
+        }
     }
     /// What the card of the tour says.
     pub(super) fn tour_words(&self, t: &help::tour::Tour) -> String {
@@ -704,7 +760,8 @@ impl Studio {
             let r = room("shortcut question", Role::Dialog, say::line(&e.note));
             let at = s.room(at, &r);
             for (n, name) in choices.iter().enumerate() {
-                let b = s.node(&format!("choice {n}"), Role::Button, *name);
+                let mut b = s.node(&format!("choice {n}"), Role::Button, *name);
+                b.about = answers::about(name, &e.note);
                 s.put(at, b, Way::Choice(n));
             }
             return Some(Focus::Key(format!("choice {mine}")));
@@ -1031,9 +1088,34 @@ impl Studio {
 
     // ------------------------------------------------------------- the focus
 
-    /// What has the keys on the pages. Things that are no controls are made on
-    /// the way.
-    pub(super) fn tell_focus(&self, s: &mut Sheet) -> Option<Focus> {
+    /// What a page holds besides controls: its lists and pictures. It is told
+    /// whether the page has the keys or not.
+    pub(super) fn tell_page(&self, s: &mut Sheet, hits: &[Hit]) -> Page {
+        let mut p = Page::default();
+        // Beside or below what they belong to.
+        if self.stretch_shown() {
+            p.stretch = Some(self.tell_stretch(s));
+        }
+        if self.carried_shown() {
+            p.carried = self.tell_carried(s);
+        }
+        p.own = match () {
+            _ if self.start_shown() => self.tell_start(s),
+            _ if self.stock_shown() => self.tell_stock(s),
+            _ if self.rows_at().is_some() => self.tell_steps(s, hits),
+            _ if self.events_shown() => self.tell_events(s),
+            _ if self.wave_ready() => self.tell_wave(s),
+            _ if self.roll_ready() => self.tell_notes(s),
+            _ if self.patch_ready() => self.tell_patch(s),
+            _ if self.curve_ready() => self.tell_graph(s),
+            _ => None,
+        };
+        self.tell_pictures(s);
+        p
+    }
+    /// What has the keys on the pages. `p` are the places that it can be at on
+    /// the page that is shown.
+    pub(super) fn tell_focus(&self, s: &mut Sheet, p: Page) -> Option<Focus> {
         let first = self.layers_below().first().copied();
         match first {
             Some(Layer::Strands | Layer::Blocks) => {
@@ -1048,9 +1130,9 @@ impl Studio {
                 return block.or_else(|| self.tell_lane(s));
             }
             Some(Layer::Pins) => return self.pins_point().map(|p| Focus::Hit(Action::Pins(p))),
-            Some(Layer::Events) => return self.tell_events(s),
-            Some(Layer::Stretch) => return Some(self.tell_stretch(s)),
-            Some(Layer::Carried) => return self.tell_carried(s),
+            Some(Layer::Events) => return p.own.or_else(|| self.tell_events(s)),
+            Some(Layer::Stretch) => return p.stretch,
+            Some(Layer::Carried) => return p.carried,
             Some(Layer::Takes) if self.slot_lanes_ready() => {
                 let (i, j) = (self.now.track, self.live.slot);
                 let n = self.live.lanes.take;
@@ -1066,57 +1148,21 @@ impl Studio {
             _ => {}
         }
         let away = self.arrange.focus || self.inspector.focus;
-        // Beside or below what they belong to, which has the keys.
-        if self.stretch_shown() {
-            self.tell_stretch(s);
+        if p.carried.is_some() && self.carried_choosing() {
+            return p.carried;
         }
-        if self.carried_shown() {
-            let own = self.tell_carried(s);
-            if self.carried_choosing() {
-                return own;
+        let rows = self.rows_at().is_some() && !self.start_shown() && !self.stock_shown();
+        let graph = self.curve_ready() && !rows;
+        let takes = if rows { self.rows_ready() } else { !away && !graph };
+        if takes && p.own.is_some() {
+            let notes = !rows && !self.events_shown() && !self.wave_ready() && self.roll_ready();
+            let t = &self.midi.roll.tools;
+            if notes && t.focus {
+                let item = roll::tools::desk::rows(t.page).nth(t.row)?;
+                let k = roll::Key::Desk(item.act, item.way);
+                return Some(Focus::Hit(Roll(roll::Part::Do(k))));
             }
-        }
-        if self.start_shown() {
-            let own = self.tell_start(s);
-            if !away {
-                return own;
-            }
-        } else if self.stock_shown() {
-            let own = self.tell_stock(s);
-            if !away {
-                return own;
-            }
-        } else if self.rows_at().is_some() {
-            let own = self.tell_steps(s);
-            if self.rows_ready() {
-                return own;
-            }
-        } else if self.events_shown() {
-            let own = self.tell_events(s);
-            if !away {
-                return own;
-            }
-        } else if self.wave_ready() {
-            let own = self.tell_wave(s);
-            if !away {
-                return own;
-            }
-        } else if self.roll_ready() {
-            let own = self.tell_notes(s);
-            if !away {
-                let t = &self.midi.roll.tools;
-                if t.focus {
-                    let item = roll::tools::desk::rows(t.page).nth(t.row)?;
-                    let k = roll::Key::Desk(item.act, item.way);
-                    return Some(Focus::Hit(Roll(roll::Part::Do(k))));
-                }
-                return own;
-            }
-        } else if self.patch_ready() {
-            let own = self.tell_patch(s);
-            if !away {
-                return own;
-            }
+            return p.own;
         }
         if self.arrange.focus && !self.inspector.focus {
             if let (arrange::On::Time, Some(range)) = (self.arrange.on, self.arrange.range) {
@@ -1130,10 +1176,10 @@ impl Studio {
             }
         }
         match self.help_focus() {
-            Some(Curve | Auto(envelope::Part::Do(envelope::Control::Graph))) => self.tell_graph(s),
+            Some(Curve | Auto(envelope::Part::Do(envelope::Control::Graph))) => p.own,
             Some(a) => {
                 if self.curve_page().chooser.is_some() && self.curve_ready() {
-                    return self.tell_graph(s);
+                    return p.own;
                 }
                 Some(Focus::Hit(a))
             }
@@ -1157,6 +1203,7 @@ impl Studio {
             Spot::Field => match (&d.palette, &d.editor) {
                 (Some(_), _) => "palette search".into(),
                 (_, Some(_)) => "shortcut search".into(),
+                _ if d.comment.is_some() => "comment text".into(),
                 _ => "entry text".into(),
             },
             Spot::Button(n) => format!("shortcut button {n}"),
@@ -1166,6 +1213,7 @@ impl Studio {
                 _ if d.palette.is_some() => "palette",
                 _ if d.dialog.is_some() => "dialog",
                 _ if d.editor.is_some() => "shortcuts",
+                _ if d.comment.is_some() => "comment",
                 _ => "entry",
             }
             .into(),

@@ -487,6 +487,12 @@ impl Studio {
             false => self.envelope.selected = times,
         }
     }
+    /// One point has the keys.
+    pub(super) fn curve_choose(&mut self, times: Vec<u64>) {
+        self.envelope.focus = Some(Control::Graph);
+        self.curve_pick(times);
+        self.curve_refresh();
+    }
     /// Lowest and highest value of the graph.
     fn curve_range(&self) -> (f32, f32) {
         match self.on_tempo() {

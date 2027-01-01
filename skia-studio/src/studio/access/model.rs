@@ -74,6 +74,18 @@ pub(super) enum Way {
     Inside(usize),
     /// A field of a form over the pages.
     Item(usize),
+    /// A point of a curve, by its time.
+    Point(pictures::Line, u64),
+    /// A marker that holds the time of an audio clip, by its place in the sound.
+    Marker(u64),
+    /// A cable of the patch: module and output, module and input.
+    Cable(u16, u8, u16, u8),
+    /// A zone of a sampler, and the column of its table, from one on.
+    Zone(usize, usize),
+    /// The same of a point in the graph of a device.
+    Band(usize, usize),
+    /// The strip at the other end of a connection.
+    Wire(wires::End),
 }
 /// Where a thing is that somebody wants something of.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,13 +103,13 @@ pub(super) struct Lie {
     pub scale: f32,
 }
 impl Lie {
-    fn of(self, h: &Hit) -> [i32; 4] {
+    fn of(self, [x, y, w, h]: [f32; 4]) -> [i32; 4] {
         let at = |x: f32| (x * self.scale).round() as i32;
         [
-            (self.left + h.x * self.scale).round() as i32,
-            (self.top + h.y * self.scale).round() as i32,
-            at(h.w).max(1),
-            at(h.h).max(1),
+            (self.left + x * self.scale).round() as i32,
+            (self.top + y * self.scale).round() as i32,
+            at(w).max(1),
+            at(h).max(1),
         ]
     }
 }
@@ -128,6 +140,10 @@ pub(super) struct Sheet {
     shown: Shown,
     /// What can be pressed, and the node that tells of it, if any does.
     pub met: Vec<Met>,
+    /// Spots that belong to a thing that is told later, or is told already: by
+    /// their number, with its mark on this page or over the pages, and whether
+    /// it lies where they do.
+    owned: Vec<(usize, [Id; 2], bool)>,
 }
 /// A spot of a window, by the number of the window and of the pane. What lies
 /// around the panes has none.
@@ -154,9 +170,10 @@ impl Sheet {
             focus: None,
             shown,
             met: vec![],
+            owned: vec![],
         }
     }
-    fn mark(&self, key: &str) -> Id {
+    pub fn mark(&self, key: &str) -> Id {
         mark(&format!("{}{key}", self.scope))
     }
     pub fn known(&self, key: &str) -> Option<usize> {
@@ -234,9 +251,67 @@ impl Sheet {
             if let Some(folded) = row.folded {
                 fold(&mut n, folded);
             }
+            if row.steps {
+                n.acts = vec![Act::Press, Act::Up, Act::Down];
+            }
             self.put(list, n, row.way);
         }
         list
+    }
+    /// Which of `count` rows are made, if there are many, around the chosen one.
+    pub fn around(&self, count: usize, at: usize) -> std::ops::Range<usize> {
+        if count <= 2 * AROUND {
+            return 0..count;
+        }
+        let mid = at.min(count - 1);
+        mid.saturating_sub(AROUND)..(mid + AROUND).min(count)
+    }
+    /// A table with heads above and at the left. `cols` and `rows` are those
+    /// that are made, by their places, and `of` is how many there are. Cells
+    /// are made by `f`, with a key of their own. A head of a row can stand for
+    /// all of it.
+    pub fn table(
+        &mut self,
+        parent: usize,
+        r: &Room,
+        cols: &[(usize, &str)],
+        rows: Vec<(usize, Row)>,
+        of: [usize; 2],
+        mut f: impl FnMut(usize, usize) -> Option<Row>,
+    ) -> usize {
+        let table = self.room(parent, r);
+        self.tree.nodes[table].grid = Some([of[0] + 1, of[1] + 1]);
+        if rows.len() * (cols.len() + 1) > 4 * AROUND {
+            self.tree.nodes[table].state |= State::MANAGES;
+        }
+        let put = |s: &mut Self, at: [usize; 2], role: Role, row: Row| {
+            let mut n = s.node(&row.key, role, row.name);
+            (n.about, n.cell) = (row.about, Some(at));
+            if row.way != Way::None {
+                n.state |= State::SELECTABLE;
+                n.state.put(State::SELECTED, row.chosen);
+            }
+            if row.off {
+                n.state.put(State::ENABLED | State::SENSITIVE, false);
+            }
+            if row.steps {
+                n.acts = vec![Act::Press, Act::Up, Act::Down];
+            }
+            s.put(table, n, row.way);
+        };
+        for (c, name) in cols {
+            let key = format!("{} column {c}", r.key);
+            put(self, [0, c + 1], Role::ColumnHead, Row::new(key, (*name).into(), Way::None));
+        }
+        for (i, head) in rows {
+            put(self, [i + 1, 0], Role::RowHead, head);
+            for (c, _) in cols {
+                if let Some(cell) = f(i, *c) {
+                    put(self, [i + 1, c + 1], Role::Cell, cell);
+                }
+            }
+        }
+        table
     }
     /// A field that text is typed into.
     pub fn entry(&mut self, parent: usize, key: &str, name: &str, text: &str) -> usize {
@@ -274,8 +349,18 @@ impl Sheet {
         self.put(parent, n, Way::None)
     }
     fn place(&mut self, i: usize, h: &Hit) {
-        let area = self.lie.of(h);
+        let area = self.lie.of([h.x, h.y, h.w, h.h]);
         self.tree.nodes[i].area.get_or_insert(area);
+    }
+    /// Where a part of the window is on the screen.
+    pub fn area_of(&self, area: [f32; 4]) -> [i32; 4] {
+        self.lie.of(area)
+    }
+    /// A text that stands somewhere in the window.
+    pub fn written(&mut self, parent: usize, key: &str, text: &str, area: [f32; 4]) -> usize {
+        let i = self.label(parent, key, text);
+        self.tree.nodes[i].area = Some(self.lie.of(area));
+        i
     }
     /// Say where a node is that was made before its spot came, if there is one.
     fn found(&mut self, key: &str, h: &Hit) -> Option<usize> {
@@ -290,6 +375,24 @@ impl Sheet {
             hit: *h,
             node,
         });
+    }
+    /// The spot that was met last belongs to the thing with this key.
+    fn belongs(&mut self, key: &str, lies: bool) {
+        let marks = [self.mark(key), mark(&format!("{}{key}", self.top))];
+        self.owned.push((self.met.len() - 1, marks, lies));
+    }
+    /// Everything of a window is told: find what its spots belong to.
+    fn settle(&mut self) {
+        for (k, marks, lies) in std::mem::take(&mut self.owned) {
+            let Some(i) = marks.iter().find_map(|m| self.keys.get(m)).copied() else {
+                continue;
+            };
+            let h = self.met[k].hit;
+            self.met[k].node = Some(i);
+            if lies && self.tree.nodes[i].area.is_none() {
+                self.place(i, &h);
+            }
+        }
     }
     /// A number for one of the texts that a control can show: the one that it
     /// begins with, or else its place among those that it has shown.
@@ -345,41 +448,21 @@ impl Sheet {
             n.state |= State::CHECKABLE;
             n.state.put(State::CHECKED | State::PRESSED, on);
         }
-        if matches!(c.role, Role::ListItem | Role::TreeItem | Role::Tab) {
+        if matches!(c.role, Role::ListItem | Role::TreeItem | Role::Tab | Role::Cell | Role::ColumnHead | Role::RowHead) {
             n.state |= State::SELECTABLE;
             n.state.put(State::SELECTED, c.chosen);
         }
         if let Some(folded) = c.folded {
             fold(&mut n, folded);
         }
+        if c.cell.is_some() {
+            (n.cell, self.tree.nodes[parent].grid) = (c.cell, Some(c.grid));
+        }
         let i = self.put(parent, n, way);
         if let Some(h) = h {
             self.place(i, h);
         }
         i
-    }
-}
-/// Controls are drawn in any order, and are read by lines from the left.
-fn order(t: &mut Tree) {
-    for i in 0..t.nodes.len() {
-        let kids = &t.nodes[i].children;
-        let place = |c: &usize| t.nodes[*c].area.map(|[x, y, _, h]| (y + h / 2, x));
-        if t.nodes[i].role != Role::Panel || kids.iter().any(|c| place(c).is_none()) {
-            continue;
-        }
-        let mut all: Vec<_> = kids.iter().map(|c| (place(c).unwrap(), *c)).collect();
-        all.sort_unstable();
-        // Those that overlap by half in height are in one line.
-        let mut line = i32::MIN;
-        for ((y, _), c) in &mut all {
-            let half = t.nodes[*c].area.map_or(0, |a| a[3] / 2);
-            if *y - half >= line {
-                line = *y;
-            }
-            *y = line;
-        }
-        all.sort_unstable();
-        t.nodes[i].children = all.into_iter().map(|a| a.1).collect();
     }
 }
 fn fold(n: &mut Node, folded: bool) {
@@ -397,6 +480,8 @@ pub(super) struct Row {
     pub chosen: bool,
     pub off: bool,
     pub folded: Option<bool>,
+    /// It goes up and down.
+    pub steps: bool,
 }
 impl Row {
     pub fn new(key: String, name: String, way: Way) -> Self {
@@ -409,6 +494,7 @@ impl Row {
             chosen: false,
             off: false,
             folded: None,
+            steps: false,
         }
     }
 }
@@ -423,6 +509,7 @@ impl Studio {
     /// The same, with where all of it was found.
     pub(super) fn access_sheet(&mut self, active: bool) -> Sheet {
         let mut sheet = Sheet::new(std::mem::take(&mut self.access.shown));
+        self.access.lines.take();
         let seat = self.shown_seat();
         let before = self.shown_at();
         for (w, id) in self.window_ids().into_iter().enumerate() {
@@ -445,21 +532,40 @@ impl Studio {
                 scale: seen.scale,
             };
             sheet.top = format!("{id}/top/");
-            let mut over = None;
+            let from = sheet.tree.nodes.len();
+            let (mut over, mut outside) = (None, None);
             if here {
                 self.shown_sit(seat);
                 sheet.pane = seat.1;
                 sheet.scope = sheet.top.clone();
                 over = self.tell_over(&mut sheet);
             }
+            let frame = sheet.frame;
+            let mut parts = vec![frame; seen.panes];
             for p in 0..seen.panes {
+                // Parts of a window one above the other hold things of the same
+                // name, so each of them is a group.
                 let hits = self.shown_hits(w, p);
+                if seen.panes > 1 && !hits.is_empty() {
+                    let name = format!("Part {} of {}", p + 1, seen.panes);
+                    let n = Node::new(mark(&format!("part {id} {p}")), Role::Panel, name);
+                    parts[p] = sheet.tree.add(frame, n);
+                }
+                sheet.frame = parts[p];
                 let first = sheet.met.len();
                 sheet.pane = p;
                 sheet.scope = format!("{id}/{p}/");
+                let page = self.shown_page(w, p);
+                let page = page.then(|| self.tell_page(&mut sheet, &hits)).unwrap_or_default();
+                self.tell_strands(&mut sheet, &hits);
+                self.tell_opened(&mut sheet, &hits);
                 if (w, p) == seat {
-                    let own = self.tell_focus(&mut sheet);
-                    self.tell(&mut sheet, &hits, Some(over.take().or(own)));
+                    let own = self.tell_focus(&mut sheet, page);
+                    let own = over.take().or(own);
+                    // The bar of pinned commands lies around the panes.
+                    let pins = matches!(own, Some(Focus::Hit(Action::Pins(_))));
+                    outside = own.clone().filter(|_| pins);
+                    self.tell(&mut sheet, &hits, (!pins).then_some(own));
                 } else {
                     self.tell(&mut sheet, &hits, None);
                 }
@@ -467,6 +573,7 @@ impl Studio {
                     m.pane = Some(p);
                 }
             }
+            sheet.frame = frame;
             // What lies around the panes.
             let around = self.shown_over(w);
             if here {
@@ -475,21 +582,33 @@ impl Studio {
             }
             sheet.scope = sheet.top.clone();
             if !around.is_empty() {
-                self.tell(&mut sheet, &around, None);
+                self.tell(&mut sheet, &around, outside.map(Some));
             }
             if here {
                 self.tell_status(&mut sheet);
             }
+            sheet.settle();
+            for p in 0..seen.panes {
+                (sheet.scope, sheet.frame) = (format!("{id}/{p}/"), parts[p]);
+                let hits = self.shown_hits(w, p);
+                self.tell_meters(&mut sheet, &hits);
+                self.tell_wires(&mut sheet, &hits);
+            }
+            sheet.frame = frame;
+            sheet.scope = sheet.top.clone();
+            self.tell_meters(&mut sheet, &around);
+            self.tell_words(&mut sheet, w, from);
         }
         self.shown_sit(before);
         self.access.search.borrow_mut().retain_mut(Search::again);
+        sheet.focus = self.access.near.focus(&sheet.tree, sheet.focus);
         if let Some(i) = sheet.focus {
             let n = &mut sheet.tree.nodes[i];
             n.state |= State::FOCUSABLE;
             n.state.put(State::FOCUSED, active);
         }
         self.access.shown = std::mem::take(&mut sheet.shown);
-        order(&mut sheet.tree);
+        order::order(&mut sheet.tree);
         sheet
     }
     /// The node that was made for a spot already, by its key.
@@ -542,6 +661,12 @@ impl Studio {
                 format!("chapter {}", top + n as usize)
             }
             Action::Help(help::Part::Link(n)) => format!("link {n}"),
+            Action::Cell(i) => {
+                let page = self.inst()?.page;
+                use InstrumentPage::{Mixer, PadStretch, Pads};
+                let pads = matches!(page, Pads | Mixer | PadStretch);
+                (!pads).then(|| format!("zone {i}"))?
+            }
             Action::Nest(nest::Part::Row(i)) => format!("device row {i}"),
             _ => return None,
         })
@@ -554,7 +679,7 @@ impl Studio {
             .iter()
             .any(|h| h.action == Action::Arrange(arrange::Part::Field));
         if lists {
-            self.tell_tracks(s);
+            self.tell_tracks(s, hits);
         }
         let keys = focus.is_some();
         let focus = focus.flatten();
@@ -564,11 +689,22 @@ impl Studio {
                 s.meet(h, Some(i));
                 continue;
             }
-            let Some(c) = self.card(&v, a) else {
-                s.meet(h, None);
+            let Some(mut c) = self.card(&v, a).or_else(|| self.spot_card(&v, a)) else {
+                let ground = self.grounds(a);
+                let node = ground.as_ref().map(|g| s.rooms(&g.0));
+                s.meet(h, node);
+                if let (Some((_, true)), Some(m)) = (&ground, s.met.last()) {
+                    s.place(m.node.unwrap_or(0), h);
+                }
+                if let Some((key, lies)) = self.pictured(a) {
+                    s.belongs(&key, lies);
+                }
                 continue;
             };
-            if let Some(i) = s.keys.get(&s.mark(&format!("{a:?}"))) {
+            if a == Action::Master && self.mixer_shown() && h.y > crate::workspace::TOP {
+                c.rooms = self.strip_room(self.mixer.strips.len());
+            }
+            if let Some(i) = s.keys.get(&s.mark(&self.control_key(a))) {
                 // The same in a second place.
                 let i = *i;
                 s.meet(h, Some(i));
@@ -586,7 +722,7 @@ impl Studio {
             Some(Focus::Hit(a)) if s.focus.is_none() => {
                 let made = self.made(a).and_then(|key| s.known(&key));
                 s.focus = made.or_else(|| {
-                    let c = self.card(&v, a)?;
+                    let c = self.card(&v, a).or_else(|| self.spot_card(&v, a))?;
                     Some(self.tell_control(s, a, c, None))
                 });
             }
@@ -625,11 +761,17 @@ impl Studio {
             }
             about = format!("{about} Lowering it {more}.").trim().into();
         }
-        let key = match &way {
-            Way::Tool(group, label) => format!("tool {group}/{label}"),
+        s.control(self.control_key(a), c, about, way, h)
+    }
+    /// What the node of a control goes by.
+    fn control_key(&self, a: Action) -> String {
+        match a {
+            Tool(i) if i < self.panel.tools.len() => {
+                let t = &self.panel.tools[i];
+                format!("tool {}/{}", t.group, t.label)
+            }
             _ => self.made(a).unwrap_or_else(|| format!("{a:?}")),
-        };
-        s.control(key, c, about, way, h)
+        }
     }
     /// What a tool does when it is lowered, if it does not go back a step.
     fn aside(&self, a: Action) -> Option<&'static str> {
@@ -640,7 +782,8 @@ impl Studio {
     fn tell_status(&self, s: &mut Sheet) {
         let bar = s.rooms(&[room("status", Role::StatusBar, "Status")]);
         let text = say::status(&self.status);
-        if !text.is_empty() {
+        let rooms = [room("status", Role::StatusBar, "Status")];
+        if !self.tell_work(s, &rooms) && !text.is_empty() {
             s.label(bar, "status text", &text);
         }
         let state = self.transport();
