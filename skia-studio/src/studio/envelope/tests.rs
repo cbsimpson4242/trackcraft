@@ -500,6 +500,7 @@ fn latch_takes_controls_of_any_page_and_is_heard_at_once() -> Result<()> {
     a.curve_refresh();
     assert!(a.curve_page().strips[1].unwrap()[0] < 0.2);
     // Clicks on a tool page, without preparing playback again each time.
+    a.sound.page = 0;
     a.keyboard(Action::Tab(Tab::Tools(6)))?;
     a.refresh_tools(900.);
     let (_, param) = a.parameter(Tool(8)).unwrap();

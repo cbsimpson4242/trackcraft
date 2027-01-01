@@ -1076,6 +1076,7 @@ mod tests {
     #[test]
     fn build_a_nested_modulated_sound_and_undo_it() -> Result<()> {
         let mut a = Studio::new(None)?;
+        page(&mut a, 0);
         a.sound_tool(7, 1)?;
         assert!(patch(&a).enabled && a.dirty());
         // Gain back one step is Split; fill its second chain.
