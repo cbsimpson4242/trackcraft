@@ -7,6 +7,8 @@ use super::{
 };
 use crate::{
     audio::{
+        automation::Param,
+        modulation::{fine, Home, Kind as Mover, Modulator, Route},
         notes::curve_tests::{session, track},
         phones::Setup,
         plugins::{guest_tests::guest, studio_tests as hosted, tests::setup},
@@ -64,6 +66,22 @@ fn duck(key: Key) -> Dynamics {
         ..Default::default()
     }
 }
+/// A wave that is worked out for every frame and only turns the level down.
+fn tremolo() -> Modulator {
+    let mut m = Modulator::new(Mover::Lfo, Home::Track);
+    m.params[fine::EVERY] = 1.;
+    m.routes.push(Route {
+        id: 1,
+        to: Param::Volume,
+        amount: 0.6,
+        on: true,
+        output: 0,
+        label: String::new(),
+        around: false,
+        down: true,
+    });
+    m
+}
 /// The first track is played. It has devices, one of which listens to another
 /// track, a key, sends of both kinds, a folder's bus and a bus for the mix. The
 /// third track listens to the first one.
@@ -111,6 +129,12 @@ pub(super) fn studio(late: bool) -> Result<Session> {
     }
     s.routing.buses[1].sends = vec![send(repeats, 0.2, false)];
     s.routing.buses[0].dynamics = duck(Key::Bus(room));
+    // The room steps back while the first track plays.
+    s.routing.buses[1].dynamics = Dynamics {
+        mode: Mode::Duck,
+        ..duck(Key::Track(ids[0]))
+    };
+    s.tracks[0].lane.modulation.list.push(tremolo());
     s.routing.main = mix;
     Ok(s)
 }

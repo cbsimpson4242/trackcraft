@@ -89,6 +89,7 @@ fn the_program_itself() {
 struct Said {
     status: String,
     clip: Option<(i32, i32)>,
+    event: Option<(i32, i32)>,
     steps: usize,
     half: u64,
 }
@@ -117,26 +118,35 @@ pub fn tell(app: &Studio, screens: &Screens) {
             .hits
             .iter()
             .find(|h| matches!(h.action, Action::Clip(0, 0)));
-        let Some(h) = clip else { return };
         let id = app.window_focus();
         let unit = screens.point(id);
-        // Below its name, and away from its edges.
-        let (x, y) = ((h.x + 60.) * unit, (h.y + h.h * 0.6) * unit);
         let (left, top) = match screens.wayland() {
             true => (0, 0),
             false => screens.window_of(id).unwrap().position(),
         };
-        let at = (left + x as i32, top + y as i32);
-        if said.clip != Some(at) {
-            said.clip = Some(at);
-            println!("CLIP {} {}", at.0, at.1);
+        let place = |x: f32, y: f32| (left + (x * unit) as i32, top + (y * unit) as i32);
+        // Below its name, and away from its edges.
+        let clip = clip.map(|h| place(h.x + 60., h.y + h.h * 0.6));
+        let event = app.second_event().map(|(x, y)| place(x, y));
+        for (name, at, old) in [
+            ("CLIP", clip, &mut said.clip),
+            ("EVENT", event, &mut said.event),
+        ] {
+            if let Some((x, y)) = at.filter(|at| *old != Some(*at)) {
+                *old = at;
+                println!("{name} {x} {y}");
+            }
         }
     });
 }
 fn clip(app: &mut Run) -> (i32, i32) {
+    spot(app, "CLIP ")
+}
+/// Where the program said last that something is.
+pub fn spot(app: &mut Run, name: &str) -> (i32, i32) {
     let all = app.all();
-    let last = all.iter().rev().find_map(|l| l.strip_prefix("CLIP "));
-    let (x, y) = last.expect("a clip on show").split_once(' ').unwrap();
+    let last = all.iter().rev().find_map(|l| l.strip_prefix(name));
+    let (x, y) = last.expect("its place").split_once(' ').unwrap();
     (x.parse().unwrap(), y.parse().unwrap())
 }
 /// Nothing moves any more.

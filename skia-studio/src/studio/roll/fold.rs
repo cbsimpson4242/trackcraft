@@ -155,9 +155,11 @@ impl Roll {
                 Fold::Off => Rows::default(),
                 Fold::Used => Rows::of(used),
                 Fold::Key => {
+                    // Without any key every row belongs.
+                    let free = self.tools.keys.is_empty();
                     let inside = |k: u8| {
                         let keys = &mut self.tools.keys.iter();
-                        keys.any(|m| m.1.is_none_or(|m| m.has(k.into())))
+                        free || keys.any(|m| m.1.is_none_or(|m| m.has(k.into())))
                     };
                     Rows::of(|k| inside(k) || used(k))
                 }
