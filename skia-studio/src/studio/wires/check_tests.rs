@@ -51,7 +51,7 @@ fn every_line_about_the_computer_has_both_states() {
     let all = |change: fn(&mut Seen), granted| {
         let mut s = good();
         change(&mut s);
-        let mut all: Vec<Line> = priority(&s, granted).into();
+        let mut all: Vec<Line> = priority(&s, granted, (false, None)).into();
         all.extend(limits(&s));
         all.extend(machine(&s));
         all
@@ -98,6 +98,22 @@ fn every_line_about_the_computer_has_both_states() {
     // A system that says nothing gets no advice.
     let none = all(|s| *s = Seen { nodes: 1, ..Seen::default() }, (None, None));
     assert!(none.iter().all(|l| !l.bad && !l.says.is_empty()), "{none:?}");
+}
+
+#[test]
+fn what_is_played_live_has_a_line_of_its_own() {
+    let all = |threads: &[(&str, u32)], hands| {
+        let mut s = good();
+        s.threads.extend(threads.iter().map(|t| (t.0.into(), t.1)));
+        [live(&s, hands)]
+    };
+    let name = "Live playing";
+    is(&all(&[], (false, None)), name, ("Not now", false, "MIDI cue"));
+    is(&all(&[("cpal_alsa_out", 11)], (true, Some(true))), name, ("At the device", false, "one block"));
+    is(&all(&[("cpal_alsa_out", 0)], (true, Some(false))), name, ("Refused", true, "group for audio"));
+    is(&all(&[], (false, Some(false))), name, ("Refused", true, "wait in line"));
+    is(&all(&[], (false, Some(true))), name, ("Had it", false, "last played"));
+    is(&all(&[], (true, None)), name, ("By the server", false, "sound server"));
 }
 
 #[test]

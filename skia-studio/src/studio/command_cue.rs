@@ -43,6 +43,7 @@ pub(super) fn cue(r: &mut Rows) {
     r.add("cue.outputs", &[], "Next cue outputs", "Send the cue to the next pair of outputs of the device, or along with the mix", Call(|a| a.outputs_step(1))).when(stopped);
     r.add("cue.metronome", &[], "Metronome on cue", "Hear the metronome with the mix, on the cue only, or on both", Call(|a| a.beat_step(1)));
     r.add("cue.solo", &[], "Solo as cue on or off", "Solo buttons put a strip on the cue and leave the mix alone", Call(Studio::solo_cues));
+    r.add("cue.late", &[], "Late effects while playing live", "Play effects that look ahead behind live tracks, or leave them out so that keys are heard at once", Call(Studio::late_step));
     r.add("fade.a", &["Ctrl+Shift+,"], "Crossfader towards A", "Move the crossfader a step to side A", Call(|a| a.desk_turn(&Param::Crossfade, -1, false))).repeats().when(taking);
     r.add("fade.b", &["Ctrl+Shift+."], "Crossfader towards B", "Move the crossfader a step to side B", Call(|a| a.desk_turn(&Param::Crossfade, 1, false))).repeats().when(taking);
     r.add("fade.centre", &["Ctrl+Shift+/"], "Crossfader to the centre", "Hear both sides of the crossfader", Call(|a| a.desk_reset(&Param::Crossfade))).when(taking);

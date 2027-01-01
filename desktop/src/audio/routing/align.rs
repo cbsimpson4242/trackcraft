@@ -143,8 +143,8 @@ impl Router {
             s.open_spouts();
         }
         Ahead {
-            blocks: vec![None; self.lead / BLOCK],
-            at: 0,
+            lead: self.lead,
+            missing: self.lead,
             past: 0,
         }
     }
@@ -248,7 +248,10 @@ impl Router {
         // What is on its way to another graph has to get there in the end.
         let away = (0..self.nodes.len()).filter(|&i| self.nodes[i].away);
         let lead = away.map(|i| input[i]).fold(lead, usize::max);
-        self.lead = (lead.next_multiple_of(BLOCK) + self.spare).max(ahead);
+        // The part that is played live is heard as late as this, so it is as
+        // little as it can be. Else it is whole blocks.
+        let whole = if self.exact { lead } else { lead.next_multiple_of(BLOCK) };
+        self.lead = (whole + self.spare).max(ahead);
         if self.lead == 0 && output.iter().all(|v| *v == 0) {
             return holds;
         }
@@ -382,12 +385,13 @@ impl Node {
     }
 }
 
-/// Blocks on their way through the waits, by how many frames of the song each
-/// holds. Empty places are still to be run ahead.
+/// The frames that are on their way through the waits.
 #[derive(Default)]
 pub(in crate::audio) struct Ahead {
-    blocks: Vec<Option<usize>>,
-    at: usize,
+    /// How many there are of them.
+    lead: usize,
+    /// How many of them are still to be run ahead.
+    missing: usize,
     /// Frames already run past the end of the song.
     pub past: i64,
 }
@@ -396,7 +400,7 @@ impl Ahead {
     /// many of its frames still belong to the song. The cursor stops there.
     /// `most` is the length of a step.
     pub fn run_on(&mut self, cursor: &mut Transport, most: usize) -> Option<(Transport, usize)> {
-        if self.blocks.is_empty() {
+        if self.lead == 0 {
             return None;
         }
         let from = cursor.position();
@@ -420,37 +424,43 @@ impl Ahead {
     /// The song goes on after all, before its end was heard: what was run past
     /// it belongs to the song. Returns how much that is.
     pub fn go_on(&mut self) -> i64 {
-        if self.past > 0 {
-            for frames in self.blocks.iter_mut().flatten() {
-                *frames = BLOCK;
-            }
-        }
         std::mem::take(&mut self.past)
     }
-}
-impl Ahead {
     /// They have been run by somebody else.
     pub fn filled(&mut self) {
-        self.blocks.iter_mut().for_each(|b| *b = Some(BLOCK));
+        self.missing = 0;
     }
-    /// Not all of the blocks that the mix is behind have been run.
+    /// Not all that the mix is behind has been run.
     pub fn empty(&self) -> bool {
-        self.blocks.iter().any(|b| b.is_none())
+        self.missing > 0
     }
-    /// As `due`, for a step of some frames that begins `at` frames into a block.
-    /// `now` of them are those that the cursor has gone on by.
-    pub fn part(&self, at: usize, frames: usize, now: usize) -> Option<usize> {
-        match self.blocks.get(self.at) {
-            Some(slot) => slot.map(|n| n.saturating_sub(at).min(frames)),
-            None => Some(now),
+    /// A step ends where the first frame that is heard begins.
+    pub fn room(&self, most: usize) -> usize {
+        match self.missing {
+            0 => most,
+            n => most.min(n),
         }
+    }
+    /// How much of a step that was just finished belongs to the song, as late
+    /// as the mix is. None if all of it was run ahead. It had `frames`, and the
+    /// cursor has gone on by `now` of them.
+    fn due(&mut self, frames: usize, now: usize) -> Option<usize> {
+        if self.lead == 0 {
+            return Some(now);
+        }
+        if self.missing > 0 {
+            self.missing = self.missing.saturating_sub(frames);
+            return None;
+        }
+        // The end was `past` frames ago, and is heard `lead` frames after that.
+        let left = (frames + self.lead) as i64 - self.past;
+        Some(left.clamp(0, frames as i64) as usize)
     }
 }
 impl Graph {
     /// How many frames more than `old` this one runs ahead of what is heard.
     fn more(&self, old: &Self) -> usize {
-        let known = old.ahead.blocks.iter().flatten().count();
-        self.ahead.blocks.len().saturating_sub(known) * BLOCK
+        self.ahead.lead.saturating_sub(old.ahead.lead - old.ahead.missing)
     }
     /// Before another graph takes over, end softly wherever it goes on at
     /// another moment than this one. True if it does anywhere.
@@ -470,7 +480,7 @@ impl Graph {
     }
     /// Frames of the mix that are under way behind the cursor.
     pub(in crate::audio) fn lead(&self) -> usize {
-        self.ahead.blocks.len() * BLOCK
+        self.ahead.lead
     }
     /// The next block of the finished mix and how many frames it holds.
     pub(in crate::audio) fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
@@ -496,31 +506,15 @@ impl Graph {
         let frames = self.turn(out)?;
         Ok(self.due(frames))
     }
-    /// How much of the block that was just finished belongs to the song, as
-    /// late as the mix is. `frames` are those that the cursor has gone on by.
+    /// How much of the step that was just finished belongs to the song, as late
+    /// as the mix is. `frames` are those that the cursor has gone on by.
     pub(in crate::audio) fn due(&mut self, frames: usize) -> Option<usize> {
-        let Ahead { blocks, at, .. } = &mut self.ahead;
-        let count = blocks.len();
-        let Some(slot) = blocks.get_mut(*at) else {
-            return Some(frames);
-        };
-        *at = (*at + 1) % count;
-        slot.replace(frames)
+        self.ahead.due(self.stepped, frames)
     }
-    /// Go on from another graph at the same cursor. Blocks it had run ahead
-    /// need not be run again.
+    /// Go on from another graph at the same cursor. What it had run ahead need
+    /// not be run again.
     pub(in crate::audio) fn inherit(&mut self, old: &Graph) {
-        let n = old.ahead.blocks.len();
-        let past = (0..n).map(|i| old.ahead.blocks[(old.ahead.at + i) % n]);
-        let known: Vec<_> = past.flatten().collect();
-        let room = self.ahead.blocks.len();
-        let kept = known.len().min(room);
-        for (slot, frames) in self.ahead.blocks[room - kept..]
-            .iter_mut()
-            .zip(&known[known.len() - kept..])
-        {
-            *slot = Some(*frames);
-        }
+        self.ahead.missing = self.more(old);
         self.ahead.past = old.ahead.past;
         let at = self.cursor.position();
         if self.ahead.past > 0 && (at as u64) < self.limit {

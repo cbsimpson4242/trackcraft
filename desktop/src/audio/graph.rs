@@ -179,7 +179,7 @@ impl Graph {
     /// As `step`, shared with the pool.
     pub(super) fn spread(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         let beat = self.joint.as_ref().map_or(Beat::default(), |j| j.beat);
-        if beat.begins() {
+        if beat.begins() || beat.fresh {
             self.open_end();
             self.turn_scenes();
             self.turn_movers();
@@ -202,13 +202,14 @@ impl Graph {
         } = self;
         let costs = costs.as_deref();
         // Past the end the sources and buses run on until nothing is under way.
-        let mut beyond = ahead.run_on(&mut self.cursor, beat.room());
+        let room = ahead.room(beat.room());
+        let mut beyond = ahead.run_on(&mut self.cursor, room);
         let cursor = beyond.as_mut().map_or(&mut self.cursor, |b| &mut b.0);
         let mut next = cursor.clone();
         let mut frames = 0;
         plan.sort();
         plan.spans.clear();
-        while let Some(span) = next.next_span(beat.room() - frames) {
+        while let Some(span) = next.next_span(room - frames) {
             let shift = self.now + frames as u64 - span.start as u64;
             frames += (span.end - span.start) as usize;
             plan.spans.push((span, shift));

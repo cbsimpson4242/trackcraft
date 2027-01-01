@@ -748,7 +748,7 @@ impl Studio {
             return;
         }
         if auto::write(&mut self.now.session, Owner::PROJECT, &to, v).is_ok() {
-            if let Some(play) = &self.play {
+            if let Some(play) = self.handplay.sounding(&self.play) {
                 play.tweak_modulator(Owner::PROJECT, &to, v);
             }
         }
