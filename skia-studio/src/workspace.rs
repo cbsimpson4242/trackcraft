@@ -42,6 +42,8 @@ mod controllers;
 mod curve;
 #[path = "workspace/curves.rs"]
 mod curves;
+#[path = "workspace/tables.rs"]
+mod tables;
 #[path = "workspace/device.rs"]
 mod device;
 #[path = "workspace/dialog.rs"]
@@ -216,6 +218,7 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     footer(d, v, w, h - FOOT);
     d.over();
     curves::draw(d, v, w, h - strip);
+    tables::draw(d, v, w, h - strip);
     d.over();
     browser::over(d, v, w, h - v.studio.touch_floor());
     browser::carried(d, v);
@@ -2731,6 +2734,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),
         Action::Overlay(_) => String::new(),
         Action::Curves(part) => curves::describe(v, part),
+        Action::Tables(part) => tables::describe(v, part),
         Action::Library(part) => browser::describe(part),
         a => hint(a).into(),
     }

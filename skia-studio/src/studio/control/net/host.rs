@@ -177,6 +177,8 @@ const KINDS: &[&str] = &[
     "Modulators",
     "Drawn curves",
     "Curve window",
+    "Wavetables",
+    "Wavetable window",
     "Device graph",
     "Devices tab",
     "Tools",
@@ -238,6 +240,9 @@ pub fn allowed(id: &str) -> bool {
     // The pictures in the curve window are files of the library, chosen as in
     // the browser. Enter uses the one with the focus.
     let pictures = ["shape.choose", "board.add", "board.pictures", "board.sort"];
+    // The same of the wavetable window. What it makes out of clips and
+    // expressions takes the place of a whole table, which is for whoever sees it.
+    let pictures = [&pictures[..], &["table.choose", "bench."]].concat();
     kind && !matches!(c.run, commands::Run::Control(..))
         && !files.iter().any(|f| id.contains(f))
         && !blind.iter().any(|b| id.starts_with(b))

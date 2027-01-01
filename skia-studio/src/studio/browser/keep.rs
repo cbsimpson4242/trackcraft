@@ -462,6 +462,12 @@ impl Studio {
         self.save_form(content, "Drawn curve".into())
     }
 
+    /// A wavetable, under the name that it has.
+    pub(in crate::studio) fn table_save(&mut self, content: Content, name: String) -> Result<()> {
+        self.settle_save()?;
+        self.save_form(content, name)
+    }
+
     // ------------------------------------------------------------- defaults
 
     /// What a default would hold, the name of its file and of the device.

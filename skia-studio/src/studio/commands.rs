@@ -102,6 +102,8 @@ pub enum Context {
     Comment,
     /// The window for drawn curves.
     Board,
+    /// The window for wavetables.
+    Bench,
     /// The list that finds a parameter to automate.
     Chooser,
     /// The browser, while it takes the text.
@@ -153,6 +155,7 @@ impl Context {
             Self::Text => "Text fields",
             Self::Comment => "Comment field",
             Self::Board => "Curve window",
+            Self::Bench => "Wavetable window",
             Self::Chooser => "Parameter list",
             Self::Browser => "Browser",
             Self::Start => "Start page",
@@ -193,6 +196,7 @@ impl Context {
             Self::Drawn => "Open the page of a modulator first",
             Self::Assigning => "Assign a modulator first",
             Self::Board => "Open the curve window first",
+            Self::Bench => "Open the wavetable window first",
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
             Self::Browser => "Open the browser first",
@@ -285,6 +289,8 @@ pub enum Run {
     Write(comment::Key),
     /// A key of the window for drawn curves.
     Board(crate::studio::curves::Key),
+    /// A key of the window for wavetables.
+    Bench(crate::studio::tables::Key),
     List(Step),
     /// A key of the help panel, the manual or the tour.
     Help(Pages),
@@ -430,6 +436,7 @@ fn build(r: &mut Rows) {
     glass::touch(r);
     sync::sync(r);
     drawn::all(r);
+    tabled::all(r);
     bounces(r);
     leaving::files(r);
     stem_types(r);
@@ -2477,6 +2484,8 @@ pub struct Desk {
     pub comment: Option<comment::Writing>,
     /// The window for drawn curves.
     pub board: Option<crate::studio::curves::Board>,
+    /// The window for wavetables.
+    pub bench: Option<crate::studio::tables::Bench>,
     /// How it was used last in this window.
     pub(super) sketch: displays::Sketch,
     /// Commands that the user has as buttons in this window.
@@ -2612,6 +2621,9 @@ impl Studio {
     pub(super) fn layers_behind(&self) -> Vec<Context> {
         if self.drawing() {
             return vec![Context::Board, Context::Global];
+        }
+        if self.milling() {
+            return vec![Context::Bench, Context::Global];
         }
         if self.lanes_ready() && !self.inspector.focus {
             // Everything else in the arrangement stays in reach.
@@ -2763,7 +2775,7 @@ impl Studio {
                 i.filter(|i| HELP.contains(&&*registry().list[*i].id))
             });
         }
-        if layers[0] == Context::Board {
+        if matches!(layers[0], Context::Board | Context::Bench) {
             // Nothing behind the window changes by a key that is meant for it.
             return map.find(&layers[..1], chord).or_else(|| {
                 let i = map.find(&layers[1..], chord);
@@ -2908,6 +2920,7 @@ impl Studio {
             }
             Run::Write(k) => self.comment_key(k),
             Run::Board(k) => self.curves_key(k),
+            Run::Bench(k) => self.tables_key(k),
             Run::Help(k) => self.help_key(k),
             Run::Text(_) | Run::List(_) => Ok(()),
         }
@@ -2936,6 +2949,7 @@ impl Studio {
             Run::Grid(k) => self.grid_refusal(k),
             Run::Knob(k, _) => self.knob_refusal(k),
             Run::Board(k) => self.curves_block(k),
+            Run::Bench(k) => self.tables_block(k),
             Run::Control(sheet, group, label, _) => self.missing(sheet, group, label),
             _ => None,
         };
@@ -3526,6 +3540,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "command_tables.rs"]
+mod tabled;
 #[path = "command_curves.rs"]
 mod drawn;
 #[path = "outgoing/keys.rs"]

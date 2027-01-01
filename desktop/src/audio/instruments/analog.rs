@@ -115,7 +115,11 @@ macro_rules! groups {
 pub const POLYSYNTH: Groups = groups!(OSC1, OSC2);
 pub const WAVETABLE: Groups = groups!(WAVE1, WAVE2, ("waves", "Waves", WAVES));
 /// It came later, and so it stands behind everything.
-const WAVES: &[Param] = &[choice("blend", "Blend", BLENDS, 0)];
+const WAVES: &[Param] = &[
+    choice("blend", "Blend", BLENDS, 0),
+    // How a new place in a table is reached. Later still.
+    choice("moves", "Position moves", &["In steps", "Smoothly"], 0),
+];
 
 // ------------------------------------------------------------ wavetables
 
@@ -464,6 +468,8 @@ pub struct Set {
     sources: [Option<&'static [Mip]>; 2],
     /// How the waves of a table go over into each other.
     how: Blend,
+    /// The place in a table goes straight from one look to the next.
+    smooth: bool,
     sync: bool,
     sub: f32,
     sub_square: bool,
@@ -525,6 +531,7 @@ impl Set {
         self.level = r.gain();
         if self.wavetable {
             self.how = Blend::of(r.raw());
+            self.smooth = r.index() == 1;
             let made = match self.how {
                 Blend::Spectral => level_table,
                 _ => wavetable,
@@ -569,6 +576,12 @@ pub struct Sound {
     /// Found at the last look, for the frames up to the next one.
     share: [f32; 2],
     shape: [f32; 2],
+    /// Where the shape was at the last look, if there was one.
+    was: Option<[f32; 2]>,
+    looked: bool,
+    /// What is played now comes from there, and so many frames on the way to
+    /// the next look have passed.
+    on_way: Option<([f32; 2], usize)>,
     width: [f32; 2],
     tremolo: [f32; 2],
     frame: usize,
@@ -603,6 +616,9 @@ impl Voice for Sound {
             velocity: s.velocity,
             share: [0.; 2],
             shape: [0.; 2],
+            was: None,
+            looked: false,
+            on_way: None,
             width: [0.5; 2],
             tremolo: [1.; 2],
             frame: 0,
@@ -652,6 +668,8 @@ impl Voice for Sound {
         let shape = sum(|s| s.shape) + env * set.env_shape + m.timbre * set.touch.timbre_shape;
         let shape = shape + to(|t| t.wave) + deeper.play.shape * self.velocity;
         let apart = [0., self.deeper.pitch2];
+        // The first look has nothing to come from.
+        let was = std::mem::replace(&mut self.looked, true).then_some(self.shape);
         for (i, (osc, apart)) in set.osc.iter().zip(apart).enumerate() {
             self.share[i] = increment(pitch + osc.tune + apart, p.rate);
             if set.wavetable {
@@ -675,6 +693,7 @@ impl Voice for Sound {
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
+        self.was = was;
         self.base = (self.share, cutoff);
         if let Some(tone) = &deeper.tone {
             let octaves = env * tone.envelope
@@ -699,6 +718,12 @@ impl Voice for Sound {
     fn rush(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let n = out.len();
         let shape = self.shape;
+        let was = self.was.filter(|was| set.smooth && *was != shape);
+        // Where the oscillators only add up, both ends of the way are read and
+        // one fades into the other. Otherwise each frame has its own place.
+        let sync = set.sync || set.deeper.how == How::Sync;
+        let fades = set.deeper.how.adds() && !sync && rush.position == [None; 2];
+        let slides = was.is_some() && !fades;
         // What the second filter gets for itself, if there are two ways.
         let mut second = [[0f32; 2]; TICK];
         let second = &mut second[..n];
@@ -708,13 +733,23 @@ impl Voice for Sound {
                 let factor = (by / 12.).xexp2();
                 self.share = self.base.0.map(|x| x * factor);
             }
-            if rush.position == [None; 2] {
+            if rush.position == [None; 2] && !slides {
                 let apart = each.then_some(&mut second[part.clone()]);
-                return self.sources(set, p, &mut out[part], apart);
+                self.on_way = was.map(|was| (was, self.frame + part.start));
+                self.sources(set, p, &mut out[part], apart);
+                self.on_way = None;
+                return;
             }
             for i in part {
                 for ((now, base), by) in self.shape.iter_mut().zip(shape).zip(rush.position) {
                     *now = base + by.map_or(0., |by| by[i]);
+                }
+                if let Some(was) = was {
+                    // What is still missing on the way from the last look.
+                    let left = 1. - (self.frame + i + 1) as f32 / TICK as f32;
+                    for (now, (was, to)) in self.shape.iter_mut().zip(was.iter().zip(shape)) {
+                        *now += (was - to) * left.max(0.);
+                    }
                 }
                 let apart = each.then_some(&mut second[i..i + 1]);
                 self.sources(set, p, &mut out[i..i + 1], apart);
@@ -763,6 +798,25 @@ impl Voice for Sound {
         self.frame += n;
     }
 }
+/// The same on the way from one look to the next, so many frames after it.
+#[inline(always)]
+fn lay_from(
+    mix: &mut [f32],
+    level: f32,
+    (tap, from): (Tap, Option<(Tap, usize)>),
+    phase: &mut u32,
+    step: u32,
+) {
+    let Some((from, at)) = from else {
+        return lay(mix, level, tap, phase, step);
+    };
+    for (i, y) in mix.iter_mut().enumerate() {
+        let share = (at + i + 1) as f32 / TICK as f32;
+        let (a, b) = (from.at(*phase), tap.at(*phase));
+        *y += level * (a + (b - a) * share.min(1.));
+        *phase = phase.wrapping_add(step);
+    }
+}
 /// Add an oscillator to a mix that begins as silence.
 #[inline(always)]
 fn lay(mix: &mut [f32], level: f32, tap: Tap, phase: &mut u32, step: u32) {
@@ -788,14 +842,30 @@ impl Sound {
     /// What an oscillator reads at this pitch.
     #[inline(always)]
     fn tap<'a>(&self, set: &Set, p: &'a Program, i: usize, share: f32) -> Tap<'a> {
+        self.tap_at(set, p, i, share, self.shape[i])
+    }
+    /// What it read at the last look, while it is on its way from there.
+    #[inline(always)]
+    fn tap_from<'a>(
+        &self,
+        set: &Set,
+        p: &'a Program,
+        i: usize,
+        share: f32,
+    ) -> Option<(Tap<'a>, usize)> {
+        let (was, at) = self.on_way?;
+        Some((self.tap_at(set, p, i, share, was[i]), at))
+    }
+    #[inline(always)]
+    fn tap_at<'a>(&self, set: &Set, p: &'a Program, i: usize, share: f32, shape: f32) -> Tap<'a> {
         match p.tables[i].as_deref().filter(|_| set.wavetable) {
             Some(t) => {
-                let (a, b, share) = t.pick(set.how, self.shape[i], t.top(share));
+                let (a, b, share) = t.pick(set.how, shape, t.top(share));
                 Tap::Own(Pair { a, b, share })
             }
             None => {
                 let source = (set.sources[i], set.how);
-                Tap::Two(set.osc[i].taps(source, self.shape[i], self.width[i], share))
+                Tap::Two(set.osc[i].taps(source, shape, self.width[i], share))
             }
         }
     }
@@ -857,8 +927,8 @@ impl Sound {
             let share = self.share[0] * factor;
             let mut mix = [0f32; TICK];
             let level = level(0, share) * sides[0];
-            let tap = self.tap(set, p, 0, share);
-            lay(
+            let tap = (self.tap(set, p, 0, share), self.tap_from(set, p, 0, share));
+            lay_from(
                 &mut mix[..n],
                 level,
                 tap,
@@ -885,7 +955,8 @@ impl Sound {
                 let mix = &mut mix[..n];
                 self.phase[1][u] = edges.follow(ring, self.at, phases, steps, level, mix);
             } else {
-                lay(
+                let tap = (tap, self.tap_from(set, p, 1, share));
+                lay_from(
                     &mut mix[..n],
                     level,
                     tap,
@@ -919,6 +990,7 @@ impl Sound {
             let shares = self.share.map(|s| s * factor);
             let steps = shares.map(step);
             let taps = [0, 1].map(|i| self.tap(set, p, i, shares[i]));
+            let from = [0, 1].map(|i| self.tap_from(set, p, i, shares[i]));
             // What passes half of the sample rate cannot be heard.
             let level = [0, 1].map(|i| {
                 if shares[i] < 0.5 {
@@ -931,7 +1003,7 @@ impl Sound {
             let mix = &mut mix[..n];
             let [mut p, mut q] = [self.phase[0][u], self.phase[1][u]];
             if level[0] > 0. {
-                lay(mix, level[0], taps[0], &mut p, steps[0]);
+                lay_from(mix, level[0], (taps[0], from[0]), &mut p, steps[0]);
             } else {
                 p = p.wrapping_add(steps[0].wrapping_mul(n as u32));
             }
@@ -947,7 +1019,7 @@ impl Sound {
                     mix,
                 );
             } else if level[1] > 0. {
-                lay(mix, level[1], taps[1], &mut q, steps[1]);
+                lay_from(mix, level[1], (taps[1], from[1]), &mut q, steps[1]);
             } else {
                 q = q.wrapping_add(steps[1].wrapping_mul(n as u32));
             }

@@ -227,15 +227,22 @@ A trim never moves the fader of a track, and never writes to its lane. What you 
 
 # guide.wavetables
 title: Wavetables of your own
-see: instrument.Wavetable, instrument.Parts, module.Wavetable, modulator.Scan, page.audio
+see: panel.wavetable, instrument.Wavetable, instrument.Parts, module.Wavetable, modulator.Scan, page.audio
 A wavetable is a row of single cycles. An oscillator repeats one of them at the pitch of the note, and moving through the row changes the tone. Beside the built-in tables you can use your own; they are kept inside the project.
+- [panel.wavetable|The wavetable window] shows every cycle and is where you draw, mix and calculate a table. <table.edit> or “Edit table” opens it for what has the focus. Beside it is the list of tables that come with the program.
 - On the Wavetables page of an instrument, “Load file” takes a WAV, AIFF or FLAC file with one cycle after the other. Most have 2048 or 256 samples in each cycle; for others set “Row length”. A file with a single cycle works too.
+- “File holds” says where a cycle ends. Guess compares the file with itself: rows of 2048 or 256 samples come first, then any length after which the sound goes on as before. A short file that is like itself nowhere is one cycle. The line at the bottom says how many cycles of which length were found.
+- “Its folder” makes one table of all files in the folder of the one you choose, each file a cycle, in the order of their names. Files that hold no cycle are left out, and the line at the bottom says how many.
+- Drop a file or a folder on an oscillator, on a module that reads a table or on the card of the Shape scan modulator, from the [page.browser|browser] or from another program, and it plays there.
 - “Cut a table” makes one from any clip. It finds the pitch, goes along the sound, and turns each place into a cycle. Mark a region of the clip first to use only that part. It needs a sound with one clear note.
 - The picture shows the cycles behind each other, and the bright one is what plays at the present position.
 - A table that is in the project can be used in several places. A click on “Table” goes through all of them. One that nothing uses any more leaves the project; undo brings it back.
 - A preset carries the tables that it uses. Loading it brings them into the project, and a table that is there already is not kept twice.
 - In the patch canvas, <patch.record> gives a table to the module that has the focus. The Shape scan modulator has “Own table” for the same.
-Every table is made ready for low and high notes, so bright cycles stay clean up to the top of the keyboard.
+## What fits
+A cycle has 16 to 8,192 samples, and a table up to 256 cycles of 2048 samples. Of a longer file some cycles are left out evenly. The largest table takes up to 75 MB of memory while it is played.
+Every table is made ready for low and high notes, so bright cycles stay clean up to the top of the keyboard: whatever is not a part of the tone lies more than 80 dB below it at every rate.
+If the cycles of a table are damaged in the project file, the page names the table and the built-in one under “Table” plays in its place.
 ! audio.waves
 
 # guide.screen-reader
@@ -253,6 +260,7 @@ Nothing has to be set up. “Support” under “Screen reader” on the [page.s
 - Pages with rows of controls, the mixer, the inspector, the chain of devices, menus and questions, text fields, the command palette, the shortcuts, the browser, the manual and the tour.
 - The arrangement: tracks, folders and clips with their names and places in bars. Takes, marked time, and the point that is chosen in an [page.lanes|automation lane].
 - The events of an audio clip, with their place, gain and whether they are muted, and the points of a [panel.curves|drawn curve] in its large window.
+- The cycles of a [panel.wavetable|wavetable], the places of its wave and its harmonics with their levels and phases.
 - The [page.piano|piano roll]: the note under the cursor with pitch, place, length and velocity, or what is there if there is none.
 - The [page.modular|patch canvas]: the module, socket or knob with the focus, and all modules in a list.
 - Through the reader you can press, raise and lower controls, set a value, choose rows and change the text of a field. It does what the key or a click does, and one undo step takes it back.

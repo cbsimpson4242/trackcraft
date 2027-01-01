@@ -129,7 +129,7 @@ impl Studio {
         let first = *self.layers_below().first()?;
         use Context::*;
         let line = matches!(first, Blocks | Carried | Stretch);
-        let own = line || matches!(first, Strands | Events | Takes | Board);
+        let own = line || matches!(first, Strands | Events | Takes | Board | Bench);
         own.then(|| Place::topic(pages::of_context(first)))
     }
     /// The control that the keys work on, where there is one on the screen.
@@ -466,6 +466,7 @@ impl Studio {
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
             Action::Curves(_) => page("panel.curves".into()),
+            Action::Tables(_) => page("panel.wavetable".into()),
             Action::Hand(_) | Action::Carried(_) | Action::Touch(_) => self.help_line(a),
             Action::Event(_) => self.help_line(a),
             Grid(launch::Part::Comp(_) | launch::Part::Lanes) => page("panel.take-lanes".into()),
