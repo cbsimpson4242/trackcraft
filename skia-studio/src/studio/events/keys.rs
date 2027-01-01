@@ -11,7 +11,7 @@ pub(super) fn ways(r: &mut Rows) {
     r.section("Audio clip: events", Context::Audio, 0);
     r.add("audio.events", &["I"], "Edit events in clip", "Show the clip as events that can be split, moved and shaped inside it", Run::Event(Key::Page));
     r.section("Arrangement: events in clips", Context::Arrange, 0);
-    r.add("clips.events", &["Alt+I"], "Give keys to events", "Choose events inside the selected clip of sound with the keys. Esc gives the keys back", Run::Call(|a| a.events_enter()))
+    r.add("clips.events", &["Alt+I"], "Give keys to events", "Choose events inside the selected clip with the keys. Notes are bounced for it. Esc gives the keys back", Run::Call(|a| a.events_enter()))
         .when(|a| a.events_enter_refusal());
     r.add("clips.write-out", &[], "Write out operators in marked time", "Make plain events of what the operators play in the marked stretch, on the chosen tracks", Run::Event(Key::WriteOut(true)))
         .when(|a| a.events_stretch_refusal());
@@ -112,7 +112,7 @@ pub(super) fn events(r: &mut Rows) {
     r.add("events.fade-out-shorter", &["Ctrl+Shift+["], "Shorter event fade out", "Fade the chosen events out over 5 ms less", E(Key::Fade(true, -1)));
     r.add("events.fade-in-shape", &["Alt+F"], "Shape of event fade in", "Take the next shape for the fade in", E(Key::FadeShape(false)));
     r.add("events.fade-out-shape", &["Alt+Shift+F"], "Shape of event fade out", "Take the next shape for the fade out", E(Key::FadeShape(true)));
-    r.add("events.lane-next", &["E"], "Next curve of events", "Show events, gain, pan, pitch, formants or onsets", E(Key::Lane(1)));
+    r.add("events.lane-next", &["E"], "Next curve of events", "Show events, gain, pan, pitch, formants, a setting of the stretch mode or onsets", E(Key::Lane(1)));
     r.add("events.lane-previous", &["Shift+E"], "Previous curve of events", "Go through the curves of events the other way", E(Key::Lane(-1)));
     r.add("events.add", &["Enter", "Keypad Enter"], "Add point or onset at cursor", "Add a point to the curve on show without changing it, or an onset", E(Key::Add));
     r.add("events.bend", &["Shift+Enter", "Shift+Keypad Enter"], "Shape behind point", "Hold, go straight, bend or make an S from the chosen point to the next", E(Key::Bend));

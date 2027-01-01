@@ -472,7 +472,7 @@ impl Live {
     }
     pub(crate) fn new(t: &Track, moving: Moving) -> Result<Self> {
         let (mut seq, rate) = (t.sequence()?, moving.rate);
-        let band = seq.program(&t.bank, rate)?.map(|program| Band {
+        let band = seq.program(&t.bank, rate, &[])?.map(|program| Band {
             program,
             events: events(&seq, t.lane.swing, rate),
             heads: Vec::with_capacity(HEADS),

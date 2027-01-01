@@ -1,7 +1,7 @@
 *{box-sizing:border-box;margin:0;padding:0}
 :root{--b0:#0f1012;--b1:#15171a;--b2:#1b1e22;--b3:#22262b;--b4:#2a2f35;--b5:#343a42;--ln:#0a0b0c;--tx:#d6dae0;--t2:#959ca6;--t3:#646b75;--ac:#ffae52;--ac2:#56d6c9;--rec:#ff5a52;--go:#5fe08a;--mo:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;--row:48px;--rul:30px}
 html,body{height:100%;background:#0b0c0e;overflow:hidden}
-body{font:11px/1.25 "Segoe UI","SF Pro Text",system-ui,-apple-system,Roboto,"Helvetica Neue",sans-serif;color:var(--tx);-webkit-font-smoothing:antialiased;min-width:1000px}
+body{font:11px/1.25 system-ui,sans-serif;color:var(--tx);-webkit-font-smoothing:antialiased;min-width:1000px}
 #app{height:100vh;min-height:600px;background:var(--b1);display:flex;flex-direction:column;overflow:hidden;user-select:none}
 .mo{font-family:var(--mo)}
 .ic{display:block;flex:none}

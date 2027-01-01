@@ -305,7 +305,7 @@ Gives each of the twelve notes another one to play instead, in every octave. Set
 # notefx.Retune
 see: notefx.Bend, module.RatioSnap, notefx.NoteMap
 Changes the tuning of the keyboard. Choose one of the old tunings, set twelve values yourself, or load a scale file with any number of notes.
-= Tuning: The tuning. Own takes the values below, and Scala file the file you load.
+= Tuning: The tuning. Own takes the values below, and SCL file the file you load.
 = Root: The note the tuning is built on. Next to middle C it keeps its pitch.
 = Amount: How far the notes go from equal steps to the tuning.
 = All notes: Moves the whole keyboard by this many cents.

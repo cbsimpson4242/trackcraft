@@ -382,24 +382,27 @@ impl Live {
         self.now = play.performed();
         self.ground_on(play);
         for e in play.drain_launches() {
-            self.leave_to(&e);
-            self.turn_to(&e);
-            if let Some(dub) = &mut self.dub {
-                dub.follow(&e);
-            }
-            self.heard.insert(e.track, e.clone());
-            if self.capture {
-                if self.events.len() < 60_000 {
-                    self.events.push(e)
-                } else {
-                    self.overflow = true
-                }
-            }
+            self.hear(e);
         }
         self.announced = play.queued();
         let (tracks, from) = play.drain_banked();
         self.turn_with(tracks, from);
         self.turn_on();
+    }
+    fn hear(&mut self, e: Launch) {
+        self.leave_to(&e);
+        self.turn_to(&e);
+        if let Some(dub) = &mut self.dub {
+            dub.follow(&e);
+        }
+        self.heard.insert(e.track, e.clone());
+        if self.capture {
+            if self.events.len() < 60_000 {
+                self.events.push(e)
+            } else {
+                self.overflow = true
+            }
+        }
     }
     /// Remember what a hand has done, for the print. More of the same movement
     /// takes the place of what is known of it.
@@ -787,7 +790,10 @@ impl Studio {
             return false;
         }
         match (&self.play, r) {
-            (Some(p), Some(r)) => p.carries(&r.session),
+            (Some(p), Some(r)) => {
+                let tempo = || !r.session.time_same(&self.now.session);
+                p.carries(&r.session) || self.tempo_bound().is_none() && tempo()
+            }
             _ => true,
         }
     }
@@ -1544,12 +1550,12 @@ impl Studio {
                     then: Then::ALL[k],
                     bars: now.map_or(4, |f| f.bars),
                 });
-                self.grid_change("Scene follow action changed", |s| {
+                self.grid_change("Scene next action changed", |s| {
                     s.scenes_mut()[j].follow = next;
                     Ok(())
                 })
             }
-            Knob::SceneBars => self.grid_change("Scene follow action changed", |s| {
+            Knob::SceneBars => self.grid_change("Scene next action changed", |s| {
                 if let Some(f) = &mut s.scenes_mut()[j].follow {
                     let by = if coarse { 4 * d } else { d };
                     f.bars = (f.bars as i32 + by).clamp(1, MAX_BARS as i32) as u16;

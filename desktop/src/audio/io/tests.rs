@@ -394,6 +394,7 @@ fn the_round_trip_is_exact_or_not_told() -> Result<()> {
     for _ in 0..2 {
         (0..20).for_each(|_| drop(d.turn()));
         d.fail();
+        // The gap that the two sides have to get over.
         thread::sleep(Duration::from_millis(40));
         rig.tick();
         let found = measure(&d, &rig, Pair(0), Mono(0))?;

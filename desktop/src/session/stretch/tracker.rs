@@ -90,7 +90,8 @@ pub(in crate::session) fn listen(
             return Ok(voice);
         }
     }
-    let voice = Arc::new(find(media, region, progress)?);
+    let feed = || Feed::new(media, region, None);
+    let voice = Arc::new(find(&feed, media.rate, region, progress)?);
     let mut kept = lock();
     kept.push((key, voice.clone()));
     if kept.len() > KEEP {
@@ -99,8 +100,13 @@ pub(in crate::session) fn listen(
     Ok(voice)
 }
 
-fn find(media: &Media, region: (u64, u64), progress: &Progress) -> Result<Voice> {
-    let size = sizes(media.rate.hz());
+pub(super) fn find<'a>(
+    source: &(dyn Fn() -> Result<Feed<'a>> + Sync),
+    rate: Rate,
+    region: (u64, u64),
+    progress: &Progress,
+) -> Result<Voice> {
+    let size = sizes(rate.hz());
     let hop = (size.stride * size.thin) as u64;
     let count = ((region.1 - region.0) / hop + 1) as usize;
     let chunks = count.div_ceil(LOOKS);
@@ -111,7 +117,7 @@ fn find(media: &Media, region: (u64, u64), progress: &Progress) -> Result<Voice>
     // Every look is a function of the audio around it alone.
     let mut made = std::thread::scope(|s| {
         let work = || -> Result<Vec<(usize, Vec<[Guess; GUESSES]>)>> {
-            let mut feed = Feed::new(media, region, None)?;
+            let mut feed = source()?;
             let mut out = vec![];
             loop {
                 let c = next.fetch_add(1, Relaxed);
@@ -136,7 +142,7 @@ fn find(media: &Media, region: (u64, u64), progress: &Progress) -> Result<Voice>
     let looks: Vec<[Guess; GUESSES]> = made.into_iter().flat_map(|m| m.1).collect();
     let track = follow(&looks);
     let mut voice = Voice::default();
-    let mut feed = Feed::new(media, region, None)?;
+    let mut feed = source()?;
     let mut i = 0;
     while i < track.len() {
         if track[i] == 0. {

@@ -564,8 +564,9 @@ pub struct Popup {
 impl Popup {
     pub const LINE: f32 = 20.;
     pub const HEAD: f32 = 58.;
-    /// Width of the column with the families, where there is one.
-    pub const SIDE: f32 = 138.;
+    /// Width of the column with the families, where there is one. Small letters
+    /// are wider than their share, so this is for the smallest scale.
+    pub const SIDE: f32 = 150.;
     /// The list as it is drawn on a canvas that may have changed its size since
     /// it was drawn last.
     pub fn on(&self, was: Area, now: Area) -> Cow<'_, Self> {

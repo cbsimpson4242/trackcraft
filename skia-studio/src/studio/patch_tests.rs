@@ -676,6 +676,33 @@ fn every_family_of_modules_is_in_reach() -> Result<()> {
         let fits = |m: &Mark| matches!(m, Mark::Text { text, ink, seen, .. } if text == says && ink.right <= seen.right.min(edge));
         assert!(marks::taken().iter().any(fits), "{says}");
     }
+
+    // Each name stands there in full, at the small scales as well.
+    app.patch.popup.as_mut().context("a list")?.text.clear();
+    for scale in crate::studio::settings::SCALES.into_iter().filter(|s| (75..=150).contains(s)) {
+        let scale = f32::from(scale) / 100.;
+        let (w, h) = (1440f32, 900f32);
+        let size = ((w * scale) as i32, (h * scale) as i32);
+        let mut surface = skia_safe::surfaces::raster_n32_premul(size).context("a picture")?;
+        surface.canvas().scale((scale, scale));
+        let mut seen = vec![];
+        for _ in 0..=Family::ALL.len() {
+            app.patch_key(Key::Family(1), false)?;
+            crate::paint::audit::begin();
+            let mut d = crate::paint::Draw {
+                canvas: surface.canvas(),
+                fonts: &super::shell_tests::fonts(),
+                hits: &mut vec![],
+                sx: scale,
+                sy: scale,
+            };
+            crate::workspace::draw(&mut d, &app.view(), w, h);
+            seen.extend(crate::paint::audit::end().into_iter().map(|t| t.0));
+        }
+        for f in Family::ALL {
+            assert!(seen.iter().any(|t| t == f.name()), "{scale}: {}", f.name());
+        }
+    }
     Ok(())
 }
 #[test]

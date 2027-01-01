@@ -70,7 +70,7 @@ fn wait(r: &mut Rig, seconds: f64) -> Result<()> {
 fn stop(r: &mut Rig) -> Result<()> {
     r.action(Play)?;
     r.tick()?;
-    std::thread::sleep(Duration::from_millis(30));
+    r.told();
     Ok(())
 }
 /// What was said between ticks, each with the ticks since the one before it.

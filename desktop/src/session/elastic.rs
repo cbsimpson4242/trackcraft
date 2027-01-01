@@ -7,7 +7,11 @@ use super::{
     mixed::Kind,
     onsets::{analyze, Analysis, Tempo},
     stretch::{
-        at, tracker::listen, Feed, Knob, Mode, Part, Progress, Recipe, Renderer, Style, Tail,
+        self, Curved, Curves,
+        at,
+        live::{write_later, Fresh},
+        tracker::listen,
+        Feed, Knob, Mode, Part, Progress, Recipe, Renderer, Score, Style, Tail,
     },
     *,
 };
@@ -64,6 +68,9 @@ pub struct Warp {
     glide: Vec<Point>,
     #[serde(default, skip_serializing_if = "none")]
     throat: Vec<Point>,
+    /// Curves of settings of the mode over source frames, in place of those.
+    #[serde(default, skip_serializing_if = "none")]
+    curves: Curves,
     /// Version that rendered exactly this map into `cache`, or zero.
     #[serde(default, skip_serializing_if = "none")]
     engine: u8,
@@ -88,6 +95,8 @@ pub enum Edit {
     /// Curves of pitch and of resonances, over source frames.
     Glide(Vec<Point>),
     Throat(Vec<Point>),
+    /// The curve of a setting of the mode, over source frames.
+    Curve(Curved, Vec<Point>),
     /// Scale the whole map to this many frames.
     Length(u64),
     /// Play so many frames more before and after what there is, from the audio
@@ -267,6 +276,8 @@ impl Warp {
             && (-MAX_FORMANT..=MAX_FORMANT).contains(&self.formant)
             && drawn(&self.glide)
             && drawn(&self.throat)
+            && stretch::valid_curves(&self.curves)
+            && self.curves.iter().all(|c| drawn(&c.1))
             && self.bend.len() <= MAX_BENDS
             && self.bend.windows(2).all(|w| w[0].0 < w[1].0)
             && self
@@ -302,6 +313,26 @@ impl Warp {
     }
     pub fn throat(&self) -> &[Point] {
         &self.throat
+    }
+    /// The settings of the mode that have a curve.
+    pub fn curves(&self) -> &Curves {
+        &self.curves
+    }
+    pub fn curve(&self, what: Curved) -> &[Point] {
+        stretch::curve_of(&self.curves, what).unwrap_or(&[])
+    }
+    /// Every slice of it may end before its time does.
+    fn gates(&self) -> bool {
+        let kept = self.curve(Curved::Kept);
+        match self.style.mode == Mode::Hits && !kept.is_empty() {
+            true => kept.iter().any(|p| p.value < 1.),
+            false => self.style.gates(),
+        }
+    }
+    /// Every curve over the frames of the source.
+    fn lines(&mut self) -> impl Iterator<Item = &mut Vec<Point>> {
+        let own = self.curves.iter_mut().map(|c| &mut c.1);
+        [&mut self.glide, &mut self.throat].into_iter().chain(own)
     }
     /// None of the curves and shifts that only events have.
     fn unshaped(&self) -> bool {
@@ -377,8 +408,8 @@ impl Warp {
             None => {
                 self.anchors.iter_mut().for_each(|a| a.0 -= by);
                 self.bend.iter_mut().for_each(|b| b.0 -= by);
-                let lines = self.glide.iter_mut().chain(&mut self.throat);
-                lines.for_each(|p| p.at = p.at.saturating_sub(by));
+                let points = self.lines().flatten();
+                points.for_each(|p| p.at = p.at.saturating_sub(by));
             }
         }
     }
@@ -390,6 +421,7 @@ impl Warp {
             None => {
                 self.anchors.iter_mut().for_each(|a| a.0 += by);
                 self.bend.iter_mut().for_each(|b| b.0 += by);
+                self.lines().flatten().for_each(|p| p.at += by);
             }
         }
     }
@@ -407,7 +439,7 @@ impl Warp {
             && self.mirror.is_none()
             && self.bend.iter().all(|b| b.1 == 0)
             && self.unshaped()
-            && !self.style.gates()
+            && !self.gates()
             && self.cache == first
             && self.anchors.iter().all(|&(s, t)| s - first == t)
     }
@@ -429,6 +461,7 @@ impl Warp {
                 formant: 0,
                 glide: vec![],
                 throat: vec![],
+                curves: vec![],
                 engine: 0,
             });
         };
@@ -479,6 +512,7 @@ impl Warp {
             formant: w.formant,
             glide: w.glide.clone(),
             throat: w.throat.clone(),
+            curves: w.curves.clone(),
             engine: 0,
         })
     }
@@ -807,6 +841,15 @@ impl Warp {
                 ensure!(drawn(points), "Damaged curve");
                 self.throat = points.clone();
             }
+            Edit::Curve(what, ref points) => {
+                ensure!(
+                    points.is_empty() || Curved::of(self.style.mode).contains(&what),
+                    "{} does not have this setting",
+                    self.style.mode.name()
+                );
+                ensure!(drawn(points), "Damaged curve");
+                stretch::set_curve(&mut self.curves, what, points);
+            }
             Edit::Length(frames) => {
                 ensure!((GAP..=MAX_MEDIA).contains(&frames), "Invalid clip length");
                 self.scale(frames);
@@ -846,6 +889,7 @@ impl Warp {
                 self.beats.clear();
                 self.bend.clear();
                 (self.formant, self.glide, self.throat) = (0, vec![], vec![]);
+                self.curves.clear();
                 self.mirror = None;
                 self.style = session.usual_style();
             }
@@ -862,7 +906,7 @@ impl Warp {
             }
             Edit::Formants(on) => self.style.formants = on,
             Edit::Tail(tail) => self.style.tail = tail,
-            Edit::Fade(ms) => self.style.fade = ms.min(2000),
+            Edit::Fade(ms) => self.style.fade = ms.min(stretch::FADE),
             Edit::Sense(sense) => self.style.sense = sense.min(100),
             Edit::Knob(knob) => {
                 let mut style = self.style;
@@ -892,7 +936,7 @@ impl Warp {
                     .map(|b| (k.saturating_sub(b.0), b.1))
                     .collect();
                 self.bend.dedup_by_key(|b| b.0);
-                for line in [&mut self.glide, &mut self.throat] {
+                for line in self.lines() {
                     *line = automation::turned(line, |at| k.saturating_sub(at));
                 }
                 if let Some(total) = self.beats.last().map(|b| b.1) {
@@ -1004,22 +1048,31 @@ impl Warp {
             formant: self.formant,
             glide: self.glide.clone(),
             throat: self.throat.clone(),
+            curves: (self.curves.iter())
+                .filter(|c| Curved::of(self.style.mode).contains(&c.0))
+                .cloned()
+                .collect(),
             cells: vec![],
             voice: None,
         }
     }
-    /// The parts this map is made of, cut where its mode wants that.
-    fn cuts(&self, recipe: &mut Recipe, media: &Media, progress: &Progress) -> Result<Vec<Part>> {
-        let wanted = match self.style.mode {
+    /// Whether its mode goes by the hits in the source, and by its pitch.
+    pub(super) fn asks(&self) -> (bool, bool) {
+        let hits = match self.style.mode {
             // Backwards there are no attacks to protect.
             Mode::Stretch => self.mirror.is_none(),
             Mode::Raw | Mode::Grain => false,
             _ => true,
         };
-        if !wanted {
+        (hits, self.style.mode == Mode::Voice)
+    }
+    /// The parts this map is made of, cut where its mode wants that.
+    fn cuts(&self, recipe: &mut Recipe, media: &Media, progress: &Progress) -> Result<Vec<Part>> {
+        let (hits, voice) = self.asks();
+        if !hits {
             return Ok(recipe.settle(&self.anchors, &[], |_| vec![]));
         }
-        if self.style.mode == Mode::Voice {
+        if voice {
             recipe.voice = Some(listen(media, self.region(), progress)?);
         }
         let heard = analyze(media, self.region(), progress)?;
@@ -1126,6 +1179,13 @@ thread_local! {
     pub static HANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// A part of a map on its way into the media.
+enum Lay {
+    /// From a frame on there is so much of it already.
+    Old(u64, u64),
+    New(u64),
+}
+
 /// A finished edit, ready to be put in a session.
 #[derive(Clone)]
 pub struct Done {
@@ -1169,6 +1229,7 @@ impl Session {
         self.refit(&Progress::default())
     }
     pub(super) fn refit_followers(&mut self, progress: &Progress) -> Result<()> {
+        self.foresee(progress)?;
         for i in 0..self.tracks.len() {
             if self.tracks[i].tape.is_some() {
                 self.on_half(i, Kind::Audio, |s| s.refit_track(i, progress))?;
@@ -1229,7 +1290,7 @@ impl Session {
     }
     /// Fit one clip that follows the tempo to where it lies now, unless it does
     /// already.
-    pub(super) fn refit_here(&mut self, track: usize, clip: usize) -> Result<()> {
+    pub(super) fn refit_here(&mut self, track: usize, clip: usize, progress: &Progress) -> Result<()> {
         let c = &self.tracks[track].lane.clips[clip];
         let fits = match &c.elastic {
             Some(w) if !w.beats.is_empty() => {
@@ -1246,7 +1307,7 @@ impl Session {
             _ => true,
         };
         if !fits {
-            self.refit_clip(track, clip, &Progress::default())?;
+            self.refit_clip(track, clip, progress)?;
         }
         Ok(())
     }
@@ -1454,6 +1515,8 @@ impl Session {
             let (a, b) = (moved(a), moved(b));
             (a.min(b), a.max(b).max(a.min(b) + 1))
         });
+        // What rang on comes first backwards.
+        let tail = c.tail.filter(|_| !turned).map(moved);
         // So does the clip's automation. Backwards, the frame that ended where
         // a point stands begins there.
         let curves = if turned {
@@ -1492,6 +1555,7 @@ impl Session {
             && new.unshaped()
             && new.glide.is_empty()
             && new.throat.is_empty()
+            && new.curves.is_empty()
             && new.style == self.usual_style();
         let next = Clip {
             start,
@@ -1504,6 +1568,7 @@ impl Session {
             curves,
             audio: c.audio,
             past: c.past,
+            tail,
             elastic: (!plain).then(|| new.clone()),
             level,
             brace,
@@ -1571,10 +1636,13 @@ impl Session {
     ) -> Result<Arc<Media>> {
         let mut out = media::Build::new(&t.media, keep);
         let mut recipe = new.recipe(&t.media);
-        let mut work: Vec<(Part, media::Slot)> = vec![];
+        // What is new, and everything in the order in which it is heard.
+        let mut work: Vec<Part> = vec![];
+        let mut order: Vec<Lay> = vec![];
         if new.style.mode == Mode::Grain {
             let whole = recipe.parts(&new.anchors, &[])[0];
-            work.push((whole, out.reserve(new.len())?));
+            work.push(whole);
+            order.push(Lay::New(new.len()));
         } else {
             let parts = new.cuts(&mut recipe, &t.media, progress)?;
             // Only a map that was rendered as it stands tells where parts are.
@@ -1592,7 +1660,7 @@ impl Session {
             };
             for part in parts {
                 if recipe.plain(&part) {
-                    out.reuse(part.s.0, part.len());
+                    order.push(Lay::Old(part.s.0, part.len()));
                     continue;
                 }
                 let same = old.as_ref().and_then(|(was, parts, cache)| {
@@ -1602,36 +1670,65 @@ impl Session {
                         .then_some(cache + parts[i].t.0)
                 });
                 match same {
-                    Some(from) => out.reuse(from, part.len()),
-                    None => work.push((part, out.reserve(part.len())?)),
+                    Some(from) => order.push(Lay::Old(from, part.len())),
+                    None => {
+                        order.push(Lay::New(part.len()));
+                        work.push(part);
+                    }
                 }
             }
         }
-        *rendered = work.iter().map(|w| w.0.len()).sum();
+        *rendered = work.iter().map(Part::len).sum();
         progress.begin(*rendered);
+        let score = Score::new(recipe, work, &new.anchors);
+        if !progress.waits() && *rendered > 0 {
+            let slot = out.aside(*rendered)?;
+            let fresh = Fresh::new(score, &t.media, slot.clone())?;
+            let mut at = 0;
+            for lay in order {
+                match lay {
+                    Lay::Old(from, len) => out.reuse(from, len),
+                    Lay::New(len) => {
+                        out.place(&fresh, &slot, at, len);
+                        at += len;
+                    }
+                }
+            }
+            out.reserve(pad)?.rest()?;
+            let media = Arc::new(out.finish()?);
+            fresh.tell(&media);
+            write_later(&fresh);
+            return Ok(media);
+        }
+        let mut slots = vec![];
+        for lay in order {
+            match lay {
+                Lay::Old(from, len) => out.reuse(from, len),
+                Lay::New(len) => slots.push(out.reserve(len)?),
+            }
+        }
         let next = AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
         #[cfg(test)]
         let threads = Some(HANDS.get()).filter(|n| *n > 0).unwrap_or(threads);
-        let threads = threads.clamp(1, 8).min(work.len());
+        let threads = threads.clamp(1, 8).min(slots.len());
         std::thread::scope(|s| -> Result<()> {
             let run = || -> Result<()> {
+                let recipe = &score.recipe;
                 let feed = Feed::new(&t.media, recipe.region, recipe.mirror)?;
-                let mut renderer = Renderer::new(feed);
-                while let Some((part, slot)) = work.get(next.fetch_add(1, Relaxed)) {
+                let mut renderer = Renderer::new(feed, &score);
+                loop {
+                    let i = next.fetch_add(1, Relaxed);
+                    let Some(slot) = slots.get(i) else {
+                        return Ok(());
+                    };
                     let mut at = 0;
-                    let emit = |x: &[f32]| {
+                    renderer.render(&score, i, progress, |x| {
                         slot.write(at, x)?;
                         at += x.len() as u64 / 2;
                         Ok(())
-                    };
-                    if new.style.mode == Mode::Grain {
-                        renderer.grains(&new.anchors, (new.cents, recipe.rate), progress, emit)?;
-                    } else {
-                        renderer.render(&recipe, part, progress, emit)?;
-                    }
+                    })?;
                 }
-                Ok(())
             };
             let all: Vec<_> = (1..threads).map(|_| s.spawn(run)).collect();
             // This thread helps, so small edits start no other.

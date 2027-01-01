@@ -3,11 +3,13 @@
 //! the editor and in the arrangement, and drawn in every theme and scale.
 use super::super::shell_tests::*;
 use super::{Part, *};
-use crate::session::{clips::Looping, level::Fade, stretch::Mode, Session};
+use crate::session::{clips::Looping, level::Fade, stretch::{Curved, Mode}, Session};
 use std::time::Duration;
 
 #[path = "acts_tests.rs"]
 mod acts_tests;
+#[path = "curves_tests.rs"]
+mod curves_tests;
 
 const BEAT: u64 = 24_000;
 
@@ -240,7 +242,7 @@ fn whole(a: &mut Studio) -> Result<()> {
     Ok(())
 }
 fn lane(a: &mut Studio, lane: Lane) -> Result<()> {
-    for _ in 0..Lane::ALL.len() {
+    for _ in 0..a.events_lanes(&a.events_scene()?).len() {
         if a.events.lane == lane {
             break;
         }
@@ -830,6 +832,8 @@ fn gallery(a: &mut Studio, visit: &mut dyn FnMut(&mut Studio, &str)) -> Result<(
     run(a, &[1], Op::Warp(vec![Edit::Mode(Mode::Stretch), Edit::Pitch(700)]))?;
     let from = e[1].offset - session::events::LEAD.min(e[1].offset);
     run(a, &[1], Op::Warp(vec![Edit::Glide(zigzag(from)), Edit::Throat(zigzag(from))]))?;
+    let held = Edit::Curve(Curved::Formants, zigzag(from));
+    run(a, &[1], Op::Warp(vec![held, Edit::Curve(Curved::Sense, zigzag(from))]))?;
     run(a, &[3], Op::Mute(Some(true)))?;
     run(a, &[4], Op::SetGain(0.5))?;
     run(a, &[4], Op::Name("A long name for one of these events".into()))?;
@@ -837,9 +841,9 @@ fn gallery(a: &mut Studio, visit: &mut dyn FnMut(&mut Studio, &str)) -> Result<(
     run(a, &[4, 5], Op::Cross(Cross { len: 6_000, shape: Fade::Power }))?;
     run(a, &[0], Op::Fade { out: true, len: 9_000, shape: Fade::Smooth })?;
     settle(a)?;
-    for l in Lane::ALL {
+    a.events.picks = vec![1];
+    for l in a.events_lanes(&a.events_scene()?) {
         a.events.lane = l;
-        a.events.picks = vec![1];
         a.events.point = l.curved().then_some(1);
         settle(a)?;
         visit(a, l.name());
@@ -988,8 +992,14 @@ fn thousands_of_events_are_drawn_and_edited_as_quickly_as_clips() -> Result<()> 
                 a.span = span;
                 a.wave.whole = span == all;
                 a.wave.span = span as f64;
+                // Until nothing is worked out beside the program any more.
+                let end = Instant::now() + Duration::from_secs(60);
                 frame(&mut a)?;
-                std::thread::sleep(Duration::from_millis(300));
+                while a.animating() {
+                    assert!(Instant::now() < end, "{tab:?} never rests");
+                    std::thread::sleep(Duration::from_millis(5));
+                    frame(&mut a)?;
+                }
                 frame(&mut a)?;
                 times.push(timed(21, || frame(&mut a))?);
             }
