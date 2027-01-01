@@ -49,14 +49,19 @@ fn both(s: &Session) -> Result<Vec<f32>> {
 fn heard(s: &Session) -> Result<Vec<f32>> {
     Ok(both(s)?.chunks_exact(2).map(|f| f[0]).collect())
 }
-fn made(s: &Session, mode: Mode, edits: &[Edit]) -> Result<Session> {
+/// A clip whose sound is written beforehand, and the edits that made it.
+fn written(s: &Session, mode: Mode, edits: &[Edit]) -> Result<(Session, Vec<Edit>)> {
     let mut s = s.clone();
     let all: Vec<_> = std::iter::once(Edit::Mode(mode))
         .chain(edits.iter().cloned())
         .collect();
-    let mut live = s.clone();
     let done = s.warped(0, 0, &all, &Progress::default())?;
     s.adopt(done)?;
+    Ok((s, all))
+}
+fn made(s: &Session, mode: Mode, edits: &[Edit]) -> Result<Session> {
+    let mut live = s.clone();
+    let (s, all) = written(s, mode, edits)?;
     // So whatever is measured here holds for the sound made in play as well.
     if mode != Mode::Mix {
         let _hold = Hold::new();
@@ -837,10 +842,10 @@ fn what_thirty_two_clips_cost() -> Result<()> {
             }
             all
         };
-        made(&source, mode, &edits(99))?;
+        written(&source, mode, &edits(99))?;
         let from = std::time::Instant::now();
         for k in 0..32 {
-            made(&source, mode, &edits(k))?;
+            written(&source, mode, &edits(k))?;
         }
         let took = from.elapsed().as_secs_f64();
         all.push((mode, took));

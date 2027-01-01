@@ -672,8 +672,8 @@ impl Player {
     /// A frame that is at hand, or silence.
     #[inline]
     pub fn frame(&self, i: i64) -> [f32; 2] {
-        let k = (i - self.base as i64) * 2;
-        let k = usize::try_from(k).unwrap_or(usize::MAX - 1);
-        self.window.get(k..k + 2).map_or([0.; 2], |f| [f[0], f[1]])
+        let held = usize::try_from(i - self.base as i64).ok();
+        let here = held.and_then(|k| self.window.get(k * 2..k * 2 + 2));
+        here.map_or([0.; 2], |f| [f[0], f[1]])
     }
 }
