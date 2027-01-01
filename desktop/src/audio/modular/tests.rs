@@ -5,7 +5,7 @@
 use super::{dsp::random, engine::RAIL, *};
 use crate::session::Rate;
 
-mod compat;
+pub(in crate::audio) mod compat;
 mod families;
 mod playing;
 pub(in crate::audio) mod quality;
