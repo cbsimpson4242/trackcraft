@@ -1257,7 +1257,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Marker", "Cursor", "moves it left", "Move the cursor by a hundredth of the view"),
             ("Marker", "Cut at cursor", "=", "Begin a slice at the cursor"),
             ("Marker", "Remove marker", "=", "Take the chosen cut or the loop away"),
-            ("Playing", "Plays as", "goes back one", "Speed with pitch, a cycle, grains, fragments at slices, a spectrum, or stretched as clips are"),
+            ("Playing", "Plays as", "goes back one", "Speed with pitch, a cycle, grains, slices, a spectrum, or stretched as clips are"),
             ("Playing", "Backwards", "=", "Play the zone from its end to its start"),
             ("Playing", "Loop after key", "=", "Keep repeating once the key is up, or play on to the end"),
             ("Playing", "Starts", "=", "Play when the key goes down, or when it comes up"),
