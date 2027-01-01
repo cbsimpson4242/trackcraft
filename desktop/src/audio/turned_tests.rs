@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a hand turns while the song plays: faders, the one of the master too,
-//! pan, mute, solo, sends and outputs. Each goes over in a moment, whoever has the fader and however many
-//! threads there are, and then it is what an export of the same song has.
+//! pan, mute, solo, sends and outputs. Each goes over in a moment, whoever has
+//! the fader and however many threads there are, and then it is what an export
+//! of the same song has.
 use super::{
     edited_tests::{song, SONG},
     pool::Pool,
@@ -154,11 +155,15 @@ const WAYS: [Change; 12] = [
 
 /// Of a track that has a filter which is on, and a drive and an echo that are
 /// not.
-const INSERTS: [Change; 7] = [
+const INSERTS: [Change; 8] = [
     ("filter off", |s| s.tracks[0].lane.chain[0].enabled = false),
     ("filter opened", |s| s.tracks[0].lane.chain[0].amount = 5_000.),
     ("drive on", |s| s.tracks[0].lane.chain[1].enabled = true),
     ("echo on", |s| s.tracks[0].lane.chain[2].enabled = true),
+    ("an echo that comes soon", |s| {
+        let d = &mut s.tracks[0].lane.chain[2];
+        (d.enabled, d.amount) = (true, 0.07);
+    }),
     ("the other way round", |s| {
         s.tracks[0].lane.chain[1].enabled = true;
         s.tracks[0].lane.chain.swap(0, 1);

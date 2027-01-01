@@ -6,6 +6,7 @@ use super::{
     edited_tests::song,
     sound::{Kind, Module, Patch},
     turned_tests::{blocks, hand_over},
+    reshape_tests::steepest,
     *,
 };
 use crate::session::{Device, Rate};
@@ -128,8 +129,9 @@ fn no_patch_notices_an_edit_elsewhere() -> Result<()> {
 fn no_held_chord_notices_an_edit_elsewhere() -> Result<()> {
     let notes = vec![(0, 48, 100), (0, 55, 100), (0, 64, 100)];
     let mut chord = session::synth(120, notes, session::Voice::Sine, 0)?;
-    let held = chord.lane.sequence.as_mut().context("no notes")?;
+    let mut held = chord.sequence()?.clone();
     held.notes.iter_mut().for_each(|n| n.len = 4 * session::sequence::PPQ);
+    chord.lane.sequence = Some(held);
     let mut wrong = vec![];
     for (i, name) in modular::PRESETS.iter().enumerate() {
         if modular::preset_is_effect(i) || modular::preset_is_notes(i) {
@@ -145,5 +147,94 @@ fn no_held_chord_notices_an_edit_elsewhere() -> Result<()> {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+    Ok(())
+}
+
+type Change = (&'static str, fn(&mut Patch));
+fn add(p: &mut Patch, after: Option<usize>, kind: Kind) {
+    p.insert(after, Module::new(kind)).unwrap();
+}
+/// An echo that comes soon enough to be heard here.
+fn soon() -> Module {
+    let mut m = Module::new(Kind::Echo);
+    for (name, value) in [("Sync", 0.), ("Time", 30.)] {
+        if let Some(i) = m.kind.specs().iter().position(|s| s.name == name) {
+            m.params[i] = value;
+        }
+    }
+    m
+}
+/// Of a sound with a saturator, a compressor and a room.
+const DEVICES: [Change; 16] = [
+    ("a gain in front", |p| add(p, None, Kind::Gain)),
+    ("an echo in front", |p| {
+        p.insert(None, soon()).unwrap();
+    }),
+    ("an echo behind", |p| {
+        p.insert(Some(2), soon()).unwrap();
+    }),
+    ("another room", |p| add(p, Some(2), Kind::Reverb)),
+    ("a chorus between", |p| add(p, Some(0), Kind::Chorus)),
+    ("an equalizer", |p| add(p, Some(1), Kind::Eq)),
+    ("one that is late", |p| add(p, Some(1), Kind::DeEsser)),
+    ("a container", |p| add(p, Some(1), Kind::Chain)),
+    ("into a container", |p| {
+        add(p, Some(1), Kind::Chain);
+        let m = p.remove(0).unwrap();
+        p.nest(1, 0, m).unwrap();
+    }),
+    ("the first one off", |p| p.modules[0].on = false),
+    ("the room off", |p| p.modules[2].on = false),
+    ("the first one gone", |p| {
+        p.remove(0);
+    }),
+    ("all of them gone", |p| p.modules.clear()),
+    ("all of them off", |p| p.enabled = false),
+    ("the other way round", |p| p.modules.reverse()),
+    ("one for another", |p| {
+        p.remove(0);
+        add(p, None, Kind::Clipper);
+    }),
+];
+/// Whatever is added, taken away, switched or moved is not heard as a click, nor
+/// by an echo or a room that says it again later.
+#[test]
+fn devices_come_and_go_without_a_click() -> Result<()> {
+    let sound = sounding(&[Kind::Reverb, Kind::Compressor, Kind::Saturator]);
+    assert_eq!(sound.modules[2].kind, Kind::Reverb);
+    let mut wrong = vec![];
+    for on_bus in [false, true] {
+        let mut s = song(Rate::FILE)?;
+        s.tracks[1].lane.mute = true;
+        if on_bus {
+            let bus = s.routing.add("Group")?;
+            s.tracks[0].lane.routing.output = routing::Output::Bus(bus);
+        }
+        let place = |s: &mut Session, p: Patch| match on_bus {
+            true => s.routing.buses[0].effects = p,
+            false => s.tracks[0].lane.sound = p,
+        };
+        place(&mut s, sound.clone());
+        let usual = steepest(&tests::excerpt(&s, AT, 20 * BLOCK)?);
+        for (name, change) in DEVICES {
+            let (mut next, mut p) = (s.clone(), sound.clone());
+            change(&mut p);
+            place(&mut next, p);
+            let usual = usual.max(steepest(&tests::excerpt(&next, AT, 20 * BLOCK)?));
+            let mut out = vec![];
+            let mut graph = Graph::new(&s.at_own(), AT, false)?;
+            blocks(&mut graph, 20, &mut out)?;
+            for to in [&next, &s] {
+                let seam = out.len();
+                graph = hand_over(&mut graph, Graph::new(&to.at_own(), 0, false)?, &mut out)?;
+                blocks(&mut graph, 20, &mut out)?;
+                let step = steepest(&out[seam - 64..]) / usual;
+                if step > 1.3 {
+                    wrong.push(format!("{name}, on a bus: {on_bus}: {step:.2} times as steep"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
