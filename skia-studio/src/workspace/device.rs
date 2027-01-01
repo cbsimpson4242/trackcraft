@@ -1196,22 +1196,29 @@ pub(super) fn module_card(
     let open = Action::Device(Part::Open(index));
     frame(d, x, y, w, h, heat(v, open));
     let a = Action::Device(Part::Power(index));
-    key(d, x + 9., y + 6., 46., 18., false, RED, heat(v, a));
-    lamp(d, x + 20., y + 15., on);
-    d.text(x + 30., y + 15., 10., if m.on { "On" } else { "Off" }, TEXT);
+    // A long name gets smaller, and then the room of the word on the switch.
+    let title = device_name(m);
+    let ways = [(66., 12.), (66., 11.), (66., 10.), (36., 11.), (36., 10.)];
+    let way = ways.iter().find(|(left, size)| left + d.measure_bold(&title, *size) + 12. <= w);
+    let (left, size) = *way.unwrap_or(&ways[0]);
+    key(d, x + 9., y + 6., left - 20., 18., false, RED, heat(v, a));
+    lamp(d, x + if left < 66. { 17. } else { 20. }, y + 15., on);
+    if left == 66. {
+        d.text(x + 30., y + 15., 10., if m.on { "On" } else { "Off" }, TEXT);
+    }
     d.hit(open, x, y, w, h);
-    d.hit(a, x + 6., y + 3., 52., 24.);
+    d.hit(a, x + 6., y + 3., left - 14., 24.);
     let shown = v.device.module(index);
     let preset = shown.and_then(|s| {
         let all = crate::audio::sound::presets::list(s.module.kind);
         Some(all.get(s.preset?)?.0)
     });
-    let name = fit_bold(d, &device_name(m), 12., w - 78.);
-    d.bold(x + 66., y + 15., 12., &name, if on { TEXT } else { MID });
-    let long = d.measure_bold(&name, 12.);
-    let used = 78. + long;
+    let name = fit_bold(d, &title, size, w - left - 12.);
+    d.bold(x + left, y + 15., size, &name, if on { TEXT } else { MID });
+    let long = d.measure_bold(&name, size);
+    let used = left + 12. + long;
     if m.off {
-        rows::struck(d, x + 66., y + 15., long);
+        rows::struck(d, x + left, y + 15., long);
     }
     let note = match (&track.sound.enabled, preset, m.routing) {
         _ if rests => "Deactivated",
