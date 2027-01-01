@@ -416,7 +416,7 @@ A [device.Receiver|receiver] hears nothing from a deactivated track, and neither
 
 # page.follow
 title: What follows a clip or scene
-see: page.launcher, page.launch, page.markers, page.time
+see: page.launcher, page.markers, page.time
 A launched clip, or a scene, can go on to another by itself. The settings are in the panel below the grid of the [page.launcher|launcher], for the slot or the scene that has the focus.
 “Then” chooses what comes next, such as the next clip, a random one, or the arrangement. For clips this stays within neighbouring slots: a gap in the row ends the group.
 “After” counts how often the clip plays before that. “Or bars” and “Or beats” set a time in its place, which follows the meter of the song where it falls.
@@ -456,7 +456,7 @@ The tempo goes from 20 to 666.
 ## What moves along
 Notes, automation and markers keep their beats. So do audio clips that follow the tempo, which are stretched again. Other audio keeps its speed; only its start stays on its beat.
 While the song plays, the new tempo is heard at once. Clips that you have launched go on where they are, with the rounds that they have played. While a performance is printed or recorded the tempo stays.
-While “Clock in” is on, the tempo comes from outside and cannot be changed here. In a shared [page.sync|session] a song with one tempo takes over that of the others, and a change here is one for all.
+While the program follows a clock from outside, the tempo comes from there and cannot be changed here. In a shared [page.sync|session] a song with one tempo takes over that of the others, and a change here is one for all.
 ! tempo.*
 ! meter.*
 

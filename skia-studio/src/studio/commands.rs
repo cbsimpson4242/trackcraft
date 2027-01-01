@@ -339,7 +339,8 @@ pub struct Registry {
 }
 impl Registry {
     pub fn find(&self, id: &str) -> Option<usize> {
-        self.ids.get(id).copied()
+        let known = self.ids.get(id).copied();
+        known.or_else(|| self.ids.get(older::now(id)?).copied())
     }
     pub fn categories(&self) -> Vec<&'static str> {
         let mut all: Vec<_> = self.list.iter().map(|c| c.category).collect();
@@ -1163,7 +1164,6 @@ fn pages(r: &mut Rows) {
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.track-midi", &["Ctrl+F3"], "Go to track MIDI", "Where the notes of this track come from, and an instrument outside that plays them", Call(|a| a.open_control(control::pages::Kind::Track)))
         .when(|a| a.midi_recording().then_some(TAKING));
-    r.add("go.launch", &["F5"], "Go to Launch page", "Scenes, slot length, follow actions, MIDI pads and clock", tools(4));
     r.add("go.mix", &["F6"], "Go to Mix page", "Groups, room send, automation, inserts and plug-ins", tools(5));
     r.add("go.routing", &["Ctrl+F6"], "Go to buses and sends", "Buses, sends, sidechains, bus effects and meters", Call(Studio::open_routing));
     r.add("go.sound", &["F7"], "Go to Sound page", "Sound modules, modulation, LFOs and presets", tools(6));
@@ -1174,7 +1174,7 @@ fn pages(r: &mut Rows) {
         .when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
     r.add("go.help", &["F8"], "Go to Help page", "The most used actions and their keys", tools(7));
     r.add("go.time", &["F9"], "Go to Time page", "Tempo and meter sections, stored workspaces and recovery", tools(8));
-    r.add("go.launcher", &["F10"], "Go to clip launcher", "Grid of clips and scenes", tools(9));
+    r.add("go.launcher", &["F10", "F5"], "Go to clip launcher", "Grid of clips and scenes", tools(9));
     r.add("go.automation", &["F11"], "Go to automation page", "Curves for every parameter of a track, a clip or a bus", tools(10));
     r.add("go.automate", &["A"], "Automate focused control", "Show the curve of the control with the focus, or choose a parameter", Do(Auto(Piece::Focused)));
     r.add("go.modulators", &["Ctrl+F11"], "Go to Modulator page", "Settings and routes of the modulators of this device or track", Call(Studio::open_modulators))
@@ -1808,7 +1808,7 @@ type Setting = (
 );
 /// Settings under the grid that have no key of their own.
 #[rustfmt::skip]
-const KNOBS: [Setting; 25] = [
+const KNOBS: [Setting; 28] = [
     ("launcher.set.take", Some("launcher.set.take.lower"), Knob::Which, "Slot take", "Which of the takes in this slot plays"),
     ("launcher.set.length", Some("launcher.set.length.lower"), Knob::Length, "Slot length", "How much of the source this slot holds"),
     ("launcher.set.launch-at", Some("launcher.set.launch-at.lower"), Knob::Quantum, "Slot launch point", "Where a launch of this slot waits for. Default follows the project"),
@@ -1833,6 +1833,9 @@ const KNOBS: [Setting; 25] = [
     ("launcher.set.rounds", Some("launcher.set.rounds.lower"), Knob::Rounds, "Rounds of a slot recording", "How often a recording goes round. Every round is kept as a take"),
     ("launcher.set.then-play", None, Knob::Keeps, "Take that plays after recording", "The last round plays on, or the one with the most marks"),
     ("launcher.set.edits", None, Knob::Edits, "Edits of playing slots", "Hear edits of a clip that plays from a slot at once, or from its next round on"),
+    ("launcher.set.track-then", Some("launcher.set.track-then.lower"), Knob::TrackThen, "Track next action", "What clips of this track do at their end: go on, return to the arrangement, or launch the next one"),
+    ("launcher.set.pads", None, Knob::Pads, "Launch scenes from MIDI keys", "Launch the scenes with the keys 36 to 51 of a MIDI input"),
+    ("launcher.set.clock", None, Knob::Clock, "Clock of the launcher", "Follow the clock and transport of a MIDI input, and show its tempo"),
     ("launcher.set.print", None, Knob::Print, "Print performance on stop", "Write the performance into the arrangement when it stops"),
 ];
 /// Keys of the automation page. What each does is in `envelope.rs`, and so
@@ -2299,7 +2302,6 @@ fn page_controls(r: &mut Rows) {
                 1 => "Takes page",
                 2 => "Clip page",
                 3 => "MIDI page",
-                4 => "Launch page",
                 5 => "Mix page",
                 6 if s == Sheet::Hosted => "Plug-in pages",
                 6 => "Sound page",
@@ -2558,7 +2560,6 @@ impl Studio {
                 Some("Detail") => Sheet::Detail,
                 _ => Sheet::Midi,
             },
-            4 => Sheet::Launch,
             5 if self.routes => Sheet::Buses,
             5 => Sheet::Mix,
             6 if self.hosted_open() => Sheet::Hosted,

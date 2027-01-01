@@ -405,7 +405,7 @@ The takes of a slot lie in the same lanes, below the grid of the [page.launcher|
 
 # page.launcher
 title: Clip launcher
-see: page.follow, page.launch, panel.slot-automation, page.bounce, page.cue, page.arranger
+see: page.follow, panel.slot-automation, page.bounce, page.cue, page.arranger, guide.older-pages
 A grid of clips: a row for every track and a column for every scene. Clips are started by hand, in any order, and wait for the next bar or another point of the grid, so they stay in time.
 Click a full slot to launch it, and the head of a column to launch the scene on every track. A track plays one clip at a time; a launched clip takes the place of the arrangement on its track until you return it. A clip in a slot is the same thing as one in the [page.clips|arrangement]: it has notes or events of its own, can be linked, and can go from one to the other. Drag a clip to another slot, and right-click it for its settings below the grid.
 A slot can hold [panel.slot-automation|automation] in place of music, and folders and buses have slots for it as well.
@@ -417,6 +417,9 @@ You can edit a clip while it plays from its slot. <launcher.again> starts it onc
 “Edits” says when such an edit is heard: at once, or whole with the next round, so that nobody hears half of it. A launch or a stop before that brings the newest version. What asks for more than other notes or another piece of audio, such as another instrument, is always heard at once. This is a setting of yours and not of the project.
 - Trigger starts the clip, Gate plays it while it is held, Toggle starts and stops it.
 - “Then” says what [page.follow|follows] after some plays or bars, for example the next clip or a random one.
+- “Track then” says what clips of the track do at their end if their own “Then” leaves it open: they go on, return to the arrangement, or go on to the next one.
+- “MIDI pads” launches the first scenes from the keys 36 to 51 of a MIDI device. For other keys and for single slots, [page.mappings|assign] them.
+- “Clock” follows the clock, the start and the stop of a device outside, and shows its tempo. A right click sends the clock of the program instead. The [page.sync|Sync page] has all of it.
 - With “Print on stop”, the performance is written into the arrangement when playback stops.
 ! go.launcher
 - <bounce.in-place> turns the slot with the focus into audio, as a loop of the same length.
@@ -435,13 +438,6 @@ It is launched, stopped, looped and followed by others like any clip, and plays 
 - “At the end” says where a setting stands once the clip is over, stopped, or replaced by one that does not move it. “Lane” gives it back to its lane, or to its knob if it has no curve there. “Keep” leaves it at the last value. “Go back” returns it to where it was before the clip, or before the first of several that followed each other. A value that only stays like this ends when you move the control, or with <launcher.return>.
 <launcher.arrange> writes one pass into the lanes as [page.automation-clips|automation clips], and so does “Print on stop” with all that was played. From then on [page.lane-rules|the rule of each lane] says what they do when clips are moved. Copied to another row, a clip keeps the curves for settings that are there as well. The length of these clips goes by the first tempo of the project, as that of notes in slots does. The tempo and the settings of the master cannot be in them.
 ! launcher.automation launcher.alone launcher.set.ending*
-
-# page.launch
-title: Launch page
-see: page.launcher, page.mappings, page.ports
-Launching from a list of scenes, without the grid, and the older settings for MIDI pads and clock.
-Choose a scene, put the selected clip into its slot, and launch the clip or the whole scene. “MIDI pads” launches from the keys 36 to 51 of a MIDI device. “Clock in” lets a device outside give tempo, start and stop.
-! go.launch
 
 # page.automation
 title: Automation page

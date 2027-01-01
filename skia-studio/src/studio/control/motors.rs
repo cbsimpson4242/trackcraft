@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The Mackie Control protocol, which many surfaces speak: eight faders with
+//! The protocol that most surfaces with motor faders speak: eight faders with
 //! motors and touch, a ninth for the master, eight knobs with rings, a display
 //! of two lines, meters, a time display and some eighty buttons with lights.
 //!
@@ -9,6 +9,9 @@
 use crate::audio::exact::Exact;
 use crate::session::LiveMidi;
 
+/// The profile that is built in for them.
+#[cfg(test)]
+pub const NAME: &str = "Surface with 8 motor faders";
 pub const STRIPS: usize = 8;
 /// Characters of the display for one strip, in each line.
 pub const CELL: usize = 7;
