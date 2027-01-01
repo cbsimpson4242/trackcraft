@@ -6,7 +6,7 @@ use super::*;
 use crate::session::{
     clips::Looping,
     events::{Op, LEAD},
-    launcher::Quantum,
+    launcher::{After, Quantum},
     sequence_track,
     stretch::Progress,
     takes::Place,
@@ -180,12 +180,68 @@ fn loops_and_launched_clips_go_on_through_another_tempo() -> Result<()> {
     room.app(b).launch(Some(1), Some(0))?;
     room.run(12.)?;
     on(&beats(&room, b, 7.), &[0., 1., 2.], 4., 96.);
-    // While someone performs with clips the tempo stays, and the clips do.
+    // What was launched goes along with the next one.
     room.app(a).tempo_typed(0, "100")?;
+    room.run(12.)?;
+    assert_eq!(room.app(b).now.session.bpm, 100);
+    assert!(room.app(b).live.running);
+    on(&beats(&room, b, 7.), &[0., 1., 2.], 4., 100.);
+    // While a performance is printed the tempo stays, and the clips do.
+    room.app(b).live.capture = true;
+    room.app(a).tempo_typed(0, "104")?;
     room.run(3.)?;
-    assert_eq!(room.app(b).now.session.bpm, 96);
+    assert_eq!(room.app(b).now.session.bpm, 100);
     let why = "Another tempo waits until the performance ends";
     assert_eq!(room.app(b).status, why);
+    Ok(())
+}
+
+#[test]
+fn a_performance_goes_on_when_the_tempo_is_changed_by_hand() -> Result<()> {
+    let mut s = notes()?;
+    // Four rounds, and then it ends by itself.
+    s.edit_slot(1, 0, |c| {
+        c.set_cue(|c| {
+            c.plays = 4;
+            c.then(Some(After::Stop));
+        })
+    })?;
+    let mut room = Room::new();
+    let k = room.seat(s, 0.);
+    room.app(k).launch(Some(1), Some(0))?;
+    room.run(2.5)?;
+    let told = |room: &mut Room| room.app(k).live.told(1, 0).map(|t| t[0].clone());
+    assert_eq!(told(&mut room).as_deref(), Some("2 of 4"));
+    let undo = room.app(k).undo.len();
+    room.app(k).tempo_nudge(20.)?;
+    assert_eq!(room.app(k).undo.len(), undo + 1);
+    // Every look at the slot finds the clip playing, also in the moment at which
+    // one playback follows the other.
+    let mut rounds = vec![];
+    for _ in 0..500 {
+        room.run(0.01)?;
+        if room.app(k).live.state(1, 0) == launch::Now::Idle {
+            break;
+        }
+        rounds.extend(told(&mut room));
+        rounds.dedup();
+    }
+    assert_eq!(rounds, ["2 of 4", "3 of 4", "4 of 4"]);
+    assert_eq!(room.app(k).now.session.bpm, 140);
+    assert!(room.app(k).live.running);
+    // Half a second was left of the second round at the old tempo, and then
+    // there were two of four beats each: the track has let go after them.
+    let over = room.t;
+    let want = 2.5 + (8. - 5.) * 60. / 140. + 2. * 4. * 60. / 140. + 0.1;
+    assert!((over - want).abs() < 0.3, "{over} and not {want}");
+    // Back with one step, and the performance still runs.
+    room.app(k).launch(Some(1), Some(0))?;
+    room.run(3.)?;
+    room.app(k).step_history(true, 1);
+    room.run(3.)?;
+    assert_eq!(room.app(k).now.session.bpm, 120);
+    assert!(room.app(k).live.running);
+    assert_eq!(room.app(k).live.state(1, 0), launch::Now::Playing);
     Ok(())
 }
 

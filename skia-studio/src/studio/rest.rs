@@ -256,7 +256,7 @@ impl Studio {
             Tab::Tools(3) => {
                 let pad = self.inst().filter(|s| {
                     use super::midi::instrument::Page;
-                    matches!(s.page, Page::Pads | Page::Mixer)
+                    matches!(s.page, Page::Pads | Page::Mixer | Page::PadStretch)
                 });
                 let part = match (self.fx_at(), pad) {
                     (Some(k), _) => Part::Notes(k),

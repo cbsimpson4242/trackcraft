@@ -431,7 +431,9 @@ fn a_project_with_every_way_of_the_sampler_and_drum_voices_is_unchanged() -> Res
     let patch = |i: usize| s.tracks[i].lane.sequence.as_ref().unwrap().patch.as_deref();
     let [ways, kit, drum] = [0, 1, 2].map(|i| patch(i).unwrap());
     let has = |w: &instruments::Way| ways.zones.iter().any(|z| z.way == *w);
-    assert!(instruments::Way::ALL.iter().all(has));
+    // All that there were then.
+    assert_eq!(instruments::Way::ALL[5], instruments::Way::Stretched);
+    assert!(instruments::Way::ALL[..5].iter().all(has));
     assert!(
         (0..instruments::PADS)
             .filter(|i| kit.pad_model(*i) > 0)

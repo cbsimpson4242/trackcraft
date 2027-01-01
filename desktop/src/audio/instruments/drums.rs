@@ -8,12 +8,17 @@ use super::{
     },
     params::*,
     percussion::{self, Hit, Strike},
-    sampler::{pace, Reel, Tape},
+    sampler::{pace, Reel, Tape, Zone},
+    motion::{Lease, Pool},
     single::{punch, stress},
+    stretched,
     voices::{Layer, Mods, Sound as Voice, Start, LAYERS},
     Group, Layout, Pad, Program, Wave,
 };
-use crate::session::rate::Rate;
+use crate::session::{
+    rate::Rate,
+    stretch::{voice::Kit, Style},
+};
 use crate::audio::exact::Exact;
 use crate::{
     audio::modulation::rush::{runs, Rushes},
@@ -199,6 +204,12 @@ pub struct Set {
     pads: Box<[Settings]>,
     /// Those that something else plays.
     pub chained: u128,
+    /// How pads are stretched, and for how many quarter notes.
+    styles: Arc<[(Option<Style>, f32)]>,
+    /// What the samples of each of them are made from, and the room for it.
+    kits: Arc<[Vec<Arc<Kit>>]>,
+    pool: Option<Arc<Pool>>,
+    bpm: f32,
 }
 impl Set {
     pub fn outlet(&self, pad: usize) -> [f32; 2] {
@@ -220,7 +231,58 @@ impl Set {
             off: pads.iter().take(count).map(|p| p.off).collect(),
             pads: vec![Settings::default(); count].into(),
             chained: 0,
+            styles: match pads.iter().any(|p| p.stretch.is_some()) {
+                true => pads.iter().take(count).map(|p| (p.stretch, p.beats)).collect(),
+                false => Arc::new([]),
+            },
+            kits: Arc::new([]),
+            pool: None,
+            bpm: 120.,
         }
+    }
+    /// Work out what pads sound like that are stretched as clips are, at these
+    /// tempos.
+    pub fn stretch(&mut self, waves: &[Wave], tempos: &[f32]) -> anyhow::Result<()> {
+        let mut all = vec![];
+        for (i, (style, beats)) in self.styles.iter().enumerate() {
+            let (mut own, x) = (vec![], &self.pads[i]);
+            if let Some(style) = style.filter(|_| x.engine == SAMPLE && x.strike.model == 0) {
+                for wave in (0..=self.more(i)).filter_map(|k| self.wave(waves, i, k)) {
+                    if wave.is_empty() {
+                        own.clear();
+                        break;
+                    }
+                    let z = Zone {
+                        beats: *beats,
+                        ..Zone::new(String::new(), 0, wave.len() as u64 / 2, 0)
+                    };
+                    let keys = std::iter::once(0);
+                    own.push(stretched::kit(&z, style, wave, (x.tune, keys), tempos)?);
+                }
+            }
+            all.push(own);
+        }
+        let kits: Vec<_> = all.iter().flatten().cloned().collect();
+        if !kits.is_empty() {
+            self.pool = Some(Pool::of_clips(stretched::players(&kits), kits.into()));
+        }
+        self.kits = all.into();
+        Ok(())
+    }
+    fn kit(&self, pad: usize, take: usize) -> Option<&Arc<Kit>> {
+        self.kits.get(pad)?.get(take)
+    }
+    /// How much longer than its sample a stretched pad is to be.
+    fn ratio(&self, waves: &[Wave], pad: usize, take: usize) -> f64 {
+        let beats = self.styles.get(pad).map_or(0., |s| s.1);
+        match self.wave(waves, pad, take).filter(|_| beats > 0.) {
+            Some(w) => stretched::ratio(beats, self.bpm, w.len() as u64 / 2),
+            None => 1.,
+        }
+    }
+    /// Go on after a kit whose voices still sound.
+    pub fn succeed(&mut self, old: &mut Self) {
+        Pool::hand(&mut self.pool, &mut old.pool);
     }
     /// Have room for the pads of more settings.
     pub fn grow(&mut self, settings: usize) {
@@ -230,6 +292,7 @@ impl Set {
     }
     pub fn read(&mut self, r: &mut Reader) {
         self.rate = r.rate();
+        self.bpm = r.bpm();
         self.base = r.raw() as u8;
         self.soft = r.index() == 1;
         let level = r.gain();
@@ -309,7 +372,11 @@ impl Set {
                 let all = self.wave(waves, pad, take).map_or(0, |w| w.len() / 2);
                 let speed = ((s.tune + lowest.min(0.) - 2.) / 12.).xexp2();
                 let speed = speed * pace(rate) as f32;
-                let all = all as f32 * (1. - s.start) / speed + rate.of(REACH) as f32;
+                let mut all = all as f32 * (1. - s.start) / speed + rate.of(REACH) as f32;
+                if let Some(kit) = self.kit(pad, take) {
+                    let most = stretched::length(kit, (s.tune, lowest - 2.), rate).unwrap_or(0);
+                    all = most as f32 * (1. - s.start) + rate.of(REACH) as f32;
+                }
                 if s.decay >= WHOLE {
                     all
                 } else {
@@ -355,6 +422,7 @@ impl Set {
             choked_by: self.pads[pad].choke,
             once: true,
             most,
+            heavy: self.kit(pad, take).map_or(0, |k| k.weight()),
             ..Layer::default()
         };
         1
@@ -389,6 +457,8 @@ pub struct Sound {
     sweep: f32,
     filter: Filter,
     tape: Tape,
+    /// Plays the sample instead where that is stretched.
+    desk: Option<Lease>,
     level: f32,
     pressure: f32,
     /// A drum voice, if the pad has one.
@@ -425,7 +495,14 @@ impl Voice for Sound {
             _ => [long; 3],
         };
         let mut tape = Tape::default();
-        if x.engine == SAMPLE {
+        let mut desk = None;
+        if let (Some(kit), Some(pool)) = (set.kit(pad, s.part as usize), &set.pool) {
+            let ratio = set.ratio(&p.waves, pad, s.part as usize);
+            let mut own = pool.lease();
+            own.begin_clip(kit, (x.tune * 100., ratio), x.start.min(0.99));
+            own.look_clip(x.tune, ratio, rate);
+            desk = Some(own);
+        } else if x.engine == SAMPLE {
             let all = set.wave(&p.waves, pad, s.part as usize).map_or(0, |w| w.len() / 2);
             tape.at = (all as f32 * x.start.min(0.99)).floor() as f64;
         }
@@ -448,6 +525,7 @@ impl Voice for Sound {
             sweep: 1.,
             filter: Filter::new(rate),
             tape,
+            desk,
             level: match set.chained >> pad & 1 {
                 0 => lerp(1., s.velocity, x.velocity) * stress(accent).0,
                 _ => 0.,
@@ -465,6 +543,9 @@ impl Voice for Sound {
         self.pitch = m.pitch - m.key as f32 + x.tune;
         self.base = self.pitch;
         self.pressure = 1. + m.pressure;
+        if let Some(desk) = &mut self.desk {
+            desk.look_clip(self.pitch, 1., p.rate);
+        }
         let bright = m.timbre * 2. + stress(self.punch).1;
         self.open = [self.open[1], f32::from(x.open)];
         self.frame = 0;
@@ -533,7 +614,11 @@ impl Sound {
         };
         match x.engine {
             SAMPLE => {
-                if let Some(wave) = set.wave(&p.waves, self.pad, self.take) {
+                if let Some(desk) = &mut self.desk {
+                    let by = self.pitch - self.base;
+                    let rush = if by == 0. { 1. } else { (by as f64 / 12.).xexp2() };
+                    desk.play_clip(rush, out);
+                } else if let Some(wave) = set.wave(&p.waves, self.pad, self.take) {
                     let reel = Reel {
                         start: 0,
                         end: wave.len() as u64 / 2,

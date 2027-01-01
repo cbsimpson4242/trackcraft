@@ -371,7 +371,7 @@ pub struct Media {
     pub rate: Rate,
     pub frames: u64,
     bytes: u64,
-    pub peaks: Vec<f32>,
+    pub peaks: media::Peaks,
     /// Rendered audio behind the file at `path`.
     layout: media::Layout,
     // Own the private scratch file through edits, undo and async renders.
@@ -658,7 +658,7 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
         rate: Rate::FILE,
         frames,
         bytes: path.metadata()?.len(),
-        peaks,
+        peaks: peaks.into(),
         layout: Default::default(),
         _scratch: scratch,
         loaded: Default::default(),

@@ -401,6 +401,8 @@ pub(super) struct State {
     pub cursor: u64,
     pub mark: Mark,
     pub snap: bool,
+    /// Which setting of a stretch mode the card for that shows.
+    pub stretch: usize,
     how: usize,
     sense: u8,
     step: usize,
@@ -431,6 +433,7 @@ impl Default for State {
             cursor: 0,
             mark: Mark::Start,
             snap: true,
+            stretch: 0,
             how: 0,
             sense: 50,
             step: 4,
