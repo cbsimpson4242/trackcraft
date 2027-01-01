@@ -400,7 +400,7 @@ fn another_tempo_is_heard_at_once_and_on_the_beat() -> Result<()> {
 /// heard as its stand-in until it is written.
 /// `cargo test --release sixty_four_stretched -- --ignored --nocapture`
 #[test]
-#[ignore = "measures speed"]
+#[ignore = "measures speed for a minute"]
 fn sixty_four_stretched_clips_play_while_they_are_written() -> Result<()> {
     let _hold = Hold::new();
     for mode in Mode::ALL {

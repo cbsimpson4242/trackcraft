@@ -157,7 +157,7 @@ fn it_is_written_by_and_by_and_then_known_for_good() -> Result<()> {
 
 /// `cargo test --release what_a_live_block_takes -- --ignored --nocapture`
 #[test]
-#[ignore = "measures speed"]
+#[ignore = "measures the speed alone"]
 fn what_a_live_block_takes() -> Result<()> {
     use crate::audio::pace::worked;
     let _hold = Hold::new();
