@@ -39,8 +39,12 @@ pub struct Tracks {
 }
 
 /// Two sources hold the same audio in a range. Files that only look alike by
-/// their peaks are read to be sure.
+/// their peaks are read to be sure. What only one of them has the frames of the
+/// file or the recording for is not the same at every rate.
 pub(super) fn equal(a: &Media, b: &Media, from: u64, len: u64) -> bool {
+    if !a.as_fine(b, from, from.saturating_add(len)) {
+        return false;
+    }
     if a.origin() == b.origin() && a.places(from, from + len) == b.places(from, from + len) {
         return true;
     }
