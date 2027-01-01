@@ -17,7 +17,7 @@ use super::{
     kernel::{Moment, State, Struck, Tag},
     kinds::{FEEDS, OUTS},
     round,
-    fine,
+    eased, fine,
     rush::{self, Reach, Waves},
     voices::Seat,
     Home, Kind, Modulator, Modulators, Part, AMOUNT,
@@ -78,6 +78,10 @@ pub(super) struct Unit {
 }
 pub(super) struct Setting {
     pub spec: &'static Spec,
+    /// Where it was put, of one that has to be there to the last bit.
+    pub set: Option<f32>,
+    /// Its curve is read where the tick ends.
+    pub ahead: bool,
     pub wires: Vec<u16>,
     /// Those that go on around its ends.
     pub around: Vec<u16>,
@@ -94,6 +98,10 @@ pub(super) struct Wire {
     pub quick: Option<Reach>,
     /// The same for a wave that is worked out for every frame.
     pub fine: bool,
+    /// The setting glides to it, and its amount was put here.
+    pub eased: Option<f32>,
+    /// What it moves reads the follower where the sound comes in, see `eased`.
+    pub near: Option<u16>,
     /// It goes on around the ends of what it moves, which are so far apart.
     pub around: Option<f32>,
     route: u16,
@@ -111,6 +119,8 @@ pub(super) struct Target {
     pub quick: Vec<u16>,
     /// Those of `Plan::fine` that lead here.
     pub fine: Vec<u16>,
+    /// Those that it glides to.
+    pub eased: Vec<u16>,
     /// Those that go on around its ends, and how far apart these are.
     pub around: Vec<u16>,
     pub turn: f32,
@@ -139,6 +149,10 @@ pub struct Plan {
     quick: Vec<u16>,
     /// Waves that are worked out for every frame.
     fine: Vec<fine::Fine>,
+    /// Routes whose settings glide, and followers that are read where the sound
+    /// comes in.
+    eased: Vec<u16>,
+    near: Vec<u16>,
     lanes: usize,
     /// Somebody asks which note of a track one is.
     tagged: bool,
@@ -237,6 +251,8 @@ impl Plan {
             values: 0,
             quick: vec![],
             fine: vec![],
+            eased: vec![],
+            near: vec![],
             lanes: 0,
             tagged: false,
         };
@@ -290,9 +306,16 @@ impl Plan {
                 moved: false,
                 waves: m.waves.as_ref().and_then(|w| w.table()),
             });
+            // Older projects play to the bit as they did.
+            let (gentle, ahead) = (eased::some(m), eased::all(m) && m.kind == Kind::Macro);
+            if eased::near(m) && gentle {
+                out.near.push(out.units.len() as u16 - 1);
+            }
             for (v, spec) in params.iter().zip(m.kind.specs()) {
                 out.settings.push(Setting {
                     spec,
+                    set: gentle.then_some(*v),
+                    ahead,
                     wires: vec![],
                     around: vec![],
                 });
@@ -303,6 +326,8 @@ impl Plan {
             for v in m.ways.codes() {
                 out.settings.push(Setting {
                     spec: &WAY,
+                    set: None,
+                    ahead: false,
                     wires: vec![],
                     around: vec![],
                 });
@@ -335,7 +360,12 @@ impl Plan {
                             });
                             out.lanes += 1;
                         }
+                        let free = quick.is_none() && around.is_none() && traced.is_none();
+                        let gentle = r.eased && free && eased::meets(&r.to);
+                        let near = out.near.iter().position(|n| *n == from).filter(|_| gentle);
                         out.wires.push(Wire {
+                            eased: gentle.then_some(r.amount),
+                            near: near.map(|n| n as u16),
                             from,
                             output: r.output,
                             to: r.to.clone(),
@@ -413,6 +443,7 @@ impl Plan {
                                     wires: vec![],
                                     quick: vec![],
                                     fine: vec![],
+                                    eased: vec![],
                                     around: vec![],
                                     turn: 1.,
                                     seat: None,
@@ -426,7 +457,9 @@ impl Plan {
                                 t.fine.extend(at.map(|i| i as u16));
                                 continue;
                             }
+                            let gentle = out.wires[w as usize].eased.is_some();
                             match (quick, around) {
+                                _ if gentle => &mut t.eased,
                                 (true, _) => &mut t.quick,
                                 (_, Some(_)) => &mut t.around,
                                 _ => &mut t.wires,
@@ -447,7 +480,8 @@ impl Plan {
         }
         let wires = 0..out.wires.len() as u16;
         let line = |w: &u16| out.wires[*w as usize].quick == Some(Reach::Line);
-        out.quick = wires.filter(line).collect();
+        out.quick = wires.clone().filter(line).collect();
+        out.eased = wires.filter(|w| out.wires[*w as usize].eased.is_some()).collect();
         Some(out)
     }
     /// Work out what each voice has to do for itself. The notes of a hosted
@@ -549,7 +583,23 @@ impl Plan {
     /// Values in one tick of a tide: every target, and what voices take from
     /// their track.
     fn width(&self) -> usize {
+        self.nears() + self.near.iter().map(|n| self.units[*n as usize].count).sum::<usize>()
+    }
+    /// The first place of what settings glide to, and the first one behind it,
+    /// where the settings of near followers are.
+    fn eases(&self) -> usize {
         self.quicks() + self.quick.len() + self.rounds().count()
+    }
+    fn nears(&self) -> usize {
+        self.eases() + self.eased.len()
+    }
+    /// What a target glides to, in the order of the routes: the place of what
+    /// each adds, or that of its amount and the follower that it goes with.
+    fn eased_of(&self, target: usize) -> Arc<[(usize, Option<usize>)]> {
+        let first = self.eases();
+        let all = self.targets[target].eased.iter();
+        let place = |w: &u16| self.eased.iter().position(|x| x == w).unwrap_or(0);
+        all.map(|w| (first + place(w), self.wires[*w as usize].near.map(usize::from))).collect()
     }
     /// Targets with routes that go on around their ends. Their sums come last.
     fn rounds(&self) -> impl Iterator<Item = (usize, &Target)> {
@@ -592,6 +642,16 @@ impl Plan {
             early: self.targets.len() + at,
             turn: self.targets[target].turn,
         })
+    }
+    /// Which near follower goes by this address, and where its settings are.
+    fn near_of(&self, param: &Param) -> Option<(usize, usize, usize)> {
+        let Param::Modulator { modulator, kind: Kind::Follower, .. } = param else {
+            return None;
+        };
+        let count = |n: &u16| self.units[*n as usize].count;
+        let at = self.near.iter().position(|n| self.units[*n as usize].id == *modulator)?;
+        let before = self.near[..at].iter().map(count).sum::<usize>();
+        Some((at, self.nears() + before, count(&self.near[at])))
     }
     fn base(&self, param: &Param) -> Option<usize> {
         match param {
@@ -696,7 +756,10 @@ impl Cells {
             }
             if self.norms[i] != v {
                 self.norms[i] = v;
-                self.plain[i] = setting.spec.land(v);
+                self.plain[i] = match setting.set {
+                    Some(set) if v == plan.rest[i] => set,
+                    _ => setting.spec.land(v),
+                };
             }
         }
     }
@@ -734,8 +797,12 @@ impl Cells {
                     for x in &w.wires {
                         a += self.gives[*x as usize];
                     }
-                    let amount = a.clamp(0., 1.) * 2. - 1.;
-                    self.gives[n as usize] = match w.quick.is_some() || w.fine {
+                    let rest = plan.rest[plan.settings.len() + n as usize];
+                    let amount = match w.eased {
+                        Some(set) if a == rest => set,
+                        _ => a.clamp(0., 1.) * 2. - 1.,
+                    };
+                    self.gives[n as usize] = match w.quick.is_some() || w.fine || w.near.is_some() {
                         true => amount,
                         false => self.outs[plan.value(w.from, w.output)] * amount,
                     };
@@ -785,6 +852,8 @@ impl Cells {
 /// What modulation came to at the last ticks of the performance.
 pub struct Tide {
     data: Box<[AtomicU32]>,
+    /// From this place on the end of a tick is just what was worked out there.
+    exact: usize,
     /// Timeline frame, beat and beats per frame of each tick.
     moments: Box<[[AtomicU64; 4]]>,
     width: usize,
@@ -796,6 +865,8 @@ pub struct Tide {
     since: AtomicI64,
     early: Box<[AtomicU32]>,
     pub(super) waves: Waves,
+    /// What near followers heard, frame by frame.
+    near: Waves,
     pub(super) log: Log,
 }
 impl Tide {
@@ -804,6 +875,7 @@ impl Tide {
         let ticks =
             (frames.div_ceil(TICK as usize) + 4 * BLOCK / TICK as usize).next_power_of_two();
         Self {
+            exact: plan.eases(),
             data: (0..width * ticks).map(|_| AtomicU32::new(0)).collect(),
             moments: (0..ticks).map(|_| Default::default()).collect(),
             width,
@@ -814,6 +886,7 @@ impl Tide {
                 .map(|_| AtomicU32::new(0))
                 .collect(),
             waves: Waves::new(plan.lanes, frames),
+            near: Waves::new(plan.near.len(), frames),
             log: Log::new(plan.tagged),
         }
     }
@@ -848,10 +921,11 @@ impl Tide {
         let tick = frame.div_euclid(TICK as i64);
         let b = self.get(self.near(tick), slot);
         let a = self.get(self.near(tick - 1), slot);
-        if a == b {
+        let part = frame.rem_euclid(TICK as i64) + 1;
+        if a == b || part == TICK as i64 && slot >= self.exact {
             return b;
         }
-        a + (b - a) * (frame.rem_euclid(TICK as i64) + 1) as f32 / TICK as f32
+        a + (b - a) * part as f32 / TICK as f32
     }
 }
 /// What goes on around the ends of a setting.
@@ -873,6 +947,11 @@ pub struct Sway {
     /// Waves that are there for every frame.
     fine: Option<Arc<[(usize, bool)]>>,
     around: Option<Round>,
+    /// What a setting glides to, see `Plan::eased_of`.
+    eased: Option<Arc<[(usize, Option<usize>)]>>,
+    /// For whoever plays a near follower: which one it is, and the first of its
+    /// settings with their number.
+    near_of: Option<(usize, usize, usize)>,
     /// The tick that was read last, with the values around it.
     near: (i64, f32, f32),
 }
@@ -880,6 +959,42 @@ impl Sway {
     /// Sounds move it on every frame.
     pub fn rushes(&self) -> bool {
         self.quick.is_some() || self.fine.is_some()
+    }
+    /// Whether the setting glides to some of it.
+    pub fn eases(&self) -> bool {
+        self.eased.is_some()
+    }
+    /// A place of the setting with all that it glides to.
+    pub fn eased(&self, v: f32, frame: i64) -> f32 {
+        let all = self.eased.iter().flat_map(|e| e.iter());
+        all.fold(v, |v, (slot, near)| {
+            let x = self.tide.at(*slot, frame);
+            v + near.map_or(x, |n| x * self.tide.near.raw(n, frame))
+        })
+    }
+    /// The settings of the near follower on a frame, and what it gives.
+    pub(super) fn settings(&self, frame: i64, out: &mut Vec<f32>) {
+        out.clear();
+        if let Some((_, first, count)) = self.near_of {
+            let tick = self.tide.near(frame.div_euclid(TICK as i64));
+            out.extend((first..first + count).map(|i| self.tide.get(tick, i)));
+        }
+    }
+    pub(super) fn say(&self, frames: std::ops::Range<i64>, x: f32) {
+        if let Some((n, ..)) = self.near_of {
+            frames.for_each(|frame| self.tide.near.put(n, frame, x));
+        }
+    }
+    /// Nothing was heard before, or what another one heard.
+    pub(super) fn silent(&self) {
+        if let Some((n, ..)) = self.near_of {
+            self.tide.near.wipe(n);
+        }
+    }
+    pub(in crate::audio) fn near_after(&self, old: &Self, end: i64) {
+        if let (Some((to, ..)), Some((from, ..))) = (self.near_of, old.near_of) {
+            self.tide.near.copy((to, end), &old.tide.near, from);
+        }
     }
     /// What waves leave of a level that they turn down.
     #[inline]
@@ -1231,6 +1346,11 @@ impl Engine {
             inlet.plug(owner, way, *jack, bay);
         }
     }
+    /// Followers that the sound devices play themselves, see `eased`.
+    pub(in crate::audio) fn near(&self) -> impl Iterator<Item = eased::Near> + '_ {
+        let all = self.plan.near.iter().map(|n| &self.plan.units[*n as usize]);
+        all.map(|u| eased::Near::new(u.id, u.count, self.plan.rate))
+    }
     /// Whether another track is listened to.
     pub fn tied(&self) -> bool {
         self.ears.iter().any(|e| e.1.key.is_some() || e.1.heard.is_some())
@@ -1256,13 +1376,18 @@ impl Engine {
         let quick = at.map(|at| plan.quick_of(at)).filter(|q| !q.is_empty());
         let fine = at.map(|at| plan.fine_of(at)).filter(|f| !f.is_empty());
         let around = at.and_then(|at| plan.round_of(at));
+        let eased = at.map(|at| plan.eased_of(at)).filter(|e| !e.is_empty());
+        let near_of = plan.near_of(&line.param);
         let some = slot.is_some() || quick.is_some() || fine.is_some() || around.is_some();
+        let some = some || eased.is_some() || near_of.is_some();
         line.sway = some.then(|| Sway {
             tide: self.tide.clone(),
             slot,
             quick,
             fine,
             around,
+            eased,
+            near_of,
             near: (i64::MIN, 0., 0.),
         });
     }
@@ -1653,7 +1778,8 @@ impl Engine {
             self.cells.stir();
         }
         for (at, line) in &mut self.lines {
-            self.cells.bases[*at] = line.at(frame);
+            let ahead = self.plan.settings.get(*at).is_some_and(|s| s.ahead);
+            self.cells.bases[*at] = line.at(if ahead { frame | (TICK - 1) } else { frame });
         }
         // Values from outside of the modulators come in here, once in a tick.
         // What a patch offers has come by ear.
@@ -1847,7 +1973,12 @@ impl Engine {
             all.sum::<f32>()
         });
         let all = targets.chain(outs).chain(gives).chain(bases).chain(quick);
-        let all = all.chain(rounds);
+        let eased = plan.eased.iter().map(|n| cells.gives[*n as usize]);
+        let near = plan.near.iter().flat_map(|n| {
+            let u = &plan.units[*n as usize];
+            cells.plain[u.first..u.first + u.count].iter().copied()
+        });
+        let all = all.chain(rounds).chain(eased).chain(near);
         for (i, v) in all.enumerate() {
             tide.put(tick, i, v);
         }

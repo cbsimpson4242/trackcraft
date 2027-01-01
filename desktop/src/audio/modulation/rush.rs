@@ -205,6 +205,18 @@ impl Waves {
         }
         f32::from_bits(self.cell(lane, frame).load(Relaxed))
     }
+    /// The same for a writer that says nothing about where it has come to.
+    pub fn raw(&self, lane: usize, frame: i64) -> f32 {
+        f32::from_bits(self.cell(lane, frame).load(Relaxed))
+    }
+    pub fn wipe(&self, lane: usize) {
+        (0..self.depth()).for_each(|frame| self.put(lane, frame, 0.));
+    }
+    /// All that both have room for, up to a frame.
+    pub fn copy(&self, (to, end): (usize, i64), old: &Self, from: usize) {
+        let first = end - self.depth().min(old.depth());
+        (first..end).for_each(|frame| self.put(to, frame, old.raw(from, frame)));
+    }
     /// Go on from another one, whose lanes are known by `from`.
     pub fn follow(&self, old: &Self, from: impl Fn(usize) -> Option<usize>) {
         if self.lanes == 0 || old.lanes == 0 {

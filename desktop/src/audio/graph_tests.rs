@@ -237,7 +237,7 @@ fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
             points,
         });
     }
-    out.retain(|c| !session::older::is_old(&c.param));
+    out.retain(|c| !marks::old(&c.param));
     out
 }
 
@@ -299,7 +299,7 @@ fn movers(
             let by = (d.real() - 0.5) * 0.6;
             let output = d.of(kind.outputs().len()) as u8;
             let to = d.pick(&targets);
-            if !session::older::is_old(&to) {
+            if !marks::old(&to) {
                 let _ = modulation::assign(s, owner, id, output, &to, by);
             }
         }

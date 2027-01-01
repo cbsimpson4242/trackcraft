@@ -13,6 +13,7 @@
 //!
 //! - `sine`: tremolo and auto pan become an LFO of the track.
 //! - `comp`: takes on tracks of their own become the takes of a clip.
+//! - `sheet`: the modulation that a sound had for itself becomes modulators.
 //! - `mix`: numbered groups become buses, ducking becomes the dynamics of a
 //!   channel with a key, and the room of each track a send to a bus, or a
 //!   device of the track where it was ahead of the fader.
@@ -22,6 +23,7 @@ use control::Goal;
 
 mod comp;
 mod mix;
+mod sheet;
 mod sine;
 
 /// What became of the old parts of a project.
@@ -64,6 +66,9 @@ impl Report {
         all
     }
 }
+
+pub use sheet::split as split_sheet;
+pub(in crate::session) use sheet::{arrived, settle, uses as sheeted};
 
 /// Settings of tracks that belong to old parts.
 pub fn is_old(p: &Param) -> bool {
@@ -198,6 +203,7 @@ impl Session {
     /// Whether something here is from an older release and has a successor.
     pub fn has_old_parts(&self) -> bool {
         (0..self.tracks.len()).any(|i| uses(self, i))
+            || self.routing.buses.iter().any(|b| sheet::uses(self, Owner::Bus(b.id)))
     }
     /// Turn all old parts into what does the same now. A project without any
     /// stays as it is.
@@ -207,6 +213,10 @@ impl Session {
         comp::renew(self, &mut out);
         (0..self.tracks.len()).for_each(|i| sine::renew(self, i, &mut out));
         mix::renew(self, &mut out);
+        // A bus that has just been made has no sheet.
+        let owners = (0..self.tracks.len()).map(Owner::Track);
+        let owners: Vec<_> = owners.chain(self.routing.buses.iter().map(|b| Owner::Bus(b.id))).collect();
+        owners.into_iter().for_each(|o| sheet::renew(self, o, &mut out));
         out
     }
     /// The same for an edit that changed an old part. Every other edit leaves
@@ -221,7 +231,7 @@ impl Session {
 
 /// Whether a track has any old part.
 fn uses(s: &Session, i: usize) -> bool {
-    comp::uses(s, i) || sine::uses(s, i) || mix::uses(s, i)
+    comp::uses(s, i) || sine::uses(s, i) || mix::uses(s, i) || sheet::uses(s, Owner::Track(i))
 }
 
 /// Everything about the old parts of a track.
@@ -240,12 +250,22 @@ fn print(s: &Session, i: usize) -> impl PartialEq + '_ {
         curves,
         routes,
         comp::chosen(l),
+        sheet::print(s, Owner::Track(i)),
     )
 }
 /// Whether an edit changed an old part of a project, or brought one in.
 fn touched(old: &Session, new: &Session) -> bool {
     let before: Vec<usize> = (0..old.tracks.len()).filter(|i| uses(old, *i)).collect();
     let now: Vec<usize> = (0..new.tracks.len()).filter(|i| uses(new, *i)).collect();
+    let buses = |s: &Session| -> Vec<Owner> {
+        let all = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
+        all.filter(|o| sheet::uses(s, *o)).collect()
+    };
+    let (were, are) = (buses(old), buses(new));
+    let like = |o: &Owner| were.iter().any(|w| sheet::print(old, *w) == sheet::print(new, *o));
+    if are.len() > were.len() || !are.iter().all(like) {
+        return true;
+    }
     if now.is_empty() {
         return false;
     }
@@ -276,9 +296,16 @@ impl Successor {
 }
 #[allow(dead_code)] // Only the default editor moves settings by these names.
 impl Session {
+    /// Macros of a sound that a modulator stands in for now.
+    pub fn older_macros(&self, owner: Owner) -> Vec<Param> {
+        sheet::macros(self, owner)
+    }
     /// The setting that stands in for one of an older project. None if that is
     /// still in use there, or has none.
     pub fn successor(&self, owner: Owner, param: &Param) -> Option<Successor> {
+        if let Some(to) = sheet::successor(self, owner, param) {
+            return Some(Successor { to, low: 0., part: 1. });
+        }
         let Owner::Track(i) = owner else { return None };
         let l = &self.tracks.get(i)?.lane;
         if !is_old(param) || param.layer().is_some() {

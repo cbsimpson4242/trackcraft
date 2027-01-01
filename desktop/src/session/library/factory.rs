@@ -123,7 +123,9 @@ impl Thing {
                 Kind::Device
             }
             Self::Row(i) => {
-                rack.sound = sound::Patch::preset(i);
+                let p = sound::Patch::preset(i);
+                let moved = crate::session::older::split_sheet(&p);
+                (rack.sound, rack.modulation) = moved.unwrap_or((p, Default::default()));
                 Kind::Chain
             }
             Self::Instrument(kind, preset) => {

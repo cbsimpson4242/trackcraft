@@ -11,7 +11,7 @@
 #![allow(clippy::needless_range_loop)] // Channels index several arrays at once.
 use super::{
     automation::{follow, Line as Curve, Param, Visit, TICK as GRID},
-    modulation::{rush, Ear},
+    modulation::{eased::Near, rush, Ear},
 };
 use crate::audio::exact::Exact;
 #[cfg(test)]
@@ -871,7 +871,7 @@ impl Default for Random {
     }
 }
 impl Random {
-    fn at(&self, cycles: f64) -> f32 {
+    pub(in crate::audio) fn at(&self, cycles: f64) -> f32 {
         let step = cycles.floor();
         let glide = (cycles - step) as f32;
         let value = |i: u64| {
@@ -1555,6 +1555,8 @@ struct Proc {
     rest: Vec<f32>,
     /// Which of them were worked out from where their curve is.
     landed: Vec<bool>,
+    /// Where those are meant to be that modulators of the track move gently.
+    eased: Vec<Option<f32>>,
     moving: bool,
     /// Latency of everything before this module.
     lag: usize,
@@ -1632,6 +1634,7 @@ impl Proc {
             id: m.id,
             rest: m.params.clone(),
             landed: vec![false; m.params.len()],
+            eased: vec![None; m.params.len()],
             moving: false,
             lag,
             own: None,
@@ -1731,12 +1734,20 @@ impl Proc {
         if !self.mods.is_empty() || self.moving || !self.lines.is_empty() {
             self.from.copy_from_slice(&self.to);
             for (i, line) in &mut self.lines {
+                let end = at | (GRID - 1);
                 if swift && line.rushes() {
+                    self.eased[*i] = line.eases().then(|| line.eased(self.base[*i], end));
                     continue;
                 }
                 // Where the curve will be as this tick ends. Modulation is
                 // smoothed on top, the curve itself never lags.
-                let v = line.at(at | (GRID - 1));
+                let v = line.at(end);
+                self.eased[*i] = line.eases().then(|| line.eased(v, end));
+                if self.eased[*i].is_some() {
+                    self.norm[*i] += v - self.base[*i];
+                    (self.base[*i], self.landed[*i]) = (v, false);
+                    continue;
+                }
                 if v == self.base[*i] && v == self.norm[*i] && self.landed[*i] {
                     // Nothing moved since it was worked out last.
                     continue;
@@ -1760,8 +1771,8 @@ impl Proc {
             let glide = self.rate.ease(glide);
             let specs = self.kind.specs();
             for (i, spec) in specs.iter().enumerate() {
-                let mut hit = false;
-                let mut target = self.base[i];
+                let mut hit = self.eased[i].is_some();
+                let mut target = self.eased[i].unwrap_or(self.base[i]);
                 for m in self.mods.iter().filter(|m| m.param == i) {
                     hit = true;
                     target += m.depth * t.sources[m.source];
@@ -2234,6 +2245,8 @@ pub struct Rack {
     /// Attack, release, gain.
     follow: [f32; 3],
     envelope: f32,
+    /// Followers of the track that are heard right where the sound comes in.
+    near: Vec<Near>,
     next: Option<u64>,
     latency: usize,
     /// Holds the whole sound back until its sidechain key has arrived.
@@ -2329,6 +2342,7 @@ impl Rack {
                 amp(patch.follower.gain_db),
             ],
             envelope: 0.,
+            near: vec![],
             next: None,
             rate,
         })
@@ -2354,7 +2368,14 @@ impl Rack {
         }
         self.retime();
     }
+    /// Play these followers along.
+    pub(super) fn follow_near(&mut self, all: impl Iterator<Item = Near>) {
+        if self.active {
+            self.near.extend(all);
+        }
+    }
     pub(super) fn visit(&mut self, f: Visit) {
+        self.near.iter_mut().for_each(|n| f(&mut n.line));
         self.macro_lines.iter_mut().for_each(|(_, l)| f(l));
         for p in &mut self.modules {
             p.visit(f);
@@ -2381,12 +2402,16 @@ impl Rack {
             return false;
         }
         std::mem::swap(self, old);
+        let next = self.next.unwrap_or(0) | (GRID - 1);
         // Where it stands in the mix is the new one's.
         std::mem::swap(&mut self.late, &mut old.late);
         self.visit(&mut |l| {
             old.visit(&mut |new| {
                 if new.param == l.param {
                     follow(new, [&mut *l]);
+                    if let (Some(to), Some(from)) = (&new.sway, &l.sway) {
+                        to.near_after(from, l.heard(next) + 1);
+                    }
                     std::mem::swap(new, l);
                 }
             });
@@ -2487,6 +2512,7 @@ impl Rack {
                     self.trail.fill((0., self.macros));
                 }
                 self.trail[self.ticks & (self.trail.len() - 1)] = (self.envelope, self.macros);
+                self.near.iter_mut().for_each(|n| n.mark(at | (GRID - 1), snap));
                 let tick = self.tick(0, snap, jumped);
                 let late = |lag: usize| self.tick(lag, snap, jumped);
                 for p in &mut modules {
@@ -2508,6 +2534,7 @@ impl Rack {
                 let rate = self.follow[usize::from(peak <= self.envelope)];
                 self.envelope = flush(self.envelope + (peak - self.envelope) * rate);
             }
+            self.near.iter_mut().for_each(|n| n.hear(chunk));
             self.ears.iter_mut().for_each(|e| e.take(chunk));
             let late = self.late + self.held.frames();
             let cue = Cue::new(self.key.as_deref(), &self.notes)

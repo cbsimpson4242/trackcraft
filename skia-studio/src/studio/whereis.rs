@@ -275,6 +275,7 @@ const LINES: &[(&str, Is)] = &[
     ("modulator.new.*", Text("“Add” beside the modulators, then “Kind” on the page of the new one")),
     ("file.renew", Nothing("Only older projects need it, and the first change of an older part does the same")),
     ("modulator.down", At(Sheet::Modulators, "Route", "Level goes")),
+    ("modulator.gently", At(Sheet::Modulators, "Route", "Moves")),
     ("modulator.around", At(Sheet::Modulators, "Route", "Past the end")),
     ("modulator.keys-*", Nothing("It lays all points of the key curve anew. By hand, drag them in the picture")),
     ("modulator.numbers", Nothing("The numbers are typed. One by one they are settings on the page")),

@@ -512,7 +512,7 @@ fn devices_keep_their_own_slots() -> Result<()> {
     press(&mut e, &mut q, 10)?;
     assert!(q.valid() && q.modules[1].chains[0].len() == 1);
     // Whole sounds stay with the Library page.
-    store(&dir, 5, &Patch::preset(0))?;
+    store(&dir, 5, &(Patch::preset(0), Default::default()))?;
     e.slot = 5;
     e.module = 0;
     let before = q.clone();

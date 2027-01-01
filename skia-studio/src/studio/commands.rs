@@ -1168,7 +1168,7 @@ fn pages(r: &mut Rows) {
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.inserts", &[], "Go to Inserts page", "Plug-in files, and the small effects of the selected track", tools(5));
     r.add("go.routing", &["Ctrl+F6"], "Go to buses and sends", "Buses, sends, sidechains, bus effects and meters", Call(Studio::open_routing));
-    r.add("go.sound", &["F7"], "Go to Sound page", "Sound modules, modulation, LFOs and presets", tools(6));
+    r.add("go.sound", &["F7"], "Go to Sound page", "Sound modules and presets", tools(6));
     r.add("go.device", &[], "Go to Device page", "Graph and every setting of the chosen device of this track", Call(|a| {
         let (at, _) = a.sound_at();
         a.open_device(at)
@@ -2163,6 +2163,7 @@ fn modulators(r: &mut Rows) {
     key!("modulator.output", ["Alt+Shift+P"], "Next value of modulator", "Assign the next value of a modulator that gives several", Sway::Output);
     r.add("modulator.around", &[], "Route comes round or stops", "Let the chosen route of a modulator go on around the ends of a phase or a root, or stop there", Call(Studio::sway_around)).when(Studio::sway_around_refusal);
     r.add("modulator.down", &[], "Route only turns down, or both ways", "Let the chosen route of an LFO take a level down from where it stands, or move it up and down", Call(Studio::sway_down)).when(Studio::sway_down_refusal);
+    r.add("modulator.gently", &[], "Route moves gently, or at once", "Let a device ease towards what the chosen route asks for, or be there at once", Call(Studio::sway_gently)).when(Studio::sway_gently_refusal);
     r.add("modulator.keys-line", &[], "Key curve: straight line", "Let the modulator Keys rise evenly from the lowest key to the highest", Call(|a| a.sway_layout(Some(0), 1))).when(Studio::sway_layout_refusal);
     r.add("modulator.keys-split", &[], "Key curve: split at centre", "Let the modulator Keys jump from its lowest value to its highest at the key Centre", Call(|a| a.sway_layout(Some(1), 1))).when(Studio::sway_layout_refusal);
     r.add("modulator.keys-octaves", &[], "Key curve: octave steps", "Let the modulator Keys go up one step with every octave", Call(|a| a.sway_layout(Some(2), 1))).when(Studio::sway_layout_refusal);

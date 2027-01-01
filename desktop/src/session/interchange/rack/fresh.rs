@@ -91,11 +91,14 @@ pub(super) fn newer(p: &Param) -> bool {
     }
 }
 /// And the round after that: what the parts of older projects were turned into
-/// needs. A reverb keeps the dry sound.
+/// needs. A reverb keeps the dry sound, and a random modulator has its series.
 pub(super) fn last(p: &Param) -> bool {
     match p.inmost() {
         Param::Module { kind: sound::Kind::Convolver, param, .. } => {
             *param as usize >= sound::impulse::KEEP
+        }
+        Param::Modulator { kind: modulation::Kind::Random, param, .. } => {
+            *param as usize >= modulation::eased::FIXED
         }
         _ => false,
     }
@@ -113,5 +116,12 @@ fn what_came_last_stands_behind_all_that_a_file_counts() -> anyhow::Result<()> {
     assert_eq!(count, 1);
     assert!(all[all.len() - count..].iter().all(last));
     assert!(newer(&all[all.len() - count - 1]), "the round before stands ahead of it");
+    for kind in [modulation::Kind::Random, modulation::Kind::Follower] {
+        let m = modulation::Modulator::new(kind, modulation::Home::Track);
+        s.tracks[0].lane.modulation.add(m)?;
+    }
+    let all = params(&s, Owner::Track(0), Unit::Modulators);
+    assert_eq!(all.iter().filter(|p| last(p)).count(), 2);
+    assert!(all[all.len() - 2..].iter().all(last));
     Ok(())
 }

@@ -485,7 +485,7 @@ fn old_slots_become_presets_once_and_their_controls_go_on_working() -> Result<()
         let all = a.sound_tools();
         (all[i].group, all[i].label.clone())
     };
-    a.sound.page = 4;
+    a.sound.page = 2;
     let (group, load) = tool(&a, 14);
     a.sound.slot = 0;
     press(&mut a, group, &load)?;
@@ -499,10 +499,13 @@ fn old_slots_become_presets_once_and_their_controls_go_on_working() -> Result<()
     a.sound.slot = 2;
     press(&mut a, group, &load).unwrap_err();
     same(&a.now.session, &before, "changed");
-    a.sound.page = 3;
+    a.sound.page = 1;
     let (group, load) = tool(&a, 10);
     press(&mut a, group, &load)?;
-    assert_eq!(a.now.session.tracks[0].lane.sound, sound::Patch::preset(1));
+    let first = (sound::Patch::preset(1), Default::default());
+    let (sound, movers) = super::super::sound::of_today(first);
+    let lane = |a: &Studio| a.now.session.tracks[0].lane.clone();
+    assert_eq!((&lane(&a).sound, &lane(&a).modulation), (&sound, &movers));
     // Saving takes the next free slot, and writes a preset with a name.
     a.sound.slot = 0;
     let (_, save) = tool(&a, 9);
@@ -513,7 +516,8 @@ fn old_slots_become_presets_once_and_their_controls_go_on_working() -> Result<()
     press(&mut a, group, &save)?;
     assert!(a.slot_used(Shelf::Sound, 1));
     assert_eq!(files(library(dir.path())).len(), 5);
-    assert_eq!(a.slot_load(Shelf::Sound, 1)?.sound, sound::Patch::preset(1));
+    let kept = a.slot_load(Shelf::Sound, 1)?;
+    assert_eq!((kept.sound, kept.modulation), (sound, movers));
     // One that stands for something else by now is refused.
     let id = a.browser.book.slots["Notes-01"].clone();
     a.browser.note(|b| b.slots.insert("Sound-06".into(), id));

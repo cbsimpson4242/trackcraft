@@ -6,43 +6,36 @@ use super::*;
 use crate::{
     audio::{
         automation::{Owner, Param},
+        modulation::{self, Home, Modulator, Modulators},
         routing::Place,
         sound::{
-            Clock, Kind, Module, Patch, Route, Routing, Shape, Source, MAX_CHAINS, MAX_PRESET,
-            PRESETS,
+            Kind, Module, Patch, Routing, MAX_CHAINS, MAX_PRESET, PRESETS,
         },
     },
     bridge::Tool,
-    session::rig::Way,
+    session::{older::split_sheet, rig::Way},
 };
 
 #[path = "device.rs"]
 pub mod device;
 
-const PAGES: [&str; 5] = ["Modules", "Modulation", "Sources", "Library", "Device"];
+const PAGES: [&str; 3] = ["Modules", "Library", "Device"];
+const LIBRARY: usize = 1;
 /// The page with a graph and every parameter of one module.
-const DEVICE: usize = 4;
-const CLOCKS: [(Clock, &str); 17] = [
-    (Clock::Hz(0.05), "0.05 Hz"),
-    (Clock::Hz(0.1), "0.1 Hz"),
-    (Clock::Hz(0.2), "0.2 Hz"),
-    (Clock::Hz(0.5), "0.5 Hz"),
-    (Clock::Hz(1.), "1 Hz"),
-    (Clock::Hz(2.), "2 Hz"),
-    (Clock::Hz(5.), "5 Hz"),
-    (Clock::Hz(10.), "10 Hz"),
-    (Clock::Beats(32.), "8 bars"),
-    (Clock::Beats(16.), "4 bars"),
-    (Clock::Beats(8.), "2 bars"),
-    (Clock::Beats(4.), "1 bar"),
-    (Clock::Beats(2.), "2 beats"),
-    (Clock::Beats(1.), "1 beat"),
-    (Clock::Beats(0.5), "1/8"),
-    (Clock::Beats(0.25), "1/16"),
-    (Clock::Beats(0.125), "1/32"),
-];
+const DEVICE: usize = 2;
 const SLOTS: usize = 32;
 const PLUGIN: &str = "Remove the plug-in to have another device here";
+
+/// A sound and the modulators that move it.
+type Whole = (Patch, Modulators);
+/// The same for one from before, whose sheet turns into modulators. One that
+/// has to stay as it is keeps its sheet.
+pub(super) fn of_today((p, all): Whole) -> Whole {
+    match split_sheet(&p) {
+        Some(new) if all.list.is_empty() => new,
+        _ => (p, all),
+    }
+}
 
 /// What the page is looking at. Undo and track changes can shrink the patch,
 /// so every index is clamped where it is used.
@@ -52,10 +45,8 @@ pub(super) struct Editor {
     module: usize,
     param: usize,
     chain: usize,
-    route: usize,
-    lfo: usize,
     pub(super) slot: usize,
-    pub(super) copied: Option<Patch>,
+    pub(super) copied: Option<Whole>,
     /// Band, tap or voice shown on the device page.
     set: usize,
     /// The bus whose sound the pages are for, instead of the track's.
@@ -79,6 +70,21 @@ pub(super) fn sound_mut(s: &mut session::Session, place: Place, way: Way) -> Opt
     }
 }
 
+/// Those of a chain that move nothing but this sound, and what feeds them.
+fn moving(p: &Patch, all: &Modulators) -> Modulators {
+    let mine = |to: &Param| match to {
+        Param::Module { module, .. } | Param::Hosted { module, .. } => p.index_of(*module).is_some(),
+        _ => false,
+    };
+    let at_home = |h: Home| matches!(h, Home::Module(id) if p.index_of(id).is_some());
+    all.alongside(at_home, mine).0
+}
+/// The next empty slot from this one on.
+fn free(dir: &Path, from: usize) -> Result<usize> {
+    let mut all = (0..SLOTS).map(|n| cycle(from + n, 0, SLOTS));
+    let free = all.find(|&s| !slot_path(dir, s).exists());
+    free.context("Every slot is in use")
+}
 /// The lasting address of a parameter.
 fn address(m: &Module, param: usize) -> Param {
     Param::Module {
@@ -93,7 +99,6 @@ struct Focus {
     module: Option<usize>,
     param: usize,
     chain: usize,
-    route: Option<usize>,
 }
 impl Editor {
     /// It begins where devices are added and chosen.
@@ -111,7 +116,6 @@ impl Editor {
             module,
             param: clamp(self.param, m.map_or(0, |m| m.params.len())),
             chain: clamp(self.chain, m.map_or(0, |m| m.chains.len())),
-            route: p.routes.len().checked_sub(1).map(|n| self.route.min(n)),
         }
     }
 }
@@ -122,29 +126,6 @@ fn cycle(i: usize, d: i32, n: usize) -> usize {
 fn step<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let i = all.iter().position(|v| *v == now).unwrap_or(0);
     all[cycle(i, d, all.len())]
-}
-fn clock_name(c: Clock) -> String {
-    match CLOCKS.iter().find(|x| x.0 == c) {
-        Some(x) => x.1.into(),
-        None => match c {
-            Clock::Hz(v) => format!("{v:.2} Hz"),
-            Clock::Beats(v) => format!("{v:.2} beats"),
-        },
-    }
-}
-fn next_clock(c: Clock, d: i32) -> Clock {
-    step(&CLOCKS.map(|x| x.0), c, d)
-}
-fn percent(v: f32) -> String {
-    format!("{:.0}%", v * 100.)
-}
-/// Move in whole hundredths so repeated clicks land back where they began.
-fn nudge(v: f32, d: i32, hundredths: i32, min: f32, max: f32) -> f32 {
-    ((v * 100.).round() + (d * hundredths) as f32).clamp(min * 100., max * 100.) / 100.
-}
-/// Doubling steps suit times; values stay within the patch's range.
-fn scale(v: f32, d: i32, min: f32, max: f32) -> f32 {
-    (v * 2f32.xpowf(d as f32 / 2.)).clamp(min, max)
 }
 fn title(p: &Patch, i: usize) -> String {
     p.module(i)
@@ -160,8 +141,13 @@ fn library() -> Result<PathBuf> {
 pub(super) fn slot_path(dir: &Path, slot: usize) -> PathBuf {
     dir.join(format!("Sound-{:02}.json", slot + 1))
 }
-fn store(dir: &Path, slot: usize, p: &Patch) -> Result<()> {
-    let data = p.to_json()?;
+/// A sound without modulators is a file as it always was.
+fn store(dir: &Path, slot: usize, (p, all): &Whole) -> Result<()> {
+    let mut data = p.to_json()?;
+    if !all.list.is_empty() {
+        let sound: serde_json::Value = serde_json::from_slice(&data)?;
+        data = serde_json::to_vec_pretty(&serde_json::json!({ "sound": sound, "modulation": all }))?;
+    }
     let path = slot_path(dir, slot);
     ensure!(
         !path.exists(),
@@ -174,7 +160,14 @@ fn store(dir: &Path, slot: usize, p: &Patch) -> Result<()> {
         Ok(f.write_all(&data)?)
     })
 }
-pub(super) fn recall(dir: &Path, slot: usize) -> Result<Patch> {
+/// What is in a slot, as it was written.
+pub(super) fn recall(dir: &Path, slot: usize) -> Result<Whole> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Moved {
+        sound: serde_json::Value,
+        modulation: Modulators,
+    }
     use std::io::Read;
     let path = slot_path(dir, slot);
     ensure!(path.is_file(), "Slot {} is empty", slot + 1);
@@ -183,7 +176,13 @@ pub(super) fn recall(dir: &Path, slot: usize) -> Result<Patch> {
     std::fs::File::open(path)?
         .take(MAX_PRESET as u64 + 1)
         .read_to_end(&mut data)?;
-    Patch::from_json(&data)
+    ensure!(data.len() <= MAX_PRESET, "This sound is too large");
+    if let Ok(m) = serde_json::from_slice::<Moved>(&data) {
+        let p = Patch::from_json(&serde_json::to_vec(&m.sound)?)?;
+        ensure!(m.modulation.valid(), "This sound has modulators that make no sense");
+        return Ok((p, m.modulation));
+    }
+    Ok((Patch::from_json(&data)?, Modulators::default()))
 }
 
 impl Studio {
@@ -305,10 +304,6 @@ impl Studio {
         let f = self.sound.focus(p);
         let m = f.module.and_then(|i| p.module(i));
         let param = match (self.sound.page % PAGES.len(), i) {
-            (1, 12..=15) => {
-                let knob = Param::Macro(i as u8 - 12).under(self.sound_way());
-                return Some((self.sound_owner(), knob));
-            }
             (DEVICE, _) => {
                 let n = i.checked_sub(device::FIXED)?;
                 device::param(m?, self.sound.set, n)?
@@ -362,11 +357,7 @@ impl Studio {
                     .map_or_else(none, |(m, s)| s.show(m.params[f.param]));
                 let split = module.filter(|m| m.kind.splits());
                 let on = module.is_some_and(|m| m.on);
-                let routed = module.is_some_and(|m| {
-                    p.routes
-                        .iter()
-                        .any(|r| r.module == m.id && r.param as usize == f.param)
-                });
+                let routed = !self.sound_movers().is_empty();
                 vec![
                     tool("Module", "Power", if on { "On" } else { "Off" }, on),
                     tool(
@@ -420,100 +411,13 @@ impl Studio {
                     ),
                 ]
             }
-            1 => {
-                let r = f.route.map(|i| p.routes[i]);
-                let target = r.and_then(|r| p.index_of(r.module));
-                let param = r
-                    .zip(target.and_then(|i| p.module(i)))
-                    .and_then(|(r, m)| m.kind.specs().get(r.param as usize));
-                let depth = r.map_or_else(none, |r| percent(r.depth));
-                let mut v = vec![
-                    tool(
-                        "Route",
-                        "Route",
-                        f.route
-                            .map_or_else(none, |i| format!("{} of {}", i + 1, p.routes.len())),
-                        false,
-                    ),
-                    tool(
-                        "Route",
-                        "Source",
-                        r.map_or("None", |r| r.source.name()),
-                        false,
-                    ),
-                    tool(
-                        "Route",
-                        "To module",
-                        target.map_or_else(none, |i| title(p, i)),
-                        false,
-                    ),
-                    tool(
-                        "Route",
-                        "To parameter",
-                        param.map_or("None", |s| s.name),
-                        false,
-                    ),
-                    tool("Amount", "Depth", &depth, false),
-                    tool("Amount", "Fine depth", &depth, false),
-                    tool("Amount", "Invert", "", r.is_some_and(|r| r.depth < 0.)),
-                    tool("Amount", "Add or remove", p.routes.len(), false),
-                ];
-                for (i, m) in p.macros.iter().enumerate() {
-                    v.push(tool(
-                        "Macros",
-                        &format!("Macro {}", i + 1),
-                        percent(*m),
-                        *m > 0.,
-                    ));
-                }
-                v
-            }
-            2 => {
-                let n = e.lfo % p.lfos.len();
-                let l = &p.lfos[n];
-                let shape = match l.shape {
-                    Shape::Sine => "Sine",
-                    Shape::Triangle => "Triangle",
-                    Shape::Saw => "Saw",
-                    Shape::Square => "Square",
-                };
-                vec![
-                    tool("LFO", "LFO", n + 1, false),
-                    tool("LFO", "Shape", shape, false),
-                    tool("LFO", "Rate", clock_name(l.clock), false),
-                    tool("LFO", "Phase", percent(l.phase), false),
-                    tool(
-                        "Follower",
-                        "Attack",
-                        format!("{:.1} ms", p.follower.attack_ms),
-                        false,
-                    ),
-                    tool(
-                        "Follower",
-                        "Release",
-                        format!("{:.0} ms", p.follower.release_ms),
-                        false,
-                    ),
-                    tool(
-                        "Follower",
-                        "Gain",
-                        format!("{:.0} dB", p.follower.gain_db),
-                        false,
-                    ),
-                    tool("Follower", "Reset follower", "", false),
-                    tool("Random", "Step", clock_name(p.random.clock), false),
-                    tool("Random", "Glide", percent(p.random.smooth), false),
-                    tool("Random", "Seed", p.random.seed, false),
-                    tool("Random", "Reset random", "", false),
-                ]
-            }
             _ => {
                 let used = self.sound_slot_used();
                 let mut v: Vec<_> = PRESETS
                     .iter()
                     .enumerate()
                     .map(|(i, name)| {
-                        let on = *p == Patch::preset(i);
+                        let on = p.modules == Patch::preset(i).modules;
                         tool(
                             "Factory sounds",
                             name,
@@ -544,7 +448,6 @@ impl Studio {
                         if e.copied.is_some() { "Ready" } else { "None" },
                         false,
                     ),
-                    tool("Track", "Reset macros", "", false),
                     tool("Track", "Clear sound", "", false),
                 ]);
                 v
@@ -593,6 +496,12 @@ impl Studio {
         if self.sound.page % PAGES.len() == DEVICE && self.receiver_tool(i) {
             return self.receiver_turn(i, d);
         }
+        if self.sound.page % PAGES.len() == 0 && i == 11 {
+            return self.sound_modulate(d);
+        }
+        if self.sound.page % PAGES.len() == LIBRARY && i >= 4 {
+            return self.sound_shelf(i - 4, d);
+        }
         let fine = self.midi.roll.mods.ctrl;
         let e = &mut self.sound;
         e.page %= PAGES.len();
@@ -633,12 +542,7 @@ impl Studio {
                 long = device::edit(e, &mut p, i - 4, d, fine, &library()?)?;
                 &long
             }
-            4..=15 => match e.page {
-                0 => modules(e, &mut p, i - 4, d)?,
-                1 => routes(e, &mut p, i - 4, d)?,
-                2 => sources(e, &mut p, i - 4, d)?,
-                _ => presets(e, &mut p, i - 4, d, &library()?)?,
-            },
+            4..=15 => modules(e, &mut p, i - 4, d)?,
             _ => anyhow::bail!("Unknown sound control"),
         };
         let note = note.to_string();
@@ -679,7 +583,7 @@ impl Studio {
             format!("Showing the sound of {}", self.sound_name())
         };
         let e = &mut self.sound;
-        (e.module, e.param, e.chain, e.route, e.set) = (0, 0, 0, 0, 0);
+        (e.module, e.param, e.chain, e.set) = (0, 0, 0, 0);
     }
 
     fn sound_slot_used(&self) -> bool {
@@ -693,9 +597,9 @@ impl Studio {
     fn sound_pull(&self, i: usize) -> Option<Pull> {
         let on = self.slots_on();
         Some(match (self.sound.page % PAGES.len(), i) {
-            (3, 9) | (DEVICE, 13) if on => Pull::Save,
-            (3, 10) | (DEVICE, 14) if on => Pull::Load,
-            (3, 11) if on => Pull::Next,
+            (LIBRARY, 9) | (DEVICE, 13) if on => Pull::Save,
+            (LIBRARY, 10) | (DEVICE, 14) if on => Pull::Load,
+            (LIBRARY, 11) if on => Pull::Next,
             _ => return None,
         })
     }
@@ -716,25 +620,156 @@ impl Studio {
                     Shelf::Sound,
                     slot,
                     &name,
-                    &slots::of_sound(device::lone(m), true),
+                    &slots::of_sound(device::lone(m), Modulators::default(), true),
                 );
             }
             Pull::Save => {
                 let name = format!("{} sound", self.owner_name(self.sound_owner()));
-                return self.slot_save(Shelf::Sound, slot, &name, &slots::of_sound(p, false));
+                let (p, all) = self.sound_whole()?;
+                return self.slot_save(Shelf::Sound, slot, &name, &slots::of_sound(p, all, false));
             }
             Pull::Load => {}
         }
-        let new = self.slot_load(Shelf::Sound, slot)?.sound;
+        let new = self.slot_load(Shelf::Sound, slot)?;
+        if !device {
+            self.sound_swap(of_today((new.sound, new.modulation)))?;
+            self.status = "Sound loaded".into();
+            return Ok(());
+        }
         let e = &mut self.sound;
-        let note = if device {
-            device::take(e, &mut p, at.context("Add a device first")?, new)?
-        } else {
-            p = new;
-            (e.module, e.param, e.chain, e.route) = (0, 0, 0, 0);
-            "Sound loaded"
-        };
+        let note = device::take(e, &mut p, at.context("Add a device first")?, new.sound)?;
         self.sound_apply(p)?;
+        self.status = note.into();
+        Ok(())
+    }
+
+    // ---------------------------------------------------------- modulators
+
+    /// The chosen setting, as the modulators of its chain name it.
+    fn sound_setting(&self) -> Option<Param> {
+        let p = self.sound_patch()?;
+        let f = self.sound.focus(p);
+        let m = p.module(f.module?)?;
+        (f.param < m.params.len()).then(|| address(m, f.param))
+    }
+    /// Those that move the chosen setting, each with its route.
+    fn sound_movers(&self) -> Vec<(u16, u16)> {
+        let all = modulation::all_in(&self.now.session, self.sound_owner(), self.sound_way());
+        let Some((all, to)) = all.zip(self.sound_setting()) else {
+            return vec![];
+        };
+        all.reaching(&to).map(|(m, r)| (m.id, r.id)).collect()
+    }
+    /// Go to what moves the chosen setting, with an LFO for one that nothing
+    /// moves yet, or take all of it away.
+    fn sound_modulate(&mut self, d: i32) -> Result<()> {
+        let to = self.sound_setting().context("Add a module first")?;
+        let (owner, way, movers) = (self.sound_owner(), self.sound_way(), self.sound_movers());
+        if d < 0 {
+            ensure!(!movers.is_empty(), "Nothing moves this setting");
+            return self.mover_change("Take away modulation", |s| {
+                let all = modulation::all_mut_in(s, owner, way).context("This channel is gone")?;
+                for (id, route) in movers {
+                    all.disconnect(id, route);
+                }
+                Ok(())
+            });
+        }
+        let id = match movers.first() {
+            Some(m) => m.0,
+            None => self.mover_change("Add modulation", |s| {
+                let new = Modulator::new(modulation::Kind::Lfo, Home::Track);
+                let all = modulation::all_mut_in(s, owner, way).context("This channel is gone")?;
+                let id = all.add(new)?;
+                modulation::assign_in(s, owner, way, id, 0, &to, 0.2)?;
+                Ok(id)
+            })?,
+        };
+        self.show_modulator(owner, way, id)?;
+        self.status = "Choose what moves it, how fast and how far".into();
+        Ok(())
+    }
+    /// This sound with the modulators that move it.
+    fn sound_whole(&self) -> Result<Whole> {
+        let p = self.sound_patch().context("Select a track to design its sound")?;
+        let all = modulation::all_in(&self.now.session, self.sound_owner(), self.sound_way());
+        let all = all.map_or_else(Modulators::default, |all| moving(p, all));
+        Ok((p.clone(), all))
+    }
+    /// Put another sound in the place of this one. What moved nothing but the
+    /// one that was here goes with it.
+    fn sound_swap(&mut self, (new, movers): Whole) -> Result<()> {
+        ensure!(new.valid(), crate::audio::sound::nest::FULL);
+        let (_, gone) = self.sound_whole()?;
+        let (owner, place, way) = (self.sound_owner(), self.sound_place(), self.sound_way());
+        let base = self.now.clone();
+        let s = &mut self.now.session;
+        let swap = || -> Result<()> {
+            let of = "This channel is gone";
+            let old = std::mem::replace(sound_mut(s, place, way).context(of)?, new);
+            let all = modulation::all_mut_in(s, owner, way).context(of)?;
+            let mine = |p: &Param| matches!(p, Param::Module { module, .. } | Param::Hosted { module, .. } if old.index_of(*module).is_some());
+            for m in &gone.list {
+                let own = all.get(m.id).is_some_and(|m| m.routes.iter().all(|r| mine(&r.to)));
+                if own {
+                    all.remove(m.id);
+                }
+            }
+            all.graft(&movers, |h| h, |p| Some(p.clone()))?;
+            Ok(())
+        };
+        if let Err(e) = swap() {
+            self.now = base;
+            return Err(e);
+        }
+        let e = &mut self.sound;
+        (e.module, e.param, e.chain) = (0, 0, 0);
+        let of = |a: &session::Session| {
+            let all = modulation::all_in(a, owner, way).cloned();
+            (sound_of(a, place, way).cloned(), all)
+        };
+        if of(&self.now.session) != of(&base.session) {
+            self.commit(base);
+            self.rebuild()?;
+        }
+        Ok(())
+    }
+    /// The controls of the library page.
+    fn sound_shelf(&mut self, i: usize, d: i32) -> Result<()> {
+        self.sound.slot %= SLOTS;
+        let slot = self.sound.slot;
+        let (new, note) = match i {
+            0..=3 => {
+                let new = (Patch::preset(i), Modulators::default());
+                (of_today(new), "Factory sound loaded")
+            }
+            4 => {
+                self.sound.slot = cycle(slot, d, SLOTS);
+                return Ok(());
+            }
+            5 => {
+                store(&library()?, slot, &self.sound_whole()?)?;
+                self.status = "Sound saved in ~/Music/TrackCraft/Skia/Sounds".into();
+                return Ok(());
+            }
+            6 => (of_today(recall(&library()?, slot)?), "Sound loaded"),
+            7 => {
+                self.sound.slot = free(&library()?, slot)?;
+                return Ok(());
+            }
+            8 => {
+                self.sound.copied = Some(self.sound_whole()?);
+                self.status = "Sound copied. Select another track to paste it".into();
+                return Ok(());
+            }
+            9 => {
+                let copied = self.sound.copied.clone().context("Copy a sound first")?;
+                (of_today(copied), "Sound pasted")
+            }
+            10 => (Default::default(), "Sound cleared"),
+            _ => anyhow::bail!("Unknown sound control"),
+        };
+        self.sound_swap(new)?;
         self.status = note.into();
         Ok(())
     }
@@ -797,17 +832,6 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
         }
         4 | 5 => *value = spec.step(*value, d, i == 5),
         6 => *value = spec.default,
-        7 => {
-            let id = m.id;
-            if d < 0 {
-                p.routes
-                    .retain(|r| r.module != id || r.param as usize != f.param);
-                return Ok("Parameter modulation removed");
-            }
-            add_route(e, p, id, f.param)?;
-            e.page = 1;
-            return Ok("Choose a source and depth");
-        }
         _ => {
             ensure!(m.kind.splits(), "Select a split module");
             ensure!(
@@ -856,134 +880,6 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
     Ok("")
 }
 
-fn add_route(e: &mut Editor, p: &mut Patch, module: u16, param: usize) -> Result<()> {
-    ensure!(
-        p.routes.len() < crate::audio::sound::MAX_ROUTES,
-        "A sound has up to 32 routes"
-    );
-    p.routes.push(Route {
-        source: Source::Lfo1,
-        module,
-        param: param as u8,
-        depth: 0.2,
-    });
-    e.route = p.routes.len() - 1;
-    Ok(())
-}
-
-fn routes(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static str> {
-    let f = e.focus(p);
-    if let Some(m) = i.checked_sub(8) {
-        p.macros[m] = nudge(p.macros[m], d, 5, 0., 1.);
-        return Ok("");
-    }
-    if i == 7 && d > 0 {
-        let m = f.module.and_then(|i| p.module(i));
-        let id = m.context("Add a module first")?.id;
-        add_route(e, p, id, f.param)?;
-        return Ok("Route added to the selected parameter");
-    }
-    let at = f.route.context("Add a route first")?;
-    let target = p.index_of(p.routes[at].module).context("Missing module")?;
-    match i {
-        0 => e.route = cycle(at, d, p.routes.len()),
-        2 => {
-            let id = p.module(cycle(target, d, p.len())).unwrap().id;
-            let r = &mut p.routes[at];
-            if r.module != id {
-                (r.module, r.param) = (id, 0);
-            }
-        }
-        3 => {
-            let n = p.module(target).unwrap().params.len();
-            let r = &mut p.routes[at];
-            r.param = cycle(r.param as usize, d, n) as u8;
-        }
-        7 => {
-            p.routes.remove(at);
-            e.route = at.saturating_sub(1);
-            return Ok("Route removed");
-        }
-        _ => {
-            let r = &mut p.routes[at];
-            match i {
-                1 => r.source = step(&Source::ALL, r.source, d),
-                4 => r.depth = nudge(r.depth, d, 5, -1., 1.),
-                5 => r.depth = nudge(r.depth, d, 1, -1., 1.),
-                _ => r.depth = -r.depth,
-            }
-        }
-    }
-    Ok("")
-}
-
-fn sources(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static str> {
-    let n = e.lfo % p.lfos.len();
-    let (l, f, r) = (&mut p.lfos[n], &mut p.follower, &mut p.random);
-    match i {
-        0 => e.lfo = cycle(n, d, 2),
-        1 => l.shape = step(&Shape::ALL, l.shape, d),
-        2 => l.clock = next_clock(l.clock, d),
-        3 => l.phase = cycle((l.phase * 20.).round() as usize, d, 20) as f32 / 20.,
-        4 => f.attack_ms = scale(f.attack_ms, d, 0.1, 1000.),
-        5 => f.release_ms = scale(f.release_ms, d, 1., 5000.),
-        6 => f.gain_db = (f.gain_db + 3. * d as f32).clamp(-24., 48.),
-        7 => *f = Default::default(),
-        8 => r.clock = next_clock(r.clock, d),
-        9 => r.smooth = nudge(r.smooth, d, 10, 0., 1.),
-        10 => r.seed = cycle(r.seed as usize, d, 10000) as u32,
-        _ => *r = Default::default(),
-    }
-    Ok("")
-}
-
-fn presets(e: &mut Editor, p: &mut Patch, i: usize, d: i32, dir: &Path) -> Result<&'static str> {
-    e.slot %= SLOTS;
-    let note = match i {
-        0..=3 => {
-            *p = Patch::preset(i);
-            "Factory sound loaded"
-        }
-        4 => {
-            e.slot = cycle(e.slot, d, SLOTS);
-            return Ok("");
-        }
-        5 => {
-            store(dir, e.slot, p)?;
-            return Ok("Sound saved in ~/Music/TrackCraft/Skia/Sounds");
-        }
-        6 => {
-            *p = recall(dir, e.slot)?;
-            "Sound loaded"
-        }
-        7 => {
-            e.slot = (0..SLOTS)
-                .map(|n| cycle(e.slot + n, 0, SLOTS))
-                .find(|&s| !slot_path(dir, s).exists())
-                .context("Every slot is in use")?;
-            return Ok("");
-        }
-        8 => {
-            e.copied = Some(p.clone());
-            return Ok("Sound copied. Select another track to paste it");
-        }
-        9 => {
-            *p = e.copied.clone().context("Copy a sound first")?;
-            "Sound pasted"
-        }
-        10 => {
-            p.macros = [0.; 4];
-            return Ok("Macros reset");
-        }
-        _ => {
-            *p = Patch::default();
-            "Sound cleared"
-        }
-    };
-    (e.module, e.param, e.chain, e.route) = (0, 0, 0, 0);
-    Ok(note)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -996,15 +892,15 @@ mod tests {
             a.sound_tool(0, 1).unwrap();
         }
     }
-    /// Sixteen controls in four cards, all within the panel's text limits.
+    /// Up to sixteen controls in four cards, all within the panel's text limits.
     fn check(a: &Studio) {
         let tools = a.sound_tools();
         if a.sound.page == DEVICE {
             assert!(tools.len() >= device::FIXED);
         } else {
-            assert_eq!(tools.len(), 16);
+            assert_eq!(tools.len(), 16 - a.sound.page);
         }
-        for card in tools[..16].chunks(4) {
+        for card in tools[..16.min(tools.len())].chunks(4) {
             assert!(card.iter().all(|t| t.group == card[0].group));
         }
         for t in &tools {
@@ -1035,7 +931,7 @@ mod tests {
             for p in 0..PAGES.len() {
                 for i in 0..16 {
                     // Library file controls are tested against a private folder.
-                    if p == 3 && (8..12).contains(&i) || p == DEVICE && (13..15).contains(&i) {
+                    if p == LIBRARY && (8..12).contains(&i) || p == DEVICE && (13..15).contains(&i) {
                         continue;
                     }
                     for d in [1, -1] {
@@ -1045,8 +941,6 @@ mod tests {
                             module: 99,
                             param: 99,
                             chain: 99,
-                            route: 99,
-                            lfo: 99,
                             slot: 99,
                             copied: None,
                             set: 99,
@@ -1093,15 +987,22 @@ mod tests {
         let cutoff = patch(&a).modules[0].chains[1][0].params[1];
         assert!((600. ..800.).contains(&cutoff), "{cutoff}");
         a.sound_tool(11, 1)?;
-        assert_eq!((a.sound.page, patch(&a).routes.len()), (1, 1));
-        a.sound_tool(5, -1)?;
-        a.sound_tool(8, 1)?;
-        a.sound_tool(12, 1)?;
-        let r = patch(&a).routes[0];
-        assert_eq!((r.source, r.param, r.depth), (Source::Macro4, 1, 0.25));
-        assert_eq!(patch(&a).macros[0], 0.05);
+        let all = |a: &Studio| a.now.session.tracks[0].lane.modulation.list.clone();
+        assert_eq!(a.tab, Tab::Tools(crate::studio::modulation::PAGE));
+        let (m, r) = (&all(&a)[0], &all(&a)[0].routes[0]);
+        assert_eq!((m.kind, r.amount), (modulation::Kind::Lfo, 0.2));
+        assert!(matches!(r.to, Param::Module { param: 1, .. }), "{:?}", r.to);
+        assert!(patch(&a).routes.is_empty());
+        // Once more goes to the same one, a right click lets go of the setting.
+        a.action(Tab(super::Tab::Tools(6)))?;
+        a.sound_tool(11, 1)?;
+        assert_eq!(all(&a).len(), 1);
+        a.action(Tab(super::Tab::Tools(6)))?;
+        a.sound_tool(11, -1)?;
+        assert!(all(&a)[0].routes.is_empty() && a.sound_tool(11, -1).is_err());
+        a.action(Undo)?;
+        a.action(Tab(super::Tab::Tools(6)))?;
         // The split cannot be retyped while it holds something.
-        page(&mut a, 0);
         a.sound_tool(2, 1)?;
         assert!(a.sound_tool(5, 1).is_err());
         let steps = a.undo.len();
@@ -1120,7 +1021,7 @@ mod tests {
     #[test]
     fn copy_between_tracks_and_change_selection() -> Result<()> {
         let mut a = Studio::new(None)?;
-        page(&mut a, 3);
+        page(&mut a, LIBRARY);
         a.sound_tool(6, 1)?;
         a.sound_tool(12, 1)?;
         page(&mut a, 0);
@@ -1129,12 +1030,17 @@ mod tests {
         a.action(Select(1))?;
         check(&a);
         assert_eq!(patch(&a), &Patch::default());
-        page(&mut a, 3);
+        page(&mut a, LIBRARY);
         a.sound_tool(13, 1)?;
-        assert_eq!(patch(&a), &Patch::preset(2));
-        a.sound_tool(15, 1)?;
+        let (own, movers) = of_today((Patch::preset(2), Modulators::default()));
+        assert_eq!(patch(&a), &own);
+        assert!(!movers.list.is_empty());
+        let count = |a: &Studio, i: usize| a.now.session.tracks[i].lane.modulation.list.len();
+        assert_eq!(count(&a, 1), movers.list.len());
+        a.sound_tool(14, 1)?;
         assert_eq!(patch(&a), &Patch::default());
-        assert_eq!(a.now.session.tracks[0].lane.sound, Patch::preset(2));
+        assert_eq!((count(&a, 0), count(&a, 1)), (movers.list.len(), 0));
+        assert_eq!(a.now.session.tracks[0].lane.sound, own);
         Ok(())
     }
 
@@ -1142,32 +1048,37 @@ mod tests {
     fn user_sounds_stay_in_their_folder_and_are_never_overwritten() -> Result<()> {
         let home = tempfile::tempdir()?;
         let dir = home.path().join("Sounds");
-        let mut e = Editor::default();
-        let mut p = Patch::preset(1);
-        presets(&mut e, &mut p, 5, 1, &dir)?;
-        let mut other = Patch::default();
-        assert!(presets(&mut e, &mut other, 5, 1, &dir).is_err());
-        presets(&mut e, &mut other, 6, 1, &dir)?;
-        assert_eq!(p, other);
-        presets(&mut e, &mut other, 7, 1, &dir)?;
-        assert_eq!(e.slot, 1);
-        assert!(presets(&mut e, &mut other, 6, 1, &dir).is_err());
+        let bare = |p: Patch| (p, Modulators::default());
+        // One of an earlier release is read as it was, and changed when used.
+        let old = Patch::preset(1);
+        store(&dir, 0, &bare(old.clone()))?;
+        assert_eq!(std::fs::read(slot_path(&dir, 0))?, old.to_json()?);
+        assert!(store(&dir, 0, &bare(Patch::default())).is_err());
+        assert_eq!(recall(&dir, 0)?, bare(old.clone()));
+        assert_eq!(free(&dir, 0)?, 1);
+        assert!(recall(&dir, 1).is_err());
         std::fs::write(slot_path(&dir, 1), r#"{"macros":[5,0,0,0]}"#)?;
-        assert!(presets(&mut e, &mut other, 6, 1, &dir).is_err());
-        assert_eq!(p, other);
+        assert!(recall(&dir, 1).is_err());
+        // Its modulators are in the file with it.
+        let new = of_today(recall(&dir, 0)?);
+        assert!(new.0.routes.is_empty() && !new.1.list.is_empty());
+        store(&dir, 2, &new)?;
+        assert_eq!(recall(&dir, 2)?, new);
+        assert_eq!(recall(&dir, 0)?, bare(old));
         Ok(())
     }
 
     #[test]
     fn sound_survives_the_project_file() -> Result<()> {
         let mut a = Studio::new(None)?;
-        page(&mut a, 3);
+        page(&mut a, LIBRARY);
         a.sound_tool(7, 1)?;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("sound.tcs");
         a.now.session.save(&path, false)?;
         let b = Studio::new(Some(&path))?;
-        assert_eq!(patch(&b), &Patch::preset(3));
+        let new = of_today((Patch::preset(3), Modulators::default()));
+        assert_eq!((patch(&b), &b.now.session.tracks[0].lane.modulation), (&new.0, &new.1));
         Ok(())
     }
 }

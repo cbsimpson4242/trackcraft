@@ -33,7 +33,7 @@ macro_rules! old {
         )
     };
 }
-const ALL: [Old; 8] = [
+const ALL: [Old; 12] = [
     old!("groups", 5),
     old!("ducked", 5),
     old!("rooms", 5),
@@ -42,6 +42,10 @@ const ALL: [Old; 8] = [
     old!("kept", 5),
     old!("comps", 5),
     old!("comps-kept", 5),
+    old!("sheets", 5),
+    old!("sheets-deep", 5),
+    old!("sheets-desk", 4),
+    old!("sheets-kept", 2),
 ];
 /// Those of which something has to stay as it is.
 fn stays(name: &str) -> bool {
@@ -269,6 +273,102 @@ fn takes_on_tracks_become_takes_of_a_clip() -> Result<()> {
     assert!(matches!(slot.of, Some(Whose::Track(id)) if id == ids[0]));
     let (_, _, said) = renewed("comps-kept")?;
     assert_eq!((said.kept.len(), said.done.len()), (2, 1), "{said:?}");
+    Ok(())
+}
+#[test]
+fn the_modulation_of_a_sound_becomes_modulators() -> Result<()> {
+    use modulation::Kind as By;
+    let (_, s, _) = renewed("sheets")?;
+    let of = |name: &str| {
+        let list = &track(&s, name).modulation.list;
+        list.iter().map(|m| (m.kind, &*m.name, m.routes.len())).collect::<Vec<_>>()
+    };
+    assert_eq!(of("First"), [(By::Lfo, "LFO 1", 1), (By::Lfo, "LFO 2", 1)]);
+    assert_eq!(of("Second"), [(By::Follower, "Follower", 2)]);
+    assert_eq!(of("Third"), [(By::Random, "Random", 1)]);
+    assert_eq!(of("Fourth"), [(By::Macro, "Macro 1", 1), (By::Macro, "Macro 3", 1)]);
+    for t in &s.tracks {
+        let p = &t.lane.sound;
+        assert!(p.routes.is_empty() && p.macros == [0.; 4]);
+        let routes = t.lane.modulation.list.iter().flat_map(|m| &m.routes);
+        assert!(routes.clone().all(|r| r.eased && !r.label.is_empty()));
+    }
+    let (_, s, _) = renewed("sheets-deep")?;
+    assert_eq!(s.routing.buses[0].modulation.list.len(), 3);
+    Ok(())
+}
+#[test]
+fn all_that_named_a_macro_names_its_modulator() -> Result<()> {
+    let (_, s, _) = renewed("sheets-desk")?;
+    let knob = |o: Owner, p: &Param, n: u8| {
+        assert!(matches!(p, Param::Modulator { param: 0, .. }), "{p:?}");
+        assert_eq!(s.successor(o, &Param::Macro(n)).unwrap().to, *p);
+        assert!(automation::read(&s, o, p).is_some());
+    };
+    let [first, second, third] = [0, 1, 2].map(|i| &s.tracks[i].lane);
+    knob(Owner::Track(0), &first.curves[0].param, 0);
+    let slots: Vec<_> = second.strands.remotes.0[0].slots.iter().flatten().collect();
+    knob(Owner::Track(1), &slots[0].param, 0);
+    knob(Owner::Track(1), &slots[1].param, 3);
+    let own = second.modulation.list.iter().find(|m| m.name.is_empty()).context("gone")?;
+    knob(Owner::Track(1), &own.routes[0].to, 1);
+    let swept = session::launcher::sweeps::curves(&third.sweeps).next().context("gone")?;
+    knob(Owner::Track(2), &swept.param, 1);
+    let b = &s.routing.buses[0];
+    knob(Owner::Bus(b.id), &b.curves[0].param, 0);
+    let [Goal::Track(1, a), Goal::Bus(_, b2), Goal::Selected(c)] = [0, 1, 2].map(|i| &s.mappings[i].to) else {
+        panic!("{:?}", s.mappings);
+    };
+    knob(Owner::Track(0), a, 1);
+    knob(Owner::Bus(b.id), b2, 0);
+    // One for whatever is selected finds the macro of each track itself.
+    assert_eq!(*c, Param::Macro(0));
+    let slot = s.routing.master.remotes.0[0].slots[0].as_ref().unwrap();
+    knob(Owner::Track(2), &slot.param, 0);
+    Ok(())
+}
+/// What a sheet did in a chain of an instrument, which has modulators of its
+/// own, and in a preset on its way to a track.
+#[test]
+fn sheets_in_chains_and_in_presets_turn_over_too() -> Result<()> {
+    use session::{preset::rack::{Put, Rack, Which}, rig, sequence};
+    let old = sound::Patch::preset(1);
+    let mut q = session::Sequence::new(120, 1);
+    q.notes = (0..4).map(|i| sequence::Note { tick: i * session::BAR / 4, key: 50 + i as u8, len: session::BAR / 8, velocity: 100, expression: Default::default(), ops: Default::default() }).collect();
+    let mut t = session::sequence_track("Keys".into(), q, session::Voice::default(), 0, &[])?;
+    let mut r = rig::Rig::new(rig::Kind::Layers);
+    r.cells.clear();
+    let mut l = session::Lane::cell("Inner".into());
+    l.sound = old.clone();
+    l.curves.push(automation::Curve {
+        param: Param::Macro(0),
+        label: String::new(),
+        points: vec![automation::Point::new(0, 0.1, automation::Shape::Linear), automation::Point::new(40_000, 0.9, automation::Shape::Linear)],
+    });
+    r.add(l);
+    t.lane.rig = Some(Box::new(r));
+    let s = Session { tracks: vec![t], master: 1., ..Session::default() };
+    let mut new = s.clone();
+    let said = new.bring_up_to_date();
+    assert_eq!((said.done.len(), said.kept.len()), (1, 0), "{said:?}");
+    assert!(!new.has_old_parts());
+    let far = apart(&render(&s)?, &render(&new)?);
+    println!("in a chain: {far:.1} dBFS");
+    assert!(far < -115.);
+
+    let (plain, _, _) = renewed("sheets")?;
+    let mut s = Session { tracks: vec![plain.tracks[0].clone()], ..Session::default() };
+    s.tracks[0].lane.sound = Default::default();
+    let mut was = s.clone();
+    was.tracks[0].lane.sound = old.clone();
+    was.tracks[0].lane.sound.enabled = true;
+    let rack = Rack { sound: old, ..Rack::default() };
+    s.put_rack(Owner::Track(0), &rack, Put::After(None))?;
+    assert!(!s.has_old_parts() && s.tracks[0].lane.modulation.list.len() == 3);
+    let far = apart(&render(&s)?, &render(&was)?);
+    println!("from a preset: {far:.1} dBFS");
+    assert!(far < -115.);
+    assert!(s.rack(Owner::Track(0), Which::All)?.sound.routes.is_empty());
     Ok(())
 }
 /// Each of them would be heard, so each has its reason instead.

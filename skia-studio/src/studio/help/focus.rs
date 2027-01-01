@@ -80,7 +80,7 @@ pub fn of_param(p: &Param) -> Option<Place> {
         Param::Insert { fx, knob, .. } => {
             named(Thing::Insert(*fx), knob_scale(*fx, *knob).map(|k| k.0))
         }
-        Param::Macro(_) => page("page.sound"),
+        Param::Macro(_) => page("page.modulation"),
         Param::Instrument(_) => page("page.midi"),
         Param::Control(_) => page("page.track-midi"),
         Param::Route { .. } | Param::Global(_) => page("page.modulation"),

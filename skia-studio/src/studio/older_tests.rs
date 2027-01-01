@@ -168,8 +168,10 @@ fn controllers_and_scripts_reach_the_commands_of_today() -> Result<()> {
 
 // ---------------------------------------------------------- older projects
 
-const OLD: [&str; 8] =
-    ["groups", "ducked", "rooms", "sines", "desk", "kept", "comps", "comps-kept"];
+const OLD: [&str; 12] = [
+    "groups", "ducked", "rooms", "sines", "desk", "kept", "comps", "comps-kept", "sheets",
+    "sheets-deep", "sheets-desk", "sheets-kept",
+];
 
 /// The editor with an older project open, and the file as it was.
 fn opened(name: &str) -> Result<(Studio, Vec<u8>)> {
@@ -217,7 +219,7 @@ fn bringing_a_project_up_to_date_is_one_step() -> Result<()> {
         let kept = name.ends_with("kept");
         assert_eq!(a.now.session.has_old_parts(), kept, "{name}");
         // One number of takes stood on a single track, which is put right.
-        let some = name != "kept";
+        let some = !["kept", "sheets-kept"].contains(&name);
         assert_eq!(a.undo.len(), usize::from(some), "{name}");
         // What stays says why.
         assert!(!a.status.is_empty() && a.status.contains("stayed") == kept, "{}", a.status);
