@@ -26,7 +26,29 @@ struct Folder {
     /// Files with the longer states of plug-ins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     states: Vec<String>,
+    /// Files with the frames that audio of another rate was made of, as 32-bit
+    /// floats in stereo, and what the WAV file beside each of them holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    originals: Vec<(String, String)>,
     project: Value,
+}
+/// Tells whether a file was edited: the frames in it, boiled down.
+struct Sum(u64);
+impl Sum {
+    fn add(&mut self, bytes: &[u8]) {
+        for b in bytes.as_chunks::<4>().0 {
+            let x = self.0 ^ u64::from(u32::from_le_bytes(*b));
+            self.0 = (x.wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(29);
+        }
+    }
+    fn of(m: &Media) -> Result<String> {
+        let mut sum = Self(m.frames);
+        frames(m, 0, m.frames, &Progress::default(), &mut |b| {
+            sum.add(b);
+            Ok(())
+        })?;
+        Ok(format!("{:016x}", sum.0))
+    }
 }
 
 fn file_name(name: &str) -> String {
@@ -94,6 +116,19 @@ pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Resu
         out.write_all(bytes)?;
         out.sync_all()?;
     }
+    let mut originals = vec![];
+    for (i, (l, parts)) in s.originals().into_iter().enumerate() {
+        if i == 0 {
+            fs::create_dir(stage.path().join("originals"))?;
+        }
+        let name = format!("originals/{:04}.frames", i + 1);
+        let mut out = BufWriter::with_capacity(1 << 18, File::create(stage.path().join(&name))?);
+        media::fine::store(&parts, &mut out)?;
+        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        let tape = || tapes.iter().find(|t| t.0 == l.track).map(|t| t.1);
+        let beside = if l.tape { tape() } else { s.tracks.get(l.track).map(|t| &t.media) };
+        originals.push((name, Sum::of(beside.context("Missing audio")?)?));
+    }
     let text = describe(s, title, &audio);
     fs::write(stage.path().join("About this project.txt"), text)?;
     let folder = Folder {
@@ -104,6 +139,7 @@ pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Resu
         samples,
         tapes: beside,
         states,
+        originals,
         project,
     };
     let mut out = File::create(stage.path().join(PROJECT))?;
@@ -133,8 +169,12 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
     );
     let _ = writeln!(
         out,
-        "TrackCraft, to go on with it. All audio is 48 kHz, stereo, 32-bit float."
+        "TrackCraft, to go on with it. All WAV files are 48 kHz, stereo, 32-bit float."
     );
+    if s.chosen != Rate::FILE {
+        let own = s.chosen.name();
+        let _ = writeln!(out, "The project itself works at {own}.");
+    }
     let _ = writeln!(
         out,
         "Files can be edited elsewhere if they keep their length.\n\nTempo and meter"
@@ -254,7 +294,8 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         folder.audio.len() == m.tracks.len()
             && folder.samples.len() == old.len()
             && folder.tapes.len() == m.tapes.len()
-            && folder.states.len() == m.states.len(),
+            && folder.states.len() == m.states.len()
+            && folder.originals.len() == m.originals.len(),
         "The project description does not fit its files"
     );
     // Any file is read as audio, whatever program wrote it last.
@@ -297,6 +338,33 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         states.push(file);
     }
     let find = |name: &String| known.get(name).context("Missing audio");
+    // The frames that audio was made of are of no use once that was edited.
+    let mut originals = vec![];
+    let mut listed = vec![];
+    for (l, (name, sum)) in std::mem::take(&mut m.originals).into_iter().zip(&folder.originals) {
+        let file = fs::canonicalize(dir.join(inside(name)?))
+            .with_context(|| format!("{name} is missing"))?;
+        ensure!(file.starts_with(&dir), "{name} leads out of the folder");
+        ensure!(
+            file.is_file() && Some(file.metadata()?.len()) == l.frames.checked_mul(8),
+            "{name} is not what was exported"
+        );
+        let beside = match l.tape {
+            true => m.tapes.iter().position(|t| t.0 == l.track).and_then(|i| folder.tapes.get(i)),
+            false => folder.audio.get(l.track),
+        };
+        let beside = beside.context("Missing audio")?;
+        if Sum::of(find(beside)?)? == *sum {
+            originals.push(file);
+            listed.push(l);
+        } else {
+            report.rough(format!(
+                "{beside} was edited, so its frames at {} were left out",
+                l.rate.name()
+            ));
+        }
+    }
+    m.originals = listed;
     for (t, name) in m.tracks.iter_mut().zip(&folder.audio) {
         t.1 = find(name)?.bytes;
     }
@@ -317,7 +385,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         find(name)?.store(&mut out)?;
         progress.step(0)?;
     }
-    for file in states {
+    for file in states.into_iter().chain(originals) {
         std::io::copy(&mut File::open(file)?, &mut out)?;
         progress.step(0)?;
     }
@@ -369,6 +437,49 @@ mod tests {
         (0..frames - 1).try_for_each(|_| wav.write_sample(0i16))?;
         wav.finalize()?;
         assert!(super::super::open(&path, &quiet).is_err());
+        Ok(())
+    }
+    /// A project at another rate takes the frames along that its audio was made
+    /// of, and says at which rate it works.
+    #[test]
+    fn a_folder_keeps_the_rate_and_the_frames_behind_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let wav = dir.path().join("Tone.wav");
+        let own = Rate::ALL[3];
+        let spec = WavSpec {
+            channels: 1,
+            sample_rate: own.hz(),
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        };
+        let mut file = WavWriter::create(&wav, spec)?;
+        let tone = |i: u32| (i * i % 1_009) as f32 / 2_018.;
+        (0..30_000).try_for_each(|i| file.write_sample(tone(i)))?;
+        file.finalize()?;
+        let (tracks, _) = decode::tracks(&wav, Default::default(), own, &Default::default())?;
+        let mut s = Session {
+            tracks,
+            ..Session::default()
+        };
+        s.run_at(own);
+        let quiet = Progress::default();
+        let path = dir.path().join("folder");
+        write(&s, "Song", &path, &quiet)?;
+        let back = super::super::open(&path, &quiet)?.session;
+        assert_eq!(back.chosen, own);
+        let mut got = vec![0.; 60_000];
+        back.tracks[0].media.reader_at(own)?.read(0, &mut got)?;
+        for (i, x) in got.iter().enumerate() {
+            assert_eq!(*x, tone(i as u32 / 2), "{i}");
+        }
+        // One of which something is missing is found out.
+        let originals = path.join("originals");
+        let one = fs::read_dir(&originals)?.next().context("nothing there")??.path();
+        let bytes = fs::read(&one)?;
+        fs::write(&one, &bytes[8..])?;
+        assert!(super::super::open(&path, &quiet).is_err());
+        fs::write(&one, bytes)?;
+        assert!(super::super::open(&path, &quiet).is_ok());
         Ok(())
     }
     #[test]

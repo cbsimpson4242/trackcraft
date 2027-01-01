@@ -429,7 +429,8 @@ impl Playback {
     /// The device frame of this playback that is current with a performance
     /// frame, which may not have been reached.
     fn device_frame(&self, count: f64) -> u64 {
-        let frames = count - self.start as f64 + self.intro as f64;
+        let count = self.board.gauge().own_at(count);
+        let frames = count - self.first as f64 + self.intro as f64;
         (frames.max(0.) * self.rate as f64 / self.own.f64()).round() as u64
     }
     /// Another playback of `s`, that goes on in place of this one when this
@@ -462,10 +463,12 @@ impl Playback {
     ) -> Result<Option<Self>> {
         self.go_over(s, start, cycle, opening, roll, None)
     }
-    /// Another playback of this project can go on in place of this one.
+    /// Another playback of this project can go on in place of this one. What
+    /// sounds cannot go on at another rate.
     pub fn hands_on(&self, s: &Session) -> bool {
         let free = self.hand.as_ref().is_some_and(|h| !h.to.is_full());
-        free && (!self.done() || self.lives()) && !self.desk.bound() && self.desk.fits(s)
+        let fits = self.own == s.chosen && self.desk.fits(s);
+        free && (!self.done() || self.lives()) && !self.desk.bound() && fits
     }
     /// Something is played live here.
     pub fn lives(&self) -> bool {

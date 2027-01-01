@@ -66,7 +66,12 @@ impl Mix {
     }
     /// Frames that were lost so far, and how often that happened.
     pub fn lost(&self) -> (u64, u64) {
-        self.reel.lost()
+        let (frames, times) = self.reel.lost();
+        (self.own().back(frames), times)
+    }
+    /// The rate of the engine, and so that of the file.
+    fn own(&self) -> Rate {
+        self.reel.files[0].tape.rate()
     }
     /// The file has reached the size that its format allows.
     pub fn full(&self) -> bool {

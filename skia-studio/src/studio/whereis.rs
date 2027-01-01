@@ -85,6 +85,7 @@ const LINES: &[(&str, Is)] = &[
     ("preset.next", Text("Scroll the presets in the browser and choose one")),
     ("preset.previous", Text("Scroll the presets in the browser and choose one")),
     ("preset.*", PRESETS),
+    ("project.rate-down", At(Sheet::Project, "Sound", "Sample rate")),
     ("project.close", Text("The cross on the tab of the project")),
     ("project.next", Text("Click the tab of the project")),
     ("project.previous", Text("Click the tab of the project")),

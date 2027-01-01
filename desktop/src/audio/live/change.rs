@@ -84,7 +84,8 @@ impl Playback {
     pub fn lean(&self) -> bool {
         self.lean
     }
-    /// Both parts of another version of the song that plays.
+    /// Both parts of another version of the song that plays, which comes here as
+    /// the engine counts it.
     pub(in crate::audio) fn parts(
         &self,
         s: &Session,
@@ -106,7 +107,7 @@ impl Playback {
     /// What tells the thread behind about them.
     pub(in crate::audio) fn parted(
         &self,
-        s: &Session,
+        s: Session,
         [rest, live]: [Graph; 2],
         played: &[usize],
     ) -> Update {
@@ -116,11 +117,11 @@ impl Playback {
             self.keys.set(super::front::Keys(to));
             from
         });
-        *self.live.borrow_mut() = super::board::numbers(s, played);
+        *self.live.borrow_mut() = super::board::numbers(&s, played);
         Update::Parts(Box::new(super::worker::Parts {
             rest,
             live: Box::new(live),
-            media: Arc::new(s.clone()),
+            media: Arc::new(s),
             played: played.to_vec(),
             keys: struck,
         }))

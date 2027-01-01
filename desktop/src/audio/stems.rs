@@ -32,10 +32,12 @@ pub struct Summary {
     pub clipped: u64,
 }
 
-/// The mix as the engine makes it: 48 kHz float up to the last clip.
+/// The mix as the engine makes it: float at its rate up to the last clip.
 #[allow(dead_code)] // Only Classic exports without a choice of format.
 pub(super) fn write(session: &Session, path: &Path) -> Result<()> {
-    render(session, path, Options::default(), &Progress::default()).map(drop)
+    let mut opts = Options::default();
+    opts.spec.rate = session.chosen.hz();
+    render(session, path, opts, &Progress::default()).map(drop)
 }
 #[allow(dead_code)] // Only Classic exports without a choice of format.
 pub fn render(

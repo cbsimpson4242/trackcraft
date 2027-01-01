@@ -79,6 +79,7 @@ struct object {
     int refs, ready, active, unit, extra, outs;
     void *handler;
     struct saved heard, shown;
+    double rate;
     float held[128], slide[128], press[128], tune[128];
     unsigned delay, at;
     float ring[2][1001];
@@ -204,7 +205,7 @@ static int32_t p_arrange(void *p, uint64_t *in, int32_t ins, uint64_t *out, int3
 static int32_t p_arrangement(void *p, int32_t dir, int32_t i, uint64_t *o) { (void)p; (void)dir; (void)i; *o = 3; return 0; }
 static int32_t p_can(void *p, int32_t size) { return FROM(processor, p)->kind == DOUBLES ? !size : size; }
 static uint32_t p_latency(void *p) { return FROM(processor, p)->delay; }
-static int32_t p_setup(void *p, Setup *s) { struct object *o = FROM(processor, p); need(!o->active && s->symbolicSampleSize == (o->kind == DOUBLES)); return s->sampleRate != 48000; }
+static int32_t p_setup(void *p, Setup *s) { struct object *o = FROM(processor, p); need(!o->active && s->symbolicSampleSize == (o->kind == DOUBLES)); o->rate = s->sampleRate; return !runs_at(s->sampleRate); }
 static int32_t p_processing(void *p, uint8_t on) { (void)p; (void)on; return 3; }
 static double place(const Context *c, int what) {
     switch (what) {
@@ -315,7 +316,7 @@ static int32_t p_process(void *p, Data *d) {
     }
     return 0;
 }
-static uint32_t p_tail(void *p) { struct object *o = FROM(processor, p); return o->kind == DOUBLES ? (uint32_t)(o->heard.values[2] * 48000 + .5) : 0; }
+static uint32_t p_tail(void *p) { struct object *o = FROM(processor, p); return o->kind == DOUBLES ? (uint32_t)(o->heard.values[2] * o->rate + .5) : 0; }
 static const ProcessorV processor_v = {processor_query, processor_add, processor_release, p_arrange, p_arrangement, p_can, p_latency, p_setup, p_processing, p_process, p_tail};
 
 /* ---- Controller ---- */

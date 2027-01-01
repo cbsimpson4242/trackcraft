@@ -423,7 +423,7 @@ fn a_file_is_in_step_with_a_plugin_that_a_curve_makes_late() -> Result<()> {
         let line = vec![Point::new(0, frames / 4096., Shape::Hold)];
         automation::store(&mut s, owner, &at, line)?;
         // The knob stays where it was.
-        assert_eq!(plugin(&s, seat).latency(), 100);
+        assert_eq!(plugin(&s, seat).latency(Rate::FILE), 100);
     }
     close(&plain, &render(&s)?, 1e-5);
     // The same where nothing but a relative curve moves it: that counts once.

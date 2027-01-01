@@ -95,7 +95,7 @@ impl Room {
             ..Default::default()
         };
         let rig = Rig::new(Kind::Direct.make(), config);
-        let line = takes::Line::through(&rig, 2, Rate::FILE)?;
+        let line = takes::Line::through(&rig, 2)?;
         let play = Playback::on(&rig, &guide(), 0, false, None, Default::default())?;
         Ok(Self {
             rig,
@@ -125,7 +125,7 @@ impl Room {
             name: "Take".into(),
             picks: vec![0, 1],
         };
-        self.line.record(&keep, &[lane])
+        self.line.record(&keep, &[lane], Rate::FILE)
     }
     /// How many frames from where it belongs the sound at `n` of a take lies.
     fn error(&self, reel: &takes::Reel, take: &[f32], n: usize) -> Option<i64> {

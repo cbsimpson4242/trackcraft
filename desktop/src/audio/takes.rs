@@ -4,8 +4,8 @@
 //! Whoever has the sound, the input callback or the render thread, only puts
 //! frames into a queue. A thread of its own takes them out and writes two files
 //! for every track: the original, just as the device gave it, and a scratch
-//! file at the rate of the timeline, which joins the project without another
-//! copy. Frames that find no room in the queue are counted, and silence takes
+//! file at the rate of files, which joins the project without another copy. If
+//! the engine runs at another rate, a second one has the frames for that. Frames that find no room in the queue are counted, and silence takes
 //! their place, so that everything after them is still where it was played.
 //!
 //! The first frame of a recording has a number: that of the device, or of the
@@ -31,6 +31,8 @@ const GAPS: usize = 1024;
 struct Health {
     /// Number of the first frame. `u64::MAX` until it has come.
     began: AtomicU64,
+    /// The one of the engine, for a recording of the mix.
+    own: AtomicU64,
     /// Frames given to the queue, whether or not there was room.
     offered: AtomicU64,
     /// Frames that found none, and how often that happened.
@@ -53,6 +55,7 @@ impl Default for Health {
     fn default() -> Self {
         Self {
             began: AtomicU64::new(u64::MAX),
+            own: AtomicU64::new(u64::MAX),
             offered: Default::default(),
             lost: Default::default(),
             gaps: Default::default(),
@@ -85,6 +88,8 @@ pub(super) struct Pipe {
     picks: Vec<usize>,
     offered: u64,
     missing: u64,
+    /// See `Health`.
+    own: u64,
     health: Arc<Health>,
 }
 impl Pipe {
@@ -99,6 +104,7 @@ impl Pipe {
             picks,
             offered: 0,
             missing: 0,
+            own: u64::MAX,
             health: health.clone(),
         };
         let drain = Drain {
@@ -118,7 +124,8 @@ impl Pipe {
         }
         let h = &self.health;
         if self.offered == 0 {
-            h.began.store(at, Relaxed);
+            h.own.store(self.own, Relaxed);
+            h.began.store(at, Release);
         }
         let need = frames * self.picks.len();
         let room = self.tx.slots() >= need && (self.missing == 0 || self.holes.slots() > 0);
@@ -229,7 +236,7 @@ pub struct Lane {
 /// Files of one track.
 pub struct Files {
     pub original: PathBuf,
-    /// The same at the rate of the engine, in stereo.
+    /// The same for the project, in stereo.
     pub tape: session::takes::Tape,
 }
 /// How recordings are kept.
@@ -243,15 +250,14 @@ pub struct Keep {
 /// A recording under way, or a finished one.
 pub struct Reel {
     pub rate: u32,
-    /// The rate of the timeline that it counts and keeps its tapes at.
-    pub own: Rate,
     pub files: Vec<Files>,
     health: Arc<Health>,
     worker: Option<JoinHandle<Result<()>>>,
 }
 impl Reel {
     /// Open the files and start to write what comes out of a queue. `picks` are
-    /// the channels in it, by their place at the source.
+    /// the channels in it, by their place at the source. `own` is the rate of the
+    /// engine that will play them.
     fn start(keep: &Keep, rate: u32, lanes: &[Lane], own: Rate) -> Result<(Pipe, Self)> {
         let mut picks: Vec<usize> = lanes.iter().flat_map(|l| l.picks.clone()).collect();
         picks.sort_unstable();
@@ -267,14 +273,15 @@ impl Reel {
                 .filter_map(|c| picks.iter().position(|p| p == c))
                 .collect();
             let (original, path) = Original::create(keep, &lane.name, columns.len(), rate)?;
-            let tape = session::takes::Tape::new(keep.scratch.as_ref().unwrap_or(&keep.dir))?;
+            let dir = keep.scratch.as_ref().unwrap_or(&keep.dir);
+            let tape = session::takes::Tape::at_rate(dir, own)?;
+            let fine = tape.original()?.map(|f| Sink::new(f, rate, own));
             writers.push(Writer {
                 original,
-                out: BufWriter::with_capacity(1 << 16, tape.file()?),
-                convert: Resampler::new(rate, own.hz()),
+                tape: tape.clone(),
+                plain: Sink::new(tape.file()?, rate, Rate::FILE),
+                fine,
                 columns,
-                frames: 0,
-                most: own.long(session::MAX_MEDIA),
             });
             files.push(Files {
                 original: path,
@@ -296,7 +303,6 @@ impl Reel {
             pipe,
             Self {
                 rate,
-                own,
                 files,
                 health,
                 worker: Some(worker),
@@ -313,7 +319,7 @@ impl Reel {
     }
     /// Timeline frames that have come so far.
     pub fn received(&self) -> u64 {
-        elapsed(self.health.offered.load(Relaxed), self.rate, self.own.hz())
+        elapsed(self.health.offered.load(Relaxed), self.rate, Rate::FILE.hz())
     }
     /// Frames that were lost because the disk was too slow or the device had
     /// stopped for a moment, and how often.
@@ -349,32 +355,25 @@ impl Drop for Reel {
     }
 }
 
-struct Writer {
-    original: Original,
+/// A scratch file at one rate.
+struct Sink {
     out: BufWriter<File>,
     convert: Option<Resampler>,
-    columns: Vec<usize>,
-    /// Timeline frames written, and how many there may be.
+    /// Frames written, and how many there may be.
     frames: u64,
     most: u64,
 }
-impl Writer {
-    fn put(&mut self, frame: Frame, health: &Health) -> Result<()> {
-        if self.frames >= self.most {
-            health.full.store(true, Relaxed);
-            return Ok(());
+impl Sink {
+    fn new(file: File, from: u32, to: Rate) -> Self {
+        Self {
+            out: BufWriter::with_capacity(1 << 16, file),
+            convert: Resampler::new(from, to.hz()),
+            frames: 0,
+            most: to.long(session::MAX_MEDIA),
         }
-        for x in frame {
-            self.out.write_all(&x.to_le_bytes())?;
-        }
-        self.frames += 1;
-        Ok(())
     }
-    fn block(&mut self, data: &[f32], width: usize, health: &Health) -> Result<()> {
-        self.original.put(data, width, &self.columns)?;
-        let (l, r) = (self.columns[0], *self.columns.last().unwrap_or(&0));
-        for frame in data.chunks_exact(width) {
-            let frame = [frame[l], frame[r]];
+    fn block(&mut self, frames: impl Iterator<Item = Frame>, health: &Health) -> Result<()> {
+        for frame in frames {
             match &mut self.convert {
                 None => self.put(frame, health)?,
                 Some(convert) => {
@@ -387,6 +386,55 @@ impl Writer {
         }
         // The launcher may already play the beginning of this take.
         Ok(self.out.flush()?)
+    }
+    fn finish(&mut self, health: &Health) -> Result<()> {
+        while let Some(frame) = self.convert.as_mut().and_then(Resampler::flush) {
+            self.put(frame, health)?;
+        }
+        Ok(self.out.flush()?)
+    }
+    fn put(&mut self, frame: Frame, health: &Health) -> Result<()> {
+        if self.frames >= self.most {
+            health.full.store(true, Relaxed);
+            return Ok(());
+        }
+        for x in frame {
+            self.out.write_all(&x.to_le_bytes())?;
+        }
+        self.frames += 1;
+        Ok(())
+    }
+}
+struct Writer {
+    original: Original,
+    tape: session::takes::Tape,
+    plain: Sink,
+    fine: Option<Sink>,
+    columns: Vec<usize>,
+}
+impl Writer {
+    fn block(&mut self, data: &[f32], width: usize, health: &Health) -> Result<()> {
+        if self.plain.frames == 0 {
+            let own = health.own.load(Relaxed);
+            if own < u64::MAX {
+                self.tape.begins(health.began.load(Relaxed), own);
+            }
+        }
+        self.original.put(data, width, &self.columns)?;
+        let (l, r) = (self.columns[0], *self.columns.last().unwrap_or(&0));
+        let frames = || data.chunks_exact(width).map(|f| [f[l], f[r]]);
+        for sink in self.sinks() {
+            sink.block(frames(), health)?;
+        }
+        Ok(())
+    }
+    fn sinks(&mut self) -> impl Iterator<Item = &mut Sink> {
+        std::iter::once(&mut self.plain).chain(&mut self.fine)
+    }
+    /// Frames for the project that whoever plays them finds in the files.
+    fn frames(&self) -> u64 {
+        let whole = |s: &Sink| self.tape.rate().back(s.frames).saturating_sub(1);
+        self.fine.as_ref().map_or(u64::MAX, whole).min(self.plain.frames)
     }
 }
 use std::io::Write;
@@ -449,7 +497,7 @@ fn write(drain: &mut Drain, all: &mut [Writer]) -> Result<()> {
             for w in all.iter_mut() {
                 w.block(&block, drain.width, &health)?;
             }
-            let least = all.iter().map(|w| w.frames).min().unwrap_or(0);
+            let least = all.iter().map(Writer::frames).min().unwrap_or(0);
             health.written.store(least, Release);
             if since.elapsed() >= Duration::from_secs(1) {
                 since = Instant::now();
@@ -484,14 +532,11 @@ fn write(drain: &mut Drain, all: &mut [Writer]) -> Result<()> {
         drain.at += n as u64;
     }
     for w in all.iter_mut() {
-        while let Some(frame) = w.convert.as_mut().and_then(Resampler::flush) {
-            w.put(frame, &health)?;
-        }
-        w.out.flush()?;
+        w.sinks().try_for_each(|s| s.finish(&health))?;
         w.original.finish()?;
         let _ = disk.files.send(w.original.file()?);
     }
-    let least = all.iter().map(|w| w.frames).min().unwrap_or(0);
+    let least = all.iter().map(|w| w.plain.frames).min().unwrap_or(0);
     health.written.store(least, Release);
     Ok(())
 }
@@ -572,8 +617,6 @@ pub struct Line {
     plug: Option<(io::rig::Plug, io::Rig)>,
     stats: Arc<Stats>,
     pub rate: u32,
-    /// The rate of the timeline that it is recorded and heard for.
-    own: Rate,
     pub channels: usize,
     news: Producer<Swap>,
     spent: Consumer<Box<Pipe>>,
@@ -581,14 +624,14 @@ pub struct Line {
 }
 impl Line {
     /// Listen to all channels of a shared device, which has at least so many.
-    pub fn through(rig: &io::Rig, channels: usize, own: Rate) -> Result<Self> {
+    pub fn through(rig: &io::Rig, channels: usize) -> Result<Self> {
         let shape = rig.input()?;
         ensure!(
             shape.channels >= channels.max(1),
             "Input {channels} is not there. This device has {}",
             shape.channels
         );
-        let (mut line, ear) = Self::new(shape.rate, shape.channels, own);
+        let (mut line, ear) = Self::new(shape.rate, shape.channels);
         line.plug = Some((rig.hear(ear)?, rig.clone()));
         Ok(line)
     }
@@ -602,7 +645,7 @@ impl Line {
         self.swap(TAPE, Some(pipe))?;
         Ok(drain)
     }
-    pub(super) fn new(rate: u32, channels: usize, own: Rate) -> (Self, Ear) {
+    pub(super) fn new(rate: u32, channels: usize) -> (Self, Ear) {
         let (news, inbox) = RingBuffer::new(8);
         let (outbox, spent) = RingBuffer::new(8);
         let stats: Arc<Stats> = Default::default();
@@ -619,7 +662,6 @@ impl Line {
             plug: None,
             stats,
             rate,
-            own,
             channels,
             news,
             spent,
@@ -633,8 +675,8 @@ impl Line {
             .push((which, pipe.map(Box::new)))
             .map_err(|_| anyhow!("The audio input does not answer"))
     }
-    /// Start to write lanes of this input to files.
-    pub fn record(&mut self, keep: &Keep, lanes: &[Lane]) -> Result<Reel> {
+    /// Start to write lanes of this input to files, for an engine at some rate.
+    pub fn record(&mut self, keep: &Keep, lanes: &[Lane], own: Rate) -> Result<Reel> {
         let most = lanes.iter().flat_map(|l| &l.picks).max();
         let most = most.map_or(0, |m| m + 1);
         ensure!(
@@ -642,7 +684,7 @@ impl Line {
             "Input {most} is not there. This device has {}",
             self.channels
         );
-        let (pipe, reel) = Reel::start(keep, self.rate, lanes, self.own)?;
+        let (pipe, reel) = Reel::start(keep, self.rate, lanes, own)?;
         self.swap(TAPE, Some(pipe))?;
         Ok(reel)
     }
@@ -666,7 +708,7 @@ impl Line {
     }
     /// Frames of the device as frames of the timeline.
     fn scaled(&self, frames: f64) -> f64 {
-        frames * self.own.f64() / self.rate as f64
+        frames * Rate::FILE.f64() / self.rate as f64
     }
     /// Device frames that had come at some moment near now.
     pub fn received_at(&self, at: Instant) -> Option<f64> {
@@ -769,7 +811,7 @@ impl Tap {
             name: name.into(),
             picks: vec![0, 1],
         };
-        let (pipe, reel) = Reel::start(keep, s.rate.hz(), &[lane], s.rate)?;
+        let (pipe, reel) = Reel::start(keep, s.chosen.hz(), &[lane], s.chosen)?;
         Ok((Self { point, pipe }, reel))
     }
     /// The node that it records, in a project with so many tracks.
@@ -780,9 +822,11 @@ impl Tap {
             Point::Master => None,
         }
     }
-    /// Take over a finished block, which begins with performance frame `at`.
-    pub(super) fn hear(&mut self, graph: &Graph, at: u64, mix: &[Frame]) {
+    /// Take over a finished block, which begins with performance frame `own` of
+    /// the engine, and that is `at` for the project.
+    pub(super) fn hear(&mut self, graph: &Graph, (at, own): (u64, u64), mix: &[Frame]) {
         let n = mix.len();
+        self.pipe.own = own;
         let (mixer, router) = (&graph.mixer, graph.router.as_ref());
         match (self.point, router) {
             (Point::Master, _) => self.pipe.put(at, n, |i, c| mix[i][c]),

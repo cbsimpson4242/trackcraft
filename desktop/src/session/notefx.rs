@@ -2417,6 +2417,8 @@ impl Session {
             Some("The chains of its container play live")
         } else if notes && crate::audio::instruments::follows_key(l) {
             Some("Its partials follow the key of the project")
+        } else if self.chosen != Rate::FILE {
+            Some("Its instrument plays at the rate of the project")
         } else if t.sequence().is_ok_and(|q| Plan::used(self, t, &q)) {
             Some("Its note effects, operators or groove play live")
         } else if crate::audio::automation::moves(l) {
@@ -2464,7 +2466,9 @@ impl Plan {
     fn used(s: &Session, t: &Track, seq: &Sequence) -> bool {
         let lean = || Lean::new(s.play.groove, Lilt::of(s).as_ref(), 1.);
         let groove = !seq.straight && lean().is_some();
-        seq.fx.active()
+        // Written audio is at the rate of files.
+        s.chosen != Rate::FILE
+            || seq.fx.active()
             || seq.notes.iter().any(|n| !n.ops.is_default())
             // Written audio has thrown them once.
             || seq.notes.iter().any(|n| n.expression.curves.random())
