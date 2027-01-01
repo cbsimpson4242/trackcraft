@@ -715,6 +715,7 @@ impl Studio {
         // What is new is chosen, so the keys are for it, unless somebody goes
         // on in the browser or the inspector.
         if here && self.arrangement_beside() && !self.browser.keys && !self.inspector.focus {
+            self.pick_none();
             self.arrange.focus = true;
         }
         let mut text = match (count, a.files) {

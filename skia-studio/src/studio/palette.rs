@@ -529,7 +529,8 @@ impl Studio {
         // The song may have moved on since the list was made.
         let now = self.palette_entries("all");
         let now = now.into_iter().find(|e| e.pick == pick);
-        let now = now.context("This is no longer available")?;
+        let mut now = now.context("This is no longer available")?;
+        self.palette_beside(std::slice::from_mut(&mut now));
         if let Some(why) = now.why {
             if let Some(e) = self
                 .desk

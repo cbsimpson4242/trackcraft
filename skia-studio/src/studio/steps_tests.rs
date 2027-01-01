@@ -64,12 +64,15 @@ fn an_imported_clip_has_the_keys() -> Result<()> {
     w.finalize()?;
     let mut a = Studio::new(None)?;
     see(&mut a);
+    // What was chosen before is not what the keys are for.
+    a.pick_clips(vec![(0, 0), (1, 0)]);
     a.arrange.focus = false;
     a.import_now(&path)?;
     assert!(a.arrange.focus, "{}", a.status);
+    assert_eq!(a.picked(), [(a.now.session.tracks.len() - 1, 0)]);
     key(&mut a, "Ctrl+X")?;
-    let clips = &a.now.session.tracks[a.now.track].lane.clips;
-    assert!(clips.is_empty(), "{} {:?} {}", a.status, a.picked(), clips.len());
+    let clips = &a.now.session.tracks.last().context("no track")?.lane.clips;
+    assert!(clips.iter().all(|c| c.is_blank()), "{}", a.status);
     // Who goes on in the browser keeps its keys.
     (a.arrange.focus, a.browser.keys) = (false, true);
     a.import_now(&path)?;
