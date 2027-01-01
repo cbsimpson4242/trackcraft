@@ -760,7 +760,7 @@ fn decay(
         // The curves pass behind the names.
         let wide = d.measure("Middle", 9.).max(d.measure("Treble", 9.)) + 8.;
         d.rect(p.r - wide, p.t, wide, 38., 3., WELL);
-        d.right(p.r - 4., y, 9., "Middle", accent);
+        d.right(p.r - 4., y, 9., "Middle", written(accent));
         d.right(p.r - 4., y + 12., 9., "Treble", COOL);
         d.right(p.r - 4., y + 24., 9., "Bass", ORANGE);
     }
@@ -824,7 +824,14 @@ fn field(d: &mut Draw<'_>, s: &Shown, p: &Plot, f: &[f32; 4], accent: u32) {
         d.line(cx, cy, x, y, 2., accent);
         d.circle(x, y, 6.5, WELL);
         d.circle(x, y, 5.5, accent);
-        d.center(x, y, 9., name, INK);
+        d.center(x, y, 9., name, ink_on(accent));
+    }
+}
+/// The colour of a curve, for its name: a red to draw with is too pale to read.
+fn written(accent: u32) -> u32 {
+    match accent {
+        RED => HOT,
+        c => c,
     }
 }
 fn diamond(d: &mut Draw<'_>, cx: f32, cy: f32, r: f32) {
@@ -1001,7 +1008,7 @@ fn scope(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
         d.poly(&[(p.l, y - 4.), (p.l + 6., y), (p.l, y + 4.)], HOT);
     }
     if labels && q[4] < 0.5 {
-        d.right(p.r - 4., p.t + 7., 9., "Left", accent);
+        d.right(p.r - 4., p.t + 7., 9., "Left", written(accent));
         d.right(p.r - 4., p.t + 19., 9., "Right", COOL);
     }
 }

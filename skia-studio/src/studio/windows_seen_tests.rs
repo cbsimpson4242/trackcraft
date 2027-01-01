@@ -38,12 +38,16 @@ fn least(t: Theme) -> f32 {
     }
 }
 fn shot(a: &mut Studio, id: u32) -> Bitmap {
+    shot_at(a, id, 1.)
+}
+fn shot_at(a: &mut Studio, id: u32, scale: f32) -> Bitmap {
     thread_local!(static FONTS: crate::paint::Fonts = fonts());
-    let (w, h) = (SIZES[1].0 as i32, SIZES[1].1 as i32);
+    let size = (SIZES[1].0 as f32, SIZES[1].1 as f32);
+    let (w, h) = ((size.0 * scale) as i32, (size.1 * scale) as i32);
     let info = ImageInfo::new((w, h), ColorType::BGRA8888, AlphaType::Premul, None);
     let mut surface = surfaces::raster(&info, None, None).unwrap();
-    let size = (w as f32, h as f32);
-    FONTS.with(|f| a.window_paint(id, surface.canvas(), f, (1., 1.), size));
+    surface.canvas().scale((scale, scale));
+    FONTS.with(|f| a.window_paint(id, surface.canvas(), f, (scale, scale), size));
     let mut out = Bitmap::new();
     out.alloc_pixels_flags(&info);
     assert!(surface.read_pixels_to_bitmap(&out, (0, 0)));
@@ -206,4 +210,161 @@ themes! {
     pages_are_seen_in_high_contrast panels_are_seen_in_high_contrast HighContrast 0
     pages_are_seen_in_the_dark_theme_made_strong panels_are_seen_in_the_dark_theme_made_strong Dark 2
     pages_are_seen_in_the_light_theme_made_strong panels_are_seen_in_the_light_theme_made_strong Light 2
+}
+
+/// Where the keys go is seen wherever they go: what gets the focus changes by
+/// the ratio for a mark, over as much as a caret is at least.
+#[derive(Default)]
+struct Walk {
+    poor: BTreeMap<String, String>,
+    moves: usize,
+    turn: usize,
+}
+impl Walk {
+    fn go(&mut self, a: &mut Studio, theme: Theme, what: &str) -> Result<()> {
+        use crate::studio::shell_tests::key;
+        const SCALES: [f32; 4] = [1., 1.25, 1.5, 2.];
+        let scale = SCALES[self.turn % SCALES.len()];
+        self.turn += 1;
+        a.dress(theme, 0);
+        a.access_listen();
+        let mut look = |a: &mut Studio| {
+            let _ = a.tick();
+            a.hover = None;
+            let id = a.window_ids()[0];
+            let image = shot_at(a, id, scale);
+            let j = Judge::new(a);
+            (image, j.place(), j.spot())
+        };
+        let mut old = look(a);
+        for k in ["Tab", "Tab", "Shift+Tab", "Shift+Tab"] {
+            let _ = key(a, k);
+            let new = look(a);
+            if let (Some(p), Some([x, y, w, h])) = (&new.1, new.2) {
+                let moved = old.1.as_ref().is_some_and(|o| o.0 != p.0);
+                let whole = w * h > (SIZES[1].0 * SIZES[1].1) as i32 / 8;
+                if moved && !whole {
+                    self.moves += 1;
+                    let n = differs(&old.0, &new.0, [x, y, w, h], scale);
+                    if n < 12 {
+                        let at = format!("{n} points, {x} {y} {w} {h} at {scale}, {k}, {what}");
+                        self.poor.entry(p.1.clone()).or_insert(at);
+                    }
+                }
+            }
+            old = new;
+        }
+        Ok(())
+    }
+    fn none(self) -> Result<()> {
+        println!("{} moves", self.moves);
+        let all: Vec<_> = self.poor.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+        ensure!(all.is_empty(), "{} are not seen\n{}", all.len(), all.join("\n"));
+        ensure!(self.moves > 50, "only {} moves", self.moves);
+        Ok(())
+    }
+}
+/// How many pixels in and around this place differ by three to one.
+fn differs(a: &Bitmap, b: &Bitmap, [x, y, w, h]: [i32; 4], scale: f32) -> usize {
+    let (pa, pb) = (a.pixmap(), b.pixmap());
+    let (pa, pb) = (pa.bytes().unwrap(), pb.bytes().unwrap());
+    let size = (a.width(), a.height());
+    let (a, b) = (Look(pa, a.row_bytes(), size), Look(pb, b.row_bytes(), size));
+    let at = |v: i32| (v as f32 * scale) as i32;
+    let (rows, columns) = (at(y - 5)..at(y + h + 5), at(x - 5)..at(x + w + 5));
+    let mut all = rows.flat_map(|y| columns.clone().map(move |x| (x, y)));
+    let far = |(x, y): &(i32, i32)| match (a.at(*x, *y), b.at(*x, *y)) {
+        (Some(p), Some(q)) => p != q && theme::ratio(p, q) >= 3.,
+        _ => false,
+    };
+    all.by_ref().filter(far).take(100).count()
+}
+macro_rules! walks {
+    ($($name:ident $theme:ident)*) => { $(
+        #[test]
+        fn $name() -> Result<()> {
+            let mut walk = Walk::default();
+            every_place(PROFILES[0], &mut |a, what| walk.go(a, Theme::$theme, what))?;
+            every_panel(PROFILES[0], &mut |a, what| walk.go(a, Theme::$theme, what))?;
+            walk.none()
+        }
+    )* };
+}
+walks! {
+    the_focus_is_seen_in_the_dark_theme Dark
+    the_focus_is_seen_in_the_light_theme Light
+    the_focus_is_seen_in_high_contrast HighContrast
+}
+
+/// What is on, chosen or open is not told by a colour alone: something of it
+/// changes by three to one, which is seen without colours as well.
+#[derive(Default)]
+struct Signs {
+    known: std::collections::BTreeSet<String>,
+    tried: BTreeMap<String, usize>,
+    poor: BTreeMap<String, String>,
+}
+impl Signs {
+    fn go(&mut self, a: &mut Studio, theme: Theme, what: &str) -> Result<()> {
+        a.dress(theme, 0);
+        a.access_listen();
+        let mut look = |a: &mut Studio| {
+            let _ = a.tick();
+            a.hover = None;
+            let id = a.window_ids()[0];
+            let image = shot(a, id);
+            (image, Judge::new(a).switches(0))
+        };
+        let mut old = look(a);
+        for n in 0..old.1.len() {
+            let Some((name, was, h)) = old.1.get(n).cloned() else { break };
+            let kind: String = name.chars().filter(|c| !c.is_ascii_digit()).collect();
+            let tried = self.tried.entry(kind.clone()).or_default();
+            *tried += 1;
+            if *tried > 3 || self.known.contains(&kind) {
+                continue;
+            }
+            let (x, y) = (h.x + h.w / 2., h.y + h.h / 2.);
+            let _ = a.press(x, y).and_then(|()| a.release());
+            let new = look(a);
+            let now = new.1.iter().find(|s| s.0 == name && s.2.x == h.x && s.2.y == h.y);
+            if let Some(now) = now.filter(|s| s.1 != was) {
+                let at = [h.x, h.y, h.w, h.h].map(|v| v as i32);
+                let count = differs(&old.0, &new.0, at, 1.);
+                self.known.insert(kind.clone());
+                if count < 12 {
+                    self.poor.insert(kind, format!("{count} points, {at:?}, {was:?} to {:?}, {what}", now.1));
+                }
+            }
+            old = new;
+        }
+        Ok(())
+    }
+    fn none(self) -> Result<()> {
+        println!("{} switches: {:?}", self.known.len(), self.known);
+        let all: Vec<_> = self.poor.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+        ensure!(all.is_empty(), "{} are told by colour alone\n{}", all.len(), all.join("\n"));
+        ensure!(self.known.len() > 40, "only {} switches", self.known.len());
+        Ok(())
+    }
+}
+macro_rules! signs {
+    ($($name:ident $theme:ident)*) => { $(
+        #[test]
+        fn $name() -> Result<()> {
+            let mut signs = Signs::default();
+            // The other pages are one program that goes from one to the next.
+            every_place(PROFILES[0], &mut |a, what| match what.starts_with("go.") {
+                true => signs.go(a, Theme::$theme, what),
+                false => Ok(()),
+            })?;
+            every_panel(PROFILES[0], &mut |a, what| signs.go(a, Theme::$theme, what))?;
+            signs.none()
+        }
+    )* };
+}
+signs! {
+    no_colour_alone_tells_what_is_on_in_the_dark_theme Dark
+    no_colour_alone_tells_what_is_on_in_the_light_theme Light
+    no_colour_alone_tells_what_is_on_in_high_contrast HighContrast
 }

@@ -656,7 +656,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Help", "Shortcuts", "=", "@help.shortcuts"),
             ("Help", "Tour", "=", "@help.tour"),
             ("Screen reader", "Support", "goes back one", "Whether one is told what is shown. Automatic waits for one, On is always ready"),
-            ("Screen reader", "Says", "goes back one", "What is said without being asked for: everything, or only what matters, such as a clipped level, a gap in the sound and the end of an export, or errors alone"),
+            ("Screen reader", "Says", "goes back one", "What is said unasked: everything, only what matters, such as clipping or the end of an export, or errors"),
             ("Screen reader", "Listening", "=", "Whether a screen reader or another program is told now. Opens the help about it"),
         ],
     ),

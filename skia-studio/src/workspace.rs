@@ -538,6 +538,23 @@ fn fade(c: &Clip, src: f64) -> f32 {
 /// Raised key cap. `lit` fills it with `accent`.
 #[allow(clippy::too_many_arguments)]
 fn key(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, lit: bool, accent: u32, heat: f32) {
+    key_face(d, x, y, w, h, lit, accent, heat);
+    // A light that is hardly brighter than the key needs a sign of its own.
+    if lit && crate::theme::ratio(accent, KEY) < 3. {
+        d.rect(x + 4., y + h - 4., w - 8., 2., 0., HOT);
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn key_face(
+    d: &mut Draw<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    lit: bool,
+    accent: u32,
+    heat: f32,
+) {
     let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     d.rect(x, y, w, h + uy, 4., KEY_EDGE);
     let face = if lit { accent } else { KEY };
@@ -875,7 +892,7 @@ fn pan(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, cy: f32, w: f32, accent
     let at = d.px(mid + p * (w / 2. - 4.));
     let ux = d.unit().0;
     d.rect(x, cy - 2., w, 4., 2., INK);
-    d.rect(x + 1., cy - 1., w - 2., 2., 0., EDGE);
+    d.rect(x + 1., cy - 1., w - 2., 2., 0., KEY_EDGE);
     d.rect(mid.min(at), cy - 1., (at - mid).abs(), 2., 0., accent);
     d.rect(mid, cy - 5., ux, 10., 0., FAINT);
     // One hairline wider than even, so the groove is truly central.
@@ -1110,11 +1127,11 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         if v.playing { HOT } else { TEXT },
     );
     d.text(x + 12., 36., 10., "Bar", DIM);
-    d.rect(x + 96., 13., 1., 24., 0., RULE);
+    d.rect(x + 96., 13., 1., 24., 0., EDGE);
     d.text(x + 106., 20., 13., &clock(v.cursor), TEXT);
     d.text(x + 106., 36., 10., "Time", DIM);
     sync_mark::draw(d, v, x + 184., 36.);
-    d.rect(x + 188., 13., 1., 24., 0., RULE);
+    d.rect(x + 188., 13., 1., 24., 0., EDGE);
     tempo_lane::values(d, v, x + 189.);
     if v.recording {
         d.right(x + 88., 36., 10., "REC", HOT);
@@ -2256,7 +2273,7 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.rect(x - 3., y - 2., w + 6., h + 5., 5., TEXT);
         d.rect(x - 1., y - 0.5, w + 2., h + 2., 4., INK);
     }
-    key(d, x, y, w, h, t.active, LIT, heat(v, a));
+    key_face(d, x, y, w, h, t.active, LIT, heat(v, a));
     if t.active {
         // Shape as well as colour marks an active control.
         d.rect(x + 4., y + 6., 3., h - 11., 1., HOT);

@@ -719,6 +719,7 @@ fn later(id: &str) -> bool {
         "patch.next-mark",
         "patch.previous-mark",
         "patch.home",
+        "patch.follow-cable",
     ];
     // The audio device and its monitors.
     let device = [

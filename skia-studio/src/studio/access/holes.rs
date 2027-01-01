@@ -22,6 +22,8 @@ pub struct Seen {
     pub text: String,
     pub at: Rect,
     pub from: From,
+    /// Something was laid over the page after it was written.
+    pub behind: bool,
 }
 fn common(a: &Rect, b: &Rect) -> Rect {
     let mut c = *a;
@@ -41,7 +43,7 @@ pub fn texts(all: &[Mark]) -> Vec<Seen> {
     let mut short: Vec<(&str, &str)> = vec![];
     for m in all {
         match m {
-            Mark::Over => {}
+            Mark::Over => out.iter_mut().for_each(|s| s.behind = true),
             Mark::Short(whole, rest, _) => short.push((whole, rest)),
             Mark::Fill(f) => out.retain(|s| {
                 let c = common(&s.at, f);
@@ -58,6 +60,7 @@ pub fn texts(all: &[Mark]) -> Vec<Seen> {
                     text: whole.map_or(text.as_str(), |s| s.0).into(),
                     at: on,
                     from,
+                    behind: false,
                 });
             }
         }
@@ -136,6 +139,18 @@ impl Judge {
         let t = &self.sheet.tree;
         Some((format!("{:?}", t.nodes[i].id), path(t, i)))
     }
+    /// Where the window shows what has the focus: left, top, width and height.
+    pub fn spot(&self) -> Option<[i32; 4]> {
+        self.sheet.tree.nodes[self.sheet.focus?].area
+    }
+    /// What can be on, chosen or open: what it is, whether it is so, and where.
+    pub fn switches(&self, w: usize) -> Vec<(String, [bool; 4], Hit)> {
+        let t = &self.sheet.tree;
+        let own = self.sheet.met.iter().filter(|m| m.window == w);
+        let all = own.filter_map(|m| Some((&t.nodes[m.node?], m.hit)));
+        let signs = [State::PRESSED, State::CHECKED, State::SELECTED, State::EXPANDED];
+        all.map(|(n, h)| (format!("{:?}", h.action), signs.map(|s| n.state.has(s)), h)).collect()
+    }
     /// The controls of a window: what each is, its role and where it is drawn.
     pub fn controls(&self, w: usize) -> Vec<(String, String, Hit)> {
         let t = &self.sheet.tree;
@@ -213,6 +228,12 @@ impl Judge {
             };
             let under = met.iter().rev().filter(|m| on(&m.hit)).filter_map(|m| m.node);
             let under: Vec<usize> = under.collect();
+            // Half of it still looks out beside a dialog, which is larger for
+            // fingers than it is drawn.
+            let dialog = |i: &&usize| path(t, **i).contains("dialog \"");
+            if s.behind && under.first().filter(dialog).is_some() {
+                continue;
+            }
             // The first letter of a word of its name stands for it on a button.
             let sign = |i: usize| super::words::stands_for(&s.text, &t.nodes[i].name);
             if under.first().is_some_and(|i| sign(*i)) {
