@@ -117,7 +117,7 @@ pub struct Wish<'a> {
     pub rate: u32,
     pub buffer: u32,
     /// Set by a stream that does not go on.
-    pub broken: Box<dyn Fn() + Send>,
+    pub broken: Box<dyn Fn() + Send + Sync>,
 }
 /// A way to open single cards. Tests have one without any.
 pub trait Cards: Send {

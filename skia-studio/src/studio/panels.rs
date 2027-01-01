@@ -209,7 +209,13 @@ impl Studio {
                 self.panel.last_copy = None;
                 return Err(e.context("No recovery copy was written"));
             }
-            if let Some((id, path)) = self.panel.writing.take().filter(|_| self.dirty()) {
+            let written = self.panel.writing.take();
+            self.keep.copies.extend(written.iter().map(|w| w.1.clone()));
+            if !self.dirty() {
+                // It was saved while the copy was being written.
+                self.copies_named();
+            }
+            if let Some((id, path)) = written.filter(|_| self.dirty()) {
                 self.journal_note(self.key, self.lost(path));
                 if id == self.now.id {
                     self.takes_settled(Some(self.key));

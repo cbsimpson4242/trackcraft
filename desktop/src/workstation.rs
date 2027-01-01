@@ -189,9 +189,8 @@ fn open_display(sdl: &sdl2::Sdl, app: &mut Studio) -> Result<(VideoSubsystem, sc
     app.display_opened(outcome);
     Ok(opened)
 }
-fn run() -> Result<()> {
+fn run(path: Option<PathBuf>) -> Result<()> {
     display::introduce();
-    let path = std::env::args_os().nth(1).map(PathBuf::from);
     let mut app = Studio::new(path.as_deref())?;
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
     let keys = Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME"));
@@ -620,7 +619,7 @@ fn main() {
     if audio::plugins::run_helper() {
         return;
     }
-    if let Err(e) = run() {
+    if let Err(e) = run(std::env::args_os().nth(1).map(PathBuf::from)) {
         eprintln!("{e:#}");
         let _ = show_simple_message_box(
             MessageBoxFlag::ERROR,

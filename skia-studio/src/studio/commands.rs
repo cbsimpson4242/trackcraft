@@ -1154,8 +1154,8 @@ fn pages(r: &mut Rows) {
     r.add("go.midi", &["F4"], "Go to MIDI page", "Sequences, instruments, MIDI input and learning", tools(3));
     r.add("go.note-effects", &["Ctrl+F4"], "Go to note effects", "Arpeggiator, chords, echo, operators and groove", Call(Studio::open_note_effects))
         .when(|a| a.midi_recording().then_some(TAKING));
-    r.add("go.instrument", &["Shift+F4"], "Go to instrument pages", "Sound settings, pads, samples and presets of this track's instrument", Call(Studio::open_instrument))
-        .when(|a| a.midi_recording().then_some(TAKING).or_else(|| a.unplayed()));
+    r.add("go.instrument", &["Shift+F4"], "Go to instrument pages", "Sound settings, pads, samples and presets of this track's instrument", Call(Studio::go_instrument))
+        .when(|a| a.midi_recording().then_some(TAKING).or_else(|| a.instrument_refusal()));
     r.add("go.ports", &["Ctrl+F9"], "Go to MIDI ports", "Every port with its roles, MPE zones and controller profile", Call(|a| a.open_control(control::pages::Kind::Ports)))
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.mappings", &["Ctrl+F5"], "Go to mappings", "Knobs, faders and buttons that move parameters", Call(|a| a.open_control(control::pages::Kind::Mappings)))
@@ -3041,7 +3041,7 @@ impl Studio {
         }
     }
     /// The selected track has no instrument with pages of its own.
-    fn unplayed(&self) -> Option<&'static str> {
+    pub fn unplayed(&self) -> Option<&'static str> {
         let t = self.now.session.tracks.get(self.now.track);
         let own = self.lane().filter(|l| l.rigged().is_none());
         let patch = own.and_then(|l| l.sequence.as_ref()?.patch.as_ref());

@@ -49,6 +49,8 @@ pub struct Keeping {
     since: Option<Instant>,
     /// The window closes as soon as background files are written.
     quitting: bool,
+    /// Recovery copies of its work that carry another name than its file.
+    pub(super) copies: Vec<PathBuf>,
     /// Where saving is to fail.
     #[cfg(test)]
     pub(super) trouble: Option<Step>,
@@ -320,6 +322,7 @@ impl Studio {
         self.keep.disk = w.stamp.or_else(|| Stamp::of(&w.path));
         self.saved = w.id;
         self.wrote(&w.path);
+        self.copies_named();
         if again && self.dirty() {
             self.save()?;
         }
