@@ -126,6 +126,23 @@ const KEYS: [roll::Line; 55] = [
 fn print(size: f32, z: f32) -> f32 {
     (size * z).max(7.5)
 }
+/// A word of the program is never cut: it gets smaller with the canvas, and on
+/// the smallest, or across the edge of it, it is not there at all.
+fn word<'a>(
+    d: &Draw<'_>,
+    text: &'a str,
+    y: f32,
+    size: f32,
+    room: f32,
+) -> (&'a str, f32) {
+    let all = [size, 7.5, 7., 6.5];
+    let seen = d.whole(y, size);
+    let fits = |s: &f32| seen && *s <= size && d.measure(text, *s) <= room;
+    match all.into_iter().find(fits) {
+        Some(s) => (text, s),
+        None => ("", size),
+    }
+}
 pub(super) fn tint(s: Signal) -> u32 {
     match s {
         Signal::Audio => WIRE_AUDIO,
@@ -764,14 +781,14 @@ fn node(
         port(d, q.signal, px, py, 3.6 * z.max(0.6), on, ring);
         if small {
             let room = if both(k) { 0.48 } else { 0.9 } * b.w - 10. * z;
-            let name = fit(d, q.name, print(9.5, z), room);
+            let (name, size) = word(d, q.name, py, print(9.5, z), room);
             let follows = matches!(q.normal, Normal::Pitch | Normal::Gate) && !on;
             // Played by the note until something else is connected.
             d.text(
                 px + 9. * z,
                 py,
-                print(9.5, z),
-                &name,
+                size,
+                name,
                 if on || follows { MID } else { DIM },
             );
         }
@@ -782,8 +799,8 @@ fn node(
         port(d, q.signal, px, py, 3.6 * z.max(0.6), used(k), ring);
         if small {
             let room = if both(k) { 0.48 } else { 0.9 } * b.w - 10. * z;
-            let name = fit(d, q.name, print(9.5, z), room);
-            d.right(px - 9. * z, py, print(9.5, z), &name, MID);
+            let (name, size) = word(d, q.name, py, print(9.5, z), room);
+            d.right(px - 9. * z, py, size, name, MID);
         }
     }
     let busy = match c.grab() {
@@ -955,12 +972,12 @@ fn knob(
         modulation::node_marks(d, v, n.id, k, (cx - r, cy - r, 2. * r, 2. * r), true);
     }
     if z >= READ {
-        let text = fit(d, spec.name, print(8.5, z), w - 1.);
+        let (text, size) = word(d, spec.name, y + 32. * z, print(8.5, z), w - 1.);
         d.center(
             cx,
             y + 32. * z,
-            print(8.5, z),
-            &text,
+            size,
+            text,
             if lit { TEXT } else { DIM },
         );
     }
