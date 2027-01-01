@@ -49,7 +49,7 @@ fn unlead(outer: &mut Vec<Curve>, id: u16, inner: Vec<Curve>) {
 
 impl Lane {
     /// Every list of curves on this track: its own, and those of clips.
-    fn curve_lists(&mut self) -> impl Iterator<Item = &mut Vec<Curve>> {
+    pub(in crate::session) fn curve_lists(&mut self) -> impl Iterator<Item = &mut Vec<Curve>> {
         let slots = self.slots.iter_mut().flatten().flatten();
         let clips = self.clips.iter_mut().chain(slots).map(|c| &mut c.curves);
         let sweeps = launcher::sweeps::lists(&mut self.sweeps);

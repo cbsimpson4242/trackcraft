@@ -9,7 +9,7 @@
 //!
 //! A plug-in's latency is rounded up to whole ticks like that of any device.
 use super::{
-    kit::whole,
+    kit::{on, whole},
     link::Cue,
     overheard::Over,
     *,
@@ -284,7 +284,10 @@ impl Proc {
             (Some(over), Dsp::Plugin) if self.kind == Kind::Plugin => over.share(),
             _ => 0.,
         };
-        if self.kind.mixes() && (from < 1. || to < 1.) {
+        if self.kind == Kind::Convolver && on(self.to[impulse::KEEP]) {
+            // It was given no more than its part, which is added to the rest.
+            buf.iter_mut().zip(&*dry).for_each(|(y, x)| *y += x);
+        } else if self.kind.mixes() && (from < 1. || to < 1.) {
             let frames = buf.chunks_exact_mut(2).zip(dry.chunks_exact(2));
             for (i, (f, d)) in frames.enumerate() {
                 let mix = from + (to - from) * ((at + i + 1) as f32 / TICK as f32);

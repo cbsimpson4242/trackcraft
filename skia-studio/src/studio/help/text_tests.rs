@@ -636,6 +636,7 @@ fn drawn() -> String {
         include_str!("../keymap/sets.rs"),
         include_str!("../outgoing/page.rs"),
         include_str!("../midi.rs"),
+        include_str!("../routing.rs"),
         include_str!("../patch.rs"),
         include_str!("../clip.rs"),
         include_str!("../settings.rs"),
