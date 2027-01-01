@@ -827,7 +827,7 @@ impl Graph {
         let mut marks = rest::Marks::of(s);
         before::mark(s, &mut marks);
         let s = &*s.awake();
-        let s = &*plugins::begin::begun(s, start);
+        let _begun = plugins::begin::Begun::at(s, start);
         let end = s.end();
         ensure!(start < end || past, "Move the cursor inside the arrangement");
         let reach = end.max(start + 1);

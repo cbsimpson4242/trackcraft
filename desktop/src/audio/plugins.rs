@@ -973,7 +973,7 @@ impl Host {
         };
         Ok(Self {
             params: plugin.params.clone(),
-            ..Self::run(plugin, false, offline)?
+            ..Self::run(&begin::opened(plugin), false, offline)?
         })
     }
     /// Whether its first block starts from silence, rather than going on from

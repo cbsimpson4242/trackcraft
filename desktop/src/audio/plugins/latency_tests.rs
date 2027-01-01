@@ -426,6 +426,15 @@ fn a_file_is_in_step_with_a_plugin_that_a_curve_makes_late() -> Result<()> {
         assert_eq!(plugin(&s, seat).latency(), 100);
     }
     close(&plain, &render(&s)?, 1e-5);
+    // The same where nothing but a relative curve moves it: that counts once.
+    let mut over = s.clone();
+    let hosted = |p: &Param| matches!(p, Param::Hosted { .. });
+    let all = automation::list(&s, track(0));
+    let at = all.iter().find(|p| hosted(p)).context("no setting")?;
+    automation::store(&mut over, track(0), at, vec![])?;
+    let up = vec![Point::new(0, 0.5 + 500. / 4096., Shape::Hold)];
+    automation::store(&mut over, track(0), &at.kind(Some(automation::Layer::Add)), up)?;
+    close(&plain, &render(&over)?, 1e-5);
     // And from the middle of the song.
     let (mut dry, mut wet) = (Graph::new(&song(3, 9000)?, 4000, false)?, Graph::new(&s, 4000, false)?);
     let (mut a, mut b) = ([[0.; 2]; BLOCK], [[0.; 2]; BLOCK]);

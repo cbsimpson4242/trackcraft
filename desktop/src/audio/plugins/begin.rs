@@ -3,21 +3,48 @@
 //! longer with one setting than with another. So where a curve moves them, a
 //! mix that is made for a file opens them with what the curve has where the mix
 //! begins. What plays hears of a new latency and is made again.
-use super::live;
+use super::{live, Plugin};
 use crate::{
     audio::automation::{self, Owner, Param},
     session::Session,
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::RefCell};
 
-/// The project with the settings of its plug-ins as their curves have them here.
-pub fn begun(s: &Session, start: u64) -> Cow<'_, Session> {
+thread_local! {
+    /// The plug-ins that curves move, for the mix that is being prepared on this
+    /// thread. Each has what its curves come to where that mix begins.
+    static MOVED: RefCell<Vec<Plugin>> = const { RefCell::new(vec![]) };
+}
+
+/// For as long as this is kept, plug-ins open as their curves have them here.
+/// The project stays as it is: the mix goes by its curves and its knobs, and
+/// relative curves would count twice over a knob that they moved already.
+pub struct Begun(Vec<Plugin>);
+impl Begun {
+    pub fn at(s: &Session, start: u64) -> Self {
+        Self(MOVED.replace(moved(s, start)))
+    }
+}
+impl Drop for Begun {
+    fn drop(&mut self) {
+        MOVED.replace(std::mem::take(&mut self.0));
+    }
+}
+/// The plug-in with the settings that it opens with in this mix.
+pub(super) fn opened(plugin: &Plugin) -> Cow<'_, Plugin> {
+    MOVED.with_borrow(|all| {
+        let new = all.iter().find(|p| p.uid() == plugin.uid());
+        new.map_or(Cow::Borrowed(plugin), |p| Cow::Owned(p.clone()))
+    })
+}
+
+fn moved(s: &Session, start: u64) -> Vec<Plugin> {
     if live::on_stage() {
-        return Cow::Borrowed(s);
+        return vec![];
     }
     let mut owners: Vec<Owner> = s.seats().iter().map(|(seat, ..)| seat.owner.host()).collect();
     owners.dedup();
-    let mut moved = vec![];
+    let mut values = vec![];
     for owner in owners {
         for mut l in automation::lines(s, owner) {
             let hosted = matches!(
@@ -29,17 +56,19 @@ pub fn begun(s: &Session, start: u64) -> Cow<'_, Session> {
             }
             let v = l.hard(start);
             if v != l.rest() {
-                moved.push((owner, l.param.clone(), v));
+                values.push((owner, l.param.clone(), v));
             }
         }
     }
-    if moved.is_empty() {
-        return Cow::Borrowed(s);
+    if values.is_empty() {
+        return vec![];
     }
-    let mut s = s.clone();
-    for (owner, param, v) in moved {
+    let mut new = s.clone();
+    for (owner, param, v) in values {
         // One that is gone by now has nothing to begin with.
-        let _ = automation::write(&mut s, owner, &param, v);
+        let _ = automation::write(&mut new, owner, &param, v);
     }
-    Cow::Owned(s)
+    let all = s.seats().into_iter().zip(new.seats());
+    let all = all.filter(|((_, _, was), (_, _, now))| was.params != now.params);
+    all.map(|(_, (_, _, now))| now.clone()).collect()
 }
