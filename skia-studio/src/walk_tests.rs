@@ -497,6 +497,39 @@ fn a_first_melody(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
         assert!(at == 0 || loud(&heard[at - 480..at]) < 0.01, "{}", n.tick);
     }
 }
+/// Audio is moved onto a track with notes, and both become one clip. The song
+/// sounds as before all the time.
+fn a_first_join(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    let path = home.join("mix.tcs");
+    let before = render(&Session::open(&path).unwrap()).unwrap();
+    app.until("CLIP");
+    press(&["grave"]);
+    app.until("STATUS Keys go to the arrangement");
+    press(&["ctrl+x"]);
+    app.until("STATUS Cut 1 clip");
+    press(&["Down", "ctrl+v"]);
+    app.until("STATUS Paste 1 clip");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    let both = Session::open(&path).unwrap();
+    assert_eq!(both.tracks[1].lane.clips.len(), 2);
+    press(&["ctrl+a", "ctrl+alt+shift+j"]);
+    app.until("STATUS Consolidated into one clip   •   The notes were bounced for it");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let one = Session::open(&path).unwrap();
+    assert_eq!(one.tracks[1].lane.clips.len(), 1);
+    let after = as_exported(home, &one);
+    for heard in [render(&both).unwrap(), after] {
+        assert_eq!(heard.len(), before.len());
+        let off = before.iter().zip(&heard).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0., f32::max) < 1e-6);
+    }
+}
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
     let track = create("Tone".into(), |w| {
@@ -827,4 +860,23 @@ fn a_key_and_a_button_are_kept_on_wayland() {
     let mut hand = hand(&mut w);
     let press = |keys: &[&str]| by_hand(&mut hand, keys);
     a_first_habit(home, || on_wayland(&w, home, Some(&song)), press);
+}
+#[test]
+fn notes_and_audio_become_one_clip_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let app = on_x(&x, home.path(), Some(&song(home.path())));
+    a_first_join(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn notes_and_audio_become_one_clip_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&song(home.path())));
+    a_first_join(home.path(), app, |keys| by_hand(&mut hand, keys));
 }
