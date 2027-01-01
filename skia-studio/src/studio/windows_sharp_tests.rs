@@ -127,7 +127,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 62] = [
+pub const SHOWN: [(&str, Way); 69] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -309,6 +309,10 @@ pub const SHOWN: [(&str, Way); 62] = [
     ("help", |a| run(a, "help.manual")),
     ("browser", |a| keys(a, "Ctrl+B")),
     ("comment", |a| run(a, "comment.track")),
+    ("keys for notes", |a| run(a, "help.notes")),
+    ("keys for audio clips", |a| run(a, "help.audio")),
+    ("keys for curves", |a| run(a, "help.automation")),
+    ("keys for clips and scenes", |a| run(a, "help.launcher")),
     ("launcher", |a| launching(a, 0)),
     ("launcher, further settings", |a| launching(a, 1)),
     ("launcher, last settings", |a| launching(a, 2)),
@@ -320,6 +324,17 @@ pub const SHOWN: [(&str, Way); 62] = [
         launching(a, 0)?;
         run(a, "launcher.next")?;
         run(a, "launcher.arm")
+    }),
+    ("keys for patches", |a| run(a, "help.patch")),
+    ("keys for events", |a| {
+        seen(a);
+        run(a, "audio.events")?;
+        seen(a);
+        run(a, "events.help")
+    }),
+    ("keys for event curves", |a| {
+        carrying(a)?;
+        run(a, "curves.help")
     }),
 ];
 /// The second of two events moves the volume of its track.
