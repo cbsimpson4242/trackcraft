@@ -118,6 +118,7 @@ fn counted() -> Vec<Counted> {
                 vec![all.len(), all[0], all[all.len() - 1]]
             },
         ),
+        ("page.start", "sample rate other than 48 kHz", vec![RATE as usize / 1000]),
         ("page.project", "A new project has 48 kHz", vec![RATE as usize / 1000]),
         ("page.project", "at another rate than 48 kHz", vec![RATE as usize / 1000]),
         ("page.project", "mean those of 48 kHz in every project", vec![RATE as usize / 1000]),
