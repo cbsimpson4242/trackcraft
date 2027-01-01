@@ -6,7 +6,7 @@
 //! of the device. It goes from the one to the other as it is, so that nothing
 //! that rings in a filter is lost.
 use crate::audio::{
-    click, io::desk::Strands, levels, phones, resample::Resampler, routing, takes, Frame, Graph,
+    click, io::desk::Strands, levels, load, phones, resample::Resampler, routing, takes, Frame, Graph,
     BLOCK,
 };
 use crate::session::Rate;
@@ -62,6 +62,8 @@ pub(in crate::audio) struct Tail {
     pub heard: phones::Phones,
     pub mix: Option<takes::Tap>,
     pub ears: Ears,
+    /// How long the live part takes.
+    pub hand: load::Hand,
 }
 impl Tail {
     /// A part of the count-in. The song stands still, but hardware may have

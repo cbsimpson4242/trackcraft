@@ -271,7 +271,7 @@ impl Studio {
         let bus = at.map(|i| &r.buses[i]);
         let name = |b: Option<&Bus>| b.map_or("None".to_string(), |b| b.name.clone());
         let none = || "None".to_string();
-        let meters = self.play.as_ref().map(|p| p.routing());
+        let meters = self.handplay.sounding(&self.play).map(|p| p.routing());
         let level = |i: usize| {
             meters.map_or("—".to_string(), |m| {
                 let [l, r, _] = m.bus(i);

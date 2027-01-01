@@ -3146,7 +3146,7 @@ impl Studio {
     pub(super) fn patch_tick(&mut self) {
         let shown = self.patch_ready();
         let settled = self.patch_area();
-        if let Some(p) = &self.play {
+        if let Some(p) = self.handplay.sounding(&self.play) {
             let own = shown && self.patch_home() == Home::Track;
             // Another window may show it while this one does not.
             if own || !self.windows.others().any(|o| o.patch().0) {
@@ -3186,7 +3186,7 @@ impl Studio {
         c.traces.resize(p.nodes.len(), None);
         c.levels.resize(p.nodes.len(), 0.);
         for (i, n) in p.nodes.iter().enumerate() {
-            let trace = self.play.as_ref().and_then(|s| s.tap().read(i, n.id));
+            let trace = self.handplay.sounding(&self.play).and_then(|s| s.tap().read(i, n.id));
             let peak = trace.as_ref().map_or(0., |t| t.peak);
             c.levels[i] = (c.levels[i] * 0.86).max(peak);
             c.traces[i] = trace;
@@ -3194,7 +3194,7 @@ impl Studio {
         let count = p.nodes.iter().filter(|n| n.kind.pictured() > 0).count();
         c.pictures.resize(count.min(modular::PICTURES), None);
         for (k, old) in c.pictures.iter_mut().enumerate() {
-            let new = self.play.as_ref().and_then(|s| s.tap().picture(k));
+            let new = self.handplay.sounding(&self.play).and_then(|s| s.tap().picture(k));
             // The last one stays when playback stops.
             *old = new.or(old.take());
         }
@@ -3238,7 +3238,7 @@ impl Studio {
                     self.patch.written = true;
                 } else if self.patch_home() != Home::Track {
                     // A note patch changes once the knob is let go.
-                } else if let Some(p) = self.play.as_ref().filter(|p| !p.done()) {
+                } else if let Some(p) = self.handplay.sounding(&self.play).filter(|p| !p.done()) {
                     // Heard at once. The edit follows when the knob is let go.
                     p.tweak(self.now.track, self.way(), node, param as usize, value)?;
                 }

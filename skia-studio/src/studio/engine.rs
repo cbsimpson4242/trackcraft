@@ -93,7 +93,7 @@ impl Studio {
         let cores = cores.min(pool::cores());
         self.engine.cores = cores;
         pool::set(cores);
-        if let Some(p) = &self.play {
+        if let Some(p) = self.handplay.sounding(&self.play) {
             p.recrew();
         }
         let count = pool::threads();
@@ -127,7 +127,7 @@ impl Studio {
         self.set_cores(0)
     }
     pub(super) fn forget_load(&mut self) -> Result<()> {
-        if let Some(p) = &self.play {
+        if let Some(p) = self.handplay.sounding(&self.play) {
             p.load().reset();
         }
         (self.engine.last.peak, self.engine.last.late) = (self.engine.last.now, 0);
@@ -142,7 +142,7 @@ impl Studio {
     }
     /// Follow what plays.
     pub(super) fn engine_tick(&mut self) {
-        let Some(p) = &self.play else {
+        let Some(p) = self.handplay.sounding(&self.play) else {
             self.engine.last.now = 0.;
             return;
         };
@@ -159,7 +159,7 @@ impl Studio {
     }
     /// What the status line shows while something plays.
     pub(super) fn load_shown(&self) -> Option<Reading> {
-        self.play.is_some().then_some(self.engine.last)
+        self.handplay.sounding(&self.play).is_some().then_some(self.engine.last)
     }
     /// The rows of the Session page.
     pub(super) fn engine_rows(&self, sheet: &'static str) -> [Tool; 3] {

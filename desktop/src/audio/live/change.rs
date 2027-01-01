@@ -78,6 +78,10 @@ pub(in crate::audio) fn part([from, to]: [f32; 2], at: usize, n: usize) -> [f32;
 }
 
 impl Playback {
+    /// Whether effects that are late are left out behind live tracks.
+    pub fn lean(&self) -> bool {
+        self.lean
+    }
     /// Both parts of another version of the song that plays.
     pub(in crate::audio) fn parts(
         &self,
@@ -85,6 +89,11 @@ impl Playback {
         cycle: bool,
         played: &[usize],
     ) -> Result<(Graph, Graph)> {
+        let lean = match self.lean {
+            true => s.without_late(played, &self.hold.borrow())?,
+            false => std::borrow::Cow::Borrowed(s),
+        };
+        let s = &*lean;
         let [rest, live] = Graph::parted(s, 0, cycle, played, &self.hold.borrow())?;
         *self.hold.borrow_mut() = Hold {
             live: live.held(s),

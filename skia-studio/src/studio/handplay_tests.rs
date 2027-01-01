@@ -317,3 +317,70 @@ fn a_song_that_nobody_plays_into_is_mixed_in_one() -> Result<()> {
     assert!(!p.lives());
     Ok(())
 }
+
+/// The meters of the buses behind a played track move while the song stands,
+/// and a knob of a device on one of them is heard at once.
+#[test]
+fn buses_behind_what_is_played_are_shown_and_follow() -> Result<()> {
+    use audio::{
+        routing::Output as Way,
+        sound::{Kind as Sound, Module},
+    };
+    let mut m = Room::new(vec![keys("Keys", Kind::Organ)?, keys("Other", Kind::Organ)?])?;
+    let base = m.r.a.now.clone();
+    let s = &mut m.r.a.now.session;
+    let bus = s.routing.add("Group")?;
+    s.routing.add("Empty")?;
+    s.routing.buses[0].effects.enabled = true;
+    s.routing.buses[0].effects.modules = vec![Module::new(Sound::Gain)];
+    s.tracks[0].lane.routing.output = Way::Bus(bus);
+    m.r.a.commit(base);
+    m.run(20)?;
+    m.on(60);
+    m.run(60)?;
+    let p = m.r.a.sounding().context("nothing stands")?;
+    assert!(m.r.a.play.is_none());
+    let (peak, level) = (p.routing().bus(0)[0], p.levels().bus(0));
+    assert!(peak > 0.01 && level > 0.001, "{peak} {level}");
+    assert!(p.routing().bus(1)[0] < 1e-6 && p.track_peak(1) < 1e-6);
+    assert!(p.load().read().now > 0. && p.load().bus(0) > 0.);
+    let before = loud(&m.run(40)?);
+    let base = m.r.a.now.clone();
+    m.r.a.now.session.routing.buses[0].effects.modules[0].params[0] = -24.;
+    m.r.a.commit(base);
+    m.run(20)?;
+    wait("the knob is not heard", || loud(&m.run(8).unwrap()) < before * 0.2);
+    m.off(60);
+    m.quiet()
+}
+
+/// The switch for effects that are late counts as soon as nothing is held.
+#[test]
+fn late_effects_can_be_left_out_under_the_hands() -> Result<()> {
+    use audio::sound::{Kind as Sound, Module};
+    let mut t = keys("Keys", Kind::Organ)?;
+    t.lane.sound.enabled = true;
+    t.lane.sound.modules = vec![Module::new(Sound::TruePeak)];
+    let delay = t.lane.sound.latency_at(session::Rate::FILE);
+    let mut m = Room::new(vec![t])?;
+    let took = |m: &mut Room| -> Result<usize> {
+        m.run(40)?;
+        m.on(60);
+        let all = m.hear(2 + delay.div_ceil(N) + 2);
+        m.off(60);
+        m.run(400)?;
+        let at = all.chunks_exact(2).position(|f| f[0].abs() > 1e-6);
+        at.context("nothing is heard")
+    };
+    let first = took(&mut m)?;
+    let saved = m.r.a.now.id;
+    m.r.a.late_step()?;
+    m.r.tick()?;
+    // That is another stand, on a device of its own.
+    let out = m.r.a.live.desk.as_mut().unwrap().pop();
+    m.out = out.context("it stands as before")?;
+    let second = took(&mut m)?;
+    assert!(first >= second + delay - N && first <= second + delay + N, "{first} {second} {delay}");
+    assert_eq!(m.r.a.now.id, saved, "it is no edit");
+    m.quiet()
+}

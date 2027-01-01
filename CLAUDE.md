@@ -162,6 +162,10 @@ python3 -m unittest discover -s tools/tests
 - All keys go over the `Board` (`live/board.rs`), which decides who hears them and where a key comes up. The thread that reads a port plays by itself (`skia-studio/src/studio/control/direct.rs`); a new use of messages that are no notes has to stand in its `Wall`, or they are heard.
 - While the song stands, what is played is `Session::still` (`session/still.rs`): what a track, a bus or the project learns to hold in time has to be decided there.
 - A test plays live through `Player` in `live/carry_tests.rs` (the engine) or `Room` in `skia-studio/src/studio/handplay_tests.rs` (the whole program). Every new way to play notes gets a line in `players` of `live/reach_tests.rs`, where a key has to be heard one block later.
+- "Late effects" (`cue.late`, kept with how one listens) leaves devices with a latency out behind the tracks that are played: `Session::without_late` in `live/lean.rs` makes the copy, for the live part alone. No recording, stem or export ever has it.
+- What the windows show of a playback (meters, modulators, keys, plug-in windows) comes from `Studio::sounding()`, which is the song or what stands in its place under the hands. `self.play` alone is the song.
+- The live part is measured beside the mix: `Load.hand` is the share of a callback that it took. The thread of the device asks for real-time priority once (`live/urgent.rs`) when it first plays something live.
+- `live/through_tests.rs` holds live notes against a clip with the same notes, through sends, keys, folders and the mix. A new kind of bus, send or key goes into `studio` there. Its counter (`count` in `tests/plugins/guest_clap.c`) tells when a device hears a moment twice.
 - Do not stub or fake behaviour. If something cannot be finished, leave the code working and say exactly what is open.
 
 ## Commits, branches and privacy

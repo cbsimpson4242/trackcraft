@@ -55,6 +55,8 @@ pub struct Load {
     threads: AtomicU32,
     tracks: Row<AtomicU32>,
     buses: Row<AtomicU32>,
+    /// The same of the part that is played live, in the callback of the device.
+    hand: Option<Arc<Load>>,
 }
 impl Load {
     pub fn new(tracks: usize, buses: usize, rate: Rate) -> Self {
@@ -67,10 +69,25 @@ impl Load {
             threads: AtomicU32::new(1),
             tracks: Row::new(tracks, tracks),
             buses: Row::new(buses, MAX_BUSES),
+            hand: None,
         }
+    }
+    /// One that counts what is played live as well.
+    pub fn both(tracks: usize, buses: usize, rate: Rate) -> Self {
+        let hand = Some(Arc::new(Self::new(tracks, buses, rate)));
+        Self {
+            hand,
+            ..Self::new(tracks, buses, rate)
+        }
+    }
+    pub(super) fn hand(&self) -> Option<Arc<Load>> {
+        self.hand.clone()
     }
     pub fn grow(&self, buses: usize) {
         self.buses.grow(buses);
+        if let Some(hand) = &self.hand {
+            hand.grow(buses);
+        }
     }
 }
 /// What the engine as a whole does.
@@ -88,7 +105,21 @@ fn get(cell: &AtomicU32) -> f32 {
     f32::from_bits(cell.load(Relaxed))
 }
 impl Load {
+    /// Of two threads the one that is nearer to its limit counts, since each has
+    /// its own time to keep.
     pub fn read(&self) -> Reading {
+        let own = self.own();
+        let Some(hand) = self.hand.as_ref().map(|h| h.own()) else {
+            return own;
+        };
+        Reading {
+            now: own.now.max(hand.now),
+            peak: own.peak.max(hand.peak),
+            late: own.late + hand.late,
+            ..own
+        }
+    }
+    fn own(&self) -> Reading {
         Reading {
             now: get(&self.now),
             peak: get(&self.peak),
@@ -100,13 +131,18 @@ impl Load {
     /// Processor time of a track, of which there can be more than one block
     /// lasts when several cores mix.
     pub fn track(&self, i: usize) -> f32 {
-        self.tracks.get(i).map_or(0., get)
+        let hand = self.hand.as_ref().map_or(0., |h| h.track(i));
+        self.tracks.get(i).map_or(0., get) + hand
     }
     pub fn bus(&self, i: usize) -> f32 {
-        self.buses.get(i).map_or(0., get)
+        let hand = self.hand.as_ref().map_or(0., |h| h.bus(i));
+        self.buses.get(i).map_or(0., get) + hand
     }
     pub fn reset(&self) {
         self.forget.store(true, Relaxed);
+        if let Some(hand) = &self.hand {
+            hand.reset();
+        }
     }
 }
 
@@ -131,7 +167,19 @@ impl Gauge {
     }
     /// One block is done. `tracks` says where the buses begin in the costs.
     pub fn block(&mut self, took: Duration, costs: Option<&Costs>, tracks: usize, threads: usize) {
-        let lasts = self.load.lasts;
+        self.took(took, self.load.lasts, costs, (tracks, threads));
+    }
+    /// The same for a stretch of another length.
+    pub fn took(
+        &mut self,
+        took: Duration,
+        lasts: Duration,
+        costs: Option<&Costs>,
+        (tracks, threads): (usize, usize),
+    ) {
+        if lasts.is_zero() {
+            return;
+        }
         let nanos = lasts.as_nanos() as f32;
         let load = took.as_nanos() as f32 / nanos;
         let ease = 1. - (-lasts.as_secs_f32() / EASE).exp();
@@ -163,9 +211,74 @@ impl Gauge {
     }
 }
 
+/// What is played live takes its time in the callback of the device, which asks
+/// for stretches of any length.
+pub(super) struct Hand {
+    gauge: Gauge,
+    pub costs: Arc<Costs>,
+    tracks: usize,
+    /// How long the last one lasts, and what has gone into it so far.
+    lasts: Duration,
+    spent: Duration,
+}
+impl Hand {
+    pub fn new(load: Arc<Load>, costs: Arc<Costs>, tracks: usize) -> Self {
+        Self {
+            gauge: Gauge::new(load),
+            costs,
+            tracks,
+            lasts: Duration::ZERO,
+            spent: Duration::ZERO,
+        }
+    }
+    /// The device asks for the next one.
+    pub fn next(&mut self, lasts: Duration) {
+        let took = std::mem::take(&mut self.spent);
+        let was = std::mem::replace(&mut self.lasts, lasts);
+        let costs = Some(&*self.costs);
+        self.gauge.took(took, was, costs, (self.tracks, 1));
+    }
+    pub fn add(&mut self, began: Instant) {
+        self.spent += began.elapsed();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_is_played_live_counts_beside_the_mix() {
+        let load = Arc::new(Load::both(2, 1, Rate::FILE));
+        let costs = Arc::new(Costs::new(2, 1));
+        let mut hand = Hand::new(load.hand().unwrap(), costs.clone(), 2);
+        let mut g = Gauge::new(load.clone());
+        let mix = Costs::new(2, 1);
+        let lasts = Duration::from_millis(4);
+        for k in 0..2000 {
+            // Calls of two lengths, each half full.
+            let lasts = lasts * (1 + k % 2);
+            hand.next(lasts);
+            hand.spent = lasts / 2;
+            costs.count(1, lasts / 4);
+            mix.count(0, block(Rate::FILE) / 10);
+            g.block(block(Rate::FILE) / 5, Some(&mix), 2, 2);
+        }
+        let r = load.read();
+        assert!((r.now - 0.5).abs() < 0.01, "{r:?}");
+        assert_eq!((r.late, r.threads), (0, 2));
+        assert!((load.track(0) - 0.1).abs() < 0.01);
+        // What was counted belongs to the call before, which had half the time
+        // or twice as much.
+        assert!(load.track(1) > 0.1 && load.track(1) < 0.6, "{}", load.track(1));
+        hand.next(lasts);
+        hand.spent = lasts * 2;
+        hand.next(lasts);
+        assert_eq!(load.read().late, 1);
+        load.reset();
+        hand.next(lasts);
+        g.block(lasts, None, 2, 2);
+        assert!(load.read().late <= 1);
+    }
     #[test]
     fn the_peak_is_held_and_late_blocks_are_counted() {
         let load = Arc::new(Load::new(2, 1, Rate::FILE));

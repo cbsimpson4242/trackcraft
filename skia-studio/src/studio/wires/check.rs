@@ -110,12 +110,49 @@ fn calls(name: &str) -> bool {
 /// What was said when real-time priority was last asked for: for the threads
 /// that mix, and for the processes of plug-ins.
 pub(super) type Granted = (Option<bool>, Option<bool>);
+/// What is played live now, and what was said when the thread of the device last
+/// asked for the same.
+pub(super) type Hands = (bool, Option<bool>);
 
-fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
+/// What is played live is worked out by the thread that serves the device.
+fn live(s: &Seen, (now, granted): Hands) -> Line {
+    const LABEL: &str = "Live playing";
+    let device: Vec<u32> = s.threads.iter().filter(|t| calls(&t.0)).map(|t| t.1).collect();
+    let first = !device.is_empty() && device.iter().any(|p| *p > 0);
+    match (now, granted) {
+        (false, None) => {
+            let says = "Nothing is played live. Choose a track with an instrument, turn on MIDI \
+                        cue or the piano, and look again";
+            line(URGENT, LABEL, "Not now", false, says)
+        }
+        (_, Some(false)) if !first => {
+            let says = format!(
+                "The thread of the device plays your keys, their tracks and the buses behind them, \
+                 and has to wait in line with everything else. {ASK}"
+            );
+            line(URGENT, LABEL, "Refused", true, says)
+        }
+        (false, _) => {
+            let says = "The thread of the device had real-time priority when you last played";
+            line(URGENT, LABEL, "Had it", false, says)
+        }
+        (true, None) => {
+            let says = "Your keys, their tracks and the buses behind them are played by a thread of \
+                        the sound server, as urgent as it has made it";
+            line(URGENT, LABEL, "By the server", false, says)
+        }
+        (true, _) => {
+            let says = "The thread of the device plays your keys, their tracks and the buses behind \
+                        them, one block after they come, and goes ahead of everything else";
+            line(URGENT, LABEL, "At the device", false, says)
+        }
+    }
+}
+const ASK: &str = "Add your user to the group for audio that most systems have, or allow the user a \
+                   real-time priority of 95 in the limits of the system, then log in again";
+fn priority(s: &Seen, (mix, guests): Granted, hands: Hands) -> [Line; 5] {
     let most = s.priority.unwrap_or(0);
     let may = s.privileged || most > 0;
-    const ASK: &str = "Add your user to the group for audio that most systems have, or allow the \
-                       user a real-time priority of 95 in the limits of the system, then log in again";
     let right = match (s.priority, may) {
         (None, false) => line(URGENT, "Your right to it", UNKNOWN, false, SILENT),
         (_, true) => {
@@ -170,7 +207,7 @@ fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
     if !device.is_empty() {
         let kind = match device.iter().all(|p| *p > 0) {
             true => "has it as well",
-            false => "is an ordinary one, since it only copies what is ready",
+            false => "is an ordinary one, as long as it only copies what is ready",
         };
         threads.says += &format!("   •   The thread that serves the device {kind}");
     }
@@ -201,7 +238,7 @@ fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
         ),
         _ => "A mix may take as long as it needs".into(),
     };
-    [right, threads, guests, line(URGENT, "Longest run", value, bad, says)]
+    [right, threads, live(s, hands), guests, line(URGENT, "Longest run", value, bad, says)]
 }
 
 fn limits(s: &Seen) -> [Line; 4] {
@@ -451,7 +488,7 @@ impl Studio {
         }
         lines
     }
-    fn check_lines(&self, granted: Granted) -> Vec<Line> {
+    fn check_lines(&self, granted: Granted, hands: Hands) -> Vec<Line> {
         let (c, r) = (&self.wires.check, &self.wires.report);
         let gaps = match (&c.test, &c.told) {
             (Some(t), _) => {
@@ -484,7 +521,7 @@ impl Studio {
             }
         };
         let mut all = vec![gaps];
-        all.extend(priority(&c.seen, granted));
+        all.extend(priority(&c.seen, granted, hands));
         all.extend(limits(&c.seen));
         all.extend(machine(&c.seen));
         all.extend(device(&c.seen, &self.device(), r));
@@ -492,7 +529,11 @@ impl Studio {
         all
     }
     fn check_now(&self) -> Vec<Line> {
-        self.check_lines((audio::pool::granted(), audio::plugins::rank::granted()))
+        let lives = self.sounding().is_some_and(Playback::lives);
+        self.check_lines(
+            (audio::pool::granted(), audio::plugins::rank::granted()),
+            (lives, audio::device_granted()),
+        )
     }
     pub(super) fn check_rows(&self, all: &mut Vec<Tool>) {
         let lines = self.check_now();

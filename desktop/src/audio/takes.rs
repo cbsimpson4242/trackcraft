@@ -836,6 +836,8 @@ pub struct Roll {
     /// The song stands still, see `Session::still`, and only what is played
     /// live is heard.
     pub stand: bool,
+    /// Effects with a latency are left out behind those tracks.
+    pub lean: bool,
     /// The playback before it, whose plug-ins go on in this one.
     pub tenant: Option<u64>,
 }

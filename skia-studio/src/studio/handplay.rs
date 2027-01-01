@@ -36,6 +36,8 @@ pub(super) struct HandPlay {
     stand: Option<Stand>,
     /// Something has changed that the state of the project does not tell.
     stale: bool,
+    /// What plays it is another thing, though the project is the same.
+    other: bool,
     /// Nothing can stand for this state of the project.
     trouble: Option<u64>,
     /// Whether hardware hangs on the project, and on which state of it.
@@ -48,6 +50,14 @@ impl HandPlay {
     #[cfg(test)]
     pub(super) fn down(&self) -> usize {
         self.board.down()
+    }
+    /// What plays now, or answers to keys while nothing does.
+    pub(super) fn sounding<'a>(&'a self, play: &'a Option<Playback>) -> Option<&'a Playback> {
+        play.as_ref().or(self.stand.as_ref().map(|s| &s.play))
+    }
+    /// A plug-in came back, or has another latency.
+    pub(super) fn again(&mut self) {
+        self.other = true;
     }
     pub(super) fn stand_cue(&mut self) -> Option<&mut audio::audition::Cue> {
         self.stand.as_mut().map(|s| &mut s.play.cue)
@@ -104,8 +114,7 @@ impl Studio {
     }
     /// What plays now, or answers to keys while nothing does.
     pub(super) fn sounding(&self) -> Option<&Playback> {
-        let stand = self.handplay.stand.as_ref().map(|s| &s.play);
-        self.play.as_ref().or(stand)
+        self.handplay.sounding(&self.play)
     }
     /// Keys are heard through the track they are for.
     pub(super) fn hand_lives(&self) -> bool {
@@ -226,7 +235,14 @@ impl Studio {
             return Ok(());
         }
         self.hand_faded();
-        let stale = std::mem::take(&mut self.handplay.stale);
+        let lean = self.phones.lean;
+        let same = |x: &Stand| x.base.is_none() || x.play.lean() == lean;
+        if !self.handplay.stand.as_ref().is_none_or(same) && self.handplay.board.down() == 0 {
+            // Late effects come or go, which nothing may hang on.
+            self.handplay.stand = None;
+        }
+        let other = std::mem::take(&mut self.handplay.other);
+        let stale = std::mem::take(&mut self.handplay.stale) || other;
         let fresh = match &self.handplay.stand {
             None => true,
             Some(x) => {
@@ -241,10 +257,11 @@ impl Studio {
         let roll = || Roll {
             live: tracks.to_vec(),
             stand: true,
+            lean,
             ..Roll::default()
         };
         if !fresh {
-            if self.hand_follow(&still, tracks, of)? {
+            if self.hand_follow(&still, tracks, of, other)? {
                 return Ok(());
             }
             self.handplay.stand = None;
@@ -261,6 +278,7 @@ impl Studio {
                     base: Some(still),
                     of,
                 });
+                self.sway_hold();
                 return Ok(());
             }
         }
@@ -273,6 +291,7 @@ impl Studio {
             base: Some(still),
             of,
         });
+        self.sway_hold();
         Ok(())
     }
     fn hand_open(&mut self, s: &Session, roll: Roll) -> Result<Playback> {
@@ -304,12 +323,18 @@ impl Studio {
     }
     /// What stands plays another state of the project, or other tracks. False
     /// if it cannot.
-    fn hand_follow(&mut self, still: &Session, tracks: &[usize], of: (u64, u64)) -> Result<bool> {
+    fn hand_follow(
+        &mut self,
+        still: &Session,
+        tracks: &[usize],
+        of: (u64, u64),
+        other: bool,
+    ) -> Result<bool> {
         let Some(x) = &mut self.handplay.stand else {
             return Ok(false);
         };
         x.of = of;
-        if x.play.played(&self.now.session) == tracks {
+        if !other && x.play.played(&self.now.session) == tracks {
             let base = x.base.as_ref().context("Nothing stands")?;
             if device::unchanged(base, still) || self.hand_settings(still) {
                 return Ok(true);
@@ -319,7 +344,11 @@ impl Studio {
             return Ok(false);
         };
         x.base = Some(still.clone());
-        x.play.replace_live(still, false, tracks)
+        if !x.play.replace_live(still, false, tracks)? {
+            return Ok(false);
+        }
+        self.sway_hold();
+        Ok(true)
     }
     /// Where only settings of devices have moved, they move in what stands. It
     /// is done as if that were the song, with the ways that there are for it.
@@ -330,7 +359,7 @@ impl Studio {
         let song = std::mem::replace(&mut self.now.session, still.clone());
         let base = std::mem::replace(&mut self.live.base, x.base.take());
         self.play = Some(x.play);
-        let done = self.hosted_follow() || self.sound_sync();
+        let done = self.hosted_follow() || self.sound_sync() || self.sway_sync();
         let play = self.play.take();
         x.base = std::mem::replace(&mut self.live.base, base);
         self.now.session = song;
@@ -341,6 +370,7 @@ impl Studio {
     }
     /// What the next playback needs to know about live tracks.
     pub(super) fn hand_roll(&mut self, roll: &mut Roll) {
+        roll.lean = self.phones.lean;
         roll.live = self.hand_tracks();
     }
     /// A song begins in place of what stands, if something does. Gives `roll`

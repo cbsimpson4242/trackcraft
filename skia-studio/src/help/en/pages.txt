@@ -78,6 +78,7 @@ see: page.session, page.mixer
 How hard the processor works, and which tracks and buses that goes to. The load is the time that a block of sound takes, measured against the time that it lasts. Above 100 percent there are gaps in the sound.
 Click a track to select it, or a bus to open its page. To bring the load down, choose a larger buffer on the Session page, mix on more cores, switch devices off that you do not hear, or [page.bounce|bounce] a finished track to audio. What you do not need now can be [page.rest|deactivated].
 A single long chain of devices cannot be shared between cores, so one heavy track sets a limit of its own.
+What you [guide.playing|play yourself] is worked out beside the mix, in the time of one block of the device. The load is that of the two which is nearer to its limit, and it counts while the song stands as well.
 A mix on more than one core asks the system for real-time priority, so that it goes ahead of everything ordinary. Plug-ins that run outside of this program get it as well, one step below the mix, for as long as they answer in time. Where the system does not allow this, all of it works without. When you change “Cores” the status line says which it is, once something has played.
 ! engine.*
 
@@ -120,7 +121,7 @@ title: System check
 see: page.audio, page.audio-device, page.engine, guide.audio-hardware, page.sync
 Looks at what the computer has for sound without gaps, and says in plain words what to do where something is missing. Nothing is changed from here: every line only reads, and what it advises you do yourself in the settings of the system.
 A line that is marked is worth a look. Click it, or press <focus.raise>, to read all of it in the line at the bottom. “Look again” reads everything anew and names what is marked.
-- “Real-time priority” is the right to go ahead of everything else that the computer does. Most systems give it to the members of a group for audio. The page tells whether the threads that mix and the processes of plug-ins got it, which is only known after something has played.
+- “Real-time priority” is the right to go ahead of everything else that the computer does. Most systems give it to the members of a group for audio. The page tells whether the threads that mix and the processes of plug-ins got it, which is only known after something has played. “Live playing” is about the thread that serves the device. As long as nobody plays, it only copies what is ready. What you play yourself it works out on its own, with the track and the buses behind it, see [guide.playing|what you hear when you play], so it has to go first as well.
 - “Limits of the user” are what the system allows you to have: memory that is kept from the disk, open files, and processes. Every plug-in needs some.
 - “Processor and timer” says whether the processor slows down to save power, and how exactly the system can wake a thread.
 - “The device as asked” compares the rate and the block of the [page.audio-device|device] with what you chose, and names other programs that have a sound card open.
@@ -330,6 +331,7 @@ Listen to a track before the others hear it, and fade between two groups of trac
 “Outputs” chooses the main speakers, the second speakers or the headphones, and is the same choice as “Preview on” on the [page.audio-monitors|monitors page]. The level, “Dim” and “Mono” of that place count for the cue as well. Without a choice of its own it is heard along with the mix.
 “Mix” is for a place that plays both: at 0 you hear the mix alone there, at 100 the cue alone, and at 50 both. “Metronome” puts the beats on the mix, on the cue or on both.
 With “Solo cues” on, the solo buttons put a strip on the cue and leave the mix as it is.
+“Late effects” is about what you play live, see [guide.playing|what you hear when you play]: with “Left out”, effects with a latency are missing behind those tracks, so that a key is heard sooner. Recordings, exports and everything else have them. <cue.late> does the same.
 The cue never gets into an export, a stem, a bounce or a recording of the master.
 ## The crossfader
 Give each track or bus side A, side B or neither with <track.side>. “Position” then fades from one side to the other. What is on neither side is always heard. “Curve” chooses constant power, linear, or a sharp cut that keeps both sides at full level over most of the way.

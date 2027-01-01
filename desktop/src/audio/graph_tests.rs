@@ -1234,7 +1234,7 @@ fn blocks_are_shared_without_allocating() -> Result<()> {
     s.tracks[20].lane.routing.dynamics.key = routing::track_key(&mut s, 3)?;
     let mut g = Graph::new(&s, 0, true)?;
     pool::FORCED.set(3);
-    let (_crew, mut meter) = crew::Crew::hire(&mut g);
+    let (_crew, mut meter, _) = crew::Crew::hire(&mut g);
     let mut out = [[0.; 2]; BLOCK];
     let mut others: Vec<_> = (0..4).map(|n| Pool::live(n + 1)).collect();
     for round in 0..400 {

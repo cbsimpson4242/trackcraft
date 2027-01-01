@@ -425,7 +425,7 @@ title: What you hear when you play
 see: panel.piano, page.ports, page.recording, page.audio-device, page.sound, page.settings
 What you play on a keyboard, with the letters or on the piano panel goes through the selected track as its own notes do: the note effects and modulators, the instrument, then the devices, the fader, the sends, and the buses and the master behind them. It does not matter whether the instrument is built in, a patch, a plug-in or a container with several of them.
 - You hear a key one block of the audio device after you press it, while the song plays and while it stands. A smaller buffer on the [page.session|session page] makes that shorter.
-- A device that looks ahead makes its track later by its latency, and one on a bus or on the master does so for all that goes through it. Switch it off while you play if it is in the way.
+- An effect that looks ahead makes its track later by its latency, and one on a bus or on the master does so for all that goes through it. Ways that meet again wait for each other. With “Late effects” on the [page.cue|cue page] set to “Left out”, such effects are left out behind every track that you play.
 - Other tracks are never waited for. They come as they are, in time with the song.
 - What you hold sounds on when you start the song, stop it, or choose another track.
 - The keys follow the tempo and the key of the song at the playhead, and automation curves stand where they are there.
