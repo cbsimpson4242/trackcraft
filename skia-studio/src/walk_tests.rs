@@ -170,7 +170,7 @@ fn a_first_cut(
     home: &Path,
     mut app: Run,
     mut press: impl FnMut(&[&str]),
-    pull: impl FnOnce((i32, i32), i32),
+    mut pull: impl FnMut((i32, i32), i32),
 ) {
     let old = render(&Session::open(&home.join("mix.tcs")).unwrap()).unwrap();
     app.until("CLIP");
@@ -179,7 +179,10 @@ fn a_first_cut(
     press(&["3", "i", "c"]);
     app.until("STEPS 1");
     app.until("EVENT");
-    // A sixteenth is some sixty pixels here.
+    // One of them alone, by a click. A sixteenth is some sixty pixels here.
+    pull(spot(&mut app, "EVENT "), 0);
+    // Longer than a second click may take to make it a double one.
+    std::thread::sleep(Duration::from_millis(600));
     pull(spot(&mut app, "EVENT "), 64);
     app.until("STEPS 2");
     press(&["ctrl+s"]);
@@ -632,7 +635,9 @@ fn a_recording_is_cut_and_a_piece_is_pulled_slowly_on_x11() {
     a_first_cut(home, app, |keys| by_x(&x, keys), |(from, y), by| {
         x.tool(&format!("mousemove {from} {y} sleep 0.1 mousedown 1 sleep 0.1"));
         let step = "mousemove_relative 1 0 sleep 0.01 ";
-        x.tool(step.repeat(by as usize).trim_end());
+        if by > 0 {
+            x.tool(step.repeat(by as usize).trim_end());
+        }
         x.tool("mouseup 1");
     });
 }
