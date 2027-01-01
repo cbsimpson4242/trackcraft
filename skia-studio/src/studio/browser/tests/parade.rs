@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Hearing all results in turn.
+use super::*;
+use crate::{
+    audio::preview::Phase,
+    session::library::{supplied, Facet},
+};
+use std::collections::BTreeSet;
+
+fn bass(a: &mut Studio) -> Result<()> {
+    a.browser_panel()?;
+    a.browser.filter.toggle(Facet::Category, "Bass");
+    a.browser.filter.toggle(Facet::Kind, "Instrument");
+    a.browser_moved();
+    a.browser_ask();
+    settle(a)
+}
+/// What plays now, which has to be something that can be played.
+fn heard(a: &mut Studio) -> Result<String> {
+    let show = a.browser.hear.made.take().context("nothing is heard")??;
+    assert!(show.frames > 0);
+    Ok(a.browser.item().context("nothing is chosen")?.id.clone())
+}
+fn over(a: &mut Studio) -> Result<()> {
+    a.browser.hear.phase = Phase::Ended;
+    a.parade_tick()
+}
+
+#[test]
+fn a_category_is_heard_in_turn_and_changes_nothing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    let before = a.now.session.clone();
+    bass(&mut a)?;
+    let all = a.browser.count();
+    let new = supplied::all().iter().filter(|s| s.category == "Bass");
+    assert!(all > 40 && new.count() > 40, "{all}");
+    key(&mut a, "Alt+H")?;
+    assert!(a.parading());
+    let mut seen = BTreeSet::from([heard(&mut a)?]);
+    // While it sounds it is not hurried.
+    a.browser.hear.phase = Phase::Sounding;
+    a.parade_tick()?;
+    assert!(a.browser.hear.made.is_none());
+    // Each of them comes once, and then it is over by itself.
+    while a.parading() {
+        over(&mut a)?;
+        if a.parading() {
+            assert!(seen.insert(heard(&mut a)?), "twice");
+            let name = &a.browser.item().unwrap().about.name;
+            assert!(a.status.contains(name.as_str()), "{}", a.status);
+        }
+    }
+    assert_eq!(seen.len(), all);
+    assert!(a.status.contains("That was the last"), "{}", a.status);
+    same(&a.now.session, &before, "changed");
+    assert_eq!(steps(&a), 0);
+    Ok(())
+}
+#[test]
+fn it_ends_at_a_key_at_another_result_and_where_results_are_tried_in_place() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    bass(&mut a)?;
+    key(&mut a, "Down")?;
+    key(&mut a, "Alt+H")?;
+    assert_eq!(a.browser.at, 1, "it begins with the chosen one");
+    over(&mut a)?;
+    assert_eq!(a.browser.at, 2);
+    key(&mut a, "Alt+H")?;
+    assert!(!a.parading() && a.status.contains('2'), "{}", a.status);
+    // Whoever goes somewhere else wants to hear that.
+    key(&mut a, "Alt+H")?;
+    key(&mut a, "Down")?;
+    a.parade_tick()?;
+    assert!(!a.parading());
+    // So does what is heard by its own key.
+    key(&mut a, "Alt+H")?;
+    a.hear_stop();
+    assert!(!a.parading());
+    // By pointer.
+    for on in [true, false] {
+        see(&mut a);
+        click(&mut a, Action::Library(Part::Do(Key::All)))?;
+        assert_eq!(a.parading(), on);
+    }
+    a.browser_close()?;
+    // In place of a device each result is in the song already.
+    device(&mut a, REVERB)?;
+    a.browser_replace()?;
+    settle(&mut a)?;
+    assert!(key(&mut a, "Alt+H").is_err() || !a.parading());
+    Ok(())
+}
+#[test]
+fn what_cannot_be_heard_is_passed_over() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    a.browser_panel()?;
+    a.browser.filter.toggle(Facet::Kind, "Automation curve");
+    a.browser_moved();
+    a.browser_ask();
+    settle(&mut a)?;
+    let _ = key(&mut a, "Alt+H");
+    assert!(!a.parading(), "{}", a.status);
+    Ok(())
+}

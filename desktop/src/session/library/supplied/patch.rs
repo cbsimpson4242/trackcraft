@@ -176,6 +176,18 @@ impl Build {
         self.patch.nodes.push(n);
         Ok(self.words.len() as u16 - 1)
     }
+    /// Whether `node.Port` names a port of that node, all of it.
+    fn is_port(&mut self, text: &str) -> bool {
+        let Some((word, port)) = text.split_once('.') else {
+            return false;
+        };
+        let Ok(id) = self.find(word) else {
+            return false;
+        };
+        let info = self.patch.nodes[id as usize].kind.info();
+        let port = port.trim_end_matches('+');
+        info.ins.iter().chain(info.outs).any(|p| p.name == port)
+    }
     fn find(&mut self, word: &str) -> Result<u16> {
         if let Some(i) = self.words.iter().position(|w| *w == word) {
             return Ok(i as u16);
@@ -188,8 +200,11 @@ impl Build {
     fn row(&mut self, text: &str) -> Result<()> {
         let mut last = None;
         for part in text.split('>').map(str::trim) {
+            // The number at the end of `mix.In 2` belongs to the name.
             let (text, amount) = match part.rsplit_once(' ') {
-                Some((a, b)) if b.parse::<f32>().is_ok() && last.is_some() => {
+                Some((a, b))
+                    if b.parse::<f32>().is_ok() && last.is_some() && !self.is_port(part) =>
+                {
                     (a.trim(), number(b)?)
                 }
                 _ => (part, 1.),

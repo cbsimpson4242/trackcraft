@@ -73,6 +73,7 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("page.project", "Up to # are kept", projects::VERSIONS),
         ("page.project", "up to # steps", history::HISTORY),
         ("page.previews", "up to # seconds", browser::files::START as usize),
+        ("page.previews", "for # seconds each", browser::parade::EACH as usize),
         ("page.audio-connectors", "up to # letters", io::ports::NAME),
         ("panel.comment", "up to # letters", Info::LONGEST),
         ("panel.shortcuts", "up to # keys", keymap::MOST),

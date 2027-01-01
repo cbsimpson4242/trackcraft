@@ -409,10 +409,10 @@ Harmonics under a thumb | clean hollow still | Only some partials of a saw are l
 Seven dishes | bright metallic still | Seven sines at the ratios of a struck plate
   say Nothing is modulated here. Each partial is a sine of its own, tuned by hand to where a plate has them, and the high ones are quieter and gone sooner.
   a: Sine Level 0.35
-  b: Sine Tune 17.5, Level 0.25
-  c: Sine Tune 24.8, Level 0.2
-  d: Sine Tune 29.1, Level 0.15
-  e: Sine Tune 34.3, Level 0.12
+  b: Sine Tune 18, Fine -50, Level 0.25
+  c: Sine Tune 25, Fine -20, Level 0.2
+  d: Sine Tune 29, Fine 10, Level 0.15
+  e: Sine Tune 34, Fine 30, Level 0.12
   long: Ad Attack 0.3, Decay 3800
   mid: Ad Attack 0.2, Decay 1900
   short: Ad Attack 0.1, Decay 700
@@ -455,8 +455,8 @@ Glass harp | clean soft slow | A rim that is rubbed until it sings
 Gong that turns over | dark metallic moving | The weight of the sound climbs while it fades
   say In a gong the high partials come last. Here the amount of bending rises for a second while the loudness already falls, and a random drift keeps it from standing still.
   a: Sine Level 0.7, Tune -12
-  m1: Sine Tune -7.3, Level 1
-  m2: Sine Tune 3.7, Level 1
+  m1: Sine Tune -7, Fine -30, Level 1
+  m2: Sine Tune 4, Fine -30, Level 1
   rise: Ad Attack 900, Decay 2500
   env: Ad Attack 8, Decay 5000
   v1: Vca
@@ -745,12 +745,12 @@ Clap of four hands | dry bright still | Three short bursts and a long one, count
 Six coins for a hat | bright metallic still | Squares that do not fit together, and a length for every velocity
   say Six pulses at odd ratios stand for the metal. The key's velocity sets how long the hat stays open, so soft strokes tick and hard ones splash.
   voices 2, oversample 2
-  a: Pulse Keys Fixed, Tune 2.2, Level 0.5
-  b: Pulse Keys Fixed, Tune 7.9, Level 0.5
-  c: Pulse Keys Fixed, Tune 11.3, Level 0.5
-  d: Pulse Keys Fixed, Tune 15.6, Level 0.5
-  e: Pulse Keys Fixed, Tune 19.1, Level 0.5
-  f: Pulse Keys Fixed, Tune 23.8, Level 0.5
+  a: Pulse Keys Fixed, Tune 2, Fine 20, Level 0.5
+  b: Pulse Keys Fixed, Tune 8, Fine -10, Level 0.5
+  c: Pulse Keys Fixed, Tune 11, Fine 30, Level 0.5
+  d: Pulse Keys Fixed, Tune 16, Fine -40, Level 0.5
+  e: Pulse Keys Fixed, Tune 19, Fine 10, Level 0.5
+  f: Pulse Keys Fixed, Tune 24, Fine -20, Level 0.5
   hp: Slopes Mode High-pass, Cutoff 6500, Slope 24 dB
   short: Ad Attack 0.1, Decay 50
   long: Ad Attack 0.1, Decay 380
@@ -782,7 +782,7 @@ Tabla by feel | warm round moving | The palm slides over the skin while it still
   env: Ad Attack 0.3, Decay 520
   slap: Burst Length 5, Darkness 0.4, Level 0.5
   amp: Vca
-  two: Sine Tune 12.3, Level 0.25
+  two: Sine Tune 12, Fine 30, Level 0.25
   palm: Macro "Palm" Value 0.4
   by: Multiply
   velo: VeloGain Amount 0.7
@@ -960,7 +960,7 @@ Engine room | dark rough moving | Three machines below the deck, out of step
   say Three low saws are each switched by a clock of their own, and the clocks are close but not alike. Every few seconds they fall into step and out again.
   voices 2
   a: Saw Tune -24, Level 0.5
-  b: Saw Tune -23.8, Level 0.4
+  b: Saw Tune -24, Fine 20, Level 0.4
   c: Saw Tune -17, Level 0.3
   l1: Lfo Rate 3, Range Positive
   l2: Lfo Rate 3.37, Range Positive
@@ -980,9 +980,9 @@ Slow glass | cold clean slow | Partials that come and go, each in its own time
   voices 4
   s1: Sine Level 1
   s2: Sine Tune 12, Level 1
-  s3: Sine Tune 19.02, Level 1
+  s3: Sine Tune 19, Fine 2, Level 1
   s4: Sine Tune 24, Level 1
-  s5: Sine Tune 27.86, Level 1
+  s5: Sine Tune 28, Fine -14, Level 1
   l1: Lfo Rate 0.07, Range Positive
   l2: Lfo Rate 0.11, Range Positive, Phase 0.2
   l3: Lfo Rate 0.13, Range Positive, Phase 0.5

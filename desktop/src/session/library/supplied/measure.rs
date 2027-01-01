@@ -291,11 +291,11 @@ pub fn width(pcm: &[f32]) -> (f64, f64) {
 /// Whether the sound is at rest at its end, and nothing below the normal range
 /// was left on the way. Gives the second at which the last sample sounds.
 pub fn rest(pcm: &[f32]) -> Result<f64> {
-    let odd = pcm.iter().find(|x| x.is_subnormal() || !x.is_finite());
-    ensure!(
-        odd.is_none(),
-        "a number below the normal range or no number"
-    );
+    let odd = pcm.iter().position(|x| x.is_subnormal() || !x.is_finite());
+    if let Some(i) = odd {
+        let (x, before) = (pcm[i], pcm[i.saturating_sub(2)]);
+        bail!("{x:e} at {:.3} s, behind {before:e}", i as f64 / 2. / HZ);
+    }
     let last = pcm.iter().rposition(|x| *x != 0.).map_or(0, |i| i / 2);
     ensure!(
         last + RATE as usize / 2 < pcm.len() / 2,
