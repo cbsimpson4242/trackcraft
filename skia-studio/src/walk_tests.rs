@@ -202,8 +202,10 @@ fn a_first_cut(
         assert!(at.abs_diff(to as u64) < 480, "{at} {to}");
     }
     assert_eq!(c.events().unwrap().len(), 4);
-    for (k, to) in to.into_iter().enumerate() {
-        let (was, is) = (&old[k * beat..][..later], &heard[to..][..later]);
+    // Each of them has the sound that it was cut from.
+    for (k, e) in c.events().unwrap().iter().enumerate() {
+        let (from, to) = (e.offset as usize, (e.start - c.offset) as usize);
+        let (was, is) = (&old[from..][..later], &heard[to..][..later]);
         let off = was.iter().zip(is).map(|(a, b)| (a - b).abs());
         assert!(off.fold(0., f32::max) < 1e-4, "{k}");
         assert!(is.iter().fold(0f32, |m, x| m.max(x.abs())) > 0.1, "{k}");
