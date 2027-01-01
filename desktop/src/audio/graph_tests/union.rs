@@ -61,7 +61,7 @@ pub(super) fn hit(i: u32, key: u8) -> session::Note {
 
 /// One of the songs. Together they have everything.
 pub(crate) fn whole(n: usize) -> Result<Session> {
-    let mut s = newer(700 + n as u64)?;
+    let (mut s, plain) = new(700 + n as u64)?;
     let d = &mut Dice::new(9_000 + n as u64);
     for t in &mut s.tracks {
         t.lane.solo = false;
@@ -215,7 +215,8 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         }
         if let Some(p) = l.sequence.as_mut().and_then(|q| q.patch.as_mut()) {
             if p.kind == instruments::Kind::Drums {
-                (0..instruments::PADS)
+                // The others came later, see `marks::pads`.
+                (0..instruments::KNOWN)
                     .filter(|_| d.one(9))
                     .for_each(|i| p.rest_pad(i, true));
             }
@@ -238,6 +239,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     if n > 0 {
         winds(d, &mut s)?;
     }
+    marks::last(700 + n as u64, plain, &mut s)?;
     Ok(s)
 }
 /// Ramps and jumps of the tempo, and other meters on the way.
@@ -276,7 +278,7 @@ pub(super) fn mover(
 ) -> Result<()> {
     let outs = m.kind.outputs().len();
     let id = modulation::all_mut(s, owner).context("no place")?.add(m)?;
-    let mut all = automation::list(s, owner);
+    let mut all = marks::list(s, owner);
     all.retain(|p| modulation::refusal(s, owner, p).is_none());
     // One of the notes, one of the hosted plug-ins, and two of all.
     use automation::Param as P;

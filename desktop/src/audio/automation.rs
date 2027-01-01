@@ -1662,10 +1662,17 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             }
             if let Some(p) = patch(l).filter(|_| plays) {
                 // Pads without a sound come once they have one.
+                let mut known = (usize::MAX, false);
                 let used = |i: &usize| {
-                    let pad = instruments::pad_at(p.kind, *i);
-                    pad.is_none_or(|(pad, _)| p.pad_name(pad).is_some())
-                        && patch_name(p, *i).is_some()
+                    if let Some((pad, _)) = instruments::pad_at(p.kind, *i) {
+                        if known.0 != pad {
+                            known = (pad, p.pad_name(pad).is_some());
+                        }
+                        if !known.1 {
+                            return false;
+                        }
+                    }
+                    patch_name(p, *i).is_some()
                 };
                 let layout = p.kind.layout();
                 out.extend((0..layout.len()).filter(used).map(|i| Param::Patch {
