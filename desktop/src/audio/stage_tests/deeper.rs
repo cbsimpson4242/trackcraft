@@ -48,7 +48,10 @@ fn a_project_with_deeper_note_effects_and_slices_is_unchanged() -> Result<()> {
     let patches = chains.flat_map(|q| &q.patch);
     let zones: Vec<_> = patches.flat_map(|p| &p.zones).collect();
     assert!(Pick::ALL.iter().all(|p| zones.iter().any(|z| z.pick == *p)));
-    assert!(Way::ALL.iter().all(|w| zones.iter().any(|z| z.way == *w)));
+    // All that there were then.
+    assert_eq!(Way::ALL[5], Way::Stretched);
+    let has = |w: &Way| zones.iter().any(|z| z.way == *w);
+    assert!(Way::ALL[..5].iter().all(has));
     assert!(zones
         .iter()
         .any(|z| z.tuned && !z.tones.is_empty() && z.group > 0));
@@ -118,7 +121,7 @@ fn sliced(part: usize) -> Patch {
     ]);
     p.zones = (0..6)
         .map(|i| Zone {
-            way: Way::ALL[(i + part) % Way::ALL.len()],
+            way: Way::ALL[(i + part) % 5],
             pick: Pick::ALL[i],
             tuned: i % 2 == 1,
             group: [1, 2, 0, 8, 1, 2][i],

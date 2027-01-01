@@ -468,8 +468,8 @@ impl Studio {
         if !self.now.session.one_tempo() || (bpm.f64() - own.f64()).abs() < 0.025 {
             return Ok(false);
         }
-        if self.live.running {
-            // A change of tempo would end what is being played.
+        if self.live.running && self.tempo_bound().is_some() {
+            // What is being kept of a performance has one tempo.
             self.status = format!("External clock at {bpm} BPM, project at {own}");
             return Ok(false);
         }

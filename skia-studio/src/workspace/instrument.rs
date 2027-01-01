@@ -61,8 +61,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
     let pictures = pictures_of(s.patch, s.groups);
     let whole = !matches!(s.page, Page::Settings(_) | Page::Presets);
     let share = match s.page {
-        Page::Pads => 0.27,
-        Page::Zones => 0.32,
+        Page::Pads | Page::PadStretch => 0.27,
+        Page::Zones | Page::ZoneStretch => 0.32,
         Page::Mixer => 0.76,
         Page::Map => 0.62,
         Page::Wave => 0.62,
@@ -87,7 +87,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
     );
     if whole {
         match s.page {
-            Page::Pads => pads(d, v, s, x, y, side, h, accent),
+            Page::Pads | Page::PadStretch => pads(d, v, s, x, y, side, h, accent),
             Page::Map => sampler::map(d, v, s, (x, y, side, h), accent),
             Page::Wave => sampler::wave(d, v, s, (x, y, side, h), accent, true),
             Page::Slices => slices::page(d, v, s, (x, y, side, h), accent),
@@ -587,7 +587,7 @@ pub(super) fn describe(v: &View<'_>, i: usize) -> String {
         return String::new();
     };
     match s.page {
-        Page::Pads | Page::Mixer => {
+        Page::Pads | Page::Mixer | Page::PadStretch => {
             let key = key_name(s.patch.key_of(i));
             let name = s.patch.pad_name(i).unwrap_or("Empty".into());
             format!(

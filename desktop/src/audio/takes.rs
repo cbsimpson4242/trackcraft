@@ -822,6 +822,11 @@ pub struct Roll {
     /// The first and the last track that clips open on, if those are neither
     /// one nor all.
     pub among: Option<((usize, usize), Option<u16>)>,
+    /// Beats by which launched clips are moved where one playback follows
+    /// another that was not quite on the beat.
+    pub slip: f64,
+    /// Clips and scenes that go on from another playback.
+    pub carried: Option<super::carry::Carried>,
 }
 
 #[cfg(test)]

@@ -19,8 +19,12 @@ use super::{
     dsp::{hash, increment, lerp, read as table, spread, tables, REACH, TICK},
     partials::Partials,
     sampler::{pace, Zone},
+    stretched::Place,
 };
-use crate::session::rate::Rate;
+use crate::session::{
+    rate::Rate,
+    stretch::voice::{Kit, Player},
+};
 use crate::audio::exact::Exact;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -42,14 +46,17 @@ pub enum Way {
     Texture,
     Fragments,
     Spectral,
+    /// As clips are stretched, see `stretched.rs`.
+    Stretched,
 }
 impl Way {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Repitch,
         Self::Cycle,
         Self::Texture,
         Self::Fragments,
         Self::Spectral,
+        Self::Stretched,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -58,6 +65,7 @@ impl Way {
             Self::Texture => "Texture",
             Self::Fragments => "Fragments",
             Self::Spectral => "Spectral",
+            Self::Stretched => "Stretched",
         }
     }
 }
@@ -205,6 +213,44 @@ impl View {
         let (p, q) = (self.get(x, k), self.get(x, k - (b - a)));
         [lerp(p[0], q[0], t), lerp(p[1], q[1], t)]
     }
+    /// Frames up to the end of the loop, or up to the end.
+    pub fn turn(&self) -> i64 {
+        self.repeat.map_or(self.len, |r| r.1)
+    }
+    /// Frames after which a loop repeats.
+    pub fn round(&self) -> Option<i64> {
+        let len = self.repeat.map(|(a, b)| b - a)?;
+        Some(if self.bounce { 2 * len } else { len })
+    }
+    /// The loop ends after its first pass.
+    pub fn left(self) -> Self {
+        let leave = self.repeat.map_or(i64::MAX, |r| r.1);
+        Self { leave, ..self }
+    }
+    /// Frames that follow then.
+    pub fn after(&self) -> i64 {
+        self.len - self.repeat.map_or(self.len, |(a, b)| self.wrap(b, a, b))
+    }
+    /// Different for every other one.
+    pub fn key(&self) -> [i64; 7] {
+        let (a, b) = self.repeat.unwrap_or((-1, -1));
+        let sides = i64::from(self.bounce) + 2 * i64::from(self.turned);
+        [self.first, self.len, a, b, self.fade, sides, self.leave]
+    }
+    /// Frames of the long recording from `v` on.
+    pub fn copy(&self, x: &[f32], v: i64, out: &mut [f32]) {
+        let n = out.len() as i64 / 2;
+        if !self.turned && v >= 0 && v + n <= self.plain() {
+            let from = self.media(v) as usize * 2;
+            if let Some(x) = x.get(from..from + out.len()) {
+                out.copy_from_slice(x);
+                return;
+            }
+        }
+        for (i, y) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            *y = self.frame(x, v + i as i64);
+        }
+    }
     /// Frames from the start that are the zone as it is.
     fn plain(&self) -> i64 {
         let turn = self.repeat.map_or(self.len, |(_, b)| b - self.fade);
@@ -232,6 +278,10 @@ impl Lens {
             _ => (REACH as f32 * wide / ROOM).min(WIDEST).ceil() as i64,
         };
         Self { wide, half }
+    }
+    /// Frames on either side that it looks at.
+    pub fn half(&self) -> i64 {
+        self.half
     }
     /// Work out the taps for a place between two frames, the first of which is
     /// `half` - 1 frames after the first tap.
@@ -475,6 +525,14 @@ struct Slice {
     out: Option<i32>,
     first: bool,
 }
+/// The machine of a desk, which costs memory to make. A copy of a desk has none
+/// until a [`Lease`] gives it the one that lay ready.
+struct Clip(Option<Box<Player>>);
+impl Clone for Clip {
+    fn clone(&self) -> Self {
+        Self(None)
+    }
+}
 /// The state of one voice. Large, so voices borrow theirs from a [`Pool`].
 #[derive(Clone)]
 pub struct Desk {
@@ -505,10 +563,13 @@ pub struct Desk {
     passed: Option<(f64, f64)>,
     slices: [Slice; 3],
     bins: Option<Vocoder>,
+    /// For zones that are stretched as clips are.
+    clip: Clip,
+    spot: Place,
 }
 impl Desk {
     /// `bins` is the longest window that a spectrum may need.
-    fn new(bins: Option<usize>) -> Self {
+    fn new(bins: Option<usize>, kits: &[Arc<Kit>]) -> Self {
         Self {
             way: Way::default(),
             view: View::default(),
@@ -528,6 +589,39 @@ impl Desk {
             passed: None,
             slices: [Slice::default(); 3],
             bins: bins.map(Vocoder::new),
+            clip: Clip((!kits.is_empty()).then(|| Box::new(Player::new(kits)))),
+            spot: Place::default(),
+        }
+    }
+    /// Be the state of a new voice that is stretched as a clip is: nearest to
+    /// this pitch, in cents, and so much longer than the recording.
+    pub fn begin_clip(&mut self, kit: &Arc<Kit>, how: (f32, f64), late: f32) {
+        self.way = Way::Stretched;
+        self.spot = Place::default();
+        if let Some(p) = &mut self.clip.0 {
+            p.begin(kit, how, late);
+        }
+    }
+    /// Once every tick: the pitch above the recording in semitones, and how
+    /// much longer the next round of a loop is to be.
+    pub fn look_clip(&mut self, up: f32, ratio: f64, rate: Rate) {
+        if let Some(p) = &mut self.clip.0 {
+            p.pace(ratio);
+            self.spot.look(p, up, rate);
+        }
+    }
+    /// Whether it is one of those.
+    pub fn is_clip(&self) -> bool {
+        self.way == Way::Stretched
+    }
+    pub fn skip_clip(&mut self, frames: u64) {
+        if let Some(p) = &mut self.clip.0 {
+            self.spot.skip(p, frames);
+        }
+    }
+    pub fn play_clip(&mut self, rush: f64, out: &mut [[f32; 2]]) {
+        if let Some(p) = &mut self.clip.0 {
+            self.spot.play(p, rush, out);
         }
     }
     /// Be the state of a new voice. `late` is where it begins, as a share.
@@ -552,6 +646,9 @@ impl Desk {
     }
     /// The key is up, and the loop is only for while it is down.
     pub fn go_on(&mut self) {
+        if let (Way::Stretched, Some(p)) = (self.way, &mut self.clip.0) {
+            return p.leave();
+        }
         let v = self.place.max(0.).ceil() as i64;
         self.view.go_on(v);
     }
@@ -612,7 +709,7 @@ impl Desk {
     pub fn look(&mut self, x: &[f32], z: &Zone, cuts: &[i64], m: &Motion, speed: f64) {
         let rate = m.rate(z);
         match self.way {
-            Way::Repitch => {}
+            Way::Repitch | Way::Stretched => {}
             Way::Cycle => {
                 self.travel(m, rate, TICK as f64);
                 self.scan(z, m);
@@ -643,6 +740,7 @@ impl Desk {
     ) {
         match self.way {
             Way::Repitch => {}
+            Way::Stretched => self.play_clip(rush, out),
             Way::Cycle => self.turn(x, z, m, pitch, out),
             Way::Texture => {
                 for g in self.grains.iter_mut().filter(|g| g.len > 0) {
@@ -1048,21 +1146,42 @@ impl Slice {
 pub struct Pool {
     spare: Box<[AtomicPtr<Desk>]>,
     bins: Option<usize>,
+    /// What its desks can stretch. It is kept here so that no voice is the last
+    /// to hold one.
+    kits: Arc<[Arc<Kit>]>,
     /// The one before, while its desks may still be out.
     elder: OnceLock<Arc<Self>>,
 }
 impl Pool {
     pub fn new(count: usize, bins: Option<usize>) -> Arc<Self> {
-        let desk = |_| AtomicPtr::new(Box::into_raw(Box::new(Desk::new(bins))));
+        Self::made(count, bins, Arc::new([]))
+    }
+    /// Desks for voices that play these.
+    pub fn of_clips(count: usize, kits: Arc<[Arc<Kit>]>) -> Arc<Self> {
+        Self::made(count, None, kits)
+    }
+    fn made(count: usize, bins: Option<usize>, kits: Arc<[Arc<Kit>]>) -> Arc<Self> {
+        let desk = |_| AtomicPtr::new(Box::into_raw(Box::new(Desk::new(bins, &kits))));
         Arc::new(Self {
             spare: (0..count).map(desk).collect(),
             bins,
+            kits: kits.clone(),
             elder: OnceLock::new(),
         })
     }
     /// Whether voices that were to have the other one can take this.
     pub fn serves(&self, other: &Self) -> bool {
-        self.spare.len() >= other.spare.len() && self.bins >= other.bins
+        let same = self.kits.len() == other.kits.len()
+            && self.kits.iter().zip(&*other.kits).all(|(a, b)| Arc::ptr_eq(a, b));
+        same && self.spare.len() >= other.spare.len() && self.bins >= other.bins
+    }
+    /// Take over the room of an older set, or keep it while its voices sound.
+    pub fn hand(own: &mut Option<Arc<Self>>, old: &mut Option<Arc<Self>>) {
+        let Some(was) = &*old else { return };
+        match &*own {
+            Some(new) if !was.serves(new) => new.outlive(was),
+            _ => std::mem::swap(own, old),
+        }
     }
     /// Keep another one for as long as this is there.
     pub fn outlive(&self, old: &Arc<Self>) {
@@ -1083,7 +1202,7 @@ impl Pool {
             }
         }
         Lease {
-            desk: Some(Box::new(Desk::new(self.bins))),
+            desk: Some(Box::new(Desk::new(self.bins, &self.kits))),
             home: self.clone(),
         }
     }
@@ -1125,7 +1244,12 @@ impl DerefMut for Lease {
 impl Clone for Lease {
     fn clone(&self) -> Self {
         let mut other = self.home.lease();
+        let mut clip = other.clip.0.take();
         (*other).clone_from(self);
+        if let (Some(new), Some(old)) = (&mut clip, &self.clip.0) {
+            (**new).clone_from(old);
+        }
+        other.clip.0 = clip;
         other
     }
 }
