@@ -320,6 +320,9 @@ impl Studio {
 }
 
 #[cfg(test)]
+#[path = "access/holes.rs"]
+pub mod holes;
+#[cfg(test)]
 #[path = "access/reader.rs"]
 mod reader;
 #[cfg(test)]

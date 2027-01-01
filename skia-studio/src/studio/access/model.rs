@@ -126,6 +126,17 @@ pub(super) struct Sheet {
     pub focus: Option<usize>,
     /// Texts that the choices have shown so far.
     shown: Shown,
+    /// What can be pressed, and the node that tells of it, if any does.
+    pub met: Vec<Met>,
+}
+/// A spot of a window, by the number of the window and of the pane. What lies
+/// around the panes has none.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Met {
+    pub window: usize,
+    pub pane: Option<usize>,
+    pub hit: Hit,
+    pub node: Option<usize>,
 }
 pub(super) type Shown = HashMap<Id, Vec<String>>;
 impl Sheet {
@@ -142,6 +153,7 @@ impl Sheet {
             lie: Lie::default(),
             focus: None,
             shown,
+            met: vec![],
         }
     }
     fn mark(&self, key: &str) -> Id {
@@ -266,12 +278,18 @@ impl Sheet {
         self.tree.nodes[i].area.get_or_insert(area);
     }
     /// Say where a node is that was made before its spot came, if there is one.
-    fn found(&mut self, key: &str, h: &Hit) -> bool {
-        let i = self.known(key);
-        if let Some(i) = i {
-            self.place(i, h);
-        }
-        i.is_some()
+    fn found(&mut self, key: &str, h: &Hit) -> Option<usize> {
+        let i = self.known(key)?;
+        self.place(i, h);
+        Some(i)
+    }
+    fn meet(&mut self, h: &Hit, node: Option<usize>) {
+        self.met.push(Met {
+            window: self.window,
+            pane: None,
+            hit: *h,
+            node,
+        });
     }
     /// A number for one of the texts that a control can show: the one that it
     /// begins with, or else its place among those that it has shown.
@@ -399,6 +417,11 @@ impl Studio {
     /// Everything that is on show, and what each part of it stands for.
     /// `active` says that this program has the keyboard.
     pub(super) fn access_tree(&mut self, active: bool) -> (Tree, HashMap<Id, Spot>) {
+        let sheet = self.access_sheet(active);
+        (sheet.tree, sheet.ways)
+    }
+    /// The same, with where all of it was found.
+    pub(super) fn access_sheet(&mut self, active: bool) -> Sheet {
         let mut sheet = Sheet::new(std::mem::take(&mut self.access.shown));
         let seat = self.shown_seat();
         let before = self.shown_at();
@@ -431,6 +454,7 @@ impl Studio {
             }
             for p in 0..seen.panes {
                 let hits = self.shown_hits(w, p);
+                let first = sheet.met.len();
                 sheet.pane = p;
                 sheet.scope = format!("{id}/{p}/");
                 if (w, p) == seat {
@@ -438,6 +462,9 @@ impl Studio {
                     self.tell(&mut sheet, &hits, Some(over.take().or(own)));
                 } else {
                     self.tell(&mut sheet, &hits, None);
+                }
+                for m in &mut sheet.met[first..] {
+                    m.pane = Some(p);
                 }
             }
             // What lies around the panes.
@@ -461,9 +488,9 @@ impl Studio {
             n.state |= State::FOCUSABLE;
             n.state.put(State::FOCUSED, active);
         }
-        self.access.shown = sheet.shown;
+        self.access.shown = std::mem::take(&mut sheet.shown);
         order(&mut sheet.tree);
-        (sheet.tree, sheet.ways)
+        sheet
     }
     /// The node that was made for a spot already, by its key.
     fn made(&self, a: Action) -> Option<String> {
@@ -533,15 +560,22 @@ impl Studio {
         let focus = focus.flatten();
         for h in hits {
             let a = h.action;
-            if self.made(a).is_some_and(|key| s.found(&key, h)) {
+            if let Some(i) = self.made(a).and_then(|key| s.found(&key, h)) {
+                s.meet(h, Some(i));
                 continue;
             }
-            let Some(c) = self.card(&v, a) else { continue };
-            if s.keys.contains_key(&s.mark(&format!("{a:?}"))) {
+            let Some(c) = self.card(&v, a) else {
+                s.meet(h, None);
+                continue;
+            };
+            if let Some(i) = s.keys.get(&s.mark(&format!("{a:?}"))) {
                 // The same in a second place.
+                let i = *i;
+                s.meet(h, Some(i));
                 continue;
             }
             let i = self.tell_control(s, a, c, Some(h));
+            s.meet(h, Some(i));
             if focus == Some(Focus::Hit(a)) {
                 s.focus.get_or_insert(i);
             }
