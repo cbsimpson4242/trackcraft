@@ -223,7 +223,8 @@ fn slices_lie_on_keys_and_replay_the_loop() -> Result<()> {
     }));
     assert!((all[0].beats - 0.25).abs() < 1e-6);
     let mut one = all[2].clone();
-    let end = one.end - 30;
+    let end = one.end;
+    assert_eq!(end, all[3].start);
     Trigger::Through.set(&mut one, end, z.end);
     assert_eq!((one.end, one.repeat, one.once), (z.end, None, false));
     Trigger::Repeat.set(&mut one, end, z.end);
@@ -311,6 +312,13 @@ fn a_clip_becomes_a_sampler_that_replays_it() -> Result<()> {
         };
         let best = (0..60).map(score).fold(0f64, f64::max);
         assert!(best > 0.99, "{cut}: {best}");
+        // Nor is the beginning of a slice heard twice.
+        let peak = |x: &[f32], more: usize| {
+            let x = &x[(*cut as usize - more) * 2..(*cut as usize + 200 + more) * 2];
+            x.iter().fold(0f32, |m, x| m.max(x.abs()))
+        };
+        let (is, was) = (peak(&after, 0), peak(&before, 60));
+        assert!(is <= was * 1.02, "{cut}: {is} for {was}");
     }
     Ok(())
 }

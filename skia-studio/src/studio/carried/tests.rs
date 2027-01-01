@@ -682,6 +682,24 @@ fn letters_play_the_piano_while_it_is_on() -> Result<()> {
     Ok(())
 }
 
+/// The page is opened by its tab too. The keys stay with the events then, where
+/// the letters of this page do other things.
+#[test]
+fn the_page_names_its_key_only_while_it_has_the_keys() -> Result<()> {
+    let mut a = open(At::Events, 1)?;
+    a.carried.focus = false;
+    a.events.focus = true;
+    a.events.panel = events::Side::Operators;
+    tap(&mut a, "/")?;
+    assert!(a.carried_shown());
+    assert!(!a.carried_focused());
+    assert!(a.status.contains("button Add"), "{}", a.status);
+    a.carried_command(Key::Open)?;
+    assert!(a.carried_focused());
+    assert!(a.status.contains("A chooses"), "{}", a.status);
+    Ok(())
+}
+
 #[test]
 fn curves_are_reached_from_events_in_the_arrangement() -> Result<()> {
     let mut a = stage()?;

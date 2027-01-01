@@ -785,6 +785,8 @@ pub fn hint(editor: Editor, tool: Tool) -> &'static str {
         (Tool::Time, _) => "Drag over tracks to mark time. Shift extends it, Alt takes all tracks",
         (Tool::Pencil, Editor::Arrange) => "Draw a clip on an empty lane, or a fade on audio",
         (Tool::Pencil, Editor::Audio) => "Draw fades, or the points of an envelope",
+        // Keeps its older habits there.
+        (Tool::Pencil, Editor::Notes) => "Draw. Ctrl selects, Alt leaves the grid",
         (Tool::Pencil, _) => "Draw. Alt erases",
         (Tool::Knife, Editor::Curve | Editor::Lane) => "Add a point where the line is. Alt at every grid line",
         (Tool::Knife, _) => "Click to split. Alt splits at every grid line you drag over",

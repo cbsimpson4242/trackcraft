@@ -131,7 +131,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 73] = [
+pub const SHOWN: [(&str, Way); 75] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -312,6 +312,15 @@ pub const SHOWN: [(&str, Way); 73] = [
     ("expression for a wavetable", |a| {
         wavetable(a, tables::Face::Wave)?;
         run(a, "bench.formula")
+    }),
+    ("first steps above a tall panel", |a| {
+        a.now.session.tracks.clear();
+        a.tidy();
+        run(a, "view.edit")
+    }),
+    ("hits by their names", |a| {
+        kit(a)?;
+        run(a, "go.notes")
     }),
     ("step rows", |a| steps(a, session::notefx::Kind::Rows)),
     ("strokes", |a| steps(a, session::notefx::Kind::Strum)),

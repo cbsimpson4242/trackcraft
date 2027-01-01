@@ -176,7 +176,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     d.restore();
     d.rect(axis.x - 1., top, 1., bottom - top, 0., INK);
     if v.session.tracks.is_empty() {
-        welcome(d, v, axis.x + axis.w / 2., (lanes + bottom) / 2.);
+        welcome(d, v, axis.x + axis.w / 2., (lanes, bottom));
     } else if a.rows.is_empty() {
         let mid = (lanes + bottom) / 2.;
         d.center(
