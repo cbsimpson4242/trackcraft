@@ -73,7 +73,7 @@ impl Room {
         let Some(p) = stands else { return };
         let all = p.played(&a.now.session);
         let all: Vec<u16> = all.into_iter().map(|i| audio::track_number(&a.now.session, i)).collect();
-        wait("nobody plays them", || self.out.plays(&all));
+        wait("nobody hears of them", || self.out.told(&all));
     }
     /// Bytes from the keyboard, which nobody but its thread has seen yet.
     pub fn send(&mut self, bytes: &[u8]) {
