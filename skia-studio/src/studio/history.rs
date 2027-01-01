@@ -380,6 +380,7 @@ impl Studio {
             return None;
         }
         let old = self.now.clone();
+        let shown = old.session.seat_of(self.hosted.uid);
         let (mut r, label) = from.hand_over(to, old.clone(), count);
         // Folding is a view, not an edit, and stays as it is.
         for f in &mut r.session.folders {
@@ -388,6 +389,12 @@ impl Studio {
             }
         }
         self.now = r;
+        // Another plug-in may be in the place that the page shows, such as the
+        // same one in its other format. The page goes on with that place.
+        let s = &self.now.session;
+        if let (Some(seat), None) = (shown, s.seat_of(self.hosted.uid)) {
+            self.hosted.uid = s.plugin(seat).map_or(0, |p| p.uid());
+        }
         self.arrange_follow(&old.session);
         Some(label)
     }

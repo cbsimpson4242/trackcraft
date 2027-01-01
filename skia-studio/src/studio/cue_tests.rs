@@ -176,6 +176,8 @@ fn the_page_has_a_row_for_everything() -> Result<()> {
     assert_eq!(turn("Mix", 1)?, "55% cue");
     assert_eq!(turn("Metronome", 1)?, "Cue");
     assert_eq!(turn("Solo cues", 1)?, "On");
+    assert_eq!(turn("Late effects", 1)?, "Left out");
+    assert_eq!(turn("Late effects", -1)?, "Played");
     turn("Centre", 1)?;
     turn("Clear cues", 1)?;
     a.refresh_tools(740.);
@@ -209,17 +211,21 @@ fn where_the_cue_goes_is_kept_with_the_program() -> Result<()> {
     assert_eq!((a.phones.beat, a.phones.solo), (Beat::Main, false));
     a.beat_step(1)?;
     a.solo_cues()?;
+    a.late_step()?;
     let mut b = Studio::new(None)?;
     b.load_listening(Some(path.clone()));
     assert_eq!((b.phones.beat, b.phones.solo), (Beat::Cue, true));
+    assert!(b.phones.lean);
     // Nothing of it is in the project.
     assert!(!a.dirty());
     // Another tab goes on with the same.
     a.action(New)?;
     assert_eq!((a.phones.beat, a.phones.solo), (Beat::Cue, true));
+    assert!(a.phones.lean);
     a.solo_cues()?;
+    a.late_step()?;
     b.load_listening(Some(path.clone()));
-    assert!(!b.phones.solo);
+    assert!(!b.phones.solo && !b.phones.lean);
     // What cannot be read counts as not set.
     for bad in ["{", "[]", r#"{"outputs": 4, "metronome": "x", "solo": 3}"#] {
         std::fs::write(&path, bad)?;

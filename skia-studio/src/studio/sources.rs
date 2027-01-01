@@ -610,7 +610,7 @@ impl Studio {
             self.sources.level = 0.;
         }
         let s = &mut self.sources;
-        let Some(play) = &self.play else {
+        let Some(play) = self.handplay.sounding(&self.play) else {
             (s.sent, s.level) = (None, 0.);
             return;
         };
@@ -651,7 +651,7 @@ impl Studio {
     pub(super) fn source_meter(&self, group: &'static str) -> Tool {
         let on = self.source_hears();
         let db = 20. * self.sources.level.max(1e-9).log10();
-        let level = match (&self.sources.look, &self.play) {
+        let level = match (&self.sources.look, self.handplay.sounding(&self.play)) {
             (Some(_), Some(_)) if db > -90. => format!("{db:.0} dB"),
             (Some(_), Some(_)) => "Silent".into(),
             _ => "—".into(),

@@ -22,14 +22,24 @@
 //! comes from the rest is not added up beforehand, except for what comes first
 //! at a bus anyway, and each bus of the live part adds up its inputs in the
 //! order in which one graph would. Both parts together give, bit by bit, what
-//! the whole project gives in one.
+//! the whole project gives in one, as long as they run in the same steps: over
+//! a block that is divided, some devices round their last bit elsewhere. There
+//! are two more limits to that. Where a bus
+//! of the live part does not wait for something late in the rest (see below),
+//! its devices hear less silence ahead of the song, and a gate or an envelope
+//! on it settles from another start: within a second or so both are the same.
+//! And the notes of a live track are always made by its instrument, never taken
+//! from the audio that is stored of them. That is the same to the bit, except
+//! for notes that carry curves, which the two have always read a little apart.
 //!
 //! **Latency.** The live part never waits for a latency in the rest: that is
 //! taken from parcels further ahead instead, since there are some. What the
 //! live tracks and the buses behind them have themselves is heard: a device
-//! that looks ahead makes the track that much later under the fingers, and
-//! ways that meet again on the live side are lined up with each other as
-//! always.
+//! that looks ahead makes the track that much later under the fingers, one on a
+//! bus does so for all that goes through it, to the frame, and ways that meet
+//! again on the live side are lined up with each other as always. Who would
+//! rather do without such devices while playing can have them left out
+//! (`lean`), behind the played tracks and nowhere else.
 //!
 //! Each part keeps every delay that it had for as long as the song goes on. A
 //! rest that has to go further ahead makes nothing later in the live part.
@@ -86,12 +96,14 @@ pub(super) mod carry;
 pub(super) mod change;
 pub(super) mod front;
 pub(super) mod hands;
+mod lean;
 pub(super) mod news;
 pub(super) mod memory;
 pub(crate) mod pages;
 pub(super) mod parcel;
 pub(super) mod report;
 pub(super) mod tail;
+pub mod urgent;
 pub(super) mod worker;
 #[cfg(test)]
 mod front_tests;
@@ -103,6 +115,8 @@ mod hand_tests;
 mod reach_tests;
 #[cfg(test)]
 mod split_tests;
+#[cfg(test)]
+mod through_tests;
 #[cfg(test)]
 mod stretch_tests;
 /// Rates at which the tests here play as well, besides that of files.

@@ -697,6 +697,7 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
     }
     assert!(allowed("edit.undo") && allowed("track.duplicate") && yes.len() > 60);
     for id in [
+        "cue.late",
         "file.new",
         "file.save",
         "file.save-as",
