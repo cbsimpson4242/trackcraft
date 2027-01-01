@@ -86,6 +86,10 @@ impl Mouth {
         let total = self.0.stats.frames.load(Relaxed);
         self.0.stats.pulse.set(total, at);
     }
+    /// The card was silent for so many frames and is back.
+    pub fn miss(&mut self, frames: usize) {
+        self.0.miss(frames);
+    }
 }
 impl Output {
     fn speaker(&self) -> &Speaker {
