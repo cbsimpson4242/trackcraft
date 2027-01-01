@@ -542,7 +542,6 @@ impl Studio {
                 };
                 self.cursor = start;
                 self.play = Some(self.tape_output(&view, start, lap.is_some(), roll)?);
-                self.midi.idle_cue = None;
                 self.midi.roll.follow = true;
                 self.sync.play(self.play.as_ref().unwrap().clock());
                 self.control_play();
@@ -642,6 +641,11 @@ impl Studio {
         mut roll: Roll,
     ) -> Result<Playback> {
         roll.begin = self.meet_start(roll.intro, true);
+        self.hand_roll(&mut roll);
+        let roll = match self.hand_begin(s, (at, cycle), None, roll)? {
+            Ok(play) => return Ok(play),
+            Err(roll) => roll,
+        };
         #[cfg(test)]
         if let Some(desk) = &mut self.live.desk {
             let (play, out) = Playback::simulated_roll(s, at, cycle, RATE, None, roll)?;
@@ -690,6 +694,10 @@ impl Studio {
         }
         self.hold_on();
         Ok(())
+    }
+    /// The project as the recording that runs plays it.
+    pub(super) fn tape_heard(&self) -> Result<Session> {
+        self.pass_view(&[])
     }
     fn pass_view(&self, notes: &[(usize, Vec<Shot>)]) -> Result<Session> {
         let pass = self.tape.pass.as_ref().context("Nothing is recorded")?;
@@ -875,7 +883,7 @@ impl Studio {
     fn tape_hear(&mut self) {
         let notes = |p: &Pass| p.targets.iter().any(|t| t.input.is_none());
         if self.tape.pass.as_ref().is_some_and(notes) {
-            for (at, message, slot) in self.control_messages() {
+            for (at, message, slot, _) in self.control_messages() {
                 self.tape_midi(at, message, slot);
             }
         }

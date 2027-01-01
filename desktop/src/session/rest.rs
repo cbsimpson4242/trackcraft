@@ -365,7 +365,30 @@ impl Lane {
         };
     }
 }
+impl Lane {
+    /// Only the place of a track that another graph plays: nothing sounds here,
+    /// and its strip, its groups and its ways are as they are.
+    pub(crate) fn leave(&mut self) {
+        let routing = self.routing.clone();
+        let (bus, duck, solo) = (self.bus, self.duck, self.solo);
+        self.lie_down();
+        self.routing = routing;
+        (self.bus, self.duck, self.solo) = (bus, duck, solo);
+        self.rest = Rest {
+            track: true,
+            ..Default::default()
+        };
+    }
+}
 impl routing::Bus {
+    /// The same for a bus.
+    pub(crate) fn leave(&mut self) {
+        self.effects = Default::default();
+        self.modulation = Default::default();
+        self.sweeps.clear();
+        self.curves.clear();
+        self.off = true;
+    }
     fn wake(&mut self) {
         if !self.off {
             launcher::sweeps::wake(&mut self.sweeps);

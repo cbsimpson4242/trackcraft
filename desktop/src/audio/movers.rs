@@ -8,7 +8,7 @@
 //! somebody may read during it, and tell the lines of the settings concerned.
 //! From then on every line finds its value by itself, on whatever thread and at
 //! whatever latency it is read.
-use super::{deck::Launch, performance::Opening, *};
+use super::{live::report::Report, performance::Opening, *};
 use automation::Param;
 use session::launcher::{sweeps, Mode, Quantum, Rail};
 
@@ -73,6 +73,10 @@ pub struct Stock {
 }
 
 impl Stock {
+    /// The row that it is for, as `Rail::number` has it.
+    pub(super) fn number(&self) -> usize {
+        self.number
+    }
     pub(super) fn of(s: &Session, rail: Rail, later: bool) -> Self {
         Self {
             number: rail.number(),
@@ -211,13 +215,20 @@ impl Graph {
                 None => new.deck.catch_up(from),
             }
         }
-        // A row without automation clips any more is given back.
-        let gone = |m: &&mut Mover| self.movers.iter().all(|n| n.rail != m.rail);
+        // A row without automation clips any more is given back. One that the
+        // other part of the project plays is not.
+        let away = |rail| match rail {
+            Rail::Track(i) => self.sources.get(i).is_some_and(|s| s.away),
+            Rail::Bus(id) => self.router.as_ref().is_some_and(|r| r.gone(id)),
+        };
+        let gone = |m: &&mut Mover| {
+            !away(m.rail) && self.movers.iter().all(|n| n.rail != m.rail)
+        };
         for m in old.movers.iter_mut().filter(gone).filter(|m| m.deck.busy()) {
             m.deck.queue(None, false, m.deck.settled());
         }
     }
-    pub(super) fn open_movers(&mut self, opening: Opening, tx: &mpsc::Sender<Launch>) {
+    pub(super) fn open_movers(&mut self, opening: Opening, tx: &Report) {
         let Some((track, slot)) = opening else { return };
         let mine = |m: &&mut Mover| meant(m.rail, track) && m.deck.mode(slot).is_some();
         for m in self.movers.iter_mut().filter(mine) {
@@ -230,7 +241,7 @@ impl Graph {
         track: Option<usize>,
         slot: Option<usize>,
         stop: bool,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) {
         let after = self.now + self.delay();
         for m in self.movers.iter_mut().filter(|m| meant(m.rail, track)) {
@@ -254,7 +265,7 @@ impl Graph {
         track: usize,
         slot: usize,
         down: bool,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) -> bool {
         let mine = |m: &&mut Mover| meant(m.rail, Some(track)) && m.deck.mode(slot).is_some();
         let Some(m) = self.movers.iter_mut().find(mine) else {
@@ -289,7 +300,7 @@ impl Graph {
         row: usize,
         from: Option<u64>,
         now: bool,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) {
         let after = self.now + self.delay();
         let mut all = self.movers.iter_mut();
@@ -308,7 +319,7 @@ impl Graph {
             deck.again(from, frame);
         }
     }
-    pub(super) fn stock(&mut self, new: Stock, tx: &mpsc::Sender<Launch>) {
+    pub(super) fn stock(&mut self, new: Stock, tx: &Report) {
         let mut all = self.movers.iter_mut();
         if let Some(m) = all.find(|m| m.rail.number() == new.number) {
             m.deck.report = Some(tx.clone());

@@ -11,8 +11,8 @@ use session::launcher::Motion;
 use std::{collections::BTreeMap, time::Instant};
 
 /// How long an edit may take to get ready. What is not done by then is made
-/// while it plays.
-const PATIENCE: Duration = Duration::from_millis(40);
+/// while it plays. Without optimization everything takes many times as long.
+const PATIENCE: Duration = Duration::from_millis(if cfg!(debug_assertions) { 400 } else { 40 });
 
 /// The last transition of every track and row with automation.
 pub(super) type Heard = BTreeMap<usize, Launch>;
@@ -111,7 +111,7 @@ impl Playback {
 }
 impl Graph {
     /// Go on with them from the first frame on.
-    pub(super) fn carry_on(&mut self, c: &Carried, tx: &mpsc::Sender<Launch>) {
+    pub(super) fn carry_on(&mut self, c: &Carried, tx: &live::report::Report) {
         let old = deck::Before {
             map: &c.map,
             lap: c.lap,
@@ -136,7 +136,11 @@ impl Graph {
             let Some(s) = self.sources.get_mut(e.track) else {
                 continue;
             };
-            s.deck.report = Some(tx.clone());
+            if s.away && s.scout.is_none() {
+                continue;
+            }
+            // The other part tells what its tracks do.
+            s.deck.report = Some(tx.clone()).filter(|_| !s.away);
             s.all(&mut |s| go(&mut s.deck));
             self.copies(e.track, &mut |s| go(&mut s.deck));
         }

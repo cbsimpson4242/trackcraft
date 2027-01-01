@@ -208,33 +208,37 @@ impl Tap {
         }
     }
 }
-impl performance::Board {
-    /// Pass on what the tracks have sent in the last block.
-    pub(super) fn collect(&self, graph: &mut Graph) {
-        let now = graph.now;
-        let mut all = None;
-        let mut take = |tap: &mut Tap| {
-            tap.close(now);
-            if !tap.out.is_empty() {
-                let all = all.get_or_insert_with(|| self.midi.lock());
-                match all {
-                    Ok(all) if all.len() < MOST * 4 => {
-                        let told = |mut p: Pulse| {
-                            p.frame = self.gauge().early(p.frame);
-                            p
-                        };
-                        all.extend(tap.out.drain(..).map(told))
-                    },
-                    _ => tap.out.clear(),
-                }
-            }
-        };
-        for s in &mut graph.sources {
+impl Graph {
+    /// What the last block has for instruments outside.
+    pub(super) fn pulses(&mut self, f: &mut dyn FnMut(Pulse)) {
+        let now = self.now;
+        for s in &mut self.sources {
             s.all(&mut |s| {
-                let taps = s.external.iter_mut().chain(&mut s.outboard);
-                taps.for_each(&mut take);
+                for tap in s.external.iter_mut().chain(&mut s.outboard) {
+                    tap.close(now);
+                    tap.out.drain(..).for_each(&mut *f);
+                }
             });
         }
+    }
+}
+impl performance::Board {
+    /// A message at its frame of the project.
+    pub(super) fn told_pulse(&self, mut pulse: Pulse) -> Pulse {
+        pulse.frame = self.gauge().early(pulse.frame);
+        pulse
+    }
+    /// Pass on what the tracks have sent in the last block.
+    pub(super) fn collect(&self, graph: &mut Graph) {
+        let mut all = None;
+        graph.pulses(&mut |pulse| {
+            let all = all.get_or_insert_with(|| self.midi.lock());
+            if let Ok(all) = all {
+                if all.len() < MOST * 4 {
+                    all.push_back(self.told_pulse(pulse));
+                }
+            }
+        });
         drop(all);
         self.collect_letters(graph);
     }

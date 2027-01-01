@@ -118,6 +118,14 @@ impl Steer {
         }
         self.head = (self.head + 1) % TAPS;
     }
+    /// Frames that have to be there for the next one at a speed.
+    pub fn wants(&self, to: f64) -> usize {
+        match self.on {
+            true => self.need.max(1),
+            false if to != 0. => TAPS + 1,
+            false => 1,
+        }
+    }
     /// The next frame of every strand at a speed that is on its way to `1 + to`,
     /// and how many frames of the mix it moves on by.
     pub fn next(&mut self, to: f64, rx: &mut Consumer<Frame>, out: &mut [Frame]) -> Option<usize> {

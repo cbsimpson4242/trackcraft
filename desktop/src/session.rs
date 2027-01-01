@@ -67,6 +67,7 @@ pub mod rig;
 pub mod saving;
 pub(crate) mod sequence;
 pub mod stems;
+mod still;
 pub mod stemtypes;
 pub mod spread;
 pub mod rate;

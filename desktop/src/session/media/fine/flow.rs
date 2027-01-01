@@ -72,13 +72,15 @@ impl Flows {
             if old.is_none() || from < flow.from || from > flow.end() {
                 flow.side.iter_mut().for_each(Vec::clear);
                 flow.from = from;
-                // Nobody has heard what comes before this.
+                // Nobody has heard what comes before this. Within a clip it is
+                // made in one go with what is heard first.
                 let here = from + kernel.context() as i64 - 1;
                 let begun = plain.begun((here + 1).max(0) as u64) as i64;
-                let first = if begun + 1 >= here { begun } else { here };
-                flow.load(plain, first.max(from), &mut self.pcm)?;
-                if let Ok(first) = u64::try_from(first) {
-                    plain.cut(first);
+                if begun + 1 >= here {
+                    flow.load(plain, begun.max(from), &mut self.pcm)?;
+                    if let Ok(first) = u64::try_from(begun) {
+                        plain.cut(first);
+                    }
                 }
             }
             let gone = (from - flow.from) as usize;
@@ -138,8 +140,10 @@ impl Turn {
         self.plain.expect(at, self.rate.back(far).saturating_sub(back))
     }
     pub fn prepare(&mut self, at: u64) -> Result<()> {
-        let (at, _) = self.early(at);
-        self.plain.prepare(at)
+        let (at, back) = self.early(at);
+        // The first call asks for more than the block that is heard, so a
+        // machine for a part that begins just then would come too late.
+        self.plain.prepare_for(at, 2 * CALL as u64 + back)
     }
     /// Frames from `at` on, which are all inside. Nothing is kept.
     pub fn read_live(&mut self, mut at: u64, mut out: &mut [f32]) -> Result<()> {

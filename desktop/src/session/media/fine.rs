@@ -117,6 +117,8 @@ pub(in crate::session) struct Cache {
     /// One more than the place of each block in the file, or nothing.
     blocks: Box<[AtomicU64]>,
     file: Arc<Scratch>,
+    /// For whoever gets its frames without the file, see `audio/live/pages.rs`.
+    number: u64,
 }
 pub(in crate::session) type Caches = Mutex<Vec<Arc<Cache>>>;
 
@@ -179,6 +181,7 @@ impl Media {
             rate,
             blocks: (0..n).map(|_| AtomicU64::new(0)).collect(),
             file: Scratch::new()?,
+            number: pages::number(),
         });
         all.push(new.clone());
         Ok(new)
@@ -258,6 +261,7 @@ impl Media {
                     rate: c.rate,
                     blocks,
                     file: c.file.clone(),
+                    number: pages::number(),
                 }));
             }
         }
@@ -282,6 +286,43 @@ pub(super) struct Turn {
     flows: Option<Flows>,
 }
 impl Turn {
+    /// One that waits for what is not written yet.
+    pub fn copy(&self) -> Self {
+        Self {
+            rate: self.rate,
+            kernel: self.kernel.clone(),
+            cache: self.cache.clone(),
+            fine: self.fine.clone(),
+            plain: self.plain.copy(),
+            flows: None,
+        }
+    }
+    /// See `Reader::scout`.
+    pub fn scout(&mut self) -> Self {
+        Self {
+            plain: self.plain.scout(),
+            flows: self.flows.take(),
+            ..self.copy()
+        }
+    }
+    /// Hand over what was read from `at` on.
+    pub fn tell(&self, at: u64, all: &[f32]) {
+        pages::tell(pages::made(self.cache.number), at * 8, all);
+    }
+    /// Read what somebody has handed over.
+    pub fn read_told(&self, file: &File, mut at: u64, out: &mut [f32]) -> Result<()> {
+        let mut bytes = [0u8; 1 << 13];
+        for out in out.chunks_mut(bytes.len() / 4) {
+            let bytes = &mut bytes[..out.len() * 4];
+            let number = pages::made(self.cache.number);
+            pages::read_exact_at(file, number, bytes, at * 8)?;
+            for (x, b) in out.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                *x = f32::from_le_bytes(*b);
+            }
+            at += out.len() as u64 / 2;
+        }
+        Ok(())
+    }
     /// Whether a block needs sound that is not written yet.
     fn unwritten(&self, block: u64) -> bool {
         let (from, len) = self.kernel.span(block * BLOCK, BLOCK);

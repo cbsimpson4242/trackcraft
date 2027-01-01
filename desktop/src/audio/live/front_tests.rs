@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The live part in the callback of a device that is not there.
+use super::{split_tests::{far, Two}, *};
+use crate::{
+    audio::{automation::Param, io::desk::Desk, graph_tests::song, notes::curve_tests::{session, track}, takes::Roll, Frame, Playback, BLOCK},
+    session::{LiveMidi, Rate},
+};
+use std::time::{Duration, Instant};
+
+/// A song without what is rounded another way in steps of another length, see
+/// `split_tests`.
+fn plain(seed: u64) -> Result<Session> {
+    let mut s = song(seed)?;
+    for t in &mut s.tracks {
+        t.lane.send = 0.;
+        t.lane.curves.retain(|c| c.param != Param::Room);
+    }
+    Ok(s)
+}
+fn live(tracks: &[usize]) -> Roll {
+    Roll {
+        live: tracks.to_vec(),
+        ..Roll::default()
+    }
+}
+/// Frames of callbacks with lengths of their own.
+fn lengths(mut seed: u64) -> impl FnMut() -> usize {
+    move || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(7);
+        1 + (seed >> 40) as usize % [64, 256, 512, 1100][(seed >> 33) as usize % 4]
+    }
+}
+/// Where two of them differ first.
+fn bits_apart(a: &[Frame], b: &[Frame]) -> Option<(usize, Frame, Frame)> {
+    let bits = |f: &Frame| f.map(f32::to_bits);
+    let i = (0..a.len().min(b.len())).find(|i| bits(&a[*i]) != bits(&b[*i]))?;
+    Some((i, a[i], b[i]))
+}
+#[test]
+fn a_song_sounds_the_same_while_a_track_is_live() -> Result<()> {
+    let count = sounds_the_same(Rate::FILE, if cfg!(debug_assertions) { 2 } else { 10 })?;
+    assert!(cfg!(debug_assertions) || count > 10, "{count}");
+    Ok(())
+}
+#[test]
+fn it_sounds_the_same_at_other_rates_as_well() -> Result<()> {
+    let seeds = if cfg!(debug_assertions) { 1 } else { 6 };
+    for rate in OTHERS {
+        let count = sounds_the_same(rate, seeds)?;
+        assert!(cfg!(debug_assertions) || count > 4, "{rate:?}: {count}");
+    }
+    Ok(())
+}
+/// Plays so many songs at this rate, on a device that has it and on another
+/// one. Returns how often both were the same to the bit.
+fn sounds_the_same(chosen: Rate, seeds: u64) -> Result<usize> {
+    let mut count = 0;
+    for seed in 1..=seeds {
+        let mut s = plain(seed)?;
+        s.chosen = chosen;
+        let other = if chosen.hz() == 44_100 { 48_000 } else { 44_100 };
+        let some = seed as usize % s.tracks.len();
+        let mut same = false;
+        for rate in [chosen.hz(), other] {
+            let start = if seed.is_multiple_of(2) { 0 } else { s.end().saturating_sub(20_000) };
+            let hear = |roll: Roll| -> Result<Vec<Frame>> {
+                let (p, mut out) = Playback::simulated_roll(&s, start, false, rate, None, roll)?;
+                let (mut all, mut next) = (vec![], lengths(seed));
+                while all.len() < 40_000 && !p.done() {
+                    let n = next();
+                    out.waits(n);
+                    all.extend(out.frames(n));
+                }
+                assert_eq!(p.meter().1, 0, "seed {seed}: the queue ran dry");
+                assert_eq!(out.front().map_or(0, |f| f.missed()), 0, "seed {seed}");
+                Ok(all)
+            };
+            let (a, b) = (hear(Roll::default())?, hear(live(&[some]))?);
+            let apart = bits_apart(&a, &b);
+            if rate == chosen.hz() {
+                same = apart.is_none();
+            } else if !same {
+                continue;
+            }
+            count += usize::from(same);
+            if apart.is_some() {
+                // Voices are not to the bit what was stored of them. Then it is
+                // what the same parts give in whole blocks.
+                let mut two = Two::new(&s.at_own(), chosen.long(start), false, s.launcher.seed, &[some])?;
+                let strands = Desk::plain(&s).strands(rate);
+                let (mut own, mut buf) = (vec![], [[0.; 2]; BLOCK]);
+                while own.len() < a.len() {
+                    match two.block(&mut buf)? {
+                        0 => break,
+                        n => {
+                            strands.fold(&two.live, &mut buf[..n]);
+                            own.extend_from_slice(&buf[..n]);
+                        }
+                    }
+                }
+                assert_eq!(bits_apart(&own, &b), None, "seed {seed}, track {some}, rate {rate}");
+            }
+            let n = a.len().min(b.len());
+            // Silence may follow.
+            assert!(a[n..].iter().chain(&b[n..]).all(|f| *f == [0.; 2]), "seed {seed}");
+        }
+    }
+    Ok(count)
+}
+
+#[test]
+fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
+    let mut whole = 0;
+    for seed in 1..=if cfg!(debug_assertions) { 2 } else { 60 } {
+        let s = plain(seed)?;
+        let some = seed as usize % s.tracks.len();
+        let other = (some + 1) % s.tracks.len();
+        // What is live from the beginning, and then after so many frames.
+        type Plan = (Vec<usize>, Vec<(usize, Vec<usize>)>);
+        let hear = |(begin, then): &Plan| -> Result<Vec<Frame>> {
+            let hz = s.rate.hz();
+            let (p, mut out) = Playback::simulated_roll(&s, 0, false, hz, None, live(begin))?;
+            let (mut all, mut next) = (vec![], lengths(seed));
+            let mut then = then.iter().peekable();
+            while all.len() < 50_000 && !p.done() {
+                if let Some((_, played)) = then.next_if(|t| t.0 <= all.len()) {
+                    // With a full queue it is the same frame each time at
+                    // which the song goes over.
+                    out.settle();
+                    assert!(p.replace_live(&s, false, played)?);
+                }
+                let n = next();
+                out.waits(n);
+                all.extend(out.frames(n));
+            }
+            assert_eq!(p.meter().1, 0, "seed {seed}: the queue ran dry");
+            assert_eq!(out.front().map_or(0, |f| f.missed()), 0, "seed {seed}");
+            Ok(all)
+        };
+        let before = hear(&(vec![], vec![]))?;
+        let plans: [Plan; 3] = [
+            (vec![], vec![(9_000, vec![some])]),
+            (vec![some], vec![(9_000, vec![some])]),
+            (vec![], vec![(5_000, vec![some]), (20_000, vec![other])]),
+        ];
+        for plan in &plans {
+            // Some of what these songs hold begins anew in a graph that takes
+            // over at such a moment. That says nothing about parts.
+            let same = plan.1.iter().map(|t| (t.0, vec![])).collect();
+            let plain = hear(&(vec![], same))?;
+            if far(&before, &plain) > 1e-3 {
+                continue;
+            }
+            whole += 1;
+            let b = hear(plan)?;
+            let most = far(&plain, &b);
+            // A track that goes over from its stored sound to voices, or from
+            // one set of them to the next, fades within a block. The others
+            // are as if nothing had been.
+            assert!(most < 5e-3, "seed {seed}, {plan:?}: {most}");
+        }
+    }
+    println!("{whole} changes leave no trace");
+    assert!(cfg!(debug_assertions) || whole > 10);
+    Ok(())
+}
+
+/// One track that an instrument of the program can play, with no notes.
+fn silent(name: &str) -> Result<Session> {
+    let mut s = session(track(name, Default::default())?);
+    let mut seq = s.tracks[0].sequence()?;
+    seq.notes.clear();
+    let bank = s.tracks[0].bank.clone();
+    s.reinstrument(0, seq, bank)?;
+    Ok(s)
+}
+#[test]
+fn a_key_is_heard_one_block_of_the_device_later() -> Result<()> {
+    let s = silent("Polysynth")?;
+    let id = super::board::number(&s, 0);
+    for block in [32usize, 64, 256, 1024] {
+        let (p, mut out) = Playback::simulated_roll(&s, 0, false, s.rate.hz(), None, live(&[0]))?;
+        let (began, rate) = (Instant::now(), s.rate.f64());
+        let moment = |frame: usize| began + Duration::from_secs_f64(frame as f64 / rate);
+        let mut all: Vec<f32> = vec![];
+        let struck = 20 * block + block / 3;
+        for k in 0..60 {
+            let at = k * block;
+            // The callback comes at the beginning of each block, and the key
+            // somewhere within the one before.
+            if (at..at + block).contains(&(struck + block)) {
+                let on = LiveMidi::On {
+                    channel: 0,
+                    key: 60,
+                    velocity: 100,
+                };
+                assert!(p.strike(id, on, moment(struck)));
+            }
+            out.waits(block);
+            let mut data = vec![0f32; block * 2];
+            let asked = memory::asked();
+            out.fill_at(&mut data, moment(at));
+            assert_eq!(memory::asked(), asked, "the callback asked for memory");
+            all.extend(data.chunks_exact(2).map(|f| f[0]));
+        }
+        let first = all.iter().position(|x| *x != 0.);
+        let first = first.expect("nothing was heard");
+        let late = first - struck;
+        assert!((block..=block + 8).contains(&late), "{late} frames for {block}");
+    }
+    Ok(())
+}

@@ -293,6 +293,10 @@ impl Guide {
         self.crew.spare.succeed(&mut next.crew.spare);
         self.crew.rests.fill((f32::NAN, 0.));
     }
+    /// The host's clock is so far ahead of the performance from now on.
+    pub fn move_to(&mut self, ahead: i64) {
+        self.crew.ahead = ahead;
+    }
     /// Frames that are played next begin here on the host's clock. The program
     /// may have been turned since.
     pub fn place(&mut self, clock: u64, program: &Program) {
