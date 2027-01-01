@@ -250,7 +250,7 @@ As in templates, nothing about this machine is kept: an input is connected again
 title: Project page
 see: page.tabs, page.templates, page.session, page.settings
 Notes about the piece, its files on disk, templates, and the ways back to an earlier state.
-“Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away. Plug-ins themselves cannot be collected; the page names those that the project needs.
+“Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away; the project stays in its own. Plug-ins themselves cannot be collected; the page names those that the project needs.
 A template is a project to start new ones from, with its tracks, devices and routing; the [page.templates|templates page] shows them all. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
 Undo reaches back up to 1000 steps, and the history lists them with their names.
 ## The sample rate

@@ -6,6 +6,7 @@ use crate::{
     audio::{
         automation::{self as auto, Layer, Owner, Param},
         io::card_tests::card,
+        sound::Kind,
     },
     display::outgoing::desk_tests::{Run, Sway, Xvfb},
     session::{create, Session, RATE},
@@ -192,6 +193,47 @@ fn a_first_launch(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     let loudest = second.iter().fold(0f32, |m, x| m.max(x.abs()));
     assert!((0.05..0.2).contains(&loudest), "{loudest}");
 }
+/// A device with another one around it: kept in the library, moved by a
+/// modulator, put in again from the library, and the whole given away.
+fn a_first_device(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    press(&["ctrl+shift+1", "Insert", "s", "a", "t", "u", "r", "Return"]);
+    app.until("STATUS Add Saturator");
+    press(&["ctrl+g", "c", "h", "a", "i", "n", "Return"]);
+    app.until("STATUS Wrap in Chain");
+    press(&["Right", "Return", "ctrl+shift+k", "ctrl+a", "h", "o", "t", "Return"]);
+    app.until("STATUS hot saved");
+    press(&["shift+u"]);
+    app.until("STATUS LFO 1 added");
+    press(&["u", "Tab", "Up", "Up", "Escape"]);
+    app.until("STATUS Done assigning");
+    press(&["ctrl+shift+j", "b", "r", "o", "k", "e", "n", "Return"]);
+    app.until("STATUS Broken on");
+    app.until("STEPS 6");
+    press(&["ctrl+shift+l", "Return"]);
+    app.until("STATUS Collected and checked");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let chain = &s.tracks[0].lane.sound.modules;
+    assert_eq!((chain.len(), chain[0].kind), (1, Kind::Chain));
+    let inside = &chain[0].chains[0];
+    assert_eq!((inside.len(), inside[0].kind), (1, Kind::Saturator));
+    // The preset came with its settings, and the LFO still moves the device.
+    let drive = Kind::Saturator.specs().iter().position(|x| x.name == "Drive");
+    assert_eq!(inside[0].params[drive.unwrap()], 36.);
+    let moved = &s.tracks[0].lane.modulation.list[0].routes;
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    let files = home.join("Music/TrackCraft/Skia");
+    let given = Session::open(&files.join("mix collected.tcs")).unwrap();
+    assert!(given.tracks[0].lane == s.tracks[0].lane);
+    as_exported(home, &s);
+}
+
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
     let track = create("Tone".into(), |w| {
@@ -230,7 +272,12 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             "Return" => 28,
             "Up" => 103,
             "Down" => 108,
+            "1" => 2,
             "2" => 3,
+            "Escape" => 1,
+            "Tab" => 15,
+            "Right" => 106,
+            "Insert" => 110,
             "space" => 57,
             "F10" => 68,
             _ => {
@@ -327,4 +374,23 @@ fn a_slot_is_launched_and_printed_on_wayland() {
     let (home, mut hand) = (home.path(), hand(&mut w));
     let app = on_wayland(&w, home, Some(&tone(home)));
     a_first_launch(home, app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_device_is_kept_moved_and_replaced_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let app = on_x(&x, home.path(), Some(&tone(home.path())));
+    a_first_device(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_device_is_kept_moved_and_replaced_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&tone(home.path())));
+    a_first_device(home.path(), app, |keys| by_hand(&mut hand, keys));
 }

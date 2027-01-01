@@ -317,7 +317,12 @@ impl Studio {
                 }
                 self.status = format!("Saved   •   {}", w.path.display());
             }
-            Purpose::Collected => {}
+            // The file to give away. What goes on belongs in the project's own.
+            Purpose::Collected if self.file.is_some() => {
+                self.remember(&w.path);
+                return if again { self.save() } else { Ok(()) };
+            }
+            Purpose::Collected => self.title = projects::stem(&w.path),
         }
         self.keep.disk = w.stamp.or_else(|| Stamp::of(&w.path));
         self.saved = w.id;
