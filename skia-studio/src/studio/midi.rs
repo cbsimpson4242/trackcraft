@@ -1605,6 +1605,11 @@ impl Studio {
         if self.play.is_some() {
             self.midi.roll.chase(self.prefs.set.follow);
         }
+        if self.midi.roll.seek > 0 {
+            self.midi.roll.seek -= 1;
+            let grid = self.roll_grid();
+            self.midi.roll.bring(false, grid);
+        }
         self.tools_tick();
         self.behind_tick();
         let now = Instant::now();

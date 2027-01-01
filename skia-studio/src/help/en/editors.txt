@@ -258,7 +258,7 @@ On the keyboard there is a note cursor. The arrows move it, <notes.insert> write
 title: Velocities of notes
 see: page.piano, page.note-tools, page.instruments
 The bars below the piano roll show how hard each note is played, from 1 to 127. What that changes is up to the instrument: usually the level, often the brightness as well.
-Drag a bar up or down. Drag across several bars to draw a ramp, or by hand with the velocity brush of the note tools. With notes selected, only those follow. The release lane shows how fast keys come up; not every instrument listens to that.
+Drag a bar up or down. Drag across several bars to draw a ramp, or by hand with the velocity brush of the note tools. With several notes selected, only those follow. The release lane shows how fast keys come up; not every instrument listens to that.
 ! notes.louder notes.softer notes.louder-fine notes.softer-fine notes.ramp
 
 # page.expression
@@ -352,7 +352,7 @@ Click a step to turn it on or off, and draw across a row to do so with many. Dra
 The effect [notefx.Strum|Strum] has one row, and its steps are strokes. An arrow shows the way of the hand, a cross a damped stroke and a dash a rest. The lines below show which strings it meets. A click or <rows.toggle> goes on to the next kind, and “Value” shows velocity, speed or strings instead.
 “Pattern” takes a finished one to begin from. Any change of a stroke turns the pattern on, and “Use pattern” turns it off again.
 ## Keep it as a clip
-“Write to a clip” makes the notes that you hear into a clip, from the bar at the playhead on and as long as “Bars to write” says. It takes the place of what the track has there. The effect and those before it are turned off, so that nothing plays twice; turn them on again to go on with the rows. Where the track has no clip, the rows play as if C4 were held.
+“Write to a clip” makes the notes that you hear into a clip, from the bar at the playhead on and as long as “Bars to write” says. It takes the place of what the track has there. Where a clip lies there already, its notes go through the rows, and behind its end the new clip is empty. The effect and those before it are turned off, so that nothing plays twice; turn them on again to go on with the rows. Where the track has no clip, the rows play as if C4 were held.
 While an automation curve or a modulator is chosen for a step, it moves the value that the page shows at that moment.
 ! rows.*
 
@@ -368,7 +368,7 @@ The loop length is the number of passes after which the pattern of played and sk
 title: Groove
 see: page.operators, page.note-tools, page.time, page.automation, page.random-ranges
 Shuffle and accents for the whole project. Notes are played later or louder than they are written, and the notes in the piano roll stay straight.
-The amount says how late every second step lands, and “Step” how large the steps are. Accents raise single steps in regular distances. A track or a clip can stay out of the groove.
+The amount says how late every second step lands, and “Step” how large the steps are. Accents come in regular distances: a note on one is louder, a note halfway to the next is softer by as much, and in between it goes smoothly from one to the other. A track or a clip can stay out of the groove.
 ## Along the song
 The two amounts, both step sizes and the phase of the accents are settings of the song with automation lanes. Give one of them the focus and press <go.automate>, or choose it among the lanes of the master. While an automation curve moves one, the page shows where it is now, and the guide lines in the piano roll follow.
 Notes move in pairs of steps, so a new amount counts from the next pair on and a new size from the next half bar on. A change that lies on a beat is heard with the note on that beat. Accents change at once.

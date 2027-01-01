@@ -57,11 +57,21 @@ pub(super) fn content(
     for c in &parts {
         let l = b.l.max(axis.at(c.start as f64) + 1.);
         let r = b.r.min(axis.at(c.end().min(end) as f64) - 1.);
-        waveform(d, axis, t, c, (l, r), b.y, b.h, wave, score.is_some());
+        // What is stored beside notes is the sound of the instruments of the
+        // program. It says nothing of a track that something else plays.
+        if score.is_none() || !elsewhere(t) {
+            waveform(d, axis, t, c, (l, r), b.y, b.h, wave, score.is_some());
+        }
         if let Some(score) = score {
             notes(d, axis, (c, end), score, b);
         }
     }
+}
+/// Whether a plug-in, a container or gear plays the notes of a track, or
+/// nothing does.
+fn elsewhere(t: &Track) -> bool {
+    let l = &t.lane;
+    l.instrument().is_some() || l.rigged().is_some() || l.midi.output.is_some() || l.mute_keys()
 }
 /// The wave of a clip alone, behind something else.
 pub(super) fn ghost(

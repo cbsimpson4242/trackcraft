@@ -1201,12 +1201,20 @@ impl Axis {
     }
 }
 
-/// First steps for an empty session, over the lanes.
-fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
-    let (w, h) = (392., 164.);
-    let (x, y) = (cx - w / 2., cy - h / 2.);
+/// First steps for an empty session, over the lanes. Under a tall panel its
+/// lines move closer together, and then the title goes.
+fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, (top, bottom): (f32, f32)) {
+    let room = (bottom - top - 4.).min(164.);
+    let titled = room >= 102.;
+    let head = if titled { (room * 0.27).round() } else { 2. };
+    let line = ((room - head) / 3.).floor().min(36.);
+    let tall = (line - 4.).min(32.);
+    let (w, h) = (392., head + line * 3. + if room < 164. { 2. } else { 12. });
+    let (x, y) = (cx - w / 2., d.py((top + bottom - h) / 2.));
     d.bezel(x, y, w, h, 6., EDGE, PANEL);
-    d.bold(x + 18., y + 24., 14., "Add your first track", TEXT);
+    if titled {
+        d.bold(x + 18., y + head * 0.55, 14., "Add your first track", TEXT);
+    }
     let midi = Action::Tab(Tab::Tools(MIDI));
     let notes = match key_of(v, Action::Tab(Tab::Notes)) {
         k if k.is_empty() => "Open MIDI tools, then Notes".into(),
@@ -1229,17 +1237,19 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
     .enumerate()
     {
         let keys = key_of(v, a);
-        let ry = y + 44. + n as f32 * 36.;
+        let ry = y + head + n as f32 * line;
+        let mid = ry + tall / 2.;
         if let Some(a) = action {
             let hot = heat(v, a);
-            d.rect(x + 10., ry, w - 20., 32., 4., mix(RAISED, FAINT, hot * 0.6));
-            icon(d, Action::Next, x + w - 24., ry + 16., MID);
-            d.hit(a, x + 10., ry, w - 20., 32.);
+            d.rect(x + 10., ry, w - 20., tall, 4., mix(RAISED, FAINT, hot * 0.6));
+            icon(d, Action::Next, x + w - 24., mid, MID);
+            d.hit(a, x + 10., ry, w - 20., tall);
         }
-        d.bezel(x + 18., ry + 6., 52., 20., 3., FAINT, WELL);
+        let cap = (tall - 2.).min(20.);
+        d.bezel(x + 18., mid - cap / 2., 52., cap, 3., FAINT, WELL);
         let keys = fit(d, &keys, 11., 48.);
-        d.center(x + 44., ry + 16., 11., &keys, TEXT);
-        d.text(x + 84., ry + 16., 12., &label, TEXT);
+        d.center(x + 44., mid, 11., &keys, TEXT);
+        d.text(x + 84., mid, 12., &label, TEXT);
     }
 }
 
