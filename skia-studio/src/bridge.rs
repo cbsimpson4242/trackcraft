@@ -150,6 +150,8 @@ pub struct View<'a> {
     pub settings: &'a crate::studio::settings::Settings,
     /// Audio devices in use, output and input. None is the default one.
     pub devices: [Option<&'a str>; 2],
+    /// The rate of the device, where that is another than that of the project.
+    pub converted: Option<u32>,
     pub tabs: Vec<projects::Label>,
     pub sheet: Option<Sheet>,
     pub live: &'a launch::Live,

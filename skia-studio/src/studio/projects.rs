@@ -23,6 +23,9 @@ use std::{
     },
 };
 
+#[path = "projects/rate.rs"]
+mod rate;
+
 pub const MOST_TABS: usize = 16;
 const RECENT: usize = 20;
 /// Recent projects that have a row on the project page.
@@ -360,7 +363,9 @@ impl Studio {
         next.out.page = false;
         next.desk.help.manual = None;
         next.panel.io = self.panel.io.clone();
-        next.panel.output_rate = self.panel.output_rate;
+        // A device that follows the project is asked again for another rate.
+        let paced = next.now.session.chosen == self.now.session.chosen;
+        next.panel.output_rate = self.panel.output_rate.filter(|_| paced);
         next.panel.listen = self.panel.listen;
         next.midi.take_over(&mut self.midi);
         next.hands.take_over(&self.hands);
@@ -1277,6 +1282,12 @@ impl Studio {
                 self.shelf.closed.len(),
                 false,
             ),
+            tool(
+                "Sound",
+                "Sample rate",
+                crate::audio::khz(self.now.session.chosen.hz()),
+                self.now.session.chosen != session::Rate::FILE,
+            ),
         ]
         .into_iter()
         .chain(s.recent.iter().take(SHOWN).map(|p| {
@@ -1328,9 +1339,10 @@ impl Studio {
             13 => self.show_list(Scope::Versions),
             14 => self.snapshot(),
             15 => self.tab_reopen(),
+            16 => self.project_rate_step(d),
             _ => {
                 let recent = &self.shelf.settings.recent;
-                let path = recent.get(k - 16).context("This list has changed")?.clone();
+                let path = recent.get(k - 17).context("This list has changed")?.clone();
                 if d < 0 {
                     self.forget_recent(&path);
                     self.status = format!("{} is off the list. The file stays", stem(&path));

@@ -120,7 +120,7 @@ fn read(text: &str) -> Result<Option<Scheme>> {
 impl Studio {
     /// The settings with the part of the song that was chosen.
     fn mastering_settled(&self) -> Result<super::Settings> {
-        let mut s = self.mastering.settings;
+        let mut s = self.mastering_settings();
         let len = self.now.session.end();
         let part = match s.which {
             Which::Loop => self.arrange.cycle.or(Some((0, len))),

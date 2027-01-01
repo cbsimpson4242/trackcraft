@@ -2785,7 +2785,14 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     // What fader moves do, while they are written.
     let (state, color) = match v.auto.mode {
         _ if v.piano.on => ("Letters play notes, Esc ends".to_string(), HOT),
-        0 => ("48 kHz stereo".to_string(), DIM),
+        0 => {
+            let own = v.session.chosen.hz();
+            let own = crate::audio::khz(own);
+            match v.converted {
+                None => (format!("{own} stereo"), DIM),
+                Some(rate) => (format!("{own}, device {}", crate::audio::khz(rate)), DIM),
+            }
+        }
         n => {
             let what = if v.auto.writing { "writing" } else { "armed" };
             (format!("{} {what}", curve::MODES[n]), HOT)

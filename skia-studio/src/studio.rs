@@ -570,6 +570,7 @@ impl Studio {
             piano: &self.playing,
             settings: &self.prefs.set,
             tabs: self.tabs(),
+            converted: self.converted(),
             devices: [false, true].map(|input| Some(self.device_title(input))),
             sheet: self.sheet(),
             live: &self.live,
@@ -779,7 +780,10 @@ impl Studio {
         // Plug-ins get their settings in any case.
         let hosted = self.hosted_follow();
         let whole = self.arrange.lanes_of.alone.is_none();
-        if whole && (hosted || self.live_sync()? || self.sound_sync()) {
+        // At another rate everything is made anew.
+        let base = self.live.base.as_ref();
+        let paced = base.is_none_or(|b| b.chosen == self.now.session.chosen);
+        if whole && paced && (hosted || self.live_sync()? || self.sound_sync()) {
             return Ok(());
         }
         if let Some(p) = &self.play {
