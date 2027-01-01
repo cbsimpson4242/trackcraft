@@ -56,6 +56,13 @@ impl Ground for Long {
         key.extend(self.views[0].key());
         key
     }
+    fn size(&self) -> usize {
+        match &self.wave {
+            Wave::Memory(x) => size_of_val::<[f32]>(x),
+            // The system takes back what it has read of it whenever it has to.
+            Wave::File(_) => 0,
+        }
+    }
 }
 
 /// The tempos that notes can begin at, in order.

@@ -20,6 +20,10 @@ use super::{
 };
 use std::sync::{Mutex, Weak};
 
+#[cfg(test)]
+#[path = "voice_tests.rs"]
+mod tests;
+
 /// A recording in memory as an instrument plays it: turned round, or with its
 /// loop written out one round after the other.
 pub(crate) trait Ground: Send + Sync {
@@ -28,6 +32,8 @@ pub(crate) trait Ground: Send + Sync {
     fn read(&self, left: bool, from: i64, out: &mut [f32]);
     /// Different for all that are there at the same time.
     fn key(&self) -> Vec<i64>;
+    /// Bytes that it keeps in memory.
+    fn size(&self) -> usize;
 }
 /// What is to be made of it. Places are frames of the recording as it is heard.
 #[derive(Clone, Debug, PartialEq)]
@@ -166,8 +172,40 @@ pub(crate) struct Kit {
     /// What each of them begins with, where a note could not wait for it.
     heads: Vec<Vec<f32>>,
 }
-type Kept = Mutex<Vec<(Vec<i64>, Spec, Weak<Kit>)>>;
-static KITS: Kept = Mutex::new(vec![]);
+/// The kits that there are. Those that were asked for last stay a while after
+/// nothing plays them any more: a song that is stopped and played again, or
+/// written to a file, would have to wait for all of them otherwise.
+struct Shelf {
+    all: Vec<(Vec<i64>, Spec, Weak<Kit>)>,
+    /// With their size, the last one at the end.
+    last: Vec<(usize, Arc<Kit>)>,
+}
+/// Bytes of kits that nothing may be playing.
+const SHELF: usize = 128 << 20;
+static KITS: Mutex<Shelf> = Mutex::new(Shelf {
+    all: vec![],
+    last: vec![],
+});
+impl Shelf {
+    fn find(&mut self, key: &[i64], spec: &Spec) -> Option<Arc<Kit>> {
+        self.all.retain(|k| k.2.strong_count() > 0);
+        let mut all = self.all.iter().filter(|k| k.0 == key && k.1 == *spec);
+        all.find_map(|k| k.2.upgrade())
+    }
+    /// Keep it in front of the others, and give back what has no room.
+    fn keep(&mut self, kit: &Arc<Kit>, most: usize) -> Vec<(usize, Arc<Kit>)> {
+        self.last.retain(|k| !Arc::ptr_eq(&k.1, kit));
+        self.last.push((kit.size(), kit.clone()));
+        let mut room = most;
+        let fits = |k: &&(usize, Arc<Kit>)| {
+            let some = k.0 <= room;
+            room = room.saturating_sub(k.0);
+            some
+        };
+        let stay = self.last.iter().rev().take_while(fits).count();
+        self.last.drain(..self.last.len() - stay).collect()
+    }
+}
 
 impl Kit {
     /// What is there already is used again, so that an edit of something else
@@ -175,17 +213,27 @@ impl Kit {
     pub fn of(ground: Arc<dyn Ground>, spec: Spec) -> Result<Arc<Self>> {
         let key = ground.key();
         let lock = || KITS.lock().unwrap_or_else(|e| e.into_inner());
-        {
-            let mut all = lock();
-            all.retain(|k| k.2.strong_count() > 0);
-            let mut all = all.iter().filter(|k| k.0 == key && k.1 == spec);
-            if let Some(kit) = all.find_map(|k| k.2.upgrade()) {
-                return Ok(kit);
+        let there = lock().find(&key, &spec);
+        let kit = match there {
+            Some(kit) => kit,
+            None => {
+                let kit = Arc::new(Self::new(ground, spec)?.begun()?);
+                let weak = Arc::downgrade(&kit);
+                lock().all.push((key, kit.spec.clone(), weak));
+                kit
             }
-        }
-        let kit = Arc::new(Self::new(ground, spec)?.begun()?);
-        lock().push((key, kit.spec.clone(), Arc::downgrade(&kit)));
+        };
+        // What goes is let go of without holding up others.
+        let gone = lock().keep(&kit, SHELF);
+        drop(gone);
         Ok(kit)
+    }
+    /// About the memory that it takes, with its recording.
+    fn size(&self) -> usize {
+        let parts: usize = self.scores().map(|s| s.parts.len()).sum();
+        let heads: usize = self.heads.iter().map(Vec::len).sum();
+        let tunes = self.tunes.len() * size_of::<Tune>() + parts * size_of::<Part>();
+        self.ground.size() + tunes + heads * size_of::<f32>()
     }
     fn new(ground: Arc<dyn Ground>, mut spec: Spec) -> Result<Self> {
         let (a, b) = spec.way;
