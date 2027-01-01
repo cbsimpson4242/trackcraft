@@ -1439,6 +1439,7 @@ impl Router {
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
                 if a.0 != b.0 {
                     a.1.follow_pads(&mut b.1);
+                    a.1.keep_rounds(&mut b.1);
                 } else {
                     a.1.resume(&mut b.1);
                     // The rack that goes on still speaks to the old followers.

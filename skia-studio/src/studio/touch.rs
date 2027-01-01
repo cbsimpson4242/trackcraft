@@ -27,6 +27,9 @@ mod glass;
 pub use glass::Glass;
 #[path = "touch/grips.rs"]
 mod grips;
+#[cfg(test)]
+#[path = "touch/bank_tests.rs"]
+mod bank_tests;
 #[path = "touch/held.rs"]
 pub mod held;
 #[path = "touch/ink.rs"]

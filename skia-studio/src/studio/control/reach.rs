@@ -46,7 +46,8 @@ pub struct Cursor {
     seen: Option<usize>,
     pub grid: (usize, usize),
     pub extent: (usize, usize),
-    drums: usize,
+    /// The pad that it has asked to begin with, and the bank that was shown.
+    drums: Option<(usize, usize)>,
     /// The window that pages open in, from 1. 0 is wherever the program likes.
     window: usize,
     /// Settings that a hand is on.
@@ -84,7 +85,7 @@ impl Default for Cursor {
             seen: None,
             grid: (0, 0),
             extent: (BANK, BANK),
-            drums: 0,
+            drums: None,
             window: 0,
             touched: vec![],
             down: vec![],
@@ -958,12 +959,17 @@ impl<'a> Reach<'a> {
         (p.kind == Plays::Drums).then_some(p)
     }
     fn drum_key(&self, at: &[Index]) -> Told<Option<(usize, u8)>> {
-        let i = self.c.drums + Self::nth(at, 0)?;
-        let base = self.drum().map(|p| p.base() as usize);
-        let key = base.map(|b| b + i).filter(|k| *k < 128);
-        Ok(key
-            .filter(|_| i < audio::instruments::PADS)
-            .map(|k| (i, k as u8)))
+        let i = self.first_pad() + Self::nth(at, 0)?;
+        let there = self.drum().filter(|_| i < audio::instruments::PADS);
+        Ok(there.map(|p| (i, p.key_of(i))))
+    }
+    /// The pad that the first one of a controller stands for.
+    fn first_pad(&self) -> usize {
+        let bank = self.a.pad_bank().unwrap_or(0);
+        match self.c.drums {
+            Some((first, then)) if then == bank => first,
+            _ => bank * 16,
+        }
     }
     fn note(&mut self, m: LiveMidi) {
         if self.notes.len() < 1024 {
@@ -1204,7 +1210,7 @@ impl World for Reach<'_> {
             }
             Spot::ColumnBusy => a.live.holds(self.c.grid.0 + Self::nth(at, 0)?).into(),
             Spot::Drums => self.drum().is_some().into(),
-            Spot::DrumFirst => (self.c.drums + 1).into(),
+            Spot::DrumFirst => (self.first_pad() + 1).into(),
             Spot::DrumName => {
                 let key = self.drum_key(at)?;
                 let name = key.and_then(|(i, _)| self.drum()?.pad_name(i));
@@ -1489,7 +1495,8 @@ impl World for Reach<'_> {
             }
             Spot::DrumFirst => {
                 let most = audio::instruments::PADS;
-                self.c.drums = place.min(most - 1);
+                let bank = self.a.pad_bank().unwrap_or(0);
+                self.c.drums = Some((place.min(most - 1), bank));
             }
             Spot::DrumHit => {
                 let v = number(v)?;

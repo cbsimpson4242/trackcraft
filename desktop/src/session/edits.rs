@@ -332,25 +332,11 @@ impl Session {
     /// A drum machine track with one pad per slice, and notes that replay the
     /// clip through a copy of the track's devices. Its clip keeps the automation
     /// of what both tracks have: gain and pan ahead of the devices, and those.
-    /// The rest stays with the original. More slices than the drum machine has
-    /// pads go to the sampler, a key each.
+    /// The rest stays with the original.
     pub fn slice_pads(&self, track: usize, clip: usize, cuts: &[u64]) -> Result<Track> {
         let slices = self.slices(track, clip, cuts)?;
-        let count = slices.edges.len() - 1;
-        let mut patch = if count <= instruments::PADS {
-            Patch::new(Kind::Drums)
-        } else {
-            Patch::new(Kind::Sampler).with(&[
-                ("play.level", 0.),
-                ("filter.cutoff", 20_000.),
-                ("filter.track", 0.),
-                ("filter.envelope", 0.),
-                ("filter.resonance", 0.),
-                ("amp_env.attack", 0.),
-                ("amp_env.velocity", 100.),
-                ("voice.count", 64.),
-            ])
-        };
+        let mut patch = Patch::new(Kind::Drums);
+        patch.set("kit.base", slices.root.into());
         let mut bank = vec![];
         for (i, w) in slices.edges.windows(2).enumerate() {
             let (from, to) = (w[0], (w[1] + SEAM).min(slices.len));
@@ -367,27 +353,14 @@ impl Session {
                 }
             }
             part.resize(part.len() + 2 * SEAM as usize, 0.);
-            let name = format!("Slice {}", i + 1);
-            if patch.kind == Kind::Drums {
-                for (k, value) in [(0, instruments::SAMPLE as f32), (2, 10_000.), (4, 0.)] {
-                    patch.put(instruments::pad_place(i, k), value);
-                }
-                let sample = Some(i as u16);
-                *patch.pad_mut(i) = Pad {
-                    name,
-                    sample,
-                    ..Pad::default()
-                };
-            } else {
-                let key = slices.root + i as u8;
-                let frames = part.len() as u64 / 2;
-                patch.zones.push(Zone {
-                    low: key,
-                    high: key,
-                    once: true,
-                    ..Zone::new(name, i as u16, frames, key)
-                });
+            for (k, value) in [(0, instruments::SAMPLE as f32), (2, 10_000.), (4, 0.)] {
+                patch.put(instruments::pad_place(i, k), value);
             }
+            *patch.pad_mut(i) = Pad {
+                name: format!("Slice {}", i + 1),
+                sample: Some(i as u16),
+                ..Pad::default()
+            };
             bank.push(bank::keep(&part)?);
         }
         let mut seq = slices.seq.clone();

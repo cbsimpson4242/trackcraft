@@ -140,6 +140,28 @@ fn automation_in_slots_is_handed_over() -> Result<()> {
     Ok(())
 }
 
+/// A delay with devices in its loop acts on all stems together, so that it
+/// repeats and limits them as it did.
+#[test]
+fn a_loop_with_devices_goes_to_the_folder_whole() -> Result<()> {
+    let mut old = plain()?;
+    let mut delay = Module::new(Kind::PingPong);
+    (delay.params[1], delay.params[2]) = (90., 0.);
+    *delay.room(0).unwrap() = vec![Module::new(Kind::Saturator), Module::new(Kind::Eq)];
+    let l = &mut old.tracks[0].lane;
+    l.sound.enabled = true;
+    l.sound.insert(None, delay)?;
+    let new = run(&old, What::Clips(vec![(0, 0)]))?;
+    let bus = new.routing.bus(new.folders[0].bus).unwrap();
+    let have = &bus.effects.modules;
+    let want = &old.tracks[0].lane.sound.modules[0];
+    assert_eq!(have.len(), 1);
+    assert_eq!((&have[0].params, have[0].chains[0].len()), (&want.params, 2));
+    assert!(new.tracks[1..5].iter().all(|t| t.lane.sound.is_empty()));
+    near(&render(&new)?, &render(&old)?, 2e-5);
+    Ok(())
+}
+
 #[test]
 fn stems_go_below_their_source_in_a_folder_of_its_name() -> Result<()> {
     let old = plain()?;
