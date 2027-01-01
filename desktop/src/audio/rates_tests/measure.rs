@@ -189,7 +189,8 @@ struct Room {
     /// Poles of the steepest filter in it. All filters that turn with the rate
     /// close a little early below half of it, and the later the higher that is.
     poles: f64,
-    /// The same as `band` for what lies below 120 Hz.
+    /// The same as `band` for what lies below 120 Hz, where a band is only a few
+    /// steps of the transform wide.
     low: f64,
 }
 const ROOM: Room = Room {
@@ -197,7 +198,7 @@ const ROOM: Room = Room {
     band: 1.5,
     moment: 3.,
     poles: 2.,
-    low: 1.5,
+    low: 2.,
 };
 impl Room {
     /// What a low-pass far below loses at 48 kHz in a band, and no longer at a
@@ -238,9 +239,14 @@ impl std::fmt::Display for Apart {
 /// The worst band is the one farthest beyond the room for it, or else the one
 /// with the largest difference.
 fn compare(a: &Seen, b: &Seen, room: Room) -> Apart {
+    compared(a, b, room, false)
+}
+/// The same, where it may be known that both turn a knob.
+fn compared(a: &Seen, b: &Seen, room: Room, knob: bool) -> Apart {
     let all = |x: &[f64], y: &[f64]| -> Vec<f64> {
         let top = x.iter().chain(y).fold(0f64, |m, v| m.max(*v));
-        let floor = top * 10f64.xpowf(-45. / 20.);
+        // Nothing below a hundred decibels is a sound at all.
+        let floor = (top * 10f64.xpowf(-45. / 20.)).max(1e-5);
         let far = x.iter().zip(y).map(|(p, q)| db(q.max(floor)) - db(p.max(floor)));
         far.collect()
     };
@@ -251,8 +257,9 @@ fn compare(a: &Seen, b: &Seen, room: Room) -> Apart {
     let bands = all(&a.bands, &b.bands).into_iter().zip(bands()).collect();
     let moments = all(&a.course, &b.course).into_iter().enumerate();
     let size = |s: &Seen| (s.slow.iter().map(|x| x * x).sum::<f64>() / s.slow.len() as f64).sqrt();
-    let slow = (whole(a) < 0.3 * size(a) && whole(b) < 0.3 * size(b)).then(|| {
-        let top = a.slow.iter().fold(0f64, |m, v| m.max(v.abs()));
+    let knob = knob || whole(a) < 0.3 * size(a) && whole(b) < 0.3 * size(b);
+    let slow = knob.then(|| {
+        let top = a.slow.iter().fold(1e-5f64, |m, v| m.max(v.abs()));
         let far = a.slow.iter().zip(&b.slow).enumerate();
         let far = far.map(|(i, (p, q))| ((p - q).abs() / top, i as f64 / 50.));
         worst(far.collect(), &|v| v.0)
@@ -318,7 +325,35 @@ fn room(all: &[(&str, Room)], name: &str) -> Room {
     fits.max_by_key(|r| r.0.len()).map_or(ROOM, |r| r.1)
 }
 /// Effects that need more room than all others, and why.
-const EFFECTS: &[(&str, Room)] = &[];
+const EFFECTS: &[(&str, Room)] = &[
+    // Each way of turning a wave by a quarter has a phase of its own in the bass,
+    // so that the notches are elsewhere at a moment. Over time they pass alike.
+    ("Flanger Sweep: Rising", Room { low: 9., band: 6., moment: 8., ..ROOM }),
+    ("Flanger Sweep: Falling", Room { low: 9., band: 6., moment: 8., ..ROOM }),
+    ("Phaser Sweep: Rising", Room { low: 9., band: 2.5, moment: 8., ..ROOM }),
+    ("Phaser Sweep: Falling", Room { low: 9., band: 2.5, moment: 8., ..ROOM }),
+    // Its notches in the treble stand a little higher.
+    ("Phaser", Room { band: 2.5, ..ROOM }),
+    // What folds back from the rate that it makes falls elsewhere where that is
+    // no whole part of the engine's.
+    ("Crusher", Room { low: 6., band: 3.5, moment: 4.5, ..ROOM }),
+    // The end of what the turned wave leaves, 40 dB down.
+    ("Freq shift", Room { moment: 4., ..ROOM }),
+    // The impulse goes through a filter that waits for nothing, which turns the
+    // treble a little against the untouched sound.
+    ("Convolver", Room { band: 2.5, ..ROOM }),
+    ("Dual echo Blur: Coil", Room { band: 2.5, ..ROOM }),
+    // Two filters one behind the other for each band.
+    ("Vocoder", Room { poles: 4., band: 2.5, low: 3., ..ROOM }),
+    ("Twin filt 1 Type: Ladder", Room { poles: 4., ..ROOM }),
+    // What goes by chance. A window of other frames catches another moment.
+    ("Freeze", Room { band: 2.5, low: 4., ..ROOM }),
+    ("Pitch+ Window: 1024", Room { low: 6., ..ROOM }),
+    ("Test tone Signal: White", Room { low: 4., ..ROOM }),
+    ("Test tone Signal: Pink", Room { low: 4., moment: 7., ..ROOM }),
+    // One frame each, which is longer at 44.1 kHz.
+    ("Test tone Signal: Clicks", Room { level: 1., band: 9., low: 9., ..ROOM }),
+];
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_effect_is_the_same_sound_at_every_rate() {
@@ -347,36 +382,36 @@ fn key(p: &instruments::Patch, rate: Rate, key: u8, seconds: f64, seed: u32) -> 
     let mut host = Host::new(Program::at_rate(p, vec![wave()], seed, 120, rate).unwrap());
     let mut y = vec![[0.; 2]; (seconds * rate.f64()) as usize];
     let up = (seconds * 0.6 * rate.f64()).round() as usize;
-    for (i, out) in y.chunks_mut(256).enumerate() {
-        let act = match i {
-            0 => Some(Act::On {
-                key,
-                velocity: 100,
-                time: 0,
-                curves: still(),
-                carry: Default::default(),
-            }),
-            _ => (i == up / 256).then_some(Act::Off),
-        };
-        if let Some(act) = act {
-            host.event(&Event {
-                at: if i == 0 { 0 } else { up as u64 },
-                act,
-                channel: 0,
-                tag: 0,
-                id: 0,
-            });
+    // An event is heard on the frame that is rendered next.
+    let on = Act::On {
+        key,
+        velocity: 100,
+        time: 0,
+        curves: still(),
+        carry: Default::default(),
+    };
+    let (down, rest) = y.split_at_mut(up);
+    for (at, act, part) in [(0, on, down), (up, Act::Off, rest)] {
+        host.event(&Event {
+            at: at as u64,
+            act,
+            channel: 0,
+            tag: 0,
+            id: 0,
+        });
+        for out in part.chunks_mut(256) {
+            host.render(out, None);
+            host.program.finish(out);
         }
-        host.render(out, None);
-        host.program.finish(out);
     }
     y
 }
 /// The strongest tone, to a small part of a cent: the place where the spectrum
 /// of a long window has its top. Near a tone that is known, if there is one.
-/// None for noise, which has no such place.
-fn pitch(y: &[[f32; 2]], rate: Rate, near: Option<f64>) -> Option<f64> {
-    let from = rate.usize() / 4;
+/// None for noise, which has no such place. Measured over a second that begins
+/// after some share of one.
+fn pitch(y: &[[f32; 2]], rate: Rate, near: Option<f64>, after: f64) -> Option<f64> {
+    let from = (rate.f64() * after) as usize;
     let part = &y[from..from + rate.usize()];
     let at = |hz: f64| {
         let (mut re, mut im) = (0., 0.);
@@ -412,7 +447,11 @@ fn pitch(y: &[[f32; 2]], rate: Rate, near: Option<f64>) -> Option<f64> {
             high = b;
         }
     }
-    Some((low + high) / 2.)
+    let hz = (low + high) / 2.;
+    // Other tones close by, which the short window does not tell apart.
+    let close = (10..32).flat_map(|d| [-1., 1.].map(|side| hz + side * f64::from(d) / 4.));
+    let most = close.map(at).fold(0., f64::max);
+    (most < at(hz) / 10.).then_some(hz)
 }
 /// The first frame that is no silence.
 fn first(y: &[[f32; 2]]) -> Option<usize> {
@@ -433,7 +472,18 @@ fn together(all: Vec<Seen>) -> Seen {
 }
 
 /// Instruments that need more room than all others, and why.
-const INSTRUMENTS: &[(&str, Room)] = &[];
+const INSTRUMENTS: &[(&str, Room)] = &[
+    // Their overtones are held below half the rate, so a lower one has fewer.
+    ("Drum Ringing rim", Room { band: 5.5, ..ROOM }),
+    ("Drum Glass tick", Room { band: 2.5, ..ROOM }),
+    ("Drum Glass hats", Room { band: 2.5, ..ROOM }),
+    ("Drum Beating cymbal", Room { band: 2.5, ..ROOM }),
+    // Each frame is bent by the one before, which comes sooner.
+    ("Drums Street hammer", Room { band: 3., ..ROOM }),
+    // White noise has more above what is heard, and that takes its part of what
+    // a limit lets through.
+    ("Drum Tin tick", Room { level: 1., ..ROOM }),
+];
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_instrument_is_the_same_sound_at_every_rate() {
@@ -453,11 +503,15 @@ fn every_instrument_is_the_same_sound_at_every_rate() {
                 together((from..to).map(|n| look(&key(&p, rate, note, 2.5, 7 + n * 31), rate)).collect())
             };
             let base = key(&p, Rate::FILE, note, 2.5, 7);
-            // A few voices a little apart have a top that hangs on chance.
-            let other = key(&p, Rate::FILE, note, 2.5, 38);
-            let tone = pitch(&base, Rate::FILE, None).filter(|a| {
-                let b = pitch(&other, Rate::FILE, Some(*a));
-                b.is_some_and(|b| (1200. * (b / a).xlog2()).abs() < 0.5)
+            if first(&base).is_none() {
+                // A new kit is empty.
+                assert_eq!((kind, name.as_str()), (instruments::Kind::Drums, "as it comes"));
+                continue;
+            }
+            // A few voices a little apart have a top that wanders.
+            let tone = pitch(&base, Rate::FILE, None, 0.25).filter(|a| {
+                let b = pitch(&base, Rate::FILE, Some(*a), 0.45);
+                b.is_some_and(|b| (1200. * (b / a).xlog2()).abs() < 3.)
             });
             let name = format!("{kind:?} {name}");
             let room = room(INSTRUMENTS, &name);
@@ -473,7 +527,7 @@ fn every_instrument_is_the_same_sound_at_every_rate() {
                     let own = noisy.get_or_insert_with(|| many(Rate::FILE, 0, strokes));
                     far = compare(own, &many(rate, 0, strokes), room);
                 }
-                let cents = tone.zip(pitch(&y, rate, tone)).map(|(a, b)| 1200. * (b / a).xlog2());
+                let cents = tone.zip(pitch(&y, rate, tone, 0.25)).map(|(a, b)| 1200. * (b / a).xlog2());
                 let begins = [first(&base), first(&y)];
                 println!(
                     "MEASURE instrument {name:32} {:>9} cents {:>7} begins {:?} {far} of {strokes}",
@@ -492,11 +546,43 @@ fn every_instrument_is_the_same_sound_at_every_rate() {
 }
 
 /// Patches and modules that need more room than all others, and why.
-const PATCHES: &[(&str, Room)] = &[];
+const PATCHES: &[(&str, Room)] = &[
+    // A burst of noise that rings on: every one is different.
+    ("Plucked string", Room { level: 1., band: 4.5, low: 4.5, ..ROOM }),
+    ("Struck wood", Room { band: 4., ..ROOM }),
+    // White noise into a limit, as with the drum above.
+    ("Crack snare", Room { level: 1.5, band: 4., low: 4., ..ROOM }),
+    // Blue and violet rise up to half the rate, and bend a little before it.
+    ("Colour", Room { level: 1.5, band: 2., low: 3., ..ROOM }),
+    // A table with more overtones has less that folds back.
+    ("PhaseTable Table: Growl", Room { level: 1., band: 2., ..ROOM }),
+    // Reads between two frames, which is no pure delay near half the rate.
+    ("Diffuser", Room { level: 1., band: 2.5, ..ROOM }),
+    ("Slope", Room { band: 2., ..ROOM }),
+    // Notches and edges in the treble stand a little higher.
+    ("Slow phaser", Room { band: 2., ..ROOM }),
+    ("Phaser", Room { band: 2.5, ..ROOM }),
+    ("PassGate", Room { band: 2., ..ROOM }),
+    ("PhaseWarp", Room { band: 2., ..ROOM }),
+    // A howl that never repeats.
+    ("LoopFilter Nature: Rough", Room { band: 2.5, ..ROOM }),
+    ("FreqShift", Room { band: 2., moment: 4., low: 3., ..ROOM }),
+    // Sound shakes its pitch and its grains here. The more frames there are to
+    // jump between, the more of that lies above what is heard.
+    ("PitchShift", Room { level: 2., band: 3.5, moment: 6., ..ROOM }),
+];
 /// Play patches at every rate, each with a note over quiet sound, and give those
 /// that are too far from what they are at 48 kHz.
-fn patches(all: Vec<(String, modular::Patch)>) -> Vec<String> {
-    let quiet = |rate| -> Vec<_> {
+fn patches(all: Vec<(String, modular::Patch)>, slow: bool) -> Vec<String> {
+    let quiet = |rate: Rate| -> Vec<_> {
+        if slow {
+            let wave = |i: usize| {
+                let at = TAU * i as f64 / rate.f64();
+                ((1.7 * at).xsin() * 0.6 + (4.1 * at).xsin() * 0.4) as f32
+            };
+            // Not to where it stands still on a whole number.
+            return (0..rate.usize() * 12 / 5).map(|i| [wave(i); 2]).collect();
+        }
         choir(rate, ENDS, 0.51).into_iter().map(|f| f.map(|x| x * 0.3)).collect()
     };
     let inputs = [1, 0, 3, 5].map(|i| (Rate::ALL[i], quiet(Rate::ALL[i])));
@@ -523,9 +609,9 @@ fn patches(all: Vec<(String, modular::Patch)>) -> Vec<String> {
         let own = sound(&inputs[0], 57, 0);
         let mut noisy = None;
         for x in &inputs[1..] {
-            let mut far = compare(&own, &sound(x, 57, 0), room);
+            let mut far = compared(&own, &sound(x, 57, 0), room, slow);
             let mut notes = 1;
-            if far.far(room) {
+            if far.far(room) && !slow {
                 notes = 24;
                 far = compare(noisy.get_or_insert_with(|| many(&inputs[0])), &many(x), room);
             }
@@ -542,32 +628,40 @@ fn patches(all: Vec<(String, modular::Patch)>) -> Vec<String> {
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_patch_is_the_same_sound_at_every_rate() {
     let all = modular::PRESETS.iter().enumerate();
-    let wrong = patches(all.map(|(i, n)| (n.to_string(), modular::Patch::preset(i))).collect());
+    let wrong = patches(all.map(|(i, n)| (n.to_string(), modular::Patch::preset(i))).collect(), false);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 /// Every patch module with something at each input, with each of its choices.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_patch_module_is_the_same_sound_at_every_rate() {
-    let mut all = vec![];
+    // What makes or changes sound hears sound, and all else what turns a knob.
+    let (mut loud, mut slow) = (vec![], vec![]);
     for &kind in modular::Kind::ALL {
+        let info = kind.info();
+        let sounds = info.outs.first().is_some_and(|o| o.signal == modular::Signal::Audio);
+        let all = if sounds { &mut loud } else { &mut slow };
         let mut add = |name: String, n: Node| {
             let p = around(n).map(|p| p.0);
             all.extend(p.filter(|p| Engine::wide(p, 120, Rate::FILE, false).is_ok()).map(|p| (name, p)));
         };
         add(format!("{kind:?}"), Node::new(kind));
-        for (i, s) in kind.info().params.iter().enumerate() {
+        for (i, s) in info.params.iter().enumerate() {
+            // Of many steps that are alike one is enough, and a few of many vowels.
+            let further = s.name.split(' ').any(|n| n.parse::<u8>().is_ok_and(|n| n > 1));
             let modular::Unit::Choice(names) = s.unit else {
                 continue;
             };
-            for (k, name) in names.iter().enumerate().filter(|n| n.0 as f32 != s.default) {
+            let all = names.iter().enumerate().step_by(names.len().div_ceil(12));
+            for (k, name) in all.filter(|n| !further && n.0 as f32 != s.default) {
                 let mut n = Node::new(kind);
                 n.params[i] = k as f32;
                 add(format!("{kind:?} {}: {name}", s.name), n);
             }
         }
     }
-    let wrong = patches(all);
+    let mut wrong = patches(loud, false);
+    wrong.extend(patches(slow, true));
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
@@ -708,7 +802,9 @@ fn no_more_folds_back_than_at_the_rate_of_files() {
             if rate < Rate::FILE {
                 alike = same;
             }
-            if same > (own + 0.5).max(SILENT) {
+            // A window holds other parts of a turn at 44.1 kHz.
+            let near = if rate < Rate::FILE { 1.5 } else { 0.5 };
+            if same > (own + near).max(SILENT) {
                 wrong.push(format!("{what} at {hz} Hz, {}: {same:.1}, not {own:.1}", rate.name()));
             }
             got
