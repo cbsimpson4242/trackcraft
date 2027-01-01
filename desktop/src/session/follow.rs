@@ -74,7 +74,7 @@ pub enum Goal {
     Stop,
     Stay,
 }
-/// The follow action of a scene.
+/// What follows a scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Follow {

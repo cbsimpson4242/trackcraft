@@ -1163,7 +1163,7 @@ fn pages(r: &mut Rows) {
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.track-midi", &["Ctrl+F3"], "Go to track MIDI", "Where the notes of this track come from, and an instrument outside that plays them", Call(|a| a.open_control(control::pages::Kind::Track)))
         .when(|a| a.midi_recording().then_some(TAKING));
-    r.add("go.launch", &["F5"], "Go to Launch page", "Scenes, slot length, follow actions, MIDI pads and clock", tools(4));
+    r.add("go.launch", &["F5"], "Go to Launch page", "Scenes, slot length, next actions, MIDI pads and clock", tools(4));
     r.add("go.mix", &["F6"], "Go to Mix page", "Groups, room send, automation, inserts and plug-ins", tools(5));
     r.add("go.routing", &["Ctrl+F6"], "Go to buses and sends", "Buses, sends, sidechains, bus effects and meters", Call(Studio::open_routing));
     r.add("go.sound", &["F7"], "Go to Sound page", "Sound modules, modulation, LFOs and presets", tools(6));
@@ -1824,8 +1824,8 @@ const KNOBS: [Setting; 25] = [
     ("launcher.set.after-beats", Some("launcher.set.after-beats.lower"), Knob::Beats, "Beats before next action", "Beats until the next action, on top of the bars"),
     ("launcher.set.chance", Some("launcher.set.chance.lower"), Knob::Chance, "Chance of next action", "How often the next action happens. Otherwise the second one does"),
     ("launcher.set.else", Some("launcher.set.else.lower"), Knob::Second, "Second next action", "What happens when the next action does not"),
-    ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene follow action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
-    ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene follow action", "How many bars this scene plays before what follows"),
+    ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene next action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
+    ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene next action", "How many bars this scene plays before what follows"),
     ("launcher.set.seed", Some("launcher.set.seed.lower"), Knob::Seed, "Order of random actions", "Another number draws another order. The same one always draws the same"),
     ("launcher.set.ending", Some("launcher.set.ending.lower"), Knob::Ending, "After an automation clip", "What an automation clip leaves behind: its settings on their lanes, at the last value, or as they were before"),
     ("launcher.set.default", Some("launcher.set.default.lower"), Knob::Global, "Default launch point", "Where launches wait for, unless a clip says otherwise"),

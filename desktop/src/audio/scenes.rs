@@ -79,7 +79,7 @@ impl Scenes {
             tx: tx.clone(),
         });
     }
-    /// Other follow actions, from now on. One whose time has passed already
+    /// Other next actions, from now on. One whose time has passed already
     /// comes at the end of another while.
     pub fn change(&mut self, follows: Vec<Option<Follow>>, deck: Option<&deck::Deck>, now: u64) {
         let Some(mut run) = self.running.take() else {

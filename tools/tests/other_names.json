@@ -1,0 +1,62 @@
+{
+  "why": "Names of other makers' products, of their formats and of distributions of the operating system. TrackCraft names every feature in its own words. This file is the one place where these names are collected, so that tools/tests/test_names.py can look for them everywhere else. Only distinctive names stand here: one that is also an everyday word stands with the word that makes it a name.",
+  "names": {
+    "programs that make or play music": [
+      "Ableton", "Max for Live", "FL Studio", "Fruity Loops", "Bitwig", "Cubase", "Nuendo", "Dorico", "WaveLab",
+      "Logic Pro", "Logic Studio", "GarageBand", "MainStage", "Pro Tools", "Studio One", "Reason Studios",
+      "Propellerhead", "ReCycle!", "Reaper", "Cakewalk", "Ardour", "Mixbus", "Audacity", "LMMS", "Qtractor",
+      "Rosegarden", "Renoise", "Zrythm", "Tracktion", "Samplitude", "Pyramix", "Digital Performer", "Mixcraft",
+      "Sound Forge", "Adobe Audition", "MuseScore", "Sibelius", "Traktor", "rekordbox", "Serato", "VirtualDJ",
+      "Mixxx", "Flex Time", "Flex Pitch", "Elastic Audio", "Beat Detective", "Follow Action", "Follow Actions"
+    ],
+    "instruments and effects in software": [
+      "Kontakt", "Reaktor", "Absynth", "Omnisphere", "Sylenth", "Serum", "Massive X", "Phase Plant", "Pigments",
+      "Melodyne", "Auto-Tune", "Autotune", "élastique", "elastique", "iZotope", "FabFilter", "Soundtoys",
+      "Valhalla", "Dexed", "Surge XT", "Helm synth", "Pianoteq", "Guitar Rig", "AmpliTube", "Zynaddsubfx",
+      "Calf Studio", "Zamaudio", "ZamPlugins", "ZaMultiComp", "ZaMultiCompX", "ZaMaximX", "Dragonfly Reverb",
+      "LSP Plugins", "Carla", "Yabridge", "Guitarix", "LinuxSampler", "Pedalboard", "Superior Drummer",
+      "Addictive Drums", "VCV", "VCV Rack", "Max/MSP", "SuperCollider", "Drum Rack"
+    ],
+    "makers": [
+      "Steinberg", "Native Instruments", "Arturia", "Novation", "Akai", "Behringer", "Mackie", "Roland", "Korg",
+      "Yamaha", "Moog", "Casio", "Kurzweil", "Ensoniq", "Oberheim", "Sequential Circuits", "Buchla", "Waldorf",
+      "Clavia", "Elektron", "Teenage Engineering", "Doepfer", "Make Noise", "Mutable Instruments", "Intellijel",
+      "Avid", "Digidesign", "PreSonus", "Focusrite", "RME", "MOTU", "Tascam", "Zoom Corporation", "Eventide",
+      "TC Electronic", "Universal Audio", "Solid State Logic", "Pultec", "Fairchild", "Teletronix", "Hammond",
+      "Leslie", "Rhodes", "Wurlitzer", "Mellotron", "Fairlight", "Ampex", "Studer", "Binson", "u-he", "Xfer",
+      "Celemony", "Antares", "Spitfire Audio", "Spotify", "SoundCloud", "Beatport", "YouTube", "Tidal",
+      "Apple", "Microsoft", "Dolby", "Icon Platform"
+    ],
+    "machines": [
+      "TR-808", "TR808", "TR-909", "TR909", "TB-303", "TB303", "SH-101", "Juno-106", "Jupiter-8", "DX7", "MS-20",
+      "MS20", "Minimoog", "Prophet-5", "CS-80", "LinnDrum", "MPC", "Launchpad", "Launchkey", "Maschine",
+      "nanoKONTROL", "APC40", "X-Touch", "MCU Pro", "Platform M", "Space Echo", "Tube Screamer", "LA-2A", "EMT"
+    ],
+    "formats that carry a product's name": [
+      "SoundFont", "Apple Loops", "ACID", "Acidized", "NI Stem", "REX2", "Serum wavetable", "Ableton Link", "Scala file"
+    ],
+    "distributions and desktops of the operating system": [
+      "Debian", "Ubuntu", "Kubuntu", "Fedora", "Red Hat", "CentOS", "Arch Linux", "Manjaro", "openSUSE", "Gentoo",
+      "NixOS", "Linux Mint", "Slackware", "Alpine Linux", "Raspbian", "GNOME", "KDE"
+    ],
+    "fonts of other systems": ["Segoe UI", "Helvetica Neue", "SF Pro Text"]
+  },
+  "left": [
+    {"file": ".claude/hooks/session-start.sh", "text": "DEBIAN_FRONTEND", "why": "The package tool of the cloud machines reads this variable under this name."},
+    {"file": ".github/actions/prepare/action.yml", "text": "DEBIAN_FRONTEND", "why": "The package tool of the hosted machines reads this variable under this name."},
+    {"file": ".github/workflows/checks.yml", "text": "ubuntu-24.04", "why": "The hosting site chooses the machine of a job by this label."},
+    {"file": "bridge/link.cpp", "text": "#include <ableton/Link.hpp>", "why": "The header of the shared beat lies in a folder of this name. It is not part of this repository."},
+    {"file": "bridge/link.cpp", "text": "ableton::Link link(", "why": "The namespace of that header."},
+    {"file": "desktop/src/session/interchange/als.rs", "text": "root.name() == \"Ableton\"", "why": "The outermost element of .als files is called that, and a file is known by it."},
+    {"file": "desktop/src/session/interchange/als.rs", "text": "<Ableton MajorVersion=", "why": "The same element, in the file that a test makes."},
+    {"file": "desktop/src/session/interchange/als.rs", "text": "</LiveSet></Ableton>", "why": "The same element, in the file that a test makes."},
+    {"file": "skia-studio/src/display/outgoing/mod.rs", "text": "x-special/gnome-copied-files", "why": "File managers ask the clipboard for copied files under this type."},
+    {"file": "skia-studio/src/display/outgoing/desk_tests.rs", "text": "x-special/gnome-copied-files", "why": "The same type, as the test asks for it."},
+    {"file": "skia-studio/src/studio/control/profile.rs", "text": "\"Mackie Control\"", "why": "Older settings name the profile of the surface with motor faders like this; it is read as the name of today."},
+    {"file": "skia-studio/src/studio/control/profile.rs", "text": "\"mackie\"", "why": "Older profiles name the protocol of that surface like this; it is read as the word of today."},
+    {"file": "skia-studio/src/studio/control/tests.rs", "text": "\"Mackie Control\"", "why": "Writes older settings, to test that they are read."},
+    {"file": "skia-studio/src/studio/control/profiles/motors.json", "text": "[\"Mackie\", \"MCU Pro\", \"X-Touch\", \"Platform M\"]", "why": "Surfaces of this kind give these names to their ports, and are known by them."},
+    {"file": "tools/README.md", "text": "pip install pedalboard==", "why": "The name under which the optional package is installed."},
+    {"file": "tools/print_fx.py", "text": "from pedalboard import", "why": "The name under which the optional package is loaded."}
+  ]
+}
