@@ -925,7 +925,9 @@ impl Studio {
             if let Some((q, patch)) = patch {
                 let name = match patch {
                     _ if t.lane.mute_keys() => "No instrument".into(),
-                    _ if t.lane.rigged().is_some() => nest::tree::plays(&t.lane),
+                    _ if t.lane.rigged().is_some() || t.lane.instrument().is_some() => {
+                        nest::tree::plays(&t.lane)
+                    }
                     Some(p) => p.kind.name().to_string(),
                     None => format!("{:?}", q.instrument),
                 };
