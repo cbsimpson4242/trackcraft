@@ -2,14 +2,24 @@
 //! Fast convolution. `Convolver` answers at once: the first taps are summed
 //! directly and the rest is transformed in blocks of two sizes, the larger
 //! spread over its whole period so no moment is much busier than another.
+//! At the higher rates an impulse of the same time has more frames. There the
+//! last blocks are longer and a third size comes between, or the work would
+//! grow with the square of the rate.
 //! `Bank` runs a few symmetric filters over one signal, one block late.
 use super::fft::Fft;
+use crate::session::Rate;
 use std::sync::Arc;
 
 /// Taps summed directly, and the block of the first stage.
 const NEAR: usize = 128;
-/// Block of the second stage, which begins two blocks into the impulse.
-const FAR: usize = 2048;
+/// Blocks of the later stages. Each begins two of its blocks into the impulse.
+fn later(rate: Rate) -> &'static [usize] {
+    match rate.fold() {
+        1 => &[2048],
+        2 => &[512, 4096],
+        _ => &[1024, 8192],
+    }
+}
 
 /// Spectra of equal parts of an impulse, or of the last blocks of a signal:
 /// for each part left and right, real and imaginary, up to half the size.
@@ -78,13 +88,13 @@ impl Spectra {
 pub(super) struct Kernel {
     head: [[f32; NEAR]; 2],
     near: Spectra,
-    far: Spectra,
-    ffts: Arc<[Fft; 2]>,
+    fft: Fft,
+    /// The later stages that the impulse reaches.
+    far: Vec<(usize, Spectra, Fft)>,
 }
 impl Kernel {
-    /// From interleaved stereo.
-    pub fn new(impulse: &[f32]) -> Self {
-        let ffts = Arc::new([Fft::new(NEAR * 2), Fft::new(FAR * 2)]);
+    /// From interleaved stereo at the rate that it is played at.
+    pub fn new(impulse: &[f32], rate: Rate) -> Self {
         let frames = impulse.len() / 2;
         let mut head = [[0.; NEAR]; 2];
         for (i, f) in impulse.chunks_exact(2).take(NEAR).enumerate() {
@@ -106,11 +116,21 @@ impl Kernel {
             }
             out
         };
+        let later = later(rate);
+        // Each stage goes on to where the next one begins.
+        let end = |i: usize| later.get(i).map_or(frames, |block| frames.min(2 * block));
+        let fft = Fft::new(NEAR * 2);
+        let far = later.iter().enumerate().filter(|(_, block)| frames > 2 * **block);
         Self {
             head,
-            near: split(&ffts[0], NEAR, NEAR, frames.min(2 * FAR)),
-            far: split(&ffts[1], FAR, 2 * FAR, frames),
-            ffts,
+            near: split(&fft, NEAR, NEAR, end(0)),
+            fft,
+            far: far
+                .map(|(i, &block)| {
+                    let fft = Fft::new(block * 2);
+                    (block, split(&fft, block, 2 * block, end(i + 1)), fft)
+                })
+                .collect(),
         }
     }
 }
@@ -165,6 +185,45 @@ impl Stage {
     }
 }
 
+/// A stage whose work is spread over the time of one of its blocks.
+struct Later {
+    stage: Stage,
+    /// Finished work, waiting for its turn.
+    next: [Box<[f32]>; 2],
+    slice: usize,
+}
+impl Later {
+    fn new(block: usize, parts: usize) -> Self {
+        let wait = || vec![0.; block].into();
+        Self {
+            stage: Stage::new(block, parts),
+            next: [wait(), wait()],
+            slice: 0,
+        }
+    }
+    /// `NEAR` more frames came in.
+    fn block(&mut self, kernel: &Spectra, fft: &Fft) {
+        let stage = &mut self.stage;
+        let slices = stage.block / NEAR;
+        self.slice = (self.slice + 1) % slices;
+        // The first slice transforms, the last returns, the rest multiply.
+        let (work, parts) = (slices - 2, kernel.parts);
+        match self.slice {
+            0 => {
+                stage.output.swap_with_slice(&mut self.next);
+                stage.take(fft);
+            }
+            s if s <= work => stage.add(kernel, (s - 1) * parts / work..s * parts / work),
+            _ => {
+                // Written beside what is still playing.
+                stage.output.swap_with_slice(&mut self.next);
+                stage.give(fft);
+                stage.output.swap_with_slice(&mut self.next);
+            }
+        }
+    }
+}
+
 /// Stereo convolution without latency.
 pub(super) struct Convolver {
     kernel: Arc<Kernel>,
@@ -172,24 +231,17 @@ pub(super) struct Convolver {
     /// one piece.
     recent: [[f32; NEAR * 2]; 2],
     near: Stage,
-    far: Option<Stage>,
-    /// Finished work of the far stage, waiting for its turn.
-    next: [Box<[f32]>; 2],
+    far: Vec<Later>,
     at: usize,
-    slice: usize,
 }
 impl Convolver {
-    const SLICES: usize = FAR / NEAR;
     pub fn new(kernel: Arc<Kernel>) -> Self {
-        let far = kernel.far.parts;
-        let wait = || vec![0.; if far > 0 { FAR } else { 0 }].into();
+        let far = kernel.far.iter();
         Self {
             near: Stage::new(NEAR, kernel.near.parts),
-            far: (far > 0).then(|| Stage::new(FAR, far)),
+            far: far.map(|(block, k, _)| Later::new(*block, k.parts)).collect(),
             recent: [[0.; NEAR * 2]; 2],
-            next: [wait(), wait()],
             at: 0,
-            slice: 0,
             kernel,
         }
     }
@@ -205,11 +257,11 @@ impl Convolver {
             y[ch] = dot(past, &self.kernel.head[ch]) + self.near.output[ch][i];
             self.near.input[ch][NEAR + i] = x[ch];
         }
-        if let Some(far) = &mut self.far {
-            let j = self.slice * NEAR + i;
+        for far in &mut self.far {
+            let j = far.slice * NEAR + i;
             for ch in 0..2 {
-                y[ch] += far.output[ch][j];
-                far.input[ch][FAR + j] = x[ch];
+                y[ch] += far.stage.output[ch][j];
+                far.stage.input[ch][far.stage.block + j] = x[ch];
             }
         }
         self.at += 1;
@@ -220,34 +272,14 @@ impl Convolver {
         y
     }
     fn block(&mut self) {
-        let kernel = self.kernel.clone();
+        let kernel = &*self.kernel;
         if kernel.near.parts > 0 {
-            self.near.take(&kernel.ffts[0]);
+            self.near.take(&kernel.fft);
             self.near.add(&kernel.near, 0..kernel.near.parts);
-            self.near.give(&kernel.ffts[0]);
+            self.near.give(&kernel.fft);
         }
-        self.slice += 1;
-        let wrap = self.slice == Self::SLICES;
-        if wrap {
-            self.slice = 0;
-        }
-        let Some(far) = &mut self.far else { return };
-        let fft = &kernel.ffts[1];
-        let parts = kernel.far.parts;
-        // The first slice transforms, the last returns, the rest multiply.
-        let work = Self::SLICES - 2;
-        match self.slice {
-            0 => {
-                far.output.swap_with_slice(&mut self.next);
-                far.take(fft);
-            }
-            s if s <= work => far.add(&kernel.far, (s - 1) * parts / work..s * parts / work),
-            _ => {
-                // Written beside what is still playing.
-                far.output.swap_with_slice(&mut self.next);
-                far.give(fft);
-                far.output.swap_with_slice(&mut self.next);
-            }
+        for (far, (_, parts, fft)) in self.far.iter_mut().zip(&kernel.far) {
+            far.block(parts, fft);
         }
     }
 }
@@ -368,9 +400,14 @@ mod tests {
     #[test]
     fn convolution_matches_a_direct_sum_at_every_length() {
         let x = noise(16000, 5);
-        for frames in [1usize, 100, 128, 129, 700, 4096, 4097, 9000] {
+        for (frames, rate) in [1usize, 100, 128, 129, 700, 4096, 4097, 9000]
+            .into_iter()
+            .map(|n| (n, Rate::FILE))
+            .chain([1024, 1025, 8192, 8193, 12_500].map(|n| (n, Rate::ALL[3])))
+            .chain([2048, 2049, 15_900].map(|n| (n, Rate::ALL[5])))
+        {
             let h = noise(frames, 8);
-            let mut c = Convolver::new(Arc::new(Kernel::new(&h)));
+            let mut c = Convolver::new(Arc::new(Kernel::new(&h, rate)));
             let y: Vec<_> = x.chunks(2).map(|f| c.run([f[0], f[1]])).collect();
             let scale = (frames as f64).sqrt();
             let mut worst = 0f64;
@@ -381,7 +418,8 @@ mod tests {
                 }
             }
             eprintln!(
-                "MEASURE convolution of {frames} frames, error {:.1} dB",
+                "MEASURE convolution of {frames} frames at {}, error {:.1} dB",
+                rate.name(),
                 20. * worst.log10()
             );
             assert!(worst < 3e-6, "{frames} {worst}");
