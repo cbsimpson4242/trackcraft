@@ -93,11 +93,14 @@ fn a_sweep_in_time_follows_a_tempo_curve() {
         over,
         under,
     };
-    let mut s = Session::default();
-    s.tempo = tempo::Tempo {
+    let tempo = tempo::Tempo {
         points: vec![point(0, 70), point(6, 190), point(13, 60), point(20, 100)],
         meters: vec![meter(4, 3, 4), meter(10, 7, 8)],
         ..Default::default()
+    };
+    let s = Session {
+        tempo,
+        ..Session::default()
     };
     let map = s.sections();
     let at = |f: u64| *tempo::at(&map, f);
