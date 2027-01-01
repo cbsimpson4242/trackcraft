@@ -738,7 +738,7 @@ fn recent_projects_show_what_is_missing_on_the_page_and_in_the_palette() -> Resu
     // The right button takes one off the list.
     see(&mut a);
     let k = rows(&a).iter().position(|r| r.0 == "Beta").unwrap();
-    let (x, y) = middle(find(&a, Tool(16 + k)));
+    let (x, y) = middle(find(&a, Tool(17 + k)));
     a.adjust_at(x, y, -1)?;
     see(&mut a);
     assert!(!rows(&a).iter().any(|r| r.0 == "Beta"));

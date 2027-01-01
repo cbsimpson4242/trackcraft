@@ -119,21 +119,40 @@ impl Studio {
         self.finish_write();
         let base = param.base().clone();
         let label = if split { "Make relative" } else { "Flatten" };
-        self.arrange_change(label, |s| match split {
-            true => s.make_relative(owner, &base),
-            false => s.flatten(owner, &base).map(drop),
-        })?;
         let offset = base.kind(Some(Layer::Add));
+        let rule = self.lane_new_rule(owner, &offset);
+        let shown = self.now.session.shelf(owner).at(&base).is_some();
+        // The lanes change together with the curves, as one step to undo.
+        self.arrange_change(label, |s| {
+            match split {
+                true => s.make_relative(owner, &base)?,
+                false => s.flatten(owner, &base).map(drop)?,
+            }
+            s.with_shelf(owner, |f| match split {
+                true if shown => {
+                    let known = f.at(&offset).is_some();
+                    f.open_with(&offset, rule);
+                    if let (false, Some(i)) = (known, f.at(&base)) {
+                        f.shift(&offset, i + 1);
+                    }
+                }
+                true => (),
+                false => {
+                    let over = |p: &Param| p.layer().is_some() && *p.base() == base;
+                    f.rows.retain(|r| !shown || !over(&r.param));
+                }
+            });
+            if split && shown {
+                // Devices keep the numbers by which lanes know them.
+                auto::settle(s, owner, &offset);
+            }
+            Ok(())
+        })?;
         let l = &mut self.arrange.strands;
         l.into.retain(|x| x.0 != owner || *x.1.base() != base);
-        let shown = self.now.session.shelf(owner).at(&base).is_some();
         if split && shown {
             self.strand_kind(&Place::new(owner, base.clone()), offset.layer())?;
         } else if shown {
-            self.now.session.with_shelf(owner, |f| {
-                let over = |p: &Param| p.layer().is_some() && *p.base() == base;
-                f.rows.retain(|r| !over(&r.param));
-            });
             self.strand_give(Place::new(owner, base.clone()));
         }
         let (_, name) = self.strand_name(owner, &base);

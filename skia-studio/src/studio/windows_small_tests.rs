@@ -630,3 +630,33 @@ fn whatever_waits_for_an_answer_is_drawn_in_every_arrangement() -> Result<()> {
     }
     Ok(())
 }
+
+/// A track in folders of folders has less room for its level, which then goes
+/// without its unit and never runs into the pan beside it.
+#[test]
+fn the_level_of_a_track_deep_in_folders_keeps_off_the_pan() -> Result<()> {
+    for deep in 0..3 {
+        let mut a = in_layout("", Theme::Dark)?;
+        for n in 0..deep {
+            a.now.session.fold_tracks(&[0], &format!("F{n}"))?;
+        }
+        a.now.session.tracks[0].lane.volume = 0.25;
+        a.rebuild()?;
+        for s in SCALES {
+            let id = a.window_ids()[0];
+            marked(&mut a, id, s);
+            let all = marked(&mut a, id, s);
+            let pan = *a.hits.iter().find(|h| h.action == Action::Pan(0)).unwrap();
+            let level = all.iter().find_map(|m| match m {
+                Mark::Text { text, ink, .. } if text.starts_with("-12.0") => {
+                    let level = (ink.top / s..ink.bottom / s).contains(&(pan.y + pan.h / 2.));
+                    (level && ink.left / s < pan.x).then_some(*ink)
+                }
+                _ => None,
+            });
+            let level = level.with_context(|| format!("no level, {deep} deep"))?;
+            assert!(level.right / s <= pan.x, "{deep} deep at {s}: {level:?}, {pan:?}");
+        }
+    }
+    Ok(())
+}
