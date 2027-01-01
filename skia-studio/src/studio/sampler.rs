@@ -924,7 +924,7 @@ impl Studio {
     }
     /// The setting behind a control of these pages. `i` counts as above.
     pub(super) fn more_target(&self, s: Shown<'_>, i: usize) -> Option<usize> {
-        let k = STRIP.get(i.checked_sub(3)?)?.0;
+        let k = STRIP.get(i.checked_sub(4)?)?.0;
         (s.page == Page::Mixer).then(|| crate::audio::instruments::pad_place(s.pad, k))
     }
 
