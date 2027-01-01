@@ -586,6 +586,24 @@ fn slots_go_to_the_arrangement_at_the_cursor_and_back() -> Result<()> {
     Ok(())
 }
 
+/// A lane below the track, or its curve over the clips, is the timeline too.
+#[test]
+fn a_slot_can_be_dropped_on_a_curve_in_the_arrangement() -> Result<()> {
+    use super::{arrange::Part as Spot, shell_tests::*, strands};
+    use audio::automation::{Owner, Param};
+    let mut app = studio()?;
+    app.strand_show(Owner::Track(0), Param::Volume)?;
+    see(&mut app);
+    let graph = |a: &Action| matches!(a, Action::Arrange(Spot::Strand(strands::Part::Graph(_))));
+    let to = middle(*app.hits.iter().rfind(|h| graph(&h.action)).expect("a lane"));
+    let from = middle(find(&app, Grid(Part::Cell(0, 0))));
+    let before = app.now.session.tracks[0].lane.clips.len();
+    drag(&mut app, from, to)?;
+    assert!(app.status.starts_with("Slot written"), "{}", app.status);
+    let clips = &app.now.session.tracks[0].lane.clips;
+    assert!(clips.len() > before && clips.iter().any(|c| c.start > 0 && c.offset == 0));
+    Ok(())
+}
 #[test]
 fn settings_step_both_ways_and_survive_reopening() -> Result<()> {
     let mut app = studio()?;

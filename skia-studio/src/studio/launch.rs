@@ -1845,6 +1845,11 @@ impl Studio {
             let to = to.context("This folder has no bus. Choose one of its tracks")?;
             return self.sweep_move(from, (to, j), copy);
         }
+        // Whatever lies there, such as a clip, a lane or a curve over the clips.
+        let timeline = matches!(target, Some(Seek | Clip(..)))
+            || self.field().is_some_and(|h| {
+                (h.x..h.x + h.w).contains(&x) && (h.y..h.y + h.h).contains(&y)
+            });
         match (g.part, target) {
             (Part::Cell(..), Some(Grid(Part::Rail(..) | Part::Group(..)))) => {
                 anyhow::bail!(sweeps::TRACK)
@@ -1877,16 +1882,9 @@ impl Studio {
                 self.grid_reveal();
                 Ok(())
             }
-            (
-                part @ (Part::Cell(..) | Part::Scene(_) | Part::Group(..) | Part::Rail(..)),
-                Some(
-                    Seek
-                    | Clip(..)
-                    | Left(..)
-                    | Right(..)
-                    | Action::Arrange(super::arrange::Part::Field | super::arrange::Part::Block(..)),
-                ),
-            ) => {
+            (part @ (Part::Cell(..) | Part::Scene(_) | Part::Group(..) | Part::Rail(..)), _)
+                if timeline =>
+            {
                 let at = self.at(x);
                 match part {
                     Part::Cell(i, j) => self.arrange(i, j, at),
