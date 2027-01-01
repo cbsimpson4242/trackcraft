@@ -146,6 +146,9 @@ mod ears_tests;
 #[path = "studio/first_tests.rs"]
 mod first_tests;
 #[cfg(test)]
+#[path = "studio/steps_tests.rs"]
+mod steps_tests;
+#[cfg(test)]
 #[path = "studio/note_tools_tests.rs"]
 mod note_tools_tests;
 #[cfg(test)]
@@ -1025,6 +1028,7 @@ impl Studio {
                 }
                 return self.automate(owner, p);
             }
+            ensure!(!(mods.alt && hit.action == Master), commands::WHOLE_SONG);
             if let Sway(part) = hit.action {
                 return self.sway_press(part, hit, x, y);
             }

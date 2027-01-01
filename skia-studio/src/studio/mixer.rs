@@ -1358,7 +1358,14 @@ impl Studio {
             Key::AddSend => {
                 let s = strip.context("The master has no sends")?;
                 let owner = s.lane;
-                self.arrange_change("Add send", |s| add_send(s, owner))?;
+                let all = match owner {
+                    Lane::Track(i) if self.arrange.tracks.contains(&i) => self.arrange.tracks.clone(),
+                    _ => vec![],
+                };
+                self.arrange_change("Add send", |s| {
+                    add_send(s, owner)?;
+                    send_along(s, owner, &all)
+                })?;
                 self.mixer_refresh();
                 let sends = self.mixer.strips.get(n).map_or(0, |s| s.sends.len());
                 self.mixer.spot = Spot::Send(sends.saturating_sub(1));
@@ -1799,6 +1806,20 @@ fn sends_mut(s: &mut Session, lane: Lane) -> Result<&mut Vec<Send>> {
         }
         Lane::Pad(..) => anyhow::bail!("This pad has no chain yet"),
     }
+}
+/// The other chosen tracks go to the bus that the last send of this one goes to.
+fn send_along(s: &mut Session, lane: Lane, tracks: &[usize]) -> Result<()> {
+    let Some(send) = sends_mut(s, lane)?.last().cloned() else {
+        return Ok(());
+    };
+    for other in tracks.iter().map(|i| Lane::Track(*i)) {
+        let sends = sends_mut(s, other)?;
+        if sends.iter().all(|x| x.bus != send.bus) {
+            ensure!(sends.len() < MAX_SENDS, "Up to {MAX_SENDS} sends");
+            sends.push(send.clone());
+        }
+    }
+    routing::check(s)
 }
 /// Feed the next bus that nothing keeps from being fed, or a new return.
 pub(super) fn add_send(s: &mut Session, lane: Lane) -> Result<()> {

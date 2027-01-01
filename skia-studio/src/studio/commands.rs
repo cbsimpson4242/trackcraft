@@ -1535,7 +1535,7 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus, or where the remote controls of the strip are chosen", K(Desk_::Open));
     r.add("mixer.carry-up", &["Alt+Up"], "Move insert up", "Move the insert ahead of the one before it", K(Desk_::Carry(-1)));
     r.add("mixer.carry-down", &["Alt+Down"], "Move insert down", "Move the insert after the next one", K(Desk_::Carry(1)));
-    r.add("mixer.add-send", &["N"], "Add strip send", "Send this strip to the next bus, or to a new return", K(Desk_::AddSend));
+    r.add("mixer.add-send", &["N"], "Add strip send", "Send this strip, or all selected tracks, to the next bus or to a new return", K(Desk_::AddSend));
     r.add("mixer.remove-send", &["Shift+Delete"], "Remove strip send", "Remove the send with the focus", K(Desk_::RemoveSend));
     r.add("mixer.tap", &["T"], "Send before or after fader", "Take the send with the focus before or after the fader", K(Desk_::Tap));
 }
@@ -2402,6 +2402,11 @@ const HELP: [&str; 6] = [
     "help.tour-leave",
 ];
 pub(super) const NO_TRACKS: &str = "Record or import a track first";
+/// A curve belongs to something that plays ahead of the master.
+pub(super) const WHOLE_SONG: &str =
+    "The master has no curve. “Effects on the whole mix” puts a bus before it, whose fader has one";
+/// The bar numbers of the ruler move the playhead, so it says where.
+pub(super) const MARK: &str = "Mark some time first: drag along the seconds under the bar numbers";
 pub(super) const TAKING: &str = "Stop recording first";
 pub(super) const LIVE: &str = "Stop the performance first";
 pub(super) const BUSY: &str = "Wait for the current file to finish";

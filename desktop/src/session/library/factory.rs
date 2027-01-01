@@ -129,6 +129,10 @@ impl Thing {
             Self::Instrument(kind, preset) => {
                 let patch = match preset {
                     Some(i) => instruments::factory(kind).into_iter().nth(i),
+                    // Without a kit it would be silent on every key.
+                    None if kind == instruments::Kind::Drums => {
+                        instruments::factory(kind).into_iter().next()
+                    }
                     None => Some(instruments::Patch::new(kind)),
                 };
                 let patch = patch.context("This factory sound is gone")?;

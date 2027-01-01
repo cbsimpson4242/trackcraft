@@ -565,6 +565,7 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
                 ("page.mixer", "some room below 0 dB on the"),
                 ("guide.stem-types", "sets it to 0 dB"),
                 ("guide.stems-view", "stays as well. At 0 dB it does"),
+                ("guide.fade-out", "the fade begins, at 0 dB. Click"),
                 ("tour.mixer", "click sets it to 0 dB"),
                 ("page.mixer-meters", "a peak went over 0 dB"),
                 ("page.mixer-meters", "with 0 where the level is 20 dB below full scale, and +20 at"),

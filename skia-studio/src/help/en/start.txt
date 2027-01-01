@@ -119,6 +119,16 @@ Put the playhead in the bar that is different and press <meter.add>. Type 7/8, f
 - Echoes, modulators and other timings that are set in beats follow the curve by themselves. Those in milliseconds or hertz, such as an arpeggio in free time, take as long as before.
 - Undo takes each step back, with everything that moved along.
 
+# guide.fade-out
+title: Fading out the whole song
+see: page.automation, page.mixer, page.buses, page.clips, page.export
+A song that gets quieter until it is gone needs one automation curve for everything. The fader of the master has none, so the whole mix goes through a bus of its own first.
+- Press <plugin.mix>. The whole mix now goes through the bus “Mix” on its way to the master.
+- Open the mixer with <go.mixer> and click the fader of “Mix” with Alt held. The [page.automation|automation page] shows its curve, which is still empty.
+- Click where the fade begins, at 0 dB. Click again where the song is to end, and drag that point to the bottom.
+- Listen to the end. <automation.shape> changes how the line between the two points bends.
+To fade a single clip, drag the handle at its upper corner instead. For one track, click its own fader with Alt held.
+
 # guide.bounce
 title: Bouncing and freeing the computer
 see: page.bounce, guide.mixed-tracks, page.rest, page.engine, page.export, page.audio-hardware
