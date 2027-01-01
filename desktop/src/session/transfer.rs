@@ -332,10 +332,16 @@ impl Session {
                 true => copy_name(&f.name, |n| self.folders.iter().any(|x| x.name == n)),
                 false => f.name.clone(),
             };
+            let bus = bus(f.bus).unwrap_or(0);
+            // A copy beside the original has a name of its own, and its bus the
+            // same one, or nobody could tell the two buses apart.
+            if let (true, Some(i)) = (home, self.routing.index(bus)) {
+                self.routing.buses[i].name = name.clone();
+            }
             self.folders.push(Folder {
                 id,
                 name,
-                bus: bus(f.bus).unwrap_or(0),
+                bus,
                 at,
                 ..f.clone()
             });
@@ -712,6 +718,23 @@ mod tests {
         t.drop_tracks(&both, place, false)?;
         let key = t.tracks[2].lane.routing.dynamics.key;
         assert_eq!(key, Key::Track(t.tracks[1].lane.routing.id));
+        Ok(())
+    }
+    #[test]
+    fn a_folder_pasted_beside_itself_names_its_bus_like_itself() -> Result<()> {
+        let mut s = Session {
+            tracks: vec![tone("A", 200.), tone("B", 300.)],
+            ..Session::default()
+        };
+        let id = s.fold_tracks(&[0], "Drums")?.0;
+        let lifted = s.lift_tracks(&[], &[id])?;
+        let index = s.tracks.len();
+        let (at, _) = s.drop_tracks(&lifted, Place { folder: 0, index }, true)?;
+        let f = s.folder(s.tracks[at].lane.folder).unwrap();
+        let bus = s.routing.bus(f.bus).unwrap();
+        assert_eq!((&*f.name, &*bus.name), ("Drums 2", "Drums 2"));
+        let before = s.routing.bus(s.folder(id).unwrap().bus).unwrap();
+        assert_eq!(before.name, "Drums", "the original keeps its name");
         Ok(())
     }
     #[test]
