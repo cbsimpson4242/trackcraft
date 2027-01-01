@@ -435,6 +435,13 @@ fn a_file_is_in_step_with_a_plugin_that_a_curve_makes_late() -> Result<()> {
     let up = vec![Point::new(0, 0.5 + 500. / 4096., Shape::Hold)];
     automation::store(&mut over, track(0), &at.kind(Some(automation::Layer::Add)), up)?;
     close(&plain, &render(&over)?, 1e-5);
+    // And in projects at other rates, where a plug-in tells other frames.
+    for rate in [Rate::ALL[0], Rate::ALL[3]] {
+        let (mut dry, mut late) = (song(3, 9000)?, s.clone());
+        (dry.chosen, late.chosen) = (rate, rate);
+        let [dry, late] = [&dry, &late].map(|s| render(&s.at_own()));
+        close(&dry?, &late?, 1e-5);
+    }
     // And from the middle of the song.
     let (mut dry, mut wet) = (Graph::new(&song(3, 9000)?, 4000, false)?, Graph::new(&s, 4000, false)?);
     let (mut a, mut b) = ([[0.; 2]; BLOCK], [[0.; 2]; BLOCK]);
