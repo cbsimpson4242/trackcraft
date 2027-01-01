@@ -37,6 +37,12 @@ fn earlier(a: &Studio) -> Option<&'static str> {
 fn later(a: &Studio) -> Option<&'static str> {
     chosen(a).or_else(|| why(a.shift_place(1)))
 }
+fn wrapped(a: &Studio) -> Option<&'static str> {
+    chosen(a).or_else(|| why(a.nest_wraps(false)))
+}
+fn page_wrapped(a: &Studio) -> Option<&'static str> {
+    chosen(a).or_else(|| why(a.nest_wraps(true)))
+}
 fn into(a: &Studio) -> Option<&'static str> {
     chosen(a).or_else(|| why(a.inner_place()))
 }
@@ -90,7 +96,7 @@ pub(super) fn all(r: &mut Rows) {
     r.add("nest.add", &["Alt+Insert"], "Add device or container", "Search all devices and add one behind the chosen one", Call(|a| a.nest_list(Where::Behind))).when(editing);
     r.add("nest.add-inside", &["Alt+Shift+Insert"], "Add device into container", "Search all devices and put one into the chosen container", Call(|a| a.nest_list(Where::Inside))).when(chosen);
     r.add("nest.replace", &[], "Replace device", "Search all devices and put one in the place of the chosen one", Call(|a| a.nest_list(Where::Instead))).when(chosen);
-    r.add("nest.wrap", &["Ctrl+Alt+Shift+Insert"], "Wrap devices in container", "Put the chosen devices into a new container that takes their place", Call(|a| a.nest_list(Where::Around))).when(chosen);
+    r.add("nest.wrap", &["Ctrl+Alt+Shift+Insert"], "Wrap devices in container", "Put the chosen devices into a new container that takes their place", Call(|a| a.nest_list(Where::Around))).when(page_wrapped);
     r.add("nest.unwrap", &["Ctrl+Alt+Insert"], "Unwrap container", "Put what is in the chosen container in its place", Call(|a| { a.nest_follow_page(); a.nest_unwrap() })).when(page_within);
     r.add("nest.in", &["Ctrl+Alt+\\"], "Into the chain", "Go to the first device in the chosen container", Call(|a| a.nest_walk(Studio::tree_in))).when(walking);
     r.add("nest.out", &["Ctrl+Alt+Shift+\\"], "Out of the chain", "Go to the container around the chosen device", Call(|a| a.nest_walk(Studio::tree_up))).when(walking);
@@ -123,7 +129,7 @@ pub(super) fn all(r: &mut Rows) {
     r.add("tree.later", &["Alt+Down"], "Move devices later", "Move the chosen devices towards the end of their chain", Call(|a| a.nest_shift(1))).when(later).repeats();
     r.add("tree.into", &["Alt+Right"], "Move devices into container", "Move the chosen devices into the container next to them", Call(Studio::nest_into)).when(into);
     r.add("tree.outside", &["Alt+Left"], "Move devices out of container", "Move the chosen devices behind the container they are in", Call(Studio::nest_out)).when(outside);
-    r.add("tree.wrap", &["Ctrl+G"], "Wrap devices of list", "Put the chosen devices into a new container that takes their place", Call(|a| a.nest_list(Where::Around))).when(chosen);
+    r.add("tree.wrap", &["Ctrl+G"], "Wrap devices of list", "Put the chosen devices into a new container that takes their place", Call(|a| a.nest_list(Where::Around))).when(wrapped);
     r.add("tree.unwrap", &["Ctrl+Shift+G"], "Unwrap container of list", "Put what is in the chosen container in its place", Call(Studio::nest_unwrap)).when(within);
     r.add("tree.rename", &["Ctrl+F2"], "Name device", "Give the chosen device, layer or container a name", Call(Studio::nest_rename)).when(named);
     r.add("tree.leave", &["Esc"], "Leave the list of devices", "Give the keys back to the arrangement", Call(Studio::tree_leave)).loose(SHIFT | CTRL);

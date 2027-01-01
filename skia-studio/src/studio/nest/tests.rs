@@ -431,6 +431,49 @@ fn a_device_moved_between_levels_keeps_its_curve_and_name() -> Result<()> {
     assert_eq!(points.map(|p| p.len()), Some(2));
     Ok(())
 }
+/// The list of containers opens only where there is one that takes what is
+/// chosen, and then all of it can be used.
+#[test]
+fn whatever_offers_containers_goes_into_them() -> Result<()> {
+    let mut a = studio()?;
+    a.nest_add(New::Notes(Note::Layers), Where::Behind)?;
+    a.nest_add(New::Notes(Note::Transpose), Where::Inside)?;
+    a.tree_go(Way::default(), Item::Instrument);
+    a.nest_add(New::Rig(Rig::Layers), Where::Around)?;
+    a.nest_add(New::Module(Sound::Corners), Where::Behind)?;
+    a.nest_add(New::Module(Sound::Layers), Where::Inside)?;
+    a.nest_add(New::Module(Sound::Drive), Where::Inside)?;
+    a.arrange_change("Patch", |s| {
+        s.tracks[0].lane.modular = crate::audio::modular::Patch::preset(2);
+        Ok(())
+    })?;
+    let rows = a.tree();
+    assert!(rows.len() > 10, "{:?}", list(&a));
+    let mut refused = vec![];
+    for row in rows {
+        a.tree_go(row.way, row.item);
+        if let Err(e) = a.nest_list(Where::Around) {
+            let i = commands::registry().find("tree.wrap").context("a command")?;
+            let why = a.blocked_in(i, &[commands::Context::Tree]);
+            assert_eq!(why, Some(format!("{e}").as_str()), "{}", row.name);
+            refused.push(row.name);
+            continue;
+        }
+        a.desk.palette = None;
+        let offers = a.nest_offers();
+        assert!(!offers.is_empty(), "nothing for {}", row.name);
+        for new in offers {
+            a.tree_go(row.way, row.item);
+            let done = a.nest_add(new, Where::Around);
+            done.with_context(|| format!("{} into {new:?}", row.name))?;
+            undo_all(&mut a, 1)?;
+        }
+    }
+    for name in ["Bottom left", "Top right", "Patch", "Layer 1"] {
+        assert!(refused.iter().any(|r| r == name), "{name} of {refused:?}");
+    }
+    Ok(())
+}
 #[test]
 fn note_effects_nest_like_the_rest() -> Result<()> {
     let mut a = studio()?;
