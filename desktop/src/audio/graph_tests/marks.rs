@@ -45,6 +45,41 @@ pub(super) fn types(d: &mut Dice, s: &mut Session) -> Result<()> {
     Ok(())
 }
 
+/// Devices in the loops of all delays of a song, and of one that comes last on
+/// some track, in case there is none.
+pub(super) fn loops(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use sound::{rounds, Kind, Module};
+    let kinds: Vec<_> = Kind::ALL.into_iter().filter(|k| rounds::loops(*k)).collect();
+    let i = d.of(s.tracks.len());
+    let own = &mut s.tracks[i].lane.sound;
+    own.enabled = true;
+    own.insert(own.len().checked_sub(1), Module::new(d.pick(&kinds)))?;
+    let tracks = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
+    let buses = s.routing.buses.iter_mut().map(|b| &mut b.effects);
+    for p in tracks.chain(buses) {
+        for i in 0..p.modules.len() {
+            let at = p.index_of(p.modules[i].id).context("lost")?;
+            if !rounds::loops(p.modules[i].kind) {
+                continue;
+            }
+            for _ in 0..1 + d.of(2) {
+                let inside = [Kind::Lowpass, Kind::TwoWay, Kind::CompPlus, Kind::PingPong];
+                let mut m = Module::new(d.pick(&inside));
+                for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+                    // No key from elsewhere, which could make a ring.
+                    if d.one(3) && !matches!(spec.unit, sound::Unit::Choice(_)) {
+                        *v = spec.land(d.real());
+                    }
+                }
+                p.nest(at, 0, m)?;
+            }
+            let last = p.modules[i].params.len() - 1;
+            p.modules[i].params[last] = f32::from(!d.one(4));
+        }
+    }
+    Ok(())
+}
+
 /// Clips of audio on tracks with notes and clips of notes among audio, in the
 /// arrangement and in slots. Some have been through the devices already, and
 /// some tracks have nothing to play their notes with.

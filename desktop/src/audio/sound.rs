@@ -36,6 +36,7 @@ mod fft;
 pub mod filters;
 mod free;
 pub(in crate::audio) mod fx;
+mod handed;
 mod hosted;
 pub mod impulse;
 mod kit;
@@ -54,6 +55,7 @@ pub mod pitch;
 pub mod place;
 pub mod presets;
 mod rotary;
+pub mod rounds;
 mod space;
 pub mod spectral;
 pub mod still;
@@ -1159,6 +1161,7 @@ impl Patch {
             m.id.max(inner.unwrap_or(0)).max(1)
         }
         self.retired = self.retired.max(highest(&m));
+        self.rest_loops();
         self.prune();
         Some(m)
     }
@@ -1492,6 +1495,16 @@ trait Device: Send {
     fn run_around(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue, _: nest::Around) {
         self.run(p, buf, cue);
     }
+    /// Go through its loop in two halves from now on.
+    fn round_trip(&mut self, _: rounds::Trip) {}
+    /// These halves, if it does.
+    fn trips(&mut self) -> Option<&mut dyn rounds::Trips> {
+        None
+    }
+    /// For a delay that goes on from another one.
+    fn echoes(&mut self) -> Option<&mut echoes::Echoes> {
+        None
+    }
     /// Show levels that only the device knows.
     fn show(&mut self, _tap: &Tap) {}
     /// Reach the hardware that the device stands for.
@@ -1556,6 +1569,9 @@ struct Proc {
     ear: Option<Arc<Ear>>,
     /// For the kinds that `rush` knows.
     swift: Option<Box<Swift>>,
+    /// It was taken over from another rack: the song goes on for it, although
+    /// it is new for the others.
+    kept: bool,
     rate: Rate,
 }
 impl Proc {
@@ -1644,8 +1660,16 @@ impl Proc {
                 .collect(),
             dsp,
             inner: nest::inner(m, routes, lag, rate),
+            kept: false,
             rate,
         };
+        if let Some(trip) = rounds::Trip::of(m, rate) {
+            match &mut p.dsp {
+                Dsp::Fx(fx) => fx.round_trip(trip),
+                Dsp::Device(device) => device.round_trip(trip),
+                _ => {}
+            }
+        }
         p.tune(true);
         p
     }
@@ -1682,6 +1706,17 @@ impl Proc {
         } else {
             then = late(self.lag);
             &then
+        };
+        let on;
+        let t = if std::mem::take(&mut self.kept) {
+            on = Tick {
+                snap: false,
+                jumped: false,
+                ..*t
+            };
+            &on
+        } else {
+            t
         };
         let swift = self.swift.is_some() && self.lines.iter().any(|(_, l)| l.rushes());
         if let Some(s) = &mut self.swift {
@@ -2214,9 +2249,13 @@ pub struct Rack {
     notes: NoteLog,
     /// What hosted plug-ins need on top, if there are any.
     hosted: Option<Box<hosted::Desk>>,
-    /// The patch as it stands, for one that is late and may have to go on in
-    /// place of another one.
+    /// The patch as it stands, for one that is late or repeats what it hears
+    /// and may have to go on in place of another one.
     made: Option<Box<Patch>>,
+    /// It goes on from another rack that is ahead, and so many frames of the
+    /// run-up are still to be left out; see `handed.rs`.
+    resumed: bool,
+    skip: usize,
     failed: Option<Box<anyhow::Error>>,
     rate: Rate,
 }
@@ -2265,7 +2304,9 @@ impl Rack {
             .into(),
             failed: None,
             ticks: 0,
-            made: (active && latency > 0).then(|| Box::new(patch.clone())),
+            made: (active && (latency > 0 || patch.repeats())).then(|| Box::new(patch.clone())),
+            resumed: false,
+            skip: 0,
             hosted,
             key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
             ears,
@@ -2411,7 +2452,7 @@ impl Rack {
         }
     }
     fn through(&mut self, buf: &mut [f32], start: u64) {
-        if !self.active {
+        if !self.active || self.skip > 0 && self.skips(buf, start) {
             return;
         }
         if self.hosted.is_some() {

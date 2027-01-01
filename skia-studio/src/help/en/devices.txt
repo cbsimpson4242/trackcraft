@@ -36,6 +36,7 @@ order: 50
 = Character: Plain keeps each repeat clear. Soft cloud and Long cloud dissolve it, a little more on every round, while the first repeat still comes in time.
 = Blur: More ways to dissolve the repeats, each in the place of what Character does. Haze is a cloud that wavers. Droplets scatters small echoes around each repeat. Coil lets the bass come after the treble, as a long spring does. Smoke gets duller and drifts from side to side. Glimmer adds an octave above to every round.
 = Loop boost: Adds to the feedback until the echoes grow by themselves and sing on. A limiter inside the loop keeps them at a safe level.
+= In time: With devices in Feedback, keeps every repeat as far from the last one as Time says: what the devices need is taken out of the time. Off, each round comes that much later, as in projects of older versions, unless a plug-in is among them. Without devices there it does nothing.
 
 # device.Gain
 see: device.Tool, device.Stereo, device.Limiter
@@ -195,6 +196,7 @@ Switch Sync on to hear the repeats in time, and take some bass out of them so th
 = Low cut: Takes bass out of the repeats, more with every round.
 = High cut: Takes treble out of the repeats, more with every round.
 = Ping-pong: Lets the repeats jump from side to side.
+= In time: With devices in Feedback, keeps every repeat as far from the last one as Time says: what the devices need is taken out of the time. Off, each round comes that much later, as in projects of older versions, unless a plug-in is among them. Without devices there it does nothing.
 
 # device.Stereo
 see: device.Tool, device.Places, device.Vector

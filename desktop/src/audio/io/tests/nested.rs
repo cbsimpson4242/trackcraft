@@ -24,7 +24,7 @@ fn holder(kind: Kind, hard: Option<(usize, &Module)>) -> sound::Patch {
     if let Some((n, hard)) = hard {
         match layered {
             true => m.chains[0][n % 2].chains[0].push(hard.clone()),
-            false => m.chains[n % count].push(hard.clone()),
+            false => m.room(n % count).unwrap().push(hard.clone()),
         }
     }
     let mut p = sound::Patch {
@@ -80,8 +80,50 @@ fn bands_and_layers_stay_in_step_with_hardware_in_one_of_them() -> Result<()> {
     }
     Ok(())
 }
+/// A repeat that goes out to hardware and back again is on its frame, however
+/// long the cable, as long as the delay is longer than that and the head start of
+/// the mix. A shorter one is held at what these two take.
 #[test]
-fn hardware_goes_into_every_chain_but_the_feedback_of_an_echo() {
+fn hardware_in_the_loop_of_a_delay_keeps_the_repeats_on_their_frames() -> Result<()> {
+    let beats = |n: u32| if n < 5000 { hum(n) / 2. } else { 0. };
+    let mut t = track("Echoes", 60_000, beats);
+    let wire = effect(Pair(2), Pair(2), 900).modules.remove(0);
+    let loops = |k: &Kind| k.slots().len() == 2;
+    for kind in Kind::ALL.into_iter().filter(loops) {
+        let delay = |inside: &Module, ms: f32| {
+            let mut p = holder(kind, Some((0, inside)));
+            for (v, s) in p.modules[0].params.iter_mut().zip(kind.specs()) {
+                match s.name {
+                    "Sync" => *v = 0.,
+                    _ if s.unit == sound::Unit::Ms => *v = ms,
+                    _ => {}
+                }
+            }
+            p
+        };
+        // The mix is that far ahead of the speakers, and works in blocks.
+        let least = (bay::latency(900, Rate::FILE) + BLOCK + 4) as f64 / 48.;
+        let short = delay(&wire, 170.).modules[0].too_short(120., Rate::FILE);
+        assert!((short.unwrap() - least).abs() < 0.1, "{kind:?} {short:?} {least}");
+        t.lane.sound = delay(&Module::new(Kind::Gain), 250.);
+        let want = mix(&song(vec![t.clone()]))?;
+        assert!(want[36_000..].iter().any(|f| f[0].abs() > 1e-3), "{kind:?}");
+        t.lane.sound = delay(&wire, 250.);
+        let d = taped(4, 4, 256);
+        d.bench().cable = Some(900);
+        let rig = d.rig();
+        let p = play(&rig, &song(vec![t.clone()]))?;
+        d.run(90_000);
+        let from = zero(&p);
+        let heard = pair(&d, 0);
+        near(&heard[from..from + 60_000], &want, &format!("{kind:?}"));
+        assert!(!quiet(&pair(&d, 2)), "{kind:?}: nothing was sent");
+        assert_eq!(d.bench().allocated, 0);
+    }
+    Ok(())
+}
+#[test]
+fn hardware_goes_into_every_chain() {
     for hard in [Kind::HardwareFx, Kind::HardwareSynth] {
         for kind in Kind::ALL.into_iter().filter(|k| Module::new(*k).contains()) {
             if kind == Kind::Layer {
@@ -105,16 +147,9 @@ fn hardware_goes_into_every_chain_but_the_feedback_of_an_echo() {
                 let mut around = Module::new(Kind::Chain);
                 around.chains[0].push(Module::new(hard));
                 let deep = p.put(spot, vec![around]);
-                if name == "Feedback" {
-                    let why = done.unwrap_err().to_string();
-                    assert!(why.contains("hardware"), "{why}");
-                    assert!(deep.is_err());
-                    assert_eq!(p, empty, "{kind:?}");
-                } else {
-                    done.unwrap_or_else(|e| panic!("{kind:?} {name}: {e:#}"));
-                    deep.unwrap_or_else(|e| panic!("{kind:?} {name}: {e:#}"));
-                    assert!(p.valid());
-                }
+                done.unwrap_or_else(|e| panic!("{kind:?} {name}: {e:#}"));
+                deep.unwrap_or_else(|e| panic!("{kind:?} {name}: {e:#}"));
+                assert!(p.valid());
             }
         }
     }

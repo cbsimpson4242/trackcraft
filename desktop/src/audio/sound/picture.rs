@@ -317,7 +317,7 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
             fx::crush::level(p, x, 0.) * amp(p[4])
         }),
         Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
-            let (taps, span) = repeats(m, bpm);
+            let (taps, span) = repeats(m, bpm, rate);
             Picture::Echoes { taps, span }
         }
         Kind::Echo => {
@@ -329,6 +329,7 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
             while ms > 4000. {
                 ms /= 2.;
             }
+            let ms = ms.max(m.least_round(rate).unwrap_or(0.) as f32);
             let taps = (1..=64)
                 .map(|k| {
                     let side = if p[7] > 0. {
@@ -648,9 +649,10 @@ fn decay(points: usize, late: f32, times: &[f32]) -> Picture {
 }
 
 /// Every repeat above a hundredth of the first, and a span that shows them.
-fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
+fn repeats(m: &Module, bpm: f64, rate: Rate) -> (Vec<(f32, f32, f32)>, f32) {
     let p = &m.params;
-    let times: Vec<f32> = echoes::times(m.kind, p, bpm)
+    let times: Vec<f32> = m
+        .rounds(bpm, rate)
         .into_iter()
         .map(|t| t as f32)
         .collect();
@@ -958,6 +960,9 @@ pub fn idle(m: &Module, n: usize) -> bool {
     let p = &m.params;
     if matches!(m.kind, Kind::Chorus | Kind::Flanger | Kind::Phaser) {
         return idle_sweep(m, n);
+    }
+    if m.rests_in_time(n) {
+        return true;
     }
     if n >= m.kind.first() {
         return idle_later(m, n);

@@ -22,6 +22,9 @@ use crate::{
 };
 use skia_safe::surfaces;
 
+#[path = "tests/loops.rs"]
+mod loops;
+
 fn draw(a: &mut Studio, w: f32, h: f32) -> Result<()> {
     a.tick()?;
     a.refresh_tools(h);

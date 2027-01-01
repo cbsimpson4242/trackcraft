@@ -22,6 +22,7 @@ mod picture;
 mod pitch;
 mod place;
 mod quiet;
+mod rounds;
 mod space;
 pub(in crate::audio) mod spaces;
 mod spectral;

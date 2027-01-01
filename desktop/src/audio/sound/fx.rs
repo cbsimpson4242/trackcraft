@@ -9,6 +9,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 pub(super) mod crush;
 mod deep;
+mod late;
 pub(super) mod shift;
 pub(super) mod swirl;
 
@@ -127,6 +128,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     log("Low cut", 20., 2000., 120., Hz),
                     log("High cut", 500., 20000., 6000., Hz),
                     lin("Ping-pong", 0., 1., 0., Percent),
+                    super::rounds::TIMELY,
                 ]
             }
         }
@@ -265,10 +267,14 @@ impl Delay {
     }
     /// Cubic read for use before this frame's write; `d` is in frames.
     fn read(&self, d: f32, ch: usize) -> f32 {
-        let d = d.clamp(2., self.data.len() as f32 - 3.);
+        self.behind(d, 0, ch)
+    }
+    /// The same after `behind` more writes, to the bit.
+    fn behind(&self, d: f32, behind: usize, ch: usize) -> f32 {
+        let d = d.clamp(2., (self.data.len() - behind) as f32 - 3.);
         let n = d as usize;
         let t = d - n as f32;
-        let [a, b, c, e] = [n - 1, n, n + 1, n + 2].map(|n| self.past(n, ch));
+        let [a, b, c, e] = [n - 1, n, n + 1, n + 2].map(|n| self.past(n + behind, ch));
         let c1 = 0.5 * (c - a);
         let c2 = a - 2.5 * b + 2. * c - 0.5 * e;
         let c3 = 0.5 * (e - a) + 1.5 * (b - c);
@@ -398,6 +404,8 @@ impl State {
 pub(super) struct Fx {
     state: State,
     deep: Option<deep::Deep>,
+    /// For an echo with devices in a loop that keeps its time.
+    late: Option<Box<late::Late>>,
     /// Oscillator positions and increments, in cycles.
     phase: [f64; 2],
     step: [f64; 2],
@@ -421,6 +429,23 @@ fn synced(p: &[f32]) -> Option<f32> {
     (p[2] >= 0.5).then(|| division(p[3]))
 }
 
+/// The line of an echo, with room for a block that is under way.
+fn echo_line(rate: Rate) -> Delay {
+    Delay::new(ECHO_SECONDS * rate.usize() + 8 + crate::audio::BLOCK)
+}
+/// The time of the echo in frames.
+fn echo_frames(p: &[f32], t: &Tick) -> f64 {
+    let rate = t.rate.f64();
+    let mut frames = match synced(p) {
+        Some(beats) => beats as f64 * 60. * rate / t.bpm.max(1.),
+        None => p[1] as f64 * rate / 1000.,
+    };
+    while frames > (ECHO_SECONDS * t.rate.usize()) as f64 {
+        frames /= 2.;
+    }
+    frames
+}
+
 impl Fx {
     pub fn new(kind: Kind, rate: Rate) -> Option<Self> {
         let ms = |ms: usize| Delay::new(ms * rate.usize() / 1000 + 8);
@@ -430,7 +455,7 @@ impl Fx {
             Kind::Flanger => State::Flanger(ms(20)),
             Kind::Phaser => State::Phaser([[0.; STAGES]; 2], [0.; 2]),
             Kind::Tremolo => State::Tremolo,
-            Kind::Echo => State::Echo(ms(ECHO_SECONDS * 1000), svf, svf),
+            Kind::Echo => State::Echo(echo_line(rate), svf, svf),
             Kind::Stereo => State::Stereo(ms(20), svf),
             Kind::Crusher => State::Crusher {
                 held: [0.; 2],
@@ -452,6 +477,7 @@ impl Fx {
         Some(Self {
             state,
             deep: deep::Deep::new(kind, rate),
+            late: None,
             phase: [0.; 2],
             step: [0.; 2],
             lag: [0.; VOICES * 2],
@@ -494,15 +520,11 @@ impl Fx {
             State::Echo(_, low, high) => {
                 low.pass(t.rate, Kind::Highpass, p[5], FRAC_1_SQRT_2);
                 high.pass(t.rate, Kind::Lowpass, p[6], FRAC_1_SQRT_2);
-                let mut frames = match synced(p) {
-                    Some(beats) => beats as f64 * 60. * rate / t.bpm.max(1.),
-                    None => p[1] as f64 * rate / 1000.,
-                };
-                while frames > (ECHO_SECONDS * t.rate.usize()) as f64 {
-                    frames /= 2.;
-                }
                 // Reused as the target delay in frames.
-                self.step[0] = frames;
+                self.step[0] = echo_frames(p, t);
+                if let Some(late) = &mut self.late {
+                    late.tick(p, t);
+                }
                 return;
             }
             State::Stereo(_, low) => {
@@ -545,6 +567,7 @@ impl Fx {
         let mut back = [0f32; TICK * 2];
         let Self {
             deep: _,
+            late: _,
             state,
             phase,
             step,
