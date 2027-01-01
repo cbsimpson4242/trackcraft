@@ -436,6 +436,8 @@ pub struct Session {
     /// In a part of a project: tracks outside of it that something in it
     /// listens to, which are there by name only.
     pub outside: Vec<(u16, String)>,
+    /// In the copy for an engine at another rate: the project that it is of.
+    pub(crate) origin: Option<Arc<cast::Origin>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -758,6 +760,7 @@ impl Default for Session {
             stems: Default::default(),
             stretching: None,
             outside: vec![],
+            origin: None,
         }
     }
 }
@@ -841,6 +844,7 @@ impl Session {
         let Self {
             // What is edited and saved counts at the rate of files.
             rate: _,
+            origin: _,
             chosen,
             play,
             launcher,
@@ -1035,6 +1039,7 @@ impl Session {
             stems: m.stems,
             stretching: m.stretching,
             outside: m.outside,
+            origin: None,
         };
         mixed::check(&m.tapes, &m.tracks)?;
         for (mut lane, bytes) in m.tracks {

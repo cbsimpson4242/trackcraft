@@ -512,7 +512,7 @@ impl Studio {
                 patch::Part::Setting(k) => {
                     let p = self.patch_shown()?;
                     let name = *patch::SETTINGS.get(k)?;
-                    let text = patch::setting(p, k);
+                    let text = patch::setting(p, k, self.now.session.chosen);
                     let mut c =
                         Card::new(sort(&text, true, false), name, self.group("Patch settings"))
                             .value(&text);

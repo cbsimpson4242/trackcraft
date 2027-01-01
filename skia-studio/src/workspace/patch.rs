@@ -259,7 +259,7 @@ fn side(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32, h: f3
             x + w - 14.,
             cy,
             11.,
-            &setting(p, k),
+            &setting(p, k, v.patch.own),
             if lit { HOT } else { MID },
         );
         d.hit(a, x + 6., ry, w - 12., line - 1.);
@@ -729,7 +729,7 @@ fn node(
             if n.kind.records() && (quiet || n.sample.is_none()) {
                 recording(d, n, here, z, hue);
             } else if answers(n.kind) {
-                marks::response(d, n, here, z, hue);
+                marks::response(d, n, here, z, hue, v.patch.own);
             } else if n.kind.pictured() > 0 {
                 let k = p.picture(n.id);
                 let shown = k.and_then(|k| c.pictures.get(k)?.as_ref());
@@ -1145,7 +1145,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let p = c.shown(shown_of(t, c.home));
     match part {
         Part::Setting(k) => match SETTINGS.get(k) {
-            Some(name) => format!("{name}: {}", setting(p, k)),
+            Some(name) => format!("{name}: {}", setting(p, k, c.own)),
             None => String::new(),
         },
         Part::Macro(k) => macros(p).nth(k).map_or(String::new(), |n| {

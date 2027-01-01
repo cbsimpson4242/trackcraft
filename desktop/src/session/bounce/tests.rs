@@ -394,7 +394,7 @@ fn curves_and_plugins_are_in_the_bounce_once() -> Result<()> {
     };
     s.tracks[0].lane.curves = vec![line(Param::Volume, 0.2, 0.9), line(Param::Gain, 0.3, 0.8)];
     let late = studio("late");
-    assert_eq!(late.latency(), 100);
+    assert_eq!(late.latency(Rate::FILE), 100);
     let owner = automation::Owner::Track(0);
     crate::session::hosted::insert(&mut s, owner, late, None)?;
     s.settle_plugins();

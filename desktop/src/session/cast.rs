@@ -35,6 +35,14 @@ use super::{
 use crate::audio::automation::{self as auto, Curve, Point};
 use std::{borrow::Cow, collections::HashMap};
 
+/// What the engine asks about the project that its copy was made from.
+#[derive(Debug)]
+pub struct Origin {
+    pub sections: Arc<[Section]>,
+    /// What looped playback repeats.
+    pub range: (u64, u64),
+}
+
 /// Lists of events and clips around them that more than one clip shares.
 #[derive(Default)]
 struct Shared {
@@ -121,6 +129,7 @@ impl Cue {
             entry,
             // Set for slots.
             round: _,
+            kept: _,
             name: _,
             color: _,
             quantum: _,
@@ -249,7 +258,10 @@ impl Clip {
         let outer = Grid::new(rate, -(self.start as i64));
         let mut out = self.cast(outer, shared);
         let (a, b) = self.loop_range();
-        out.set_cue(|cue| cue.round = if cue.looped { b - a } else { 0 });
+        out.set_cue(|cue| {
+            cue.round = if cue.looped { b - a } else { 0 };
+            cue.kept = Some(Arc::new(self.clone()));
+        });
         out
     }
 }
@@ -289,6 +301,9 @@ impl Reel {
 impl Lane {
     /// Everything of it that is a place in time.
     fn cast(&mut self, rate: Rate, shared: &mut Shared) {
+        // Clips that stand in for slots begin on a frame there, and elsewhere in
+        // the arrangement.
+        self.slots = Some(self.launches());
         let Self {
             clips,
             slots,
@@ -364,6 +379,13 @@ pub(in crate::session) fn clips_at(all: &[Clip], rate: Rate) -> Vec<Clip> {
     cast.collect()
 }
 impl Session {
+    /// This project for the engine that plays it: at the rate that is chosen.
+    pub fn at_own(&self) -> Cow<'_, Self> {
+        match self.rate == Rate::FILE {
+            true => self.at_rate(self.chosen),
+            false => Cow::Borrowed(self),
+        }
+    }
     /// Lets the engine work at another rate from here on. Nothing in the project
     /// moves by that, since its places are frames of files at every rate.
     pub fn run_at(&mut self, rate: Rate) {
@@ -417,13 +439,18 @@ impl Session {
             extra_groups: _,
             folders: _,
             info: _,
-            chosen: _,
+            chosen,
             mappings: _,
             stems: _,
             stretching: _,
             outside: _,
+            origin,
         } = &mut out;
-        *own = rate;
+        *origin = Some(Arc::new(Origin {
+            sections: self.sections().into(),
+            range: self.cycle_range(),
+        }));
+        (*own, *chosen) = (rate, rate);
         for t in tracks {
             t.lane.cast(rate, &mut shared);
         }

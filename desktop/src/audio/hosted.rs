@@ -396,7 +396,11 @@ impl performance::Board {
                 if wanted && !sent.is_empty() {
                     if let Ok(mut all) = self.heard.lock() {
                         if all.len() < MOST * 256 {
-                            all.extend(sent.iter().copied());
+                            let told = |s: &Sent| Sent {
+                                frame: self.gauge().back(s.frame),
+                                ..*s
+                            };
+                            all.extend(sent.iter().map(told));
                         }
                     }
                 }
@@ -430,12 +434,20 @@ impl Playback {
 
 /// How long the plug-ins of a song ring on behind its end, as far as they have
 /// told and are allowed to.
+/// Counts as the project does, or as the engine for its copy.
 pub(super) fn longest(s: &Session, cycle: bool) -> u64 {
     if cycle {
         return 0;
     }
     let all = s.seats().into_iter().filter(|x| x.1);
-    let most = all.map(|(_, _, p)| p.rings(s.rate)).max().unwrap_or(0);
+    let most = all.map(|(_, _, p)| p.rings(s.chosen)).max().unwrap_or(0);
+    // A plug-in counts as the engine does.
+    let most = match s.rate == s.chosen {
+        true => most,
+        // Never less than it asks for.
+        false if most > 0 => s.chosen.back(most) + 1,
+        false => 0,
+    };
     // Notes may ring on behind the last clip.
     let held = s.tracks.iter().map(|t| t.overhang()).max().unwrap_or(0);
     (most + held).min(s.rate.most().saturating_sub(s.end()))
@@ -467,7 +479,7 @@ pub(super) fn load(s: &Session) -> Vec<Arc<live::Instance>> {
             sides: p.side_bits(),
             outs: outs as u8,
             offline: false,
-            rate: s.rate,
+            rate: s.chosen,
         };
         (p, wanted)
     }))

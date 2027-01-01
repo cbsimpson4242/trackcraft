@@ -1217,7 +1217,7 @@ impl Live {
         let at = at + EPOCH;
         let joins = match next {
             Next::Joins(c, r, first) => {
-                let pass = Throws::time(first).key();
+                let pass = Throws::heard(first, self.player.rate).key();
                 Some(Source::round(c, r, self.dice(pass)))
             }
             Next::Back(shift) => {
@@ -1321,7 +1321,7 @@ impl Live {
         (first, lap): (u64, Option<Lap>),
     ) {
         let at = at + EPOCH;
-        let pass = Throws::time(first).key();
+        let pass = Throws::heard(first, self.player.rate).key();
         for (i, (began, r)) in rounds.enumerate() {
             let start = (began + EPOCH as i64) as u64;
             let source = Source::round(c, (began, r), self.dice(pass));
@@ -1381,7 +1381,7 @@ impl Live {
     }
     /// What the ranges of a part go by in the lap that is this far ahead.
     fn passes(&self, own: u32, shift: u64) -> u32 {
-        Throws::of(own).and(Throws::time(shift - EPOCH)).key()
+        Throws::of(own).and(Throws::heard(shift - EPOCH, self.player.rate)).key()
     }
     /// The same, if the notes have any.
     fn dice(&self, pass: u32) -> u32 {

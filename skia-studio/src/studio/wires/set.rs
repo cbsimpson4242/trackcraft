@@ -383,7 +383,10 @@ impl Studio {
     }
     /// What is asked about the rates of the output, for a set as well.
     pub(in crate::studio) fn clock_io(&self) -> AudioConfig {
-        let io = self.panel.io.clone();
+        let io = AudioConfig {
+            near: self.now.session.chosen,
+            ..self.panel.io.clone()
+        };
         if !self.set_used() {
             return io;
         }

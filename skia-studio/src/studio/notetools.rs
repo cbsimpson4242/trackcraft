@@ -607,7 +607,7 @@ impl Studio {
     /// The output for a preview is there, and the instrument of the track.
     fn tools_ready(&mut self) -> bool {
         if self.play.is_none() && self.midi.idle_cue.is_none() {
-            match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
+            match audio::audition::Cue::through(&self.rig(), self.now.session.chosen) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;

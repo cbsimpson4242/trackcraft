@@ -113,8 +113,9 @@ pub struct Wish<'a> {
     pub device: &'a str,
     pub side: To,
     pub channels: usize,
-    /// Zero for what the card likes best.
+    /// Zero for what the card likes best, beginning with that of the project.
     pub rate: u32,
+    pub near: Rate,
     pub buffer: u32,
     /// Set by a stream that does not go on.
     pub broken: Box<dyn Fn() + Send>,
@@ -191,6 +192,7 @@ struct Set {
     deck: Option<Arc<Deck>>,
     health: Arc<rig::Health>,
     rate: u32,
+    near: Rate,
     buffer: u32,
     news: VecDeque<String>,
     /// Frames made at some moment, to see that it goes on.
@@ -252,6 +254,7 @@ impl Set {
                 side,
                 channels,
                 rate,
+                near: self.near,
                 buffer: self.buffer,
                 broken: Box::new(move || b.side(seat).broken.store(true, Relaxed)),
             };
@@ -454,6 +457,7 @@ impl Joint {
             deck: None,
             health: Default::default(),
             rate: 0,
+            near: Rate::FILE,
             buffer: 0,
             news: Default::default(),
             last: (0, 0.),
@@ -490,7 +494,7 @@ impl System for Joint {
         ));
         set.deck = Some(deck.clone());
         set.health = parts.health.clone();
-        (set.rate, set.buffer) = (config.rate, config.buffer);
+        (set.rate, set.near, set.buffer) = (config.rate, config.near, config.buffer);
         set.news.clear();
         set.last = (0, set.cards.now());
         let member = |part| Member {

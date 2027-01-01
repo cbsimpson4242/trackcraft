@@ -6,7 +6,7 @@
 //! rate before it is queued, and takes are converted by their writers, so the
 //! callbacks carry device frames. Only software monitoring converts inside a
 //! callback, from the input's rate straight to the output's.
-use crate::session::{self, rest, rig::Way, tempo, Bpm, Fx, Rate, Session, MAX_FRAMES};
+use crate::session::{self, launcher::road::Road, rest, rig::Way, tempo, Bpm, Fx, Rate, Session, MAX_FRAMES};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -63,6 +63,8 @@ pub(crate) mod mixed_tests;
 mod note_tools_tests;
 #[cfg(test)]
 mod repeat_tests;
+#[cfg(test)]
+mod rates_tests;
 #[cfg(test)]
 pub(crate) mod same_tests;
 #[cfg(test)]
@@ -135,6 +137,7 @@ mod stems;
 pub mod takes;
 pub mod trim;
 pub mod typed;
+pub mod warm;
 pub mod wavetable;
 pub use deck::Launch;
 pub use handover::{Begin, BLEND};
@@ -295,9 +298,9 @@ impl Source {
         let lane = &t.lane;
         let media = t
             .media
-            .reader()
+            .reader_at(s.rate)
             .with_context(|| format!("Source changed: {}", lane.name))?;
-        let tape = t.tape.as_ref().filter(|_| !inner).map(|m| m.reader());
+        let tape = t.tape.as_ref().filter(|_| !inner).map(|m| m.reader_at(s.rate));
         let tape = tape.transpose().context("The audio of a track with notes has changed")?;
         // Only the track's own instrument has outputs for other tracks.
         let further = if inner { 0 } else { s.outs_of(i) };
@@ -1183,9 +1186,13 @@ pub struct AudioConfig {
     /// keeps its duration.
     pub buffer: u32,
     pub channels: u16,
-    /// Device rate in Hz. Zero prefers 48 kHz, then the best rate on offer.
+    /// Device rate in Hz. Zero prefers that of the project, then the best rate
+    /// on offer.
     #[serde(default)]
     pub rate: u32,
+    /// The rate of the project, which is no setting of the device.
+    #[serde(skip)]
+    pub near: Rate,
     /// How the device is reached.
     #[serde(default, skip_serializing_if = "io::Kind::is_direct")]
     pub system: io::Kind,
@@ -1271,17 +1278,28 @@ fn find_any(
 fn offers(r: &SupportedStreamConfigRange, rate: u32) -> bool {
     (r.min_sample_rate().0..=r.max_sample_rate().0).contains(&rate)
 }
+/// The rates of devices in the order in which a project at some rate asks for
+/// them: its own and whole multiples of that first, then whatever keeps all of
+/// its bandwidth, and at last those that give up something at the top.
+fn best(own: Rate) -> [u32; 6] {
+    let own = own.hz();
+    let mut all = RATES;
+    all.sort_by_key(|&rate| match rate {
+        _ if rate < own => (2, own - rate),
+        _ if rate % own == 0 => (0, rate),
+        _ => (1, rate),
+    });
+    all
+}
 /// The rate to open and the layout to open it with.
 fn negotiate(
     input: bool,
     options: &[SupportedStreamConfigRange],
-    rate: u32,
+    (rate, near): (u32, Rate),
 ) -> Result<(u32, &SupportedStreamConfigRange)> {
-    // Whole multiples of the timeline first, then whatever keeps all of its
-    // bandwidth. 44.1 kHz is last because it gives up the top octave's edge.
-    const BEST: [u32; 6] = [48_000, 96_000, 192_000, 88_200, 176_400, 44_100];
     let wanted = [rate];
-    let order = if rate == 0 { &BEST[..] } else { &wanted[..] };
+    let best = best(near);
+    let order = if rate == 0 { &best[..] } else { &wanted[..] };
     order
         .iter()
         .find_map(|&rate| {
@@ -1305,11 +1323,13 @@ fn negotiate(
 pub struct Offer {
     input: bool,
     options: Vec<SupportedStreamConfigRange>,
+    near: Rate,
 }
 impl Offer {
     pub fn of(input: bool, config: &AudioConfig) -> Result<Self> {
         let (_, options) = find(input, config)?;
-        Ok(Self { input, options })
+        let near = config.near;
+        Ok(Self { input, options, near })
     }
     pub fn rates(&self) -> Vec<u32> {
         let offered = |rate: &u32| self.options.iter().any(|r| offers(r, *rate));
@@ -1317,13 +1337,13 @@ impl Offer {
     }
     /// The rate a stream would open with for this setting.
     pub fn negotiate(&self, rate: u32) -> Result<u32> {
-        negotiate(self.input, &self.options, rate).map(|x| x.0)
+        negotiate(self.input, &self.options, (rate, self.near)).map(|x| x.0)
     }
 }
 #[allow(dead_code)] // Only Classic opens a device for each stream.
 fn device(input: bool, config: &AudioConfig) -> Result<(Device, StreamConfig, SampleFormat)> {
     let (d, options) = find(input, config)?;
-    let (rate, range) = negotiate(input, &options, config.rate)?;
+    let (rate, range) = negotiate(input, &options, (config.rate, config.near))?;
     let (stream, format) = settle(range, rate, config);
     Ok((d, stream, format))
 }
@@ -1569,8 +1589,8 @@ enum Update {
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
     rate: u32,
-    /// The rate of the engine, at which the timeline and the performance are
-    /// counted here.
+    /// The rate of the engine. What it counts in frames of its own is told in
+    /// those of the project, see `Gauge`.
     own: Rate,
     pub cue: audition::Cue,
     /// What is listened to while the song plays.
@@ -1596,7 +1616,9 @@ pub struct Playback {
     changes: mpsc::Sender<Update>,
     start: u64,
     end: u64,
-    /// Timeline frames of the count-in before `start`.
+    /// The frame of the engine where it begins, and those of the count-in
+    /// before it.
+    first: u64,
     intro: u64,
     cycle: bool,
     /// What repeats while `cycle` is set.
@@ -1611,6 +1633,8 @@ pub struct Playback {
     /// of all is told.
     hand: Option<handover::Hand>,
     origin: Option<Arc<Stats>>,
+    /// Converts audio ahead of it.
+    warm: std::cell::RefCell<Option<warm::Warm>>,
 }
 impl Playback {
     #[allow(dead_code)] // Only Classic plays without a shared device.
@@ -1706,9 +1730,15 @@ impl Playback {
         // Gear cannot be asked to play sooner once it plays, so a plug-in that
         // gets later under it needs time that is there already.
         let shifts = desk.bound() && !s.awake().seats().is_empty();
-        // The engine still runs at the rate of files, whatever a project says.
-        let own = s.rate;
-        let s = &*s.at_rate(own);
+        // From here on everything is for the engine, at its own rate.
+        let (project, own) = (s, s.chosen);
+        let map: Arc<[session::Section]> = project.sections().into();
+        let warm = warm::Warm::new(project, first).into();
+        let cast = project.at_own();
+        let s = &*cast;
+        let road = Road::of(s, cycle, &map);
+        let from = first;
+        let (start, first, intro) = (road.gauge.own(start), road.gauge.own(first), own.long(intro));
         let spare = if shifts { io::bay::SPARE * own.fold() } else { 0 };
         let mut graph = Graph::leading(s, start, cycle, (0, spare))?;
         drop((on_stage, bay));
@@ -1727,7 +1757,7 @@ impl Playback {
         let health = stats.clone();
         let (events, news) = mpsc::channel();
         let (tell, feedback) = mpsc::channel();
-        let board = Arc::new(performance::Board::default());
+        let board = Arc::new(performance::Board::new(road));
         board.recording.store(notes, Relaxed);
         let shared = board.clone();
         match among.zip(opening) {
@@ -1893,7 +1923,7 @@ impl Playback {
                     heard.count(&graph, &mut buf[..n]);
                 } else {
                     for tap in taps.iter_mut().chain(&mut mix) {
-                        tap.hear(&graph, made, &buf[..n]);
+                        tap.hear(&graph, (shared.gauge().back(made), made), &buf[..n]);
                     }
                     heard.beats(&click, made, &mut buf[..n]);
                 }
@@ -1968,40 +1998,44 @@ impl Playback {
             routing,
             levels,
             scope,
-            sections: s.sections(),
+            sections: map.to_vec(),
             board,
-            slots: s
+            slots: project
                 .tracks
                 .iter()
                 .map(|t| performance::filled_slots(&t.lane))
                 .collect::<Vec<_>>()
                 .into(),
-            rows: movers::rows(s).into(),
-            bpm: s.bpm,
+            rows: movers::rows(project).into(),
+            bpm: project.bpm,
             stream: None,
             plug: None,
             desk,
             stats,
             worker: Some(worker),
             changes,
-            start: first,
-            end: s.end(),
+            start: from,
+            end: project.end(),
+            first,
             intro: whole,
             cycle,
-            range: s.cycle_range(),
+            range: project.cycle_range(),
             lead: lead.into(),
             crew,
             tenant,
             hand: None,
             origin: None,
+            warm,
         };
-        if primed.recv_timeout(Duration::from_secs(3)).is_err() {
+        // A song at a high rate has as much more to work out first.
+        let patience = Duration::from_secs(3 * own.fold() as u64);
+        if primed.recv_timeout(patience).is_err() {
             drop(rx);
             p.stop()?;
             bail!("Could not prime playback");
         }
         let mut speaker = Speaker::new(rx, p.stats.clone(), width);
-        speaker.steer.at(s.rate);
+        speaker.steer.at(own);
         speaker.keys = Some(keys);
         speaker.guest = Some(port);
         speaker.gate = begin.map(handover::Gate::new);
@@ -2013,6 +2047,7 @@ impl Playback {
             || self.cycle != cycle
             || self.range != s.cycle_range()
             || self.end != s.end()
+            || self.own != s.chosen
             || self.bpm != s.bpm
             || self.sections != s.sections()
             || self.slots.borrow().len() != s.tracks.len()
@@ -2020,9 +2055,11 @@ impl Playback {
         {
             return Ok(false);
         }
+        *self.warm.borrow_mut() = warm::Warm::new(s, self.position());
         let on_stage = plugins::live::Stage::enter(self.tenant);
         let bay = self.desk.enter();
-        let next = Graph::leading(&s.at_rate(s.rate), 0, cycle, (self.lead.get(), 0))?;
+        let cast = s.at_own();
+        let next = Graph::leading(&cast, 0, cycle, (self.lead.get(), 0))?;
         drop((on_stage, bay));
         if self.desk.bound() && next.lead() != self.lead.get() {
             // The hardware is that far ahead already.
@@ -2040,7 +2077,7 @@ impl Playback {
         *self.feedback.banked.borrow_mut() = (0..s.tracks.len()).collect();
         Ok(self
             .changes
-            .send(Update::Replace(Box::new(next), Box::new(s.clone()), None))
+            .send(Update::Replace(Box::new(next), Box::new(cast.into_owned()), None))
             .is_ok())
     }
     /// Send the points of one curve without preparing a new graph. The curve
@@ -2050,7 +2087,7 @@ impl Playback {
         // What is not listened to is sent without points. That is known without
         // a copy of the project that leaves them out.
         let data = match s.reads(owner, param) {
-            true => automation::Data::of(&s.woken(), owner, param),
+            true => automation::Data::of(&s.woken(), owner, param).at_rate(self.own),
             false => automation::Data::off(s, owner, param),
         };
         let _ = self.changes.send(Update::Line(owner, param.clone(), data));
@@ -2124,7 +2161,8 @@ impl Playback {
     /// Performance frames that have been played, from where it began.
     fn begun(&self) -> u64 {
         let played = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
-        self.start + played.saturating_sub(self.intro)
+        let at = self.first + played.saturating_sub(self.intro);
+        self.board.gauge().back(at)
     }
     /// Play this much faster than written, or slower, to stay with another
     /// clock. It is reached little by little and is too small to be heard.
@@ -2135,12 +2173,12 @@ impl Playback {
     /// Timeline frames of the count-in that are still to come.
     pub fn counting(&self) -> u64 {
         let played = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
-        self.intro.saturating_sub(played)
+        self.own.back(self.intro.saturating_sub(played))
     }
     /// Timeline frames between a frame leaving the program and being heard, as
     /// the device tells.
     pub fn latency(&self) -> f64 {
-        self.stats.late.load(Relaxed) as f64 * self.own.f64() / self.rate as f64
+        self.stats.late.load(Relaxed) as f64 * Rate::FILE.f64() / self.rate as f64
     }
     /// Record parts of the mix from the next block on, or stop doing so.
     pub fn record_from(&self, taps: Vec<takes::Tap>) {

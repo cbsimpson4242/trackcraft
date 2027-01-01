@@ -374,7 +374,8 @@ impl Playback {
     /// The device frame of this playback that is current with a performance
     /// frame, which may not have been reached.
     fn device_frame(&self, count: f64) -> u64 {
-        let frames = count - self.start as f64 + self.intro as f64;
+        let count = self.board.gauge().own_at(count);
+        let frames = count - self.first as f64 + self.intro as f64;
         (frames.max(0.) * self.rate as f64 / self.own.f64()).round() as u64
     }
     /// Another playback of `s`, that goes on in place of this one when this

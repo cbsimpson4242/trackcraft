@@ -158,6 +158,8 @@ impl performance::Board {
         let mut all = None;
         graph.letters(&mut |seat, letter| {
             let all = all.get_or_insert_with(|| self.letters.lock());
+            let at = self.gauge().early(letter.at);
+            let letter = Letter { at, ..letter };
             if let Ok(all) = all {
                 if all.len() < MOST {
                     all.push_back((seat, letter));

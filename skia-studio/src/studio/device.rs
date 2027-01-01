@@ -827,7 +827,7 @@ impl Studio {
             Some((.., name)) => format!("The line behind the curve is {name}"),
             None => "No other spectrum is shown".into(),
         };
-        let rate = self.now.session.rate;
+        let rate = self.now.session.chosen;
         self.viewer.other = other.map(|(feed, place, name)| Other {
             name,
             spectrum: view::Spectrum::new(4096, rate),
@@ -878,7 +878,7 @@ impl Studio {
         let tab = self.tab == Tab::Devices;
         let (place, way) = (self.sound_place(), self.sound_way());
         let bpm = self.now.session.bpm_at(self.cursor);
-        let rate = self.now.session.rate;
+        let rate = self.now.session.chosen;
         let mut wanted = vec![];
         if let Some(p) = self.sound_patch().filter(|_| open || tab) {
             if open {

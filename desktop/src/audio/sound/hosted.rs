@@ -139,7 +139,7 @@ impl Desk {
             );
             let has = host.has().clone();
             let late = has.latency as usize;
-            plugin.note(has);
+            plugin.note_at(has, rate);
             slots.push(Slot {
                 id,
                 hears: plugin.has().hears,

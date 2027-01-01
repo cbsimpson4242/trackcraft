@@ -560,7 +560,7 @@ fn one_question_brings_projects_and_recordings_back() -> Result<()> {
             name: name.into(),
             picks: vec![0, 1],
         };
-        let mut reel = line.record(&keep, &[lane])?;
+        let mut reel = line.record(&keep, &[lane], session::Rate::FILE)?;
         mouth.hear(&[0.25; 48_000], 2, 0, Instant::now());
         reel.stop()?;
         let wav = reel.files[0].original.clone();

@@ -409,7 +409,7 @@ static void destroy(const clap_plugin_t *p) {
 static bool activate(const clap_plugin_t *p, double rate, uint32_t lo, uint32_t hi) {
     on_audio(self(p), false);
     need(!self(p)->active && lo == 1 && hi == 256);
-    return self(p)->active = rate == 48000;
+    return self(p)->active = runs_at(rate);
 }
 static void deactivate(const clap_plugin_t *p) { need(self(p)->active && !self(p)->running); self(p)->active = false; }
 static bool start(const clap_plugin_t *p) { on_audio(self(p), true); return self(p)->running = self(p)->active; }

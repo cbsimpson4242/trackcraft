@@ -218,7 +218,13 @@ impl performance::Board {
             if !tap.out.is_empty() {
                 let all = all.get_or_insert_with(|| self.midi.lock());
                 match all {
-                    Ok(all) if all.len() < MOST * 4 => all.extend(tap.out.drain(..)),
+                    Ok(all) if all.len() < MOST * 4 => {
+                        let told = |mut p: Pulse| {
+                            p.frame = self.gauge().early(p.frame);
+                            p
+                        };
+                        all.extend(tap.out.drain(..).map(told))
+                    },
                     _ => tap.out.clear(),
                 }
             }

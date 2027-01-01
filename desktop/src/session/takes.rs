@@ -978,6 +978,8 @@ impl Track {
         let have = tape.frames()?.saturating_sub(first).min(len - lead);
         let at = self.media.frames;
         let mut out = Build::new(&self.media, at);
+        out.settle(tape, skip)?;
+        let at = out.frames();
         if lead > 0 {
             out.reserve(lead)?.rest()?;
         }
@@ -1674,7 +1676,10 @@ impl Track {
                 // It is part of the comp that came along.
                 at - old.at + there.offset
             } else {
-                self.append_audio(t.len, |k, out| reader.read(at + k, out))?
+                let new = self.append_audio(t.len, |k, out| reader.read(at + k, out))?;
+                let to = Arc::get_mut(&mut self.media).context("This audio is in use")?;
+                to.bring(&from.media, (at, at + t.len), new);
+                new
             });
         }
         let mut clip = c.clone().unprinted();

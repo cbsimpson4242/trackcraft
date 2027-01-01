@@ -154,7 +154,7 @@ impl Graph {
                     None => deck.launched(),
                 };
                 // What was launched by hand for then or later comes first.
-                if there && !deck.claimed(due) && due < MAX_FRAMES {
+                if there && !deck.claimed(due) && due < deck.road.gauge.rate().most() {
                     deck.report = Some(run.tx.clone());
                     deck.plan(slot, slot.is_none(), due);
                 }

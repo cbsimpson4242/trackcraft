@@ -107,7 +107,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
             Picture::Cloud => sampler::cloud(d, s, area, accent),
             Picture::Window => sampler::window(d, s.patch, area, accent),
             Picture::Hit => sampler::hit(d, s, area, accent),
-            picture => paint(d, s.patch, *picture, area, accent),
+            picture => paint(d, s.patch, *picture, area, (accent, v.session.chosen)),
         }
     }
 }
@@ -225,7 +225,7 @@ pub(super) fn small(d: &mut Draw<'_>, l: &crate::session::Lane, area: Area, acce
         }
     });
 }
-fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) {
+fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, (accent, own): (u32, Rate)) {
     if p.kind == Kind::Parts {
         return part(d, p, picture, area, accent);
     }
@@ -262,7 +262,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
                 0.5 + 0.46 * pictures::cycle(p, i, t)
             });
         }
-        Picture::Filter => filter(d, p, area, accent),
+        Picture::Filter => filter(d, p, area, accent, own),
         Picture::Envelope(g) => {
             let ms = |id: &str| get(format!("{g}.{id}"));
             let title = match g {
@@ -325,7 +325,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
         Picture::Motion | Picture::Cloud | Picture::Window | Picture::Hit => {}
     }
 }
-fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
+fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32, own: Rate) {
     let get = |id: &str| p.get(id).unwrap_or(0.);
     let (mode, cutoff) = (get("filter.mode") as usize, get("filter.cutoff"));
     let resonance = get("filter.resonance") / 100.;
@@ -335,7 +335,7 @@ fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
         if open {
             1.
         } else {
-            response(mode, cutoff, resonance, f, Rate::FILE)
+            response(mode, cutoff, resonance, f, own)
         }
     };
     curve(d, area, accent, cutoff, gain);
