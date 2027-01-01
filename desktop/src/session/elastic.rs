@@ -1290,7 +1290,7 @@ impl Session {
     }
     /// Fit one clip that follows the tempo to where it lies now, unless it does
     /// already.
-    pub(super) fn refit_here(&mut self, track: usize, clip: usize) -> Result<()> {
+    pub(super) fn refit_here(&mut self, track: usize, clip: usize, progress: &Progress) -> Result<()> {
         let c = &self.tracks[track].lane.clips[clip];
         let fits = match &c.elastic {
             Some(w) if !w.beats.is_empty() => {
@@ -1307,7 +1307,7 @@ impl Session {
             _ => true,
         };
         if !fits {
-            self.refit_clip(track, clip, &Progress::default())?;
+            self.refit_clip(track, clip, progress)?;
         }
         Ok(())
     }

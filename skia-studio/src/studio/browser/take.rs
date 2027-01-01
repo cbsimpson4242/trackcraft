@@ -22,6 +22,7 @@ use session::{
         Site,
     },
     rig::Way,
+    stretch::Progress,
 };
 
 /// The device that a result will take the place of.
@@ -141,7 +142,7 @@ fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
         }
         Origin::File(path) => match item.what {
             What::Plugin => Ok(Cargo::Plugins(Plugin::approve_all(path)?, None, None)),
-            What::Sample => content(Content::Clip(Box::new(sample(item, path, timed)?))),
+            What::Sample => content(Content::Clip(Box::new(sample(item, path, timed, false)?))),
             What::Preset(_) if item.describes_itself() => {
                 let (mut c, _) = Preset::read(path)?.content()?;
                 if c.plugged() {
@@ -169,11 +170,13 @@ fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
         },
     }
 }
-/// A sample as a clip, as it is or in the tempo of the song.
+/// A sample as a clip, as it is or in the tempo of the song. One that is only
+/// to be heard is stretched while it plays.
 pub(in crate::studio) fn sample(
     item: &Item,
     path: &Path,
     timed: Option<(Session, u64)>,
+    hear: bool,
 ) -> Result<ClipSound> {
     let t = session::import(path)?;
     let mut clip = t.lane.clips[0].clone();
@@ -191,14 +194,19 @@ pub(in crate::studio) fn sample(
     let Some(((mut s, at), beats)) = timed.zip(beats(item)) else {
         return Ok(plain);
     };
-    let (track, clip, _) = s.put_clip(&plain, Spot::Song(None, at))?;
-    s.elastic(
-        track,
-        clip.context("The timeline has no room for this")?,
-        elastic::Edit::Fit(beats),
-    )?;
-    let t = &s.tracks[track];
-    ClipSound::of(&s, track, &t.lane.clips[clip.unwrap_or(0)])
+    let spot = Spot::Song(None, at);
+    let (progress, (track, clip, _)) = match hear {
+        true => (Progress::later(), s.hear_clip(&plain, spot)?),
+        false => (Progress::default(), s.put_clip(&plain, spot)?),
+    };
+    let place = clip.context("The timeline has no room for this")?;
+    let fit = [elastic::Edit::Fit(beats)];
+    s.adopt(s.warped(track, place, &fit, &progress)?)?;
+    let clip = &s.tracks[track].lane.clips[clip.unwrap_or(0)];
+    match hear {
+        true => ClipSound::to_hear(&s, track, clip),
+        false => ClipSound::of(&s, track, clip),
+    }
 }
 /// Whole beats of a sample that has a tempo. One that ends between two beats
 /// is no loop, and is left alone.
