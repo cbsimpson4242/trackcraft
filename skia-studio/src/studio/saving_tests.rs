@@ -718,9 +718,9 @@ fn recent_projects_show_what_is_missing_on_the_page_and_in_the_palette() -> Resu
     };
     let want = [("Gamma", "Open"), ("Beta", "Missing"), ("Alpha", "Open")];
     assert_eq!(rows(&a), want.map(|w| (w.0.to_string(), w.1.to_string())));
-    let e = a.action(Tool(17)).unwrap_err();
+    let e = a.action(Tool(18)).unwrap_err();
     assert!(e.to_string().contains("is missing"), "{e}");
-    click(&mut a, Tool(18))?;
+    click(&mut a, Tool(19))?;
     assert_eq!(a.title, "Alpha");
     // The palette finds them by name.
     keys(&mut a, "Ctrl+K")?;
@@ -738,7 +738,7 @@ fn recent_projects_show_what_is_missing_on_the_page_and_in_the_palette() -> Resu
     // The right button takes one off the list.
     see(&mut a);
     let k = rows(&a).iter().position(|r| r.0 == "Beta").unwrap();
-    let (x, y) = middle(find(&a, Tool(16 + k)));
+    let (x, y) = middle(find(&a, Tool(17 + k)));
     a.adjust_at(x, y, -1)?;
     see(&mut a);
     assert!(!rows(&a).iter().any(|r| r.0 == "Beta"));
