@@ -8,6 +8,7 @@ use crate::{
         elastic::Edit,
         stretch::{Hold, Mode, Progress},
         tempo::{self, parts, Point},
+        Rate,
     },
 };
 use anyhow::{Context, Result};
@@ -71,7 +72,12 @@ fn hear(out: &mut Output, block: usize, frames: usize) -> Vec<Frame> {
 fn same(what: &str, a: &[Frame], b: &[Frame]) {
     let bits = |f: &Frame| f.map(f32::to_bits);
     let at = (0..a.len().min(b.len())).find(|i| bits(&a[*i]) != bits(&b[*i]));
-    assert!(at.is_none(), "{what}: another sound from frame {at:?} on");
+    if let Some(at) = at {
+        let apart = |i: &usize| (a[*i][0] - b[*i][0]).abs();
+        let most = (0..a.len().min(b.len())).map(|i| apart(&i)).fold(0., f32::max);
+        let last = (at..a.len().min(b.len())).rfind(|i| bits(&a[*i]) != bits(&b[*i]));
+        panic!("{what}: another sound from frame {at} to {last:?}, {most} apart");
+    }
     assert!(a.iter().any(|x| x[0].abs() > 0.05), "{what} is silent");
 }
 fn live(tracks: &[usize]) -> Roll {
@@ -83,26 +89,34 @@ fn live(tracks: &[usize]) -> Roll {
 
 #[test]
 fn a_live_track_plays_stretched_sound_that_is_not_written_yet() -> Result<()> {
+    modes().try_for_each(|mode| plays_stretched(mode, Rate::FILE))
+}
+/// At another rate the scout converts it as well.
+#[test]
+fn it_plays_stretched_sound_at_other_rates() -> Result<()> {
+    let all = OTHERS.into_iter().flat_map(|rate| modes().take(2).map(move |m| (m, rate)));
+    all.into_iter().try_for_each(|(mode, rate)| plays_stretched(mode, rate))
+}
+fn plays_stretched(mode: Mode, chosen: Rate) -> Result<()> {
     let _hold = Hold::new();
-    for mode in modes() {
-        let s = song(mode)?;
-        let now = faster(&s, &Progress::default())?;
-        let later = faster(&s, &Progress::later())?;
-        let hz = s.rate.hz();
-        for (block, from) in [(256, 0), (192, 30_000)] {
-            let run = |s: &Session, roll: Roll| -> Result<Vec<Frame>> {
-                let (_p, mut out) = Playback::simulated_roll(s, from, false, hz, None, roll)?;
-                Ok(hear(&mut out, block, 90_000))
-            };
-            let want = run(&now, Roll::default())?;
-            same(&format!("{mode:?} whole from {from}"), &want, &run(&later, Roll::default())?);
-            for tracks in [&[0][..], &[1], &[0, 1]] {
-                let what = format!("{mode:?}, {tracks:?} from {from}");
-                same(&format!("{what}, written"), &want, &run(&now, live(tracks))?);
-                same(&what, &want, &run(&later, live(tracks))?);
-            }
-            assert!(later.tracks.iter().all(|t| t.media.pending()), "{mode:?}");
+    let mut s = song(mode)?;
+    s.chosen = chosen;
+    let now = faster(&s, &Progress::default())?;
+    let later = faster(&s, &Progress::later())?;
+    let hz = chosen.hz();
+    for (block, from) in [(256, 0), (192, 30_000)] {
+        let run = |s: &Session, roll: Roll| -> Result<Vec<Frame>> {
+            let (_p, mut out) = Playback::simulated_roll(s, from, false, hz, None, roll)?;
+            Ok(hear(&mut out, block, 90_000))
+        };
+        let want = run(&now, Roll::default())?;
+        same(&format!("{mode:?} whole from {from}"), &want, &run(&later, Roll::default())?);
+        for tracks in [&[0][..], &[1], &[0, 1]] {
+            let what = format!("{mode:?}, {tracks:?} from {from}");
+            same(&format!("{what}, written"), &want, &run(&now, live(tracks))?);
+            same(&what, &want, &run(&later, live(tracks))?);
         }
+        assert!(later.tracks.iter().all(|t| t.media.pending()), "{mode:?}");
     }
     Ok(())
 }
@@ -110,26 +124,33 @@ fn a_live_track_plays_stretched_sound_that_is_not_written_yet() -> Result<()> {
 /// A track gets live while its clip plays, and stays so over an edit.
 #[test]
 fn the_scout_takes_over_what_makes_stretched_sound() -> Result<()> {
+    modes().try_for_each(|mode| takes_over(mode, Rate::FILE))
+}
+#[test]
+fn it_takes_over_what_converts_it_at_another_rate() -> Result<()> {
+    modes().take(2).try_for_each(|mode| takes_over(mode, Rate::ALL[0]))
+}
+fn takes_over(mode: Mode, chosen: Rate) -> Result<()> {
     let _hold = Hold::new();
-    for mode in modes() {
-        let s = song(mode)?;
-        let now = faster(&s, &Progress::default())?;
-        let later = faster(&s, &Progress::later())?;
-        let hz = s.rate.hz();
-        let run = |s: &Session, played: [&[usize]; 2]| -> Result<Vec<Frame>> {
-            let (p, mut out) = Playback::simulated_roll(s, 0, false, hz, None, Roll::default())?;
-            let mut all = hear(&mut out, 256, 20_000);
-            for played in played {
-                assert!(p.replace_live(s, false, played)?);
-                all.extend(hear(&mut out, 256, 30_000));
-            }
-            Ok(all)
-        };
-        let want = run(&now, [&[], &[]])?;
-        same(&format!("{mode:?} whole"), &want, &run(&later, [&[], &[]])?);
-        same(&format!("{mode:?}"), &want, &run(&later, [&[0], &[0]])?);
-        same(&format!("{mode:?}, both"), &want, &run(&later, [&[1], &[0, 1]])?);
-    }
+    let mut s = song(mode)?;
+    s.chosen = chosen;
+    let now = faster(&s, &Progress::default())?;
+    let later = faster(&s, &Progress::later())?;
+    let hz = chosen.hz();
+    let run = |s: &Session, played: [&[usize]; 2]| -> Result<Vec<Frame>> {
+        let (p, mut out) = Playback::simulated_roll(s, 0, false, hz, None, Roll::default())?;
+        let mut all = hear(&mut out, 256, 20_000);
+        for played in played {
+            assert!(p.replace_live(s, false, played)?);
+            all.extend(hear(&mut out, 256, 30_000));
+        }
+        Ok(all)
+    };
+    let want = run(&now, [&[], &[]])?;
+    same(&format!("{mode:?} whole"), &want, &run(&later, [&[], &[]])?);
+    same(&format!("{mode:?}, written"), &want, &run(&now, [&[0], &[0]])?);
+    same(&format!("{mode:?}"), &want, &run(&later, [&[0], &[0]])?);
+    same(&format!("{mode:?}, both"), &want, &run(&later, [&[1], &[0, 1]])?);
     Ok(())
 }
 

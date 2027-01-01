@@ -75,7 +75,7 @@ fn way() -> Result<usize> {
 fn an_input_is_heard_within_a_block() -> Result<()> {
     for rate in [48_000, 96_000, 44_100] {
         let mut s = alone()?;
-        s.rate = Rate::try_from(rate).map_err(anyhow::Error::msg)?;
+        s.chosen = Rate::try_from(rate).map_err(anyhow::Error::msg)?;
         for playing in [false, true] {
             let all = heard(&s, playing, SINGS + 8)?;
             let first = all.iter().position(|f| f[0].abs() > 1e-3).context("nothing is heard")?;
@@ -108,7 +108,7 @@ fn an_input_goes_the_way_of_a_clip() -> Result<()> {
         };
         let calls = SINGS + 100;
         let begun = if playing { STARTS } else { 0 };
-        let delay = s.routing.buses[3].effects.latency_at(s.rate);
+        let delay = s.routing.buses[3].effects.latency_at(s.chosen);
         let start = (SINGS - begun) * N + way + delay;
         let (live, clip) = (dress(empty()?), dress(tape(120 * N, start as u64)?));
         s.tracks[0] = live;
@@ -173,7 +173,7 @@ fn gates_open_softly_and_the_take_has_the_input_alone() -> Result<()> {
         picks: vec![0],
     }];
     let Voices { line, .. } = p.voices.as_mut().context("nobody sings")?;
-    let mut reel = line.record(&keep, &lanes)?;
+    let mut reel = line.record(&keep, &lanes, s.chosen)?;
     let acts = [(0, Act::Gate(false)), (40, Act::Gate(true)), (70, Act::Gate(false))];
     let mut p = p.play(100, &acts)?;
     let level = |call: usize| p.heard[call * N][0].abs();
@@ -250,7 +250,7 @@ fn what_an_input_goes_through_has_the_tempo_of_the_song() -> Result<()> {
         let all = p.play(SINGS + 60, &[])?.heard;
         let loudest = all.iter().enumerate().max_by(|a, b| a.1[0].abs().total_cmp(&b.1[0].abs()));
         let at = loudest.context("nothing")?.0 - SINGS * N;
-        let quarter = (15. / bpm * s.rate.f64()) as usize;
+        let quarter = (15. / bpm * s.chosen.f64()) as usize;
         assert!(at.abs_diff(quarter) <= N, "{bpm}: {at} for {quarter}");
     }
     Ok(())
@@ -263,7 +263,7 @@ fn an_input_goes_through_plugins() -> Result<()> {
     let mut s = alone()?;
     s.tracks[0].lane.sound = devices(vec![Module::host(hosted::studio("late"))]);
     s.settle_plugins();
-    let delay = s.tracks[0].lane.sound.latency_at(s.rate);
+    let delay = s.tracks[0].lane.sound.latency_at(s.chosen);
     assert!(delay > 0);
     for playing in [false, true] {
         let all = heard(&s, playing, SINGS + 30)?;

@@ -31,7 +31,7 @@ impl Playback {
             },
             ..roll
         };
-        Self::simulated_roll(s, start, cycle, s.rate.hz(), None, roll)
+        Self::simulated_roll(s, start, cycle, s.chosen.hz(), None, roll)
     }
     pub fn simulated(s: &Session, start: u64, cycle: bool, rate: u32) -> Result<(Self, Output)> {
         Self::simulated_with(s, start, cycle, rate, None)
@@ -73,11 +73,7 @@ impl Playback {
 pub struct Mouth(takes::Ear);
 impl takes::Line {
     pub fn simulated(rate: u32, channels: usize) -> (Self, Mouth) {
-        Self::simulated_at(rate, channels, Rate::FILE)
-    }
-    /// The same for a timeline at the rate `own`.
-    pub fn simulated_at(rate: u32, channels: usize, own: Rate) -> (Self, Mouth) {
-        let (line, ear) = Self::new(rate, channels, own);
+        let (line, ear) = Self::new(rate, channels);
         (line, Mouth(ear))
     }
 }

@@ -11,9 +11,11 @@ use super::{
 use crate::audio::pages;
 use std::{
     os::unix::fs::FileExt,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed},
 };
 
+pub(super) mod fine;
+use fine::{Fine, Sheet};
 mod peaks;
 pub use peaks::Peaks;
 
@@ -46,22 +48,56 @@ impl Scratch {
         })
     }
 }
-/// A recording at the rate of the timeline. Media can go on in it without a
-/// copy once it is written.
+/// A recording at the rate of files, and also at that of an engine which has
+/// another one. Media can go on in it without a copy once it is written.
 #[derive(Clone)]
-pub struct Tape(Arc<Scratch>);
+pub struct Tape {
+    file: Arc<Scratch>,
+    fine: Option<(Sheet, Arc<Begun>)>,
+}
+/// Where the first frame of a recording was, if that is known.
+#[derive(Default)]
+struct Begun {
+    /// For the project, and how many frames of the engine later than that.
+    at: AtomicU64,
+    late: AtomicI64,
+}
 impl Tape {
     /// A new one in a folder with room for it.
     pub fn new(dir: &Path) -> Result<Self> {
-        let made = tempfile::Builder::new().prefix(".tape-").tempfile_in(dir)?;
-        Ok(Self(Scratch::keep(made)))
+        Self::at_rate(dir, Rate::FILE)
+    }
+    /// The same for an engine at some rate.
+    pub fn at_rate(dir: &Path, rate: Rate) -> Result<Self> {
+        let made = || tempfile::Builder::new().prefix(".tape-").tempfile_in(dir);
+        let sheet = |file| Sheet { rate, file: Scratch::keep(file) };
+        let fine = (rate != Rate::FILE).then(made).transpose()?;
+        Ok(Self {
+            file: Scratch::keep(made()?),
+            fine: fine.map(|f| (sheet(f), Default::default())),
+        })
     }
     /// The file, to write interleaved floats to its end or read from it.
     pub fn file(&self) -> Result<File> {
-        Ok(self.0.file.try_clone()?)
+        Ok(self.file.file.try_clone()?)
+    }
+    /// That with the frames of the engine, if it has another rate.
+    pub fn original(&self) -> Result<Option<File>> {
+        self.fine.as_ref().map(|(s, _)| s.file()).transpose()
+    }
+    /// That of the engine it is for.
+    pub fn rate(&self) -> Rate {
+        self.fine.as_ref().map_or(Rate::FILE, |(s, _)| s.rate)
+    }
+    /// The first frame was this one of the project, and that one of the engine.
+    pub fn begins(&self, at: u64, own: u64) {
+        if let Some((sheet, begun)) = &self.fine {
+            begun.at.store(at, Relaxed);
+            begun.late.store(own as i64 - sheet.rate.long(at) as i64, Relaxed);
+        }
     }
     pub fn frames(&self) -> Result<u64> {
-        Ok(self.0.file.metadata()?.len() / 8)
+        Ok(self.file.file.metadata()?.len() / 8)
     }
 }
 
@@ -97,6 +133,15 @@ impl Piece {
         same && self.from + self.len == next.from
     }
 }
+fn settle(pieces: &[Piece], from: u64, to: u64) -> Result<()> {
+    for p in pieces.iter().filter(|p| p.at < to && p.at + p.len > from) {
+        let (a, b) = (from.max(p.at), to.min(p.at + p.len));
+        if let Some((fresh, at)) = p.pending(a) {
+            fresh.settle(at, at + b - a)?;
+        }
+    }
+    Ok(())
+}
 
 /// Where frames are. Empty for a plain WAV file.
 #[derive(Clone, Default)]
@@ -104,6 +149,18 @@ pub(super) struct Layout {
     /// Owner of the WAV file at `path`.
     base: Option<Arc<Media>>,
     pieces: Vec<Piece>,
+    /// Stretches that have frames of another rate as well, in their order.
+    fine: Vec<Fine>,
+}
+impl Layout {
+    /// Nothing but the originals of the first frames of other media.
+    pub fn from(old: &Media, keep: u64) -> Self {
+        let kept = old.layout.fine.iter().filter_map(|f| f.moved((0, keep), 0));
+        Self {
+            fine: kept.collect(),
+            ..Self::default()
+        }
+    }
 }
 
 /// The bytes before the samples of a WAV file with this many frames.
@@ -141,14 +198,7 @@ impl Media {
     }
     /// Have all audio between two frames written, if some of it still is not.
     pub(super) fn settle_range(&self, from: u64, to: u64) -> Result<()> {
-        let pieces = self.layout.pieces.iter();
-        for p in pieces.filter(|p| p.at < to && p.at + p.len > from) {
-            let (a, b) = (from.max(p.at), to.min(p.at + p.len));
-            if let Some((fresh, at)) = p.pending(a) {
-                fresh.settle(at, at + b - a)?;
-            }
-        }
-        Ok(())
+        settle(&self.layout.pieces, from, to)
     }
     /// The same for all of it. Its peaks are true then.
     pub(super) fn settle(&self) -> Result<()> {
@@ -191,9 +241,12 @@ impl Media {
             layout: Layout {
                 base: self.layout.base.clone(),
                 pieces,
+                // What is stretched is made from the frames of files.
+                fine: vec![],
             },
             _scratch: None,
             loaded: Default::default(),
+            turned: Default::default(),
         }))
         .inspect(|m| debug_assert!(!m.layout.pieces.is_empty() || m.frames == base))
     }
@@ -254,9 +307,10 @@ impl Media {
             frames: self.frames,
             bytes,
             peaks: self.peaks.clone(),
-            layout: Default::default(),
+            layout: Layout::from(self, self.frames),
             _scratch: Some(file.into_temp_path()),
             loaded: Default::default(),
+            turned: Default::default(),
         }))
     }
     /// Whether parts of it lie behind the file at its path.
@@ -307,6 +361,8 @@ pub struct Reader {
     /// Frames already fetched, from frame `at` on.
     at: u64,
     ahead: Vec<f32>,
+    /// It gives frames at another rate than that of files.
+    turn: Option<Box<fine::Turn>>,
 }
 impl Reader {
     /// A file as it is.
@@ -321,11 +377,15 @@ impl Reader {
             live: None,
             at: 0,
             ahead: Vec::with_capacity(AHEAD * 2),
+            turn: None,
         }
     }
     /// Play what is not written yet instead of waiting for it. Everything that
     /// takes is made here.
     pub fn play_live(&mut self, haste: &Haste) -> Result<()> {
+        if let Some(turn) = &mut self.turn {
+            return turn.play_live(haste);
+        }
         let mut all: Vec<Arc<Fresh>> = vec![];
         for (fresh, _) in self.pieces.iter().filter_map(|p| p.pending(p.at)) {
             if !all.iter().any(|f| Arc::ptr_eq(f, fresh)) {
@@ -340,10 +400,13 @@ impl Reader {
     }
     /// Whether it may have to make some of what it reads.
     pub fn waits(&self) -> bool {
-        self.live.is_some()
+        self.live.is_some() || self.turn.as_ref().is_some_and(|t| t.waits())
     }
     /// Frame `at` will be read in so many frames.
     pub fn expect(&mut self, at: u64, far: u64) -> Result<()> {
+        if let Some(turn) = &mut self.turn {
+            return turn.expect(at, far);
+        }
         let i = self.pieces.partition_point(|p| p.at <= at);
         let fresh = i.checked_sub(1).and_then(|i| self.pieces[i].pending(at));
         match (fresh, &mut self.live) {
@@ -353,11 +416,42 @@ impl Reader {
     }
     /// Make what is needed to go on from frame `at`, however long that takes.
     pub fn prepare(&mut self, at: u64) -> Result<()> {
+        if let Some(turn) = &mut self.turn {
+            return turn.prepare(at);
+        }
+        self.prepare_for(at, 0)
+    }
+    /// The same, with what begins within `beyond` frames from there.
+    fn prepare_for(&mut self, at: u64, beyond: u64) -> Result<()> {
         let i = self.pieces.partition_point(|p| p.at <= at);
         let fresh = i.checked_sub(1).and_then(|i| self.pieces[i].pending(at));
         match (fresh, &mut self.live) {
-            (Some((fresh, at)), Some(live)) => live.prepare(fresh, at),
+            (Some((fresh, at)), Some(live)) => live.prepare(fresh, at, beyond),
             _ => Ok(()),
+        }
+    }
+    /// Have what lies between two frames written.
+    fn settle(&self, from: u64, to: u64) -> Result<()> {
+        settle(&self.pieces, from, to)
+    }
+    /// Whether some of that is not written yet.
+    fn unwritten(&self, from: u64, to: u64) -> bool {
+        let pieces = self.pieces.iter();
+        let mut pieces = pieces.filter(|p| p.at < to && p.at + p.len > from);
+        pieces.any(|p| {
+            let (a, b) = (from.max(p.at), to.min(p.at + p.len));
+            p.pending(a).is_some_and(|(f, at)| !f.written(at, at + b - a))
+        })
+    }
+    /// Where the piece begins that holds a frame.
+    fn begun(&self, at: u64) -> u64 {
+        let i = self.pieces.partition_point(|p| p.at <= at);
+        i.checked_sub(1).map_or(0, |i| self.pieces[i].at)
+    }
+    /// What is read at a frame does not go on from what was read before.
+    fn cut(&mut self, at: u64) {
+        if let Some(live) = &mut self.live {
+            live.cut(at);
         }
     }
     /// `read` where some of it may not be written yet.
@@ -400,6 +494,9 @@ impl Reader {
         }
     }
     fn fetch(&self, mut at: u64, mut out: &mut [f32]) -> Result<()> {
+        if let Some(turn) = &self.turn {
+            return turn.read(at, out);
+        }
         let mut bytes = [0u8; 1 << 13];
         while !out.is_empty() {
             let ((file, id), byte, left) = self.place(at);
@@ -430,6 +527,7 @@ impl Reader {
     pub fn scout(&mut self) -> Self {
         Self {
             live: self.live.take(),
+            turn: self.turn.as_mut().map(|t| Box::new(t.scout())),
             ..self.copy()
         }
     }
@@ -445,6 +543,7 @@ impl Reader {
             live: None,
             at: 0,
             ahead: Vec::with_capacity(AHEAD * 2),
+            turn: self.turn.as_ref().map(|t| Box::new(t.copy())),
         }
     }
     /// Fill `out` with interleaved frames from `at` on.
@@ -454,6 +553,9 @@ impl Reader {
                 .is_some_and(|end| end <= self.frames),
             "Read past the end of the audio"
         );
+        if self.turn.is_some() {
+            return self.read_turned(at, out);
+        }
         if self.fresh && pages::scouts() {
             // Whoever plays it has neither the time nor the files to make it.
             pages::openly(|| self.read_fresh(at, out))?;
@@ -467,6 +569,27 @@ impl Reader {
             true => self.read_fresh(at, out),
             false => self.read_ahead(at, out, self.frames - at),
         }
+    }
+    /// The same at another rate. What is converted is never converted in the
+    /// callback of a device: a scout does it, and hands over the frames.
+    fn read_turned(&mut self, at: u64, out: &mut [f32]) -> Result<()> {
+        let Some(turn) = &mut self.turn else {
+            return Ok(());
+        };
+        let scouts = pages::scouts();
+        if pages::aside() && !scouts {
+            return turn.read_told(&self.file, at, out);
+        }
+        // It goes its own way for as long as some of it is made here.
+        let done = match turn.waits() {
+            true => pages::openly(|| turn.read_live(at, out)),
+            false => pages::openly(|| self.read_ahead(at, out, self.frames - at)),
+        };
+        done?;
+        if let Some(turn) = self.turn.as_ref().filter(|_| scouts) {
+            turn.tell(at, out);
+        }
+        Ok(())
     }
     /// The same where `left` frames from there on are written.
     fn read_ahead(&mut self, mut at: u64, mut out: &mut [f32], left: u64) -> Result<()> {
@@ -565,6 +688,7 @@ impl Slot {
 pub(super) struct Build {
     old: Arc<Media>,
     pieces: Vec<Piece>,
+    fine: Vec<Fine>,
     frames: u64,
     scratch: Option<Arc<Scratch>>,
 }
@@ -584,6 +708,7 @@ impl Build {
         let mut out = Self {
             old: old.clone(),
             pieces: vec![],
+            fine: vec![],
             frames: 0,
             scratch,
         };
@@ -620,6 +745,11 @@ impl Build {
     pub fn reuse(&mut self, mut from: u64, len: u64) {
         let old = self.old.clone();
         let end = from + len;
+        for f in &old.layout.fine {
+            if let Some(f) = f.moved((from, end), self.frames) {
+                f.push(&mut self.fine);
+            }
+        }
         while from < end {
             let p = old.piece(from);
             let skip = from - p.at;
@@ -633,8 +763,21 @@ impl Build {
         let frames = tape.frames()?;
         ensure!(from + len <= frames, "Truncated take");
         // Later renders go behind it.
-        tape.0.len.fetch_max(frames, Relaxed);
-        self.push(len, from, Some(tape.0.clone()), None);
+        tape.file.len.fetch_max(frames, Relaxed);
+        if let Some((sheet, begun)) = tape.fine.as_ref().filter(|_| len > 0) {
+            let long = |x| sheet.rate.long(x) as i64;
+            let first = begun.at.load(Relaxed);
+            // As far into the recording as the engine was by then.
+            let into = long(first + from) - long(first) - begun.late.load(Relaxed);
+            let new = Fine {
+                at: self.frames,
+                len,
+                shift: into - long(self.frames),
+                sheet: sheet.clone(),
+            };
+            new.push(&mut self.fine);
+        }
+        self.push(len, from, Some(tape.file.clone()), None);
         Ok(())
     }
     /// Go on with `len` frames that are written later.
@@ -676,7 +819,7 @@ impl Build {
             && self.pieces[0].file.is_none()
             && self.pieces[0].from == 0
         {
-            return Ok(Media {
+            let mut out = Media {
                 path: base.path.clone(),
                 rate: base.rate,
                 frames: base.frames,
@@ -685,10 +828,14 @@ impl Build {
                 layout: Layout {
                     base: Some(base),
                     pieces: vec![],
+                    fine: self.fine,
                 },
                 _scratch: None,
                 loaded: Default::default(),
-            });
+                turned: Default::default(),
+            };
+            out.keep_turned(&self.old);
+            return Ok(out);
         }
         let mut out = Media {
             path: base.path.clone(),
@@ -699,15 +846,18 @@ impl Build {
             layout: Layout {
                 base: Some(base),
                 pieces: self.pieces,
+                fine: self.fine,
             },
             _scratch: None,
             loaded: Default::default(),
+            turned: Default::default(),
         };
         let (peaks, exact) = out.summary(&self.old)?;
         out.peaks = match exact {
             true => peaks.into(),
             false => Peaks::rough(peaks),
         };
+        out.keep_turned(&self.old);
         Ok(out)
     }
 }

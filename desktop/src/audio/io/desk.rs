@@ -96,7 +96,7 @@ impl Desk {
     /// For a device with nothing but one stereo output.
     pub fn plain(s: &Session) -> Self {
         Self {
-            rate: s.rate,
+            rate: s.chosen,
             feeds: vec![Feed::Master],
             stats: Default::default(),
             ports: ports(s),
@@ -113,7 +113,7 @@ impl Desk {
     /// What is played live keeps its hardware if it sounds `on`.
     pub fn twin(&self, s: &Session, on: bool) -> Option<Self> {
         self.carries(s).then(|| Self {
-            rate: s.rate,
+            rate: s.chosen,
             feeds: self.feeds.clone(),
             stats: Default::default(),
             ports: self.ports.clone(),
@@ -147,7 +147,7 @@ impl Desk {
         desk.feeds.extend(desk.ports.iter().map(|j| Feed::Port(*j)));
         if wired(s) {
             desk.feeds.extend(bay::feeds(s));
-            let block = shape.block as u64 * s.rate.u64();
+            let block = shape.block as u64 * s.chosen.u64();
             desk.gear = Some(Gear {
                 rig: rig.clone(),
                 rate: shape.rate,
@@ -240,7 +240,7 @@ impl Desk {
     /// Whether another version of the project can go on with the same strands.
     pub fn fits(&self, s: &Session) -> bool {
         match &self.bays.borrow()[0] {
-            Some(bay) if !self.parted.get() => self.ports == ports(s) && bay.fits(s),
+            Some(bay) if !self.parted.get() => self.ports == ports(s) && bay.fits(&s.at_own()),
             _ => self.carries(s),
         }
     }

@@ -404,7 +404,7 @@ impl Studio {
         let ports = &self.control.ports;
         let fresh =
             |id: &String| !ports.setups.contains_key(id) && ports.known.iter().any(|p| p.id == *id);
-        let rate = self.now.session.rate;
+        let rate = self.now.session.chosen;
         let named = self.now.session.tracks.iter();
         let named = named.enumerate().flat_map(|(i, t)| instruments(i, t, rate));
         let own = self.senders().into_iter().filter_map(|s| s.port);

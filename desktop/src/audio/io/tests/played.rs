@@ -97,13 +97,13 @@ fn an_input_is_heard_through_hardware() -> Result<()> {
         d.bench().air = Some(Box::new(|at, c| {
             if c == 4 && at >= 60 * 256 { noise(at as usize) } else { 0. }
         }));
-        let mut line = takes::Line::through(&rig, 6, Rate::FILE)?;
+        let mut line = takes::Line::through(&rig, 6)?;
         let p = begin(&rig, &s, live(&[0], true))?;
         let voice = Listened {
             track: number(&s, 0),
             picks: vec![4],
         };
-        let heard = Listening::open(&mut line, p.keys(), vec![voice])?;
+        let heard = Listening::open(&mut line, p.keys(), s.chosen, vec![voice])?;
         heard.gate(0, true);
         d.run(40_000);
         all.push(pair(&d, 2)[60 * block..].to_vec());

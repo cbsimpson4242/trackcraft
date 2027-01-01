@@ -39,6 +39,34 @@ fn clip(s: &mut Session) -> &mut Clip {
 }
 const HERE: Piece = Piece::Clip(0, Place::Clip(0));
 
+/// What leaves a project at another rate is at that rate, printed or not.
+#[test]
+fn audio_leaves_at_the_rate_of_the_project() {
+    let mut s = audio();
+    clip(&mut s).offset = 12_000;
+    clip(&mut s).len = 24_000;
+    for own in Rate::ALL {
+        s.run_at(own);
+        for shape in [PRINT, BARE] {
+            let goods = s.goods(&HERE, shape).unwrap();
+            let mut bytes = vec![];
+            goods.pour(&mut bytes, &Progress::default()).unwrap();
+            assert_eq!(goods.size(), Some(bytes.len() as u64));
+            let wav = WavReader::new(io::Cursor::new(bytes)).unwrap();
+            assert_eq!(wav.spec().sample_rate, own.hz());
+            assert_eq!(u64::from(wav.duration()), own.long(24_000));
+            let all: Vec<f32> = wav.into_samples().map(|x| x.unwrap()).collect();
+            // The ramp goes on in between, away from the edges of the file.
+            for i in [2_000, 9_000, 20_000] {
+                let at = own.long(i);
+                let want = (12_001. + at as f64 / own.times()) / 1e6;
+                let got = f64::from(all[at as usize * 2]);
+                assert!((got - want).abs() < 2e-6, "{own:?} {shape:?} {i}: {got} for {want}");
+            }
+        }
+    }
+}
+
 /// Pours twice, and reads the audio with a reader that knows nothing of ours.
 fn sound(s: &Session, piece: &Piece, shape: Shape) -> Vec<[f32; 2]> {
     let goods = s.goods(piece, shape).unwrap();

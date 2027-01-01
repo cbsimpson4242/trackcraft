@@ -56,6 +56,39 @@ fn track(frames: u32, f: impl Fn(u32) -> f32) -> Track {
     t
 }
 
+/// In a project at another rate a take has the frames that the device gave as
+/// well as those of the timeline.
+#[test]
+fn a_take_keeps_the_frames_of_the_engine() -> Result<()> {
+    let dir = tempdir()?;
+    for own in [Rate::ALL[0], Rate::ALL[3], Rate::ALL[5]] {
+        let (mut line, mut mouth) = Line::simulated(own.hz(), 2);
+        let lanes = [lane("Voice", &[0, 1])];
+        let mut reel = line.record(&keep(dir.path(), Depth::Float), &lanes, own)?;
+        let frames = own.usize() / 2;
+        let data: Vec<f32> = (0..frames * 2).map(noise).collect();
+        for block in data.chunks(N * 2) {
+            mouth.hear(block, 2, 0, Instant::now());
+        }
+        wait("the writer is behind", || {
+            reel.received() >= 24_000 && reel.written() > 20_000
+        });
+        line.finish();
+        mouth.hear(&[0.; 2], 2, 0, Instant::now());
+        reel.stop()?;
+        let tape_of = &reel.files[0].tape;
+        assert_eq!(tape_of.rate(), own);
+        let mut file = tape_of.original()?.context("no frames of its own")?;
+        use std::io::{Read, Seek};
+        file.seek(SeekFrom::Start(0))?;
+        let mut bytes = vec![];
+        file.read_to_end(&mut bytes)?;
+        let all = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b));
+        assert!(all.eq(data.iter().copied()), "{}", own.name());
+        assert_eq!(tape(&reel.files[0]).len(), 24_000);
+    }
+    Ok(())
+}
 #[test]
 fn every_track_gets_its_own_channels_at_the_rate_of_the_device() -> Result<()> {
     let dir = tempdir()?;
@@ -67,9 +100,9 @@ fn every_track_gets_its_own_channels_at_the_rate_of_the_device() -> Result<()> {
         let (mut line, mut mouth) = Line::simulated(rate, 4);
         let lanes = [lane("Voice", &[2]), lane("Keys / 2", &[0, 1])];
         assert!(line
-            .record(&keep(dir.path(), depth), &[lane("X", &[4])])
+            .record(&keep(dir.path(), depth), &[lane("X", &[4])], Rate::FILE)
             .is_err());
-        let mut reel = line.record(&keep(dir.path(), depth), &lanes)?;
+        let mut reel = line.record(&keep(dir.path(), depth), &lanes, Rate::FILE)?;
         let frames = rate as usize / 2;
         let data: Vec<f32> = (0..frames * 4).map(noise).collect();
         for block in data.chunks(N * 4) {
@@ -242,7 +275,7 @@ fn a_click_played_out_and_back_in_lands_on_the_grid_to_the_sample() -> Result<()
         }
         let mut reel = room
             .line
-            .record(&keep(dir.path(), Depth::Float), &[lane("A", &[0])])?;
+            .record(&keep(dir.path(), Depth::Float), &[lane("A", &[0])], Rate::FILE)?;
         while room.play.performed() < 100_000 {
             room.turn();
         }
@@ -350,7 +383,7 @@ fn what_a_program_that_died_has_written_is_found() -> Result<()> {
     let dir = tempdir()?;
     let k = keep(dir.path(), Depth::Bits24);
     let (mut line, mut mouth) = Line::simulated(96_000, 1);
-    let reel = line.record(&k, &[lane("Voice", &[0])])?;
+    let reel = line.record(&k, &[lane("Voice", &[0])], Rate::FILE)?;
     for i in 0..60 {
         let block: Vec<f32> = (0..N).map(|j| noise(i * N + j)).collect();
         mouth.hear(&block, 1, 0, Instant::now());

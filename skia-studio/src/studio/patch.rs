@@ -736,7 +736,7 @@ fn edit(label: &'static str, p: Patch) -> Outcome {
 pub const SETTINGS: [&str; 9] = [
     "Patch", "Voices", "Stack", "Detune", "Spread", "Glide", "Legato", "Ends", "Rate",
 ];
-pub fn setting(p: &Patch, i: usize) -> String {
+pub fn setting(p: &Patch, i: usize, own: session::Rate) -> String {
     match i {
         0 => match (p.enabled, p.active()) {
             (false, _) => "Off".into(),
@@ -761,7 +761,7 @@ pub fn setting(p: &Patch, i: usize) -> String {
                 .into(),
             None => "Last envelope".into(),
         },
-        _ => format!("{} kHz", p.oversample as u32 * 48),
+        _ => audio::khz(p.oversample as u32 * own.hz()),
     }
 }
 /// Turn a setting by one click, or say why it cannot go further.
@@ -874,6 +874,8 @@ pub struct Canvas {
     pub mark: Option<Mark>,
     /// Whose patch this is.
     pub home: Home,
+    /// The rate of the engine that plays it.
+    pub own: session::Rate,
     drag: Option<Drag>,
     /// The patch as it looks in the middle of a gesture.
     work: Option<Patch>,
@@ -950,6 +952,7 @@ impl Default for Canvas {
             pictures: vec![],
             mark: None,
             home: Home::Track,
+            own: Default::default(),
             drag: None,
             work: None,
             heard: None,
@@ -2833,7 +2836,7 @@ impl Canvas {
     fn tell(&self, p: &Patch) -> Outcome {
         if let Some(k) = self.panel {
             let text = match k.checked_sub(SETTINGS.len()) {
-                None => format!("{}: {}", SETTINGS[k], setting(p, k)),
+                None => format!("{}: {}", SETTINGS[k], setting(p, k, self.own)),
                 Some(k) => match macros(p).nth(k) {
                     Some(n) => format!("{}: {}", n.title(), knob_text(n, 0)),
                     None => String::new(),

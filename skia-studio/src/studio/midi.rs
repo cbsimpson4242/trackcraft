@@ -969,7 +969,7 @@ impl Studio {
                     self.midi_ready()?;
                     self.midi.monitor = true;
                     if !self.hand_answers() && self.cue().is_none() {
-                        let cue = audio::audition::Cue::through(&self.rig(), self.now.session.rate);
+                        let cue = audio::audition::Cue::through(&self.rig(), self.now.session.chosen);
                         self.midi.monitor = cue.is_ok();
                         self.midi.idle_cue = Some(cue?);
                     }
@@ -1664,7 +1664,7 @@ impl Studio {
         }
         let live = key.is_some() && self.hand_answers_here();
         if key.is_some() && !live && self.cue().is_none() {
-            match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
+            match audio::audition::Cue::through(&self.rig(), self.now.session.chosen) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;
@@ -2292,7 +2292,7 @@ impl Studio {
         }
         self.hand_tick()?;
         if self.midi.monitor && !self.hand_lives() && self.cue().is_none() {
-            match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
+            match audio::audition::Cue::through(&self.rig(), self.now.session.chosen) {
                 Ok(c) => self.midi.idle_cue = Some(c),
                 Err(e) => {
                     self.midi.monitor = false;

@@ -278,8 +278,8 @@ pub struct Listening {
 }
 impl Listening {
     /// Have these tracks listen to an open input, in what is played at the other
-    /// end of `to`.
-    pub fn open(line: &mut Line, to: Way, voices: Vec<Voice>) -> Result<Self> {
+    /// end of `to`, by an engine that runs at the rate `own`.
+    pub fn open(line: &mut Line, to: Way, own: Rate, voices: Vec<Voice>) -> Result<Self> {
         ensure!(to.open(), "Nothing is played live");
         let width = line.channels.max(1);
         // Every channel comes along, so that more tracks can listen to others
@@ -293,7 +293,7 @@ impl Listening {
             state: Default::default(),
         };
         let feeds = all.feeds(voices);
-        let (rates, state) = ((line.rate, line.own()), all.state.clone());
+        let (rates, state) = ((line.rate, own), all.state.clone());
         let inputs = Inputs::new(drain, rates, width, feeds, state);
         let sent = all.to.listen(Order::Open(Box::new(inputs)));
         ensure!(sent, "The audio output does not answer");

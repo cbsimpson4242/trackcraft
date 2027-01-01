@@ -353,6 +353,7 @@ pub(super) fn response(
     (x, y, w, h): (f32, f32, f32, f32),
     z: f32,
     hue: u32,
+    own: Rate,
 ) {
     const MOST: f32 = 24.;
     let grey = mix(WELL, MID, 0.2);
@@ -368,7 +369,7 @@ pub(super) fn response(
     d.rect(x, d.py(up(0.)), w, 1., 0., mix(WELL, MID, 0.4));
     let p = &n.params;
     let set = [p[0], p[1], p[2]];
-    let mouth = (n.kind == Kind::Vowel).then(|| spoken::Drawn::new(p, RATE as f32));
+    let mouth = (n.kind == Kind::Vowel).then(|| spoken::Drawn::new(p, own.f32()));
     let count = (w / 2.).clamp(16., 200.) as usize;
     let line: Vec<_> = (0..=count)
         .map(|i| {
@@ -376,11 +377,11 @@ pub(super) fn response(
             let hz = 20. * 1000f32.powf(t);
             let gain = match (n.kind.rough(), &mouth) {
                 (Some(model), _) => {
-                    let [re, im] = rough::response(model, hz, [p[0], p[1], p[3]], Rate::FILE);
+                    let [re, im] = rough::response(model, hz, [p[0], p[1], p[3]], own);
                     re.hypot(im)
                 }
                 (_, Some(mouth)) => mouth.gain(hz),
-                _ => sixteen::response(p[3] as usize, hz, set, RATE as f32),
+                _ => sixteen::response(p[3] as usize, hz, set, own.f32()),
             };
             (x + (w - 1.) * t, up(20. * gain.max(1e-6).log10()))
         })

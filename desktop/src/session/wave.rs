@@ -25,7 +25,14 @@ fn plain() -> Result<Vec<u8>> {
 }
 /// The bytes before the samples of a file with this many frames.
 pub(crate) fn head(frames: u64) -> Result<Vec<u8>> {
+    head_at(Rate::FILE, frames)
+}
+/// The same for a file at another rate, for other programs.
+pub(crate) fn head_at(rate: Rate, frames: u64) -> Result<Vec<u8>> {
     let mut head = plain()?;
+    // Frames and bytes in a second, behind the count of channels.
+    head[24..28].copy_from_slice(&rate.hz().to_le_bytes());
+    head[28..32].copy_from_slice(&(rate.hz() * FRAME as u32).to_le_bytes());
     let n = head.len();
     let data = frames
         .checked_mul(FRAME)

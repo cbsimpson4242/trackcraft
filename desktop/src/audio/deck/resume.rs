@@ -4,11 +4,11 @@
 //! clip is in its round, which round that is, when something follows it, and
 //! what waits for its launch point.
 use super::*;
-use session::launcher::rounds::{beyond, line_after, quarters, Wait, Ways};
+use session::launcher::rounds::{beyond, quarters, Wait, Ways};
 
 /// Next actions in a row that may have let a clip go on.
 const PASSED: usize = 1024;
-/// Frames that rounding may be off a launch point.
+/// Frames of a project that rounding may be off a launch point.
 const NEAR: u64 = 3;
 
 /// What a clip brings along that goes on in the middle.
@@ -19,7 +19,7 @@ pub struct On {
     /// When that comes.
     pub due: Option<u64>,
 }
-/// The playback before.
+/// The playback before, in frames of the project.
 pub struct Before<'a> {
     pub map: &'a [Section],
     pub lap: Option<Lap>,
@@ -34,15 +34,23 @@ impl Before<'_> {
     /// told apart.
     pub fn frame(&self, frame: u64, deck: &Deck) -> (u64, u64) {
         let count = quarters(self.map, self.lap, self.at, frame);
-        let to = |count| beyond(&deck.sections, deck.lap, deck.begin, count);
+        let road = &deck.road;
+        let begin = road.told(deck.begin);
+        let to = |count| road.gauge.own(beyond(&road.map, road.lap, begin, count)).max(deck.begin);
         match count < 0. {
             true => (deck.begin, to(-count) - deck.begin),
             false => (to(count), 0),
         }
     }
 }
-/// A position in a clip that is longer or shorter now. Its loop stays its loop.
-fn moved(pos: u64, was: &Clip, now: &Clip) -> u64 {
+/// A position in a clip that is longer or shorter now, for an engine at some
+/// rate. Its loop stays its loop.
+fn moved(pos: u64, was: &Clip, now: &Clip, rate: Rate) -> u64 {
+    // What the project says of it, as `was` is told too.
+    let now = now.cue().kept.as_deref().unwrap_or(now);
+    rate.long(shifted(pos, was, now))
+}
+fn shifted(pos: u64, was: &Clip, now: &Clip) -> u64 {
     let ends = |c: &Clip| {
         let (a, b) = c.loop_range();
         [0, a, b, c.len]
@@ -79,18 +87,18 @@ impl Deck {
             open: e.open,
             first: e.first,
         });
-        new.from = match moved(place.pos, was, &now) {
+        new.from = match moved(place.pos, was, &now, self.rate) {
             pos if now.cue().looped => motion.adopt(pos),
             // It may be over.
             pos => pos,
         };
-        new.open = moved(place.open, was, &now).min(new.from);
+        new.open = moved(place.open, was, &now, self.rate).min(new.from);
         (new.cycle, new.first) = (place.cycle, place.first);
         (new.joins, new.sought) = (true, true);
         // When something follows, by the time before.
+        let road = Road::plain(old.map.into(), old.lap);
         let ways = Ways {
-            map: old.map,
-            lap: old.lap,
+            road: &road,
             ..self.ways()
         };
         let on = e.on.unwrap_or_default();
@@ -118,10 +126,7 @@ impl Deck {
             self.late = late;
             let at = match cue.timed() {
                 true => at,
-                false => {
-                    let here = self.timeline(at);
-                    at - here + session::launcher::settle(&self.sections, here)
-                }
+                false => self.road.settle(at),
             };
             match now.cue() {
                 c if c.next.is_some() && c.grid => {
@@ -143,8 +148,9 @@ impl Deck {
     }
     /// The launch point that rounding may have missed.
     pub fn near_line(&self, at: u64, q: Quantum) -> u64 {
-        match line_after(&self.sections, self.lap, at.saturating_sub(NEAR), q) {
-            line if line.abs_diff(at) < NEAR => line,
+        let near = self.rate.long(NEAR);
+        match self.road.line_after(at.saturating_sub(near), q) {
+            line if line.abs_diff(at) < near => line,
             _ => at,
         }
     }
@@ -158,7 +164,7 @@ impl Deck {
         }
         let mut new = self.event(e.slot, e.stop, at, self.position(at));
         if let (true, Some(was), Some(now)) = (e.sought, &e.clip, &new.clip) {
-            let from = moved(e.from, was, now);
+            let from = moved(e.from, was, now, self.rate);
             new.seek(from);
         }
         self.tell(&new);
