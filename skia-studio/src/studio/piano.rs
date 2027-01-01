@@ -448,7 +448,7 @@ impl Studio {
     pub(super) fn piano_ready(&mut self) {
         // Tests must not open a sound card.
         #[cfg(test)]
-        if self.live.desk.is_none() {
+        if self.silent_test() {
             return;
         }
         if self.playing.mute || self.hand_answers() || self.cue().is_some() {
