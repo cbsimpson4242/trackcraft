@@ -233,6 +233,22 @@ fn an_input_at_another_rate_never_runs_dry() -> Result<()> {
     }
     Ok(())
 }
+/// Who is heard when the song comes to its end is heard on.
+#[test]
+fn an_input_goes_on_behind_the_end_of_the_song() -> Result<()> {
+    for frames in [30 * N - 77, 1] {
+        let mut s = alone()?;
+        s.tracks[1].lane.clips[0].len = frames as u64;
+        let mut p = Player::new(&s, N)?;
+        p.sing(&[0], |_| 0.5)?;
+        let p = p.play(150, &[(60, Act::Start(0)), (120, Act::Stop)])?;
+        let all = &p.heard[40 * N..];
+        assert!(all[0][0] > 0.4);
+        let gone = all.iter().position(|f| (f[0] - all[0][0]).abs() > 1e-4);
+        assert_eq!(gone, None, "{frames}");
+    }
+    Ok(())
+}
 /// A delay in beats is as long as the tempo makes it.
 #[test]
 fn what_an_input_goes_through_has_the_tempo_of_the_song() -> Result<()> {
