@@ -499,7 +499,7 @@ fn transport(r: &mut Rows) {
     r.add("transport.loop", &["L"], "Loop", "Repeat the arrangement while playing", Do(Loop));
     r.add("transport.click", &["Ctrl+Shift+M"], "Metronome", "Hear every beat while playing. It stays out of exports", Run::Call(Studio::toggle_click));
     r.add("transport.tap", &["Ctrl+Space"], "Tap tempo", "Tap the beat, and the tempo under the playhead follows", Run::Call(Studio::tap_tempo))
-        .when(recording_or_live)
+        .when(Studio::tempo_bound)
         .loose(0);
 }
 /// Tempo and meter. See `tempo.rs`.
@@ -507,7 +507,7 @@ fn transport(r: &mut Rows) {
 fn tempo(r: &mut Rows) {
     use Run::Call;
     fn free(a: &Studio) -> Option<&'static str> {
-        recording_or_live(a).or_else(|| a.tempo_led().then_some(super::pace::FOLLOWING))
+        a.tempo_bound().or_else(|| a.tempo_led().then_some(super::pace::FOLLOWING))
     }
     fn song(a: &Studio) -> &Session {
         &a.now.session
@@ -520,7 +520,7 @@ fn tempo(r: &mut Rows) {
         free(a).or_else(|| last().then_some(session::flow::LAST_TEMPO))
     }
     fn meter(a: &Studio) -> Option<&'static str> {
-        recording_or_live(a)
+        a.tempo_bound()
             .or_else(|| (song(a).meter_at(a.cursor) == 0).then_some(session::flow::FIRST_METER))
     }
     fn later(a: &Studio) -> Option<&'static str> {
@@ -556,9 +556,9 @@ fn tempo(r: &mut Rows) {
     r.add("tempo.previous", &["Ctrl+Alt+;"], "Previous tempo or meter change", "Move the playhead to the change before", Call(|a| a.tempo_step(-1)))
         .when(earlier);
     r.add("meter.type", &["Ctrl+Alt+Shift+M"], "Type meter", "Enter the time signature at the playhead, such as 7/8", Call(|a| a.meter_ask(a.cursor, false)))
-        .when(recording_or_live);
+        .when(Studio::tempo_bound);
     r.add("meter.add", &["Alt+M"], "Change meter from this bar", "Enter another time signature for the bar at the playhead and those after it", Call(|a| a.meter_ask(a.cursor, true)))
-        .when(recording_or_live);
+        .when(Studio::tempo_bound);
     r.add("meter.remove", &["Ctrl+Alt+Shift+V"], "Remove meter change", "Take away the time signature change that is in force at the playhead", Call(|a| a.meter_remove(a.cursor)))
         .when(meter);
     r.add("meter.later", &[], "Move meter change later", "Begin the time signature in force at the playhead a bar later", Call(|a| a.meter_move(a.cursor, 1)))
@@ -566,13 +566,13 @@ fn tempo(r: &mut Rows) {
     r.add("meter.earlier", &[], "Move meter change earlier", "Begin the time signature in force at the playhead a bar earlier", Call(|a| a.meter_move(a.cursor, -1)))
         .when(meter).repeats();
     r.add("meter.more", &[], "More beats in a bar", "Add a beat to the bars at the playhead", Call(|a| a.meter_step(a.cursor, 1)))
-        .when(recording_or_live).repeats();
+        .when(Studio::tempo_bound).repeats();
     r.add("meter.fewer", &[], "Fewer beats in a bar", "Take a beat off the bars at the playhead", Call(|a| a.meter_step(a.cursor, -1)))
-        .when(recording_or_live).repeats();
+        .when(Studio::tempo_bound).repeats();
     r.add("meter.shorter", &[], "Shorter beats", "Count the next shorter note value", Call(|a| a.meter_unit(a.cursor, 1)))
-        .when(recording_or_live);
+        .when(Studio::tempo_bound);
     r.add("meter.longer", &[], "Longer beats", "Count the next longer note value", Call(|a| a.meter_unit(a.cursor, -1)))
-        .when(recording_or_live);
+        .when(Studio::tempo_bound);
 }
 #[rustfmt::skip]
 fn engine(r: &mut Rows) {
@@ -583,7 +583,7 @@ fn engine(r: &mut Rows) {
     r.add("engine.more-cores", &[], "Mix on more cores", "Share the mix between more processor cores. Playback goes on", Call(|a| a.step_cores(1)));
     r.add("engine.fewer-cores", &[], "Mix on fewer cores", "Leave more of the processor to other programs. Playback goes on", Call(|a| a.step_cores(-1)));
     r.add("engine.auto-cores", &[], "Choose cores automatically", "Mix on every processor core but one", Call(Studio::auto_cores));
-    r.add("engine.reset", &[], "Reset peak load", "Forget the highest load and the count of late blocks", Call(Studio::forget_load));
+    r.add("engine.reset", &[], "Reset peak load", "Forget the highest load, the count of late blocks and how much was stretched simply", Call(Studio::forget_load));
 }
 #[rustfmt::skip]
 fn device(r: &mut Rows) {
@@ -2990,7 +2990,8 @@ impl Studio {
             Redo => self.live_can_restore(self.redo.last().as_ref()),
             _ => false,
         };
-        if self.live.running && !live && !back {
+        let tempo = matches!(a, Action::Tempo(_)) && self.tempo_bound().is_none();
+        if self.live.running && !live && !back && !tempo {
             return Some(LIVE);
         }
         let take = matches!(

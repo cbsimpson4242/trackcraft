@@ -28,7 +28,7 @@ const KNOWN: [(&str, usize, &str); 6] = [
 const SOUNDS: [&str; 3] = ["desktop/src/audio", "desktop/src/session/stretch", "desktop/src/session/notefx"];
 /// The code there that names the rate of files all the same, how often, and why
 /// that is right. Whoever adds a line says why its frames are not the engine's.
-const READS: [(&str, usize, &str); 49] = [
+const READS: [(&str, usize, &str); 52] = [
     ("desktop/src/audio.rs", 2, "until the queue is told, and the latency that the editor gets"),
     ("desktop/src/audio/automation.rs", 1, "nothing to turn there"),
     ("desktop/src/audio/automation/cover.rs", 2, "until it is told, and for the editor, which counts as a project does"),
@@ -37,6 +37,7 @@ const READS: [(&str, usize, &str); 49] = [
     ("desktop/src/audio/audition.rs", 1, "keys played live belong to the device"),
     ("desktop/src/audio/bounce.rs", 3, "a limit of the song, and whether a print needs frames for the project"),
     ("desktop/src/audio/preview.rs", 1, "the clock tells frames of the project"),
+    ("desktop/src/audio/carry.rs", 1, "what one playback tells the next counts as a project does"),
     ("desktop/src/audio/handover.rs", 1, "a length of the device, only told to the editor"),
     ("desktop/src/audio/instruments.rs", 1, "what a copied rush may hold in a file"),
     ("desktop/src/audio/instruments/before_drums.rs", 1, "the drums as they were, for a test"),
@@ -46,6 +47,7 @@ const READS: [(&str, usize, &str); 49] = [
     ("desktop/src/audio/instruments/parts/draw.rs", 8, "pictures"),
     ("desktop/src/audio/instruments/pictures.rs", 10, "pictures"),
     ("desktop/src/audio/instruments/sampler.rs", 1, "samples keep their own rate"),
+    ("desktop/src/audio/instruments/stretched.rs", 1, "samples keep their own rate"),
     ("desktop/src/audio/io/bay.rs", 2, "what a project says of hardware"),
     ("desktop/src/audio/io/calibrate.rs", 2, "its own signals, without the engine"),
     ("desktop/src/audio/io/joint.rs", 1, "until the project is known"),
@@ -78,6 +80,7 @@ const READS: [(&str, usize, &str); 49] = [
     ("desktop/src/session/notefx/rows.rs", 2, "the name or number of a setting"),
     ("desktop/src/session/notefx/strokes.rs", 5, "the name or number of a setting"),
     ("desktop/src/session/notefx/written.rs", 2, "notes that are written into a project"),
+    ("desktop/src/session/stretch/voice.rs", 3, "samples are stretched at their own rate, as clips are"),
 ];
 
 /// The code alone: comments go, and texts and letters are empty.

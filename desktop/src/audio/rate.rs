@@ -106,18 +106,33 @@ impl Kernel {
         if n == 0 {
             return Ok(());
         }
-        let taps = 2 * self.half;
-        let first = |k: u64| (k * self.down / self.up) as i64 - (self.half as i64 - 1);
-        let from = first(at);
-        let len = (first(at + n - 1) - from) as usize + taps;
+        let (from, len) = self.span(at, n);
         let mut pcm = vec![0f32; len * 2];
         read(from, &mut pcm)?;
         let side = [0, 1].map(|ch| {
             let all = pcm.iter().skip(ch).step_by(2);
             all.map(|x| f64::from(*x)).collect::<Vec<_>>()
         });
+        self.shape(at, out, [&side[0], &side[1]]);
+        Ok(())
+    }
+    /// The first input frame that output frame `at` needs.
+    fn first(&self, at: u64) -> i64 {
+        (at * self.down / self.up) as i64 - (self.half as i64 - 1)
+    }
+    /// The first input frame for `n` output frames from `at` on, at least one,
+    /// and how many it takes.
+    pub fn span(&self, at: u64, n: u64) -> (i64, usize) {
+        let from = self.first(at);
+        let len = (self.first(at + n - 1) - from) as usize + 2 * self.half;
+        (from, len)
+    }
+    /// Those output frames out of both channels of that input.
+    pub fn shape(&self, at: u64, out: &mut [f32], side: [&[f64]; 2]) {
+        let taps = 2 * self.half;
+        let from = self.first(at);
         for (k, frame) in (at..).zip(out.chunks_exact_mut(2)) {
-            let start = (first(k) - from) as usize;
+            let start = (self.first(k) - from) as usize;
             let phase = k * self.down % self.up;
             let spare;
             let row = if self.bank.is_empty() {
@@ -126,11 +141,10 @@ impl Kernel {
             } else {
                 &self.bank[phase as usize * taps..][..taps]
             };
-            for (x, side) in frame.iter_mut().zip(&side) {
+            for (x, side) in frame.iter_mut().zip(side) {
                 *x = dot(row, &side[start..start + taps]) as f32;
             }
         }
-        Ok(())
     }
     /// Input frames that shape the output on either side of a cut. Real audio
     /// there lets part of a song convert exactly like the whole.

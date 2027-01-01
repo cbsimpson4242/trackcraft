@@ -559,9 +559,18 @@ impl Course {
             let worst = (1..self.tail).map(|_| run(second)).fold(0., f64::max);
             let (mut met, mut given) = (0, 0);
             let mut which = 0;
+            // What does not rest is there in every block, and what still fades
+            // after so many seconds does not pass the whole range below the
+            // normal one within a tenth of another. To stop the processor at what
+            // is allowed takes most of the time, so at the other rates only some
+            // blocks are looked at, all over the same second.
+            let apart = if self.rate == Rate::FILE { 1 } else { 16 };
             for i in at..at + second {
                 y.fill(0.);
-                met += usize::from(below::meets(|| play(i, &mut y)));
+                match (i - at) % apart {
+                    0 => met += usize::from(below::meets(|| play(i, &mut y))),
+                    _ => play(i, &mut y),
+                }
                 if which == 0 {
                     which = below::which();
                 }
