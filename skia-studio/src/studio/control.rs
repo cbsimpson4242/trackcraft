@@ -512,7 +512,10 @@ impl Studio {
             if !learning {
                 self.sway_midi(h.message, &id, h.at.elapsed());
             }
-            let used = (roles.surface || learning) && self.control_message(&h, &id);
+            // A knob that its script gives away is learned as what it is there.
+            let free = learning && scripted && self.station_frees(&h, &id);
+            let used =
+                (roles.surface || learning) && !free && self.control_message(&h, &id);
             // A mapping goes before a script, and a script before the notes.
             let used = used || (scripted && self.station_message(&h, &id));
             let played = self.stations_notes().into_iter();
