@@ -3269,8 +3269,13 @@ impl Studio {
             first.filter(|t| t.label == "Page").map(|t| t.value.clone())
         };
         let from = page(self);
+        // Or what stands for it where there is nothing yet.
+        let id = controls::find(sheet, group, label).map(|c| c.id());
+        let stands = |c: &controls::Control| c.sheet == sheet && id.as_deref() == c.alias();
+        let other = id.as_ref().and_then(|_| controls::all().find(stands));
         let k = loop {
-            if let Some(k) = self.control(sheet, group, label) {
+            let other = || other.and_then(|c| self.control(sheet, c.group, c.label));
+            if let Some(k) = self.control(sheet, group, label).or_else(other) {
                 break k;
             }
             ensure!(page(self).is_some(), "{label} is not on this page now");
