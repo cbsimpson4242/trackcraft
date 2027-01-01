@@ -1452,7 +1452,9 @@ impl Engine {
         // Whoever looks further back finds these values, too.
         tide.since.store(i64::MIN, Relaxed);
         if self.plan.lanes > 0 {
-            tide.waves.begin(now as i64);
+            // A level that is turned down stays so.
+            let fine = &self.plan.fine;
+            tide.waves.stand(now as i64, |lane| fine.iter().any(|f| f.lane as usize == lane));
         }
     }
     fn glide(&mut self, at: usize, from: f32) {

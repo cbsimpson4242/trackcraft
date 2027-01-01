@@ -196,6 +196,18 @@ impl Waves {
         self.first.store(first, Relaxed);
         self.end.store(first, Relaxed);
     }
+    /// Time is counted anew and goes on at this frame. Whoever is late and looks
+    /// back from there finds the last value in the lanes that `holds` names, and
+    /// silence in all others.
+    pub fn stand(&self, now: i64, holds: impl Fn(usize) -> bool) {
+        let (end, first) = (self.end.load(Relaxed), now - self.depth() / 2);
+        for lane in 0..self.lanes {
+            let last = if holds(lane) { self.at(lane, end - 1) } else { 0. };
+            (first..now).for_each(|frame| self.put(lane, frame, last));
+        }
+        self.first.store(first, Relaxed);
+        self.end.store(now, Relaxed);
+    }
     /// Silence where nothing is known.
     pub fn at(&self, lane: usize, frame: i64) -> f32 {
         let end = self.end.load(Relaxed);
