@@ -829,7 +829,7 @@ fn moving_parameters_leave_no_steps_in_the_signal() -> Result<()> {
     let mut seen = 0;
     for (owner, names) in targets {
         for name in names {
-            let all = list(&s, owner);
+            let all = every(&s, owner);
             let found: Vec<_> = all
                 .iter()
                 .filter(|p| info(&s, owner, p).unwrap().label().ends_with(name))

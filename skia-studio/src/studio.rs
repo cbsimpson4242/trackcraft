@@ -893,6 +893,7 @@ impl Studio {
         if let Err(e) = s.use_phrases_everywhere().and_then(|()| s.tidy_phrases()) {
             self.status = format!("{e:#}");
         }
+        self.renew_changed(&base.session);
         self.arrange_follow(&base.session);
         let base = self.first_base(base);
         self.undo.push(base, label);
@@ -1426,7 +1427,7 @@ impl Studio {
     pub fn open_routing(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(5)))?;
         self.routes = true;
-        self.status = "Buses and sends   •   Page changes section   •   F6 closes routing".into();
+        self.status = "Buses and sends   •   Page changes section   •   F6 goes to the mixer".into();
         Ok(())
     }
     /// What a key that works everywhere does on the page now on show. Tests use

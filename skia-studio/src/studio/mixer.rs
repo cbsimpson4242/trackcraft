@@ -1143,7 +1143,7 @@ impl Studio {
                 if !s.lane.inner() {
                     all.push(Spot::Output);
                 }
-                if matches!(s.lane, Lane::Track(_)) {
+                if !s.group.is_empty() {
                     all.push(Spot::Group);
                 }
                 all.extend((0..s.sends.len()).map(Spot::Send));

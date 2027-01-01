@@ -825,7 +825,7 @@ fn a_lane_is_edited_in_one_window_and_drawn_in_both() -> Result<()> {
     assert!(!a.strand_choosing());
     // The lane of a control on a page elsewhere opens from its own window.
     press(&mut a, 1, "Esc")?;
-    run(&mut a, "go.mix")?;
+    run(&mut a, "go.inserts")?;
     Ok(())
 }
 

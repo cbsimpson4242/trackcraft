@@ -615,6 +615,7 @@ impl Studio {
         let Some(at) = self.play.as_ref().map(|p| p.position()) else {
             return;
         };
+        let (param, v) = self.now.session.of_today(owner, param, v);
         let late = (ago.as_secs_f64() * RATE as f64) as u64;
         let base = self.now.clone();
         self.hold_control(base, owner, param, v, Hold::Brief, at.saturating_sub(late));
@@ -650,6 +651,7 @@ impl Studio {
         let Some(at) = self.play.as_ref().map(|p| p.position()) else {
             return;
         };
+        let (param, v) = self.now.session.of_today(owner, param, v);
         let late = (ago.as_secs_f64() * RATE as f64) as u64;
         let base = self.now.clone();
         self.hold(base, owner, param, v, Hold::Drag, at.saturating_sub(late));

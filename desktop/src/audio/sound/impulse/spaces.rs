@@ -17,7 +17,21 @@ pub const SPACES: &[&str] = &[
     "Forest",
     "Canyon",
     "Cut hall",
+    "First room",
 ];
+/// The room that every track of older projects could send to. It is as loud as
+/// it was there, and made at the rate of the engine.
+pub(super) const FIRST: usize = SPACES.len() - 1;
+/// The second `pair` hears it from the other side.
+pub(super) fn first(rate: Rate, pair: usize) -> Vec<f32> {
+    let all = trackcraft_native::room::impulse(rate.hz());
+    let (left, right) = all.split_at(all.len() / 2);
+    let sides = left.iter().zip(right);
+    match pair {
+        0 => sides.flat_map(|(l, r)| [*l, *r]).collect(),
+        _ => sides.flat_map(|(l, r)| [*r, *l]).collect(),
+    }
+}
 /// Metres that sound goes in a second.
 const SPEED: f64 = 343.;
 

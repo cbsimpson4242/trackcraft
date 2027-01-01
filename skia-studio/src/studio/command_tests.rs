@@ -43,7 +43,7 @@ mod before {
             (false, K::F3) => Tab(crate::bridge::Tab::Tools(2)),
             (false, K::F4) => Tab(crate::bridge::Tab::Tools(3)),
             (false, K::F5) => Tab(crate::bridge::Tab::Tools(9)),
-            (false, K::F6) => Tab(crate::bridge::Tab::Tools(5)),
+            (false, K::F6) => Tab(crate::bridge::Tab::Mixer),
             (false, K::F7) => Tab(crate::bridge::Tab::Tools(6)),
             (false, K::F8) => Tab(crate::bridge::Tab::Tools(7)),
             (false, K::F10) => Tab(crate::bridge::Tab::Tools(9)),
@@ -1142,7 +1142,7 @@ fn no_page_takes_a_key_of_its_modulators() {
         Context::Sheet(Sheet::TrackMidi),
         Context::Sheet(Sheet::Controllers),
         Context::Sheet(Sheet::Network),
-        Context::Sheet(Sheet::Mix),
+        Context::Sheet(Sheet::Inserts),
         Context::Sheet(Sheet::Buses),
         Context::Sheet(Sheet::Sound),
         Context::Sheet(Sheet::Hosted),
@@ -1216,7 +1216,7 @@ fn fuzzy_search_ranks_what_was_meant_first() -> Result<()> {
         ("dup", "Duplicate clip"),
         ("quant", "Quantize starts"),
         ("mixer", "Go to Mixer"),
-        ("room send", "Channel: Room send"),
+        ("add strip", "Add strip send"),
         ("warm", "Warm Pad"),
         ("track 3", "Warm Pad"),
         ("scene 7", "Scene 7"),
@@ -1577,7 +1577,7 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
         Midi,
         Detail,
         NoteFx,
-        Mix,
+        Inserts,
         Buses,
         Sound,
         Time,
@@ -1819,6 +1819,15 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
     };
     let from = all[all.len() - 1].id;
     modulation::assign(&mut a.now.session, owner, from, 0, &to, 0.2)?;
+    a.open_modulators()?;
+    a.refresh_tools(740.);
+    look(&mut a);
+    // One to the level of a track may only turn it down.
+    let mut a = fresh()?;
+    a.sway_add(modulation::Kind::Lfo)?;
+    let owner = Owner::Track(a.now.track);
+    let from = a.now.session.tracks[a.now.track].lane.modulation.list[0].id;
+    modulation::assign(&mut a.now.session, owner, from, 0, &Param::Gain, 0.2)?;
     a.open_modulators()?;
     a.refresh_tools(740.);
     look(&mut a);

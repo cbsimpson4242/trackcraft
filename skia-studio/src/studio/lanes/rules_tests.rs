@@ -5,7 +5,7 @@ use super::super::{arrange::On, commands, commands::{registry, Context}, setting
 use super::*;
 use crate::session::lanes::rules::Rule;
 
-const WIDTH: Param = Param::Tremolo;
+const WIDTH: Param = Param::Balance;
 /// One setting for each rule, in the order of `Rule::ALL`.
 const THREE: [Param; 3] = [VOLUME, PAN, WIDTH];
 

@@ -151,7 +151,9 @@ fn later_settings_take_every_kind_of_curve() -> Result<()> {
         let s = stage(name)?;
         for i in 0..s.tracks.len() {
             let owner = Owner::Track(i);
-            for (n, param) in list(&s, owner).into_iter().enumerate() {
+            // Counted with those of older projects, which are left out.
+            let all = every(&s, owner).into_iter().enumerate();
+            for (n, param) in all.filter(|(_, p)| !session::older::is_old(p)) {
                 let step = if SLOW { 41 } else { 5 };
                 let node = matches!(param.inmost(), Param::Node { .. } | Param::Patch { .. });
                 if n % step != 0 && !(node && !SLOW && n % 2 == 0) {

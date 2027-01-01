@@ -156,9 +156,6 @@ pub(in crate::audio) fn song_of(n: usize) -> Result<Session> {
         s.tracks.push(t);
     }
     s.settle_plugins();
-    let groups = s.tracks.iter().map(|t| usize::from(t.lane.group)).max();
-    let groups = groups.unwrap_or(0).max(s.extra_groups.len());
-    s.extra_groups.resize(groups, 1.);
     for k in 0..=MORE {
         let owner = Owner::Track(first + k);
         let mut some = curves(d, &s, owner, 6);

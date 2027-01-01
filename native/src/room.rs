@@ -48,29 +48,36 @@ pub struct Kernel {
     block: usize,
     size: usize,
 }
+/// The impulse of the room at a rate: all of its left side, then the right one.
+pub fn impulse(rate: u32) -> Vec<f32> {
+    let frames = rate as usize * 18 / 10;
+    let mut seed = 715u32;
+    let mut samples: Vec<f32> = (0..2 * frames)
+        .map(|i| {
+            seed = seed.wrapping_mul(16807);
+            ((seed as f64 / 2147483648.0 - 1.)
+                * (1. - (i % frames) as f64 / frames as f64).powi(3)) as f32
+        })
+        .collect();
+    // Web Audio ConvolverNode normalization, https://www.w3.org/TR/webaudio-1.0/#dom-convolvernode-normalize
+    let rms = (samples.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / samples.len() as f64)
+        .sqrt();
+    let scale = (0.00125 * 44100. / rate as f64 / rms.max(0.000125)) as f32;
+    samples.iter_mut().for_each(|x| *x *= scale);
+    samples
+}
 impl Kernel {
     pub fn new(rate: u32, block: usize) -> Arc<Self> {
-        let frames = rate as usize * 18 / 10;
+        let samples = impulse(rate);
+        let frames = samples.len() / 2;
         let size = (2 * block).next_power_of_two();
-        let mut seed = 715u32;
-        let samples: Vec<f32> = (0..2 * frames)
-            .map(|i| {
-                seed = seed.wrapping_mul(16807);
-                ((seed as f64 / 2147483648.0 - 1.)
-                    * (1. - (i % frames) as f64 / frames as f64).powi(3)) as f32
-            })
-            .collect();
-        // Web Audio ConvolverNode normalization, https://www.w3.org/TR/webaudio-1.0/#dom-convolvernode-normalize
-        let rms = (samples.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / samples.len() as f64)
-            .sqrt();
-        let scale = (0.00125 * 44100. / rate as f64 / rms.max(0.000125)) as f32;
         let sides = std::array::from_fn(|c| {
             samples[c * frames..(c + 1) * frames]
                 .chunks(block)
                 .map(|part| {
                     let mut bins = vec![[0.; 2]; size];
                     for (bin, x) in bins.iter_mut().zip(part) {
-                        bin[0] = *x * scale;
+                        bin[0] = *x;
                     }
                     fft(&mut bins, false);
                     bins

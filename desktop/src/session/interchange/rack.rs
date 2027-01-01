@@ -129,7 +129,7 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Owner::Track(i) => s.tracks.get(i).map(|t| &t.lane),
         _ => None,
     };
-    let mut all = automation::list(s, owner);
+    let mut all = automation::every(s, owner);
     if let (Unit::Room, Some(_)) = (unit, lane) {
         return vec![Param::Room];
     }
@@ -155,6 +155,7 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Param::Modulator { kind, param, .. } => *param as usize >= kind.known_settings(),
         _ => false,
     };
+    let (behind, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::last);
     let (newer, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::newer);
     let (fresh, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::fresh);
     let (end, all): (Vec<_>, Vec<_>) = all.into_iter().partition(latest);
@@ -165,6 +166,7 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
     all.extend(end);
     all.extend(fresh);
     all.extend(newer);
+    all.extend(behind);
     all
 }
 
