@@ -200,7 +200,7 @@ const DEVICES: [Change; 16] = [
 /// by an echo or a room that says it again later.
 #[test]
 fn devices_come_and_go_without_a_click() -> Result<()> {
-    let sound = sounding(&[Kind::Reverb, Kind::Compressor, Kind::Saturator]);
+    let sound = sounding(&[Kind::Saturator, Kind::Compressor, Kind::Reverb]);
     assert_eq!(sound.modules[2].kind, Kind::Reverb);
     let mut wrong = vec![];
     for on_bus in [false, true] {

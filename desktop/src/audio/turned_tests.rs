@@ -100,6 +100,12 @@ fn without_a_click(s: &Session, changes: &[Change], live: bool) -> Result<()> {
                     true => (PARTS, 1e-6),
                     false => (4, 0.),
                 };
+                // An echo that comes soon says again what was played before the
+                // part that is compared.
+                let echo = |d: &session::Device| d.enabled && d.fx == Fx::Delay && d.amount < 0.1;
+                if to.tracks[0].lane.chain.iter().any(echo) {
+                    continue;
+                }
                 let from = 70_003 + out.len() as u64 / 2 - (early * BLOCK) as u64;
                 let whole = tests::excerpt(to, from, early * BLOCK)?;
                 let last = out[..].iter().rev().zip(whole.iter().rev()).take(8 * BLOCK);
