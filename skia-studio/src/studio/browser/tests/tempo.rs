@@ -12,7 +12,9 @@ use session::{
 /// Four seconds that count eight beats at this tempo.
 fn sample(dir: &Path) -> Result<Arc<Item>> {
     let path = dir.join("beat.wav");
-    let at = |i: usize| (-((i % 24_000) as f32) / 900.).exp() * if i % 2 == 0 { 0.4 } else { -0.4 };
+    let at = |i: usize| {
+        (-((i % 24_000) as f32) / 900.).exp() * if i.is_multiple_of(2) { 0.4 } else { -0.4 }
+    };
     let wave: Vec<f32> = (0..192_000).flat_map(|i| [at(i); 2]).collect();
     std::fs::copy(&session::bank::keep(&wave)?.path, &path)?;
     let about = About {

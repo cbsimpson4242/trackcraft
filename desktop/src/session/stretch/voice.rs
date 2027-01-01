@@ -198,7 +198,7 @@ impl Kit {
         let mode = spec.style.mode;
         let asks = (
             // Backwards there are no attacks to protect.
-            !matches!(mode, Mode::Raw | Mode::Grain) && !(mode == Mode::Stretch && spec.turned),
+            !(matches!(mode, Mode::Raw | Mode::Grain) || mode == Mode::Stretch && spec.turned),
             mode == Mode::Voice,
         );
         // A short round is over before it pays to begin one.

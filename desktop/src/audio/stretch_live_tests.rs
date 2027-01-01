@@ -192,6 +192,9 @@ fn zones_and_pads_follow_the_tempo_of_a_song_on_any_number_of_threads() -> Resul
             beats: 1.,
             ..Pad::default()
         };
+        // The sound that plays a recording, for as long as it is.
+        pads.set(&format!("pad{:02}.engine", k + 1), 1.);
+        pads.set(&format!("pad{:02}.decay", k + 1), 10_000.);
     }
     let base = pads.base();
     let mut s = Session {
@@ -200,6 +203,15 @@ fn zones_and_pads_follow_the_tempo_of_a_song_on_any_number_of_threads() -> Resul
         ..Session::default()
     };
     let steady = play(&s, 1, None)?;
+    // Each of them is heard, and goes by the tempo.
+    for i in 0..2 {
+        let mut one = s.clone();
+        one.tracks[i].lane.mute = true;
+        let heard = play(&one, 1, None)?;
+        assert!(heard.iter().any(|x| x.abs() > 0.02), "only {i} is heard");
+        curve(&mut one)?;
+        assert!(play(&one, 1, None)? != heard, "{i} keeps its tempo");
+    }
     curve(&mut s)?;
     let want = play(&s, 1, None)?;
     assert!(want != steady && want.iter().any(|x| x.abs() > 0.02));
