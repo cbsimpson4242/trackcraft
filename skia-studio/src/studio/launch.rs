@@ -289,6 +289,10 @@ pub struct Grab {
     scrolled: Instant,
 }
 
+/// What has the focus: the selected track, whole scenes, or those of a folder
+/// or of a bus.
+pub(super) type Chosen = (usize, bool, Option<u16>, Option<u16>);
+
 #[derive(Default)]
 pub struct Live {
     /// The takes of the chosen slot are on show below the grid, and their lanes.
@@ -313,6 +317,8 @@ pub struct Live {
     pub left: usize,
     /// Rows that had room when the grid was last drawn.
     room: usize,
+    /// Whose row it last showed.
+    pub(super) shown: Option<Chosen>,
     pub armed: Vec<bool>,
     pub chips: Vec<Chip>,
     pub help: bool,
@@ -608,6 +614,16 @@ impl Studio {
         }
         live.top = live.top.min(rows.saturating_sub(l.rows));
         self.slot_lanes_follow();
+    }
+    /// A track that was chosen anywhere else comes into view, once. Then the
+    /// grid can be scrolled away from it.
+    pub(super) fn grid_follow(&mut self) {
+        self.grid_tidy();
+        let l = &self.live;
+        let now = Some((self.now.track, l.head, l.folder, l.bus));
+        if std::mem::replace(&mut self.live.shown, now) != now && self.grid_row().is_some() {
+            self.grid_reveal();
+        }
     }
     /// Scroll as little as possible to show the focused slot.
     fn grid_reveal(&mut self) {

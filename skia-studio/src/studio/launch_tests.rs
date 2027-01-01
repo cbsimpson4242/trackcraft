@@ -376,6 +376,30 @@ fn stop_keys_are_quantized_and_show_what_is_about_to_happen() -> Result<()> {
     Ok(())
 }
 
+/// The keys of the grid work on the selected track, so it has to be in view
+/// whenever it was chosen somewhere else.
+#[test]
+fn the_grid_shows_a_track_that_was_chosen_elsewhere() -> Result<()> {
+    let mut app = studio()?;
+    let plain = app.now.session.tracks[1].clone();
+    app.now.session.tracks.resize(60, plain);
+    app.tab = Tab::Tools(0);
+    app.now.track = 40;
+    app.refresh_tools(260.);
+    app.tab = Tab::Tools(9);
+    app.refresh_tools(260.);
+    let rows = app.grid_layout().rows;
+    let seen = |a: &Studio| (a.live.top..a.live.top + rows).contains(&a.now.track);
+    assert!(seen(&app), "{} at {}", app.now.track, app.live.top);
+    // Somebody looks at the first tracks, and nothing is taken away from them.
+    app.grid_wheel(Part::Area, 0., 1000.)?;
+    app.refresh_tools(260.);
+    assert_eq!(app.live.top, 0);
+    app.now.track = 30;
+    app.refresh_tools(260.);
+    assert!(seen(&app), "{} at {}", app.now.track, app.live.top);
+    Ok(())
+}
 #[test]
 fn focus_moves_over_the_whole_project_and_stays_in_view() -> Result<()> {
     let mut app = studio()?;
