@@ -237,6 +237,7 @@ fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
             points,
         });
     }
+    out.retain(|c| !session::older::is_old(&c.param));
     out
 }
 
@@ -262,7 +263,8 @@ fn movers(
         };
         *turn += 1;
         let mut m = Modulator::new(Mover::ALL[*turn % Mover::ALL.len()], home);
-        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+        let had = marks::had(m.kind);
+        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).take(had) {
             if d.one(2) {
                 *v = spec.land(d.real());
             }
@@ -296,7 +298,10 @@ fn movers(
             // refused.
             let by = (d.real() - 0.5) * 0.6;
             let output = d.of(kind.outputs().len()) as u8;
-            let _ = modulation::assign(s, owner, id, output, &d.pick(&targets), by);
+            let to = d.pick(&targets);
+            if !session::older::is_old(&to) {
+                let _ = modulation::assign(s, owner, id, output, &to, by);
+            }
         }
     }
     Ok(())
@@ -360,13 +365,14 @@ fn early(seed: u64) -> Result<(Session, bool)> {
         l.pan = d.real() as f64 * 2. - 1.;
         l.mute = d.one(9);
         l.solo = d.one(40);
-        l.group = d.of(3) as u16;
-        (l.bus, l.duck) = (d.one(5), d.one(5));
-        if d.one(3) {
-            l.send = d.real() as f64;
-        }
-        if d.one(4) {
-            (l.depth, l.pan_depth, l.period) = (d.real(), d.real(), 0.25);
+        // The parts of older projects are played from files of theirs, see
+        // `older_tests.rs`. Their dice still fall, so that the rest of each
+        // song stays as it was.
+        let _ = (d.of(3), d.one(5), d.one(5));
+        for (seldom, more) in [(3, 1), (4, 2)] {
+            if d.one(seldom) {
+                (0..more).for_each(|_| _ = d.real());
+            }
         }
         l.fx = d.pick(&[Fx::Dry, Fx::Dry, Fx::Filter, Fx::Drive, Fx::Delay]);
         if d.one(3) {
@@ -1015,7 +1021,8 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         let g = Graph::new(&s, 0, false)?;
         let way = g.router.as_ref().map_or(0, |r| 1 + (r.lead > 0) as usize);
         ways[way] += 1;
-        keys[0] += g.routed as usize;
+        // What older projects had is played in `older_tests.rs`.
+        keys[0] += !g.routed as usize;
         keys[1] += g.sources.iter().any(|s| !s.synth.found().is_empty()) as usize;
         keys[2] += g.sources.iter().any(|s| s.rack.listens()) as usize;
         keys[3] += assert_same(&s, seed, LEN as usize / 3, 1)? as usize;

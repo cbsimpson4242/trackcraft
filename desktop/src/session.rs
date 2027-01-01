@@ -54,6 +54,7 @@ mod midi;
 pub mod mixed;
 pub mod mpe;
 pub mod notefx;
+pub mod older;
 pub mod onsets;
 pub mod piece;
 pub mod pitches;

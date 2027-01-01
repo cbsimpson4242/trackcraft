@@ -3,7 +3,7 @@ use super::*;
 use crate::bridge::Tool;
 use std::{fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
-    "Session", "Takes", "Clip", "MIDI", "Keys", "Mix", "Sound", "Help", "Time", "Grid", "Auto",
+    "Session", "Takes", "Clip", "MIDI", "Keys", "Inserts", "Sound", "Help", "Time", "Grid", "Auto",
     "Patch", "Mod",
 ];
 pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
@@ -752,7 +752,6 @@ impl Studio {
             (6, k) if self.hosted_open() => self.hosted_tool(k, d)?,
             (6, k) => self.sound_tool(k, d)?,
             (5, k) if self.routes => self.routing_tool(k, d)?,
-            (5, 0) if d < 0 => self.open_routing()?,
             (5, k) => self.mix_tool(k, d)?,
             (0, 0) => self.new_session()?,
             (0, 1) => self.browse(home()?)?,
