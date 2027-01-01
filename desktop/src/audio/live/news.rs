@@ -132,7 +132,7 @@ impl Update {
             Self::Beat(beat) => Self::Beat(*beat),
             Self::Dress(style) => Self::Dress(*style),
             Self::Cue(tracks, buses) => Self::Cue(tracks.clone(), buses.clone()),
-            Self::Desk(rests) => Self::Desk(rests.clone()),
+            Self::Desk(rests) => Self::Desk(*rests),
             Self::Trims(rests) => Self::Trims(rests.clone()),
             Self::Midi(track, message) => Self::Midi(*track, *message),
             Self::Rest => Self::Rest,

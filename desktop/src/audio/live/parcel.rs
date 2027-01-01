@@ -20,21 +20,21 @@ pub(in crate::audio) struct Parcel {
     pub pcm: Box<[f32]>,
 }
 impl Parcel {
-    pub fn new(strands: usize) -> Box<Self> {
-        Box::new(Self {
+    pub fn new(strands: usize) -> Self {
+        Self {
             at: 0,
             frames: 0,
             end: 0,
             seam: Default::default(),
             pcm: vec![0.; strands * WIDE].into(),
-        })
+        }
     }
 }
 
 /// The parcels around the place where the live part is.
 #[derive(Default)]
 pub(in crate::audio) struct Window {
-    all: VecDeque<Box<Parcel>>,
+    all: VecDeque<Parcel>,
     /// From this frame of the performance on the rest fades away.
     pub rests: Option<u64>,
     /// From this one on it comes in.
@@ -63,7 +63,7 @@ impl Window {
             rises: None,
         }
     }
-    pub fn push(&mut self, p: Box<Parcel>) {
+    pub fn push(&mut self, p: Parcel) {
         self.all.push_back(p);
     }
     #[cfg(test)]
@@ -83,7 +83,7 @@ impl Window {
         known.or(self.all.front()).map_or(0, |p| p.end)
     }
     /// A parcel that ends at this frame or before, which nobody needs then.
-    pub fn done(&mut self, at: i64) -> Option<Box<Parcel>> {
+    pub fn done(&mut self, at: i64) -> Option<Parcel> {
         let first = self.all.front()?;
         let over = (first.at + first.frames as u64) as i64 <= at;
         over.then(|| self.all.pop_front()).flatten()

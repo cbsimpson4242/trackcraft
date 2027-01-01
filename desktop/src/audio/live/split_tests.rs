@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 pub(super) struct Two {
     rest: Graph,
     pub live: Graph,
-    free: VecDeque<Box<Parcel>>,
+    free: VecDeque<Parcel>,
     /// Steps of any length, or whole blocks.
     pub steps: Option<u64>,
     cue: [Frame; BLOCK],

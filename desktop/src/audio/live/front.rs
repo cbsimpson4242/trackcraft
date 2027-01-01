@@ -53,6 +53,7 @@ pub(in crate::audio) struct Key {
     pub at: Instant,
 }
 /// What the thread behind tells the callback.
+#[allow(clippy::large_enum_variant)] // A box would be given back in the callback.
 pub(in crate::audio) enum News {
     /// At once, to everything that is there.
     Now(Update),
@@ -101,8 +102,8 @@ pub(in crate::audio) struct Bond {
 }
 /// The ends of all queues that the callback has.
 pub(in crate::audio) struct Ends {
-    pub full: Consumer<Box<Parcel>>,
-    pub empty: Producer<Box<Parcel>>,
+    pub full: Consumer<Parcel>,
+    pub empty: Producer<Parcel>,
     pub news: Consumer<News>,
     pub sheets: Consumer<Sheet>,
     pub words: Producer<Word>,
@@ -641,6 +642,7 @@ impl Keys {
 impl crate::audio::Playback {
     /// A note or a movement by hand, for a track by its number in the project,
     /// at the moment at which it came. False if nothing is played live here.
+    #[cfg(test)]
     pub fn strike(&self, track: u16, message: LiveMidi, at: Instant) -> bool {
         self.keys.strike(track, message, at)
     }

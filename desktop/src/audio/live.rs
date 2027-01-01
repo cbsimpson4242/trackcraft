@@ -352,7 +352,7 @@ pub(super) struct Joint {
     turned: Option<Arc<Seam>>,
     before: Option<Arc<Seam>>,
     /// Filled by the rest in its next step.
-    pub parcel: Option<Box<Parcel>>,
+    pub parcel: Option<Parcel>,
     /// What the live part has of the rest.
     pub window: Window,
     /// What is cued there.

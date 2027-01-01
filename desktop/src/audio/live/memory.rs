@@ -100,7 +100,7 @@ fn size(layout: Layout) -> Option<usize> {
     }
     // From one power of two to the next in four steps.
     let quarter = (long - 1).ilog2() - 2;
-    let steps = (long - 1 >> quarter) as usize;
+    let steps = (long - 1) >> quarter;
     Some((quarter as usize - 6) * 4 + steps).filter(|k| *k < SIZES)
 }
 /// How long the blocks of a list are.

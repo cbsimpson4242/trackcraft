@@ -129,7 +129,11 @@ impl Graph {
         let frame = old.cursor.position();
         // The last moments of a song are left as they are.
         let within = on || frame < self.end as i64;
-        if !(within || old.busy()) || !(self.adopt(old) || within) {
+        if !within && !old.busy() {
+            return Ok(false);
+        }
+        let on = self.adopt(old);
+        if !within && !on {
             return Ok(false);
         }
         self.cursor

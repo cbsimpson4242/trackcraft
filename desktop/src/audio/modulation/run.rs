@@ -1377,9 +1377,9 @@ impl Engine {
     /// What was worked out up to frame `was` of the performance belongs ahead of
     /// frame `now` from here on. Of what came before, the last values are kept.
     pub fn move_on(&mut self, was: u64, now: u64) {
-        let by = |x: u64| (x + now).saturating_sub(was);
-        self.at = by(self.at);
-        self.next = self.next.map(by);
+        let anew = crate::audio::live::carry::Anew { was, now };
+        self.at = anew.at(self.at);
+        self.next = self.next.map(|x| anew.at(x));
         let (tide, step) = (&self.tide, TICK as i64);
         let last = tide.last.load(Relaxed);
         let tick = (last * step + now as i64 - was as i64).div_euclid(step);

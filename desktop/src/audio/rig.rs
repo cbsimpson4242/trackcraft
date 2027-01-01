@@ -1016,7 +1016,8 @@ impl Source {
             self.mouth.iter_mut().for_each(|m| m.resume());
         }
         self.keep_hand(old, anew);
-        if !(self.handed && self.rack.go_on(&mut old.rack)) && !self.rack.take_over(&mut old.rack) {
+        let whole = self.handed && self.rack.go_on(&mut old.rack);
+        if !whole && !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
         }
         // A rack that goes on still speaks to the old followers.

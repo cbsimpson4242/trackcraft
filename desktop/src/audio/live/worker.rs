@@ -36,8 +36,8 @@ use std::{
 
 /// The other ends of the queues of a `Front`.
 pub(in crate::audio) struct Back {
-    full: Producer<Box<Parcel>>,
-    empty: Consumer<Box<Parcel>>,
+    full: Producer<Parcel>,
+    empty: Consumer<Parcel>,
     news: Producer<News>,
     sheets: Producer<Sheet>,
     words: Consumer<Word>,
@@ -46,7 +46,7 @@ pub(in crate::audio) struct Back {
     loud: Consumer<Frame>,
     bond: Arc<Bond>,
     /// Parcels that nobody has.
-    free: Vec<Box<Parcel>>,
+    free: Vec<Parcel>,
     /// As many as the live part may hold.
     held: usize,
 }
@@ -70,6 +70,7 @@ const LOUD: usize = BLOCK * 128;
 /// Everything that lies between a live part and the rest: what the thread of
 /// the rest has of it, and the live part for the callback. Notes by hand come
 /// out of `keys`, and `open` launches what begins with the song.
+#[allow(clippy::too_many_arguments)] // All of it is made by whoever opens the song.
 pub(in crate::audio) fn join(
     mut live: Graph,
     (media, played): (Arc<Session>, &[usize]),

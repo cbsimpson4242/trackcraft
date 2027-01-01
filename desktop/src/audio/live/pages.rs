@@ -86,6 +86,7 @@ impl Shelf {
     pub fn clear(&mut self, now: u64) {
         self.all.retain(|_, s| s.1 >= now);
     }
+    #[cfg(test)]
     pub fn missed(&self) -> u64 {
         self.missed
     }

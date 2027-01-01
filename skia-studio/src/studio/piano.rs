@@ -447,8 +447,11 @@ impl Studio {
     /// Have an output ready for the notes.
     pub(super) fn piano_ready(&mut self) {
         // Tests must not open a sound card.
-        let shut = cfg!(test) && self.live.desk.is_none() || self.playing.mute;
-        if shut || self.hand_answers() || self.cue().is_some() {
+        #[cfg(test)]
+        if self.live.desk.is_none() {
+            return;
+        }
+        if self.playing.mute || self.hand_answers() || self.cue().is_some() {
             return;
         }
         match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
