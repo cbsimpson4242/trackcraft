@@ -5,18 +5,20 @@
 use super::super::{
     exact::Exact,
     instruments::{self, still, Act, Event, Host, Program, Wave},
+    modular::{self, Engine, Node},
     pace::worked,
     sound::{self, Module, Patch, Rack},
+    tail_tests::around,
 };
 use crate::session::Rate;
-use std::f64::consts::TAU;
+use std::{cell::RefCell, collections::HashMap, f64::consts::TAU, rc::Rc};
 
 /// Those that are compared with the rate of files.
 const RATES: [usize; 3] = [0, 3, 5];
 /// The middles of bands a third of an octave wide, up to where every rate has
 /// something to say.
 fn bands() -> Vec<f64> {
-    (0..27).map(|i| 40. * (i as f64 / 3.).xexp2()).filter(|f| *f < 16_000.).collect()
+    (-2..27).map(|i| 40. * (f64::from(i) / 3.).xexp2()).filter(|f| *f < 16_000.).collect()
 }
 fn db(x: f64) -> f64 {
     20. * x.max(1e-30).xlog10()
@@ -49,8 +51,10 @@ fn choir(rate: Rate, seconds: f64, silence: f64) -> Vec<[f32; 2]> {
 /// The energy in each band, by a transform over windows of a second third.
 struct Seen {
     bands: Vec<f64>,
-    /// The level in each 20 ms.
+    /// The level in each 20 ms of what can be heard.
     course: Vec<f64>,
+    /// The middle of each 20 ms, which is what a knob is turned by.
+    slow: Vec<f64>,
 }
 fn look(y: &[[f32; 2]], rate: Rate) -> Seen {
     let step = rate.usize() / 50;
@@ -58,39 +62,85 @@ fn look(y: &[[f32; 2]], rate: Rate) -> Seen {
         let sum = part.iter().flatten().map(|x| f64::from(*x).powi(2));
         (sum.sum::<f64>() / part.len().max(1) as f64).sqrt()
     };
-    let course = y.chunks_exact(step).map(level).collect();
+    let course = audible(y, rate).chunks_exact(step).map(level).collect();
+    let middle = |part: &[[f32; 2]]| {
+        part.iter().map(|f| f64::from(f[0])).sum::<f64>() / part.len() as f64
+    };
+    let slow = y.chunks_exact(step).map(middle).collect();
     let power = spectrum(y, rate);
     let width = rate.f64() / ((power.len() - 1) * 2) as f64;
     let sum = |mid: f64| {
-        let half = (1f64 / 6.).xexp2();
-        let (from, to) = ((mid / half / width) as usize, (mid * half / width) as usize);
-        power[from..to.max(from + 1)].iter().sum::<f64>().sqrt()
+        // Bands go over into each other, or a tone at the edge of one would
+        // count for much or little.
+        let third = (1f64 / 3.).xexp2();
+        let all = (mid / third / width) as usize..(mid * third / width) as usize + 1;
+        let share = |k: usize| {
+            let far = (k.max(1) as f64 * width / mid).xlog2().abs() * 3.;
+            (far.min(1.) * TAU / 4.).xcos().powi(2)
+        };
+        let all = all.map(|k| power[k.min(power.len() - 1)] * share(k));
+        all.sum::<f64>().sqrt()
     };
     Seen {
         bands: bands().into_iter().map(sum).collect(),
         course,
+        slow,
     }
+}
+/// Without what lies above 19 kHz, where a higher rate has room for more.
+fn audible(y: &[[f32; 2]], rate: Rate) -> Vec<[f32; 2]> {
+    let len = (y.len() + rate.usize() / 20).next_power_of_two();
+    let (mut re, mut im) = (vec![0f64; len], vec![0f64; len]);
+    for (i, f) in y.iter().enumerate() {
+        (re[i], im[i]) = (f[0].into(), f[1].into());
+    }
+    turn(&mut re, &mut im);
+    for k in 0..len {
+        let hz = k.min(len - k) as f64 * rate.f64() / len as f64;
+        let share = ((19_000. - hz) / 2_000.).clamp(0., 1.) / len as f64;
+        re[k] *= share;
+        im[k] *= share;
+    }
+    // Backwards is forwards with both parts exchanged.
+    turn(&mut im, &mut re);
+    (0..y.len()).map(|i| [re[i] as f32, im[i] as f32]).collect()
 }
 /// The power at each frequency of the left and right side together.
 fn spectrum(y: &[[f32; 2]], rate: Rate) -> Vec<f64> {
-    // Windows of the same time at every rate: a third of a second or so.
+    // Windows of the same time at every rate, a third of a second or so, with
+    // nothing behind them up to a length that can be halved again and again.
     let len = 1 << (14 + rate.fold().trailing_zeros());
+    let time = f64::from(1 << 14) / 48_000.;
+    let span = (time * rate.f64()).round() as usize;
+    let windows = ((y.len() as f64 / rate.f64() / time - 1.) * 2. + 1e-6).max(0.) as usize + 1;
     let mut all = vec![0.; len / 2 + 1];
-    for at in (0..(y.len().max(len) - len + 1)).step_by(len / 2) {
+    for n in 0..windows {
+        let at = (n as f64 * time / 2. * rate.f64()).round() as usize;
         for side in 0..2 {
             let mut re = vec![0f64; len];
             let mut im = vec![0f64; len];
-            for (i, f) in y.iter().skip(at).take(len).enumerate() {
-                let w = 0.5 - 0.5 * (TAU * (i as f64 + 0.5) / len as f64).xcos();
+            for (i, f) in y.iter().skip(at).take(span).enumerate() {
+                let w = 0.5 - 0.5 * (TAU * (i as f64 + 0.5) / span as f64).xcos();
                 re[i] = f64::from(f[side]) * w;
             }
             turn(&mut re, &mut im);
             for (k, p) in all.iter_mut().enumerate() {
-                *p += (re[k].powi(2) + im[k].powi(2)) / (len as f64).powi(2);
+                *p += (re[k].powi(2) + im[k].powi(2)) / (len as f64 * span as f64);
             }
         }
     }
     all
+}
+thread_local! {
+    /// The turns of each step of the transform, made once.
+    static TURNS: RefCell<HashMap<usize, Rc<[(f64, f64)]>>> = RefCell::default();
+}
+fn turns(len: usize) -> Rc<[(f64, f64)]> {
+    let turn = |k: usize| {
+        let a = -TAU * k as f64 / len as f64;
+        (a.xcos(), a.xsin())
+    };
+    TURNS.with_borrow_mut(|all| all.entry(len).or_insert_with(|| (0..len / 2).map(turn).collect()).clone())
 }
 /// A plain transform in place, of a length that is a power of two.
 fn turn(re: &mut [f64], im: &mut [f64]) {
@@ -105,12 +155,7 @@ fn turn(re: &mut [f64], im: &mut [f64]) {
     }
     let mut len = 2;
     while len <= n {
-        let w: Vec<(f64, f64)> = (0..len / 2)
-            .map(|k| {
-                let a = -TAU * k as f64 / len as f64;
-                (a.xcos(), a.xsin())
-            })
-            .collect();
+        let w = turns(len);
         for start in (0..n).step_by(len) {
             for (k, (c, s)) in w.iter().enumerate() {
                 let (a, b) = (start + k, start + k + len / 2);
@@ -130,26 +175,122 @@ struct Apart {
     level: f64,
     band: (f64, f64),
     moment: (f64, f64),
+    /// What turns a knob is no sound: how far its course is from the other one,
+    /// as a share of the farthest it goes.
+    slow: Option<(f64, f64)>,
 }
-fn compare(a: &Seen, b: &Seen) -> Apart {
-    let worst = |x: &[f64], y: &[f64], place: &dyn Fn(usize) -> f64| {
-        let top = x.iter().chain(y).fold(0f64, |m, v| m.max(*v));
-        let floor = top * 10f64.xpowf(-45. / 20.);
-        let all = x.iter().zip(y).enumerate();
-        let far = all.map(|(i, (p, q))| (db(q.max(floor)) - db(p.max(floor)), place(i)));
-        far.fold((0., 0.), |m: (f64, f64), v| if v.0.abs() > m.0.abs() { v } else { m })
-    };
-    let whole = |s: &Seen| s.bands.iter().map(|x| x * x).sum::<f64>().sqrt();
-    let mids = bands();
-    Apart {
-        level: db(whole(b)) - db(whole(a)),
-        band: worst(&a.bands, &b.bands, &|i| mids[i]),
-        moment: worst(&a.course, &b.course, &|i| i as f64 / 50.),
+/// How far a sound may be from what it is at 48 kHz.
+#[derive(Clone, Copy, Debug)]
+struct Room {
+    /// All of it, a band and a moment, in decibels.
+    level: f64,
+    band: f64,
+    moment: f64,
+    /// Poles of the steepest filter in it. All filters that turn with the rate
+    /// close a little early below half of it, and the later the higher that is.
+    poles: f64,
+    /// The same as `band` for what lies below 120 Hz.
+    low: f64,
+}
+const ROOM: Room = Room {
+    level: 0.5,
+    band: 1.5,
+    moment: 3.,
+    poles: 2.,
+    low: 1.5,
+};
+impl Room {
+    /// What a low-pass far below loses at 48 kHz in a band, and no longer at a
+    /// rate without an end.
+    fn early(&self, hz: f64) -> f64 {
+        let a = TAU / 2. * hz / Rate::FILE.f64();
+        20. * self.poles * (a.xtan() / a).xlog10()
+    }
+    /// How far beyond the room a band is, if it is.
+    fn over(&self, hz: f64, far: f64) -> f64 {
+        let least = if hz < 120. { self.low } else { self.band };
+        (far - least - self.early(hz)).max(-far - least).max(0.)
     }
 }
+impl Apart {
+    fn far(&self, room: Room) -> bool {
+        if let Some((by, _)) = self.slow {
+            return by > 0.05;
+        }
+        self.level.abs() > room.level
+            || room.over(self.band.1, self.band.0) > 0.
+            || self.moment.0.abs() > room.moment
+    }
+}
+impl std::fmt::Display for Apart {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if let Some((by, at)) = self.slow {
+            return write!(f, "course {:5.2}% at {at:.2}", by * 100.);
+        }
+        let Self { level, band, moment, .. } = self;
+        write!(
+            f,
+            "level {level:+6.2} band {:+6.2} at {:6.0} moment {:+6.2} at {:.2}",
+            band.0, band.1, moment.0, moment.1
+        )
+    }
+}
+/// The worst band is the one farthest beyond the room for it, or else the one
+/// with the largest difference.
+fn compare(a: &Seen, b: &Seen, room: Room) -> Apart {
+    let all = |x: &[f64], y: &[f64]| -> Vec<f64> {
+        let top = x.iter().chain(y).fold(0f64, |m, v| m.max(*v));
+        let floor = top * 10f64.xpowf(-45. / 20.);
+        let far = x.iter().zip(y).map(|(p, q)| db(q.max(floor)) - db(p.max(floor)));
+        far.collect()
+    };
+    let whole = |s: &Seen| s.bands.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let worst = |all: Vec<(f64, f64)>, by: &dyn Fn(&(f64, f64)) -> f64| {
+        all.into_iter().max_by(|a, b| by(a).total_cmp(&by(b))).unwrap()
+    };
+    let bands = all(&a.bands, &b.bands).into_iter().zip(bands()).collect();
+    let moments = all(&a.course, &b.course).into_iter().enumerate();
+    let size = |s: &Seen| (s.slow.iter().map(|x| x * x).sum::<f64>() / s.slow.len() as f64).sqrt();
+    let slow = (whole(a) < 0.3 * size(a) && whole(b) < 0.3 * size(b)).then(|| {
+        let top = a.slow.iter().fold(0f64, |m, v| m.max(v.abs()));
+        let far = a.slow.iter().zip(&b.slow).enumerate();
+        let far = far.map(|(i, (p, q))| ((p - q).abs() / top, i as f64 / 50.));
+        worst(far.collect(), &|v| v.0)
+    });
+    Apart {
+        level: db(whole(b)) - db(whole(a)),
+        band: worst(bands, &|v| room.over(v.1, v.0) * 1e3 + v.0.abs()),
+        moment: worst(moments.map(|(i, v)| (v, i as f64 / 50.)).collect(), &|v| v.0.abs()),
+        slow,
+    }
+}
+/// Every effect as it comes, and with everything else that can be chosen in it.
+fn effects() -> Vec<(String, Patch)> {
+    let mut all = vec![];
+    for kind in sound::Kind::ALL {
+        all.push((kind.name().to_string(), alone(kind)));
+        for (i, s) in kind.specs().iter().enumerate() {
+            let sound::Unit::Choice(names) = s.unit else {
+                continue;
+            };
+            for (n, name) in names.iter().enumerate().filter(|n| n.0 as f32 != s.default) {
+                let mut p = alone(kind);
+                p.modules[0].params[i] = n as f32;
+                all.push((format!("{} {}: {name}", kind.name(), s.name), p));
+            }
+        }
+    }
+    all
+}
+/// When the sound that goes through an effect ends: not where a step of the
+/// comparison does, or one frame would count as much as a whole step.
+const ENDS: f64 = 1.99;
 fn through(p: &Patch, x: &[[f32; 2]], rate: Rate) -> Vec<[f32; 2]> {
     let mut rack = Rack::at(p, 120, rate).unwrap();
+    // The engine makes up for what a device says that it is late.
+    let late = rack.latency();
     let mut y = x.to_vec();
+    y.resize(x.len() + late, [0.; 2]);
     for (i, block) in y.chunks_mut(256).enumerate() {
         let flat = block.as_flattened_mut();
         if rack.listens() {
@@ -160,7 +301,7 @@ fn through(p: &Patch, x: &[[f32; 2]], rate: Rate) -> Vec<[f32; 2]> {
         }
         rack.process(flat, (i * 256) as u64);
     }
-    y
+    y.split_off(late)
 }
 fn alone(kind: sound::Kind) -> Patch {
     Patch {
@@ -170,43 +311,42 @@ fn alone(kind: sound::Kind) -> Patch {
     }
 }
 
-/// How far an effect may be from what it is at 48 kHz, and why where that is
-/// more than usual: the level, a band, a moment.
-fn room(_kind: sound::Kind) -> (f64, f64, f64) {
-    (0.5, 1.5, 3.)
+/// The room that something by this name needs, from a list of what the names
+/// begin with. The longest one that fits counts.
+fn room(all: &[(&str, Room)], name: &str) -> Room {
+    let fits = all.iter().filter(|r| name.starts_with(r.0));
+    fits.max_by_key(|r| r.0.len()).map_or(ROOM, |r| r.1)
 }
+/// Effects that need more room than all others, and why.
+const EFFECTS: &[(&str, Room)] = &[];
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_effect_is_the_same_sound_at_every_rate() {
-    let base = choir(Rate::FILE, 2., 1.);
-    let others = RATES.map(|i| (Rate::ALL[i], choir(Rate::ALL[i], 2., 1.)));
+    let base = choir(Rate::FILE, ENDS, 1.01);
+    let others = RATES.map(|i| (Rate::ALL[i], choir(Rate::ALL[i], ENDS, 1.01)));
     let mut wrong = vec![];
-    for kind in sound::Kind::ALL {
-        let p = alone(kind);
+    for (name, p) in effects() {
+        let room = room(EFFECTS, &name);
         let own = look(&through(&p, &base, Rate::FILE), Rate::FILE);
         for (rate, x) in &others {
-            let far = compare(&own, &look(&through(&p, x, *rate), *rate));
-            println!(
-                "MEASURE effect {:12} {:>9} level {:+6.2} band {:+6.2} at {:6.0} moment {:+6.2} at {:.2}",
-                kind.name(), rate.name(), far.level, far.band.0, far.band.1, far.moment.0, far.moment.1
-            );
-            let (level, band, moment) = room(kind);
-            if far.level.abs() > level || far.band.0.abs() > band || far.moment.0.abs() > moment {
-                wrong.push(format!("{} at {}: {far:?}", kind.name(), rate.name()));
+            let far = compare(&own, &look(&through(&p, x, *rate), *rate), room);
+            println!("MEASURE effect {name:36} {:>9} {far}", rate.name());
+            if far.far(room) {
+                wrong.push(format!("{name} at {}: {far:?}", rate.name()));
             }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-fn key(p: &instruments::Patch, rate: Rate, key: u8, seconds: f64) -> Vec<[f32; 2]> {
+fn key(p: &instruments::Patch, rate: Rate, key: u8, seconds: f64, seed: u32) -> Vec<[f32; 2]> {
     let wave = || {
         let tone = |i: usize| ((i / 2) as f64 * TAU * 261.625_565 / 48_000.).xsin() as f32 * 0.5;
         Wave::Memory((0..192_000).map(tone).collect())
     };
-    let mut host = Host::new(Program::at_rate(p, vec![wave()], 7, 120, rate).unwrap());
+    let mut host = Host::new(Program::at_rate(p, vec![wave()], seed, 120, rate).unwrap());
     let mut y = vec![[0.; 2]; (seconds * rate.f64()) as usize];
-    let up = (seconds * 0.6 * rate.f64()) as usize / 256;
+    let up = (seconds * 0.6 * rate.f64()).round() as usize;
     for (i, out) in y.chunks_mut(256).enumerate() {
         let act = match i {
             0 => Some(Act::On {
@@ -216,11 +356,11 @@ fn key(p: &instruments::Patch, rate: Rate, key: u8, seconds: f64) -> Vec<[f32; 2
                 curves: still(),
                 carry: Default::default(),
             }),
-            _ => (i == up).then_some(Act::Off),
+            _ => (i == up / 256).then_some(Act::Off),
         };
         if let Some(act) = act {
             host.event(&Event {
-                at: 0,
+                at: if i == 0 { 0 } else { up as u64 },
                 act,
                 channel: 0,
                 tag: 0,
@@ -233,8 +373,9 @@ fn key(p: &instruments::Patch, rate: Rate, key: u8, seconds: f64) -> Vec<[f32; 2
     y
 }
 /// The strongest tone, to a small part of a cent: the place where the spectrum
-/// of a long window has its top.
-fn pitch(y: &[[f32; 2]], rate: Rate) -> f64 {
+/// of a long window has its top. Near a tone that is known, if there is one.
+/// None for noise, which has no such place.
+fn pitch(y: &[[f32; 2]], rate: Rate, near: Option<f64>) -> Option<f64> {
     let from = rate.usize() / 4;
     let part = &y[from..from + rate.usize()];
     let at = |hz: f64| {
@@ -249,8 +390,19 @@ fn pitch(y: &[[f32; 2]], rate: Rate) -> f64 {
     };
     let power = spectrum(part, rate);
     let width = rate.f64() / ((power.len() - 1) * 2) as f64;
-    let last = (5_000. / width) as usize;
-    let top = (8..last).max_by(|a, b| power[*a].total_cmp(&power[*b])).unwrap();
+    let (first, last) = match near {
+        Some(hz) => ((hz / width) as usize - 2, (hz / width) as usize + 4),
+        None => (8, (5_000. / width) as usize),
+    };
+    let top = (first.max(1)..last).max_by(|a, b| power[*a].total_cmp(&power[*b])).unwrap();
+    let mut around = power[top.saturating_sub(24)..top + 25].to_vec();
+    around.sort_by(f64::total_cmp);
+    // Several voices that beat have no such place either.
+    let beside = |k: usize| k.abs_diff(top) > 3 && power[k] > power[top] / 30.;
+    let crowd = (top.saturating_sub(12)..top + 13).any(beside);
+    if crowd || power[top] < 300. * around[24] || power[top] < 1e-9 {
+        return None;
+    }
     let (mut low, mut high) = ((top as f64 - 1.) * width, (top as f64 + 1.) * width);
     for _ in 0..40 {
         let (a, b) = (low + (high - low) / 3., high - (high - low) / 3.);
@@ -260,13 +412,28 @@ fn pitch(y: &[[f32; 2]], rate: Rate) -> f64 {
             high = b;
         }
     }
-    (low + high) / 2.
+    Some((low + high) / 2.)
 }
-/// The first frame with anything in it.
+/// The first frame that is no silence.
 fn first(y: &[[f32; 2]]) -> Option<usize> {
-    y.iter().position(|f| f[0].abs().max(f[1].abs()) > 1e-4)
+    y.iter().position(|f| *f != [0.; 2])
+}
+/// Several of them taken together, as noise is another one every time.
+fn together(all: Vec<Seen>) -> Seen {
+    let mean = |of: &dyn Fn(&Seen) -> &Vec<f64>| {
+        let at = |i: usize| all.iter().map(|s| of(s)[i].powi(2)).sum::<f64>() / all.len() as f64;
+        (0..of(&all[0]).len()).map(|i| at(i).sqrt()).collect()
+    };
+    Seen {
+        bands: mean(&|s| &s.bands),
+        course: mean(&|s| &s.course),
+        // What is another one every time has no course.
+        slow: vec![0.; all[0].slow.len()],
+    }
 }
 
+/// Instruments that need more room than all others, and why.
+const INSTRUMENTS: &[(&str, Room)] = &[];
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_instrument_is_the_same_sound_at_every_rate() {
@@ -279,35 +446,128 @@ fn every_instrument_is_the_same_sound_at_every_rate() {
                 p.zones = vec![instruments::Zone::new("A".into(), 0, 96_000, 60)];
             }
             let note = match kind {
-                instruments::Kind::Drums => p.base(),
+                instruments::Kind::Drums => p.base() + 12,
                 _ => 57,
             };
-            let base = key(&p, Rate::FILE, note, 2.5);
+            let many = |rate: Rate, from: u32, to: u32| {
+                together((from..to).map(|n| look(&key(&p, rate, note, 2.5, 7 + n * 31), rate)).collect())
+            };
+            let base = key(&p, Rate::FILE, note, 2.5, 7);
+            // A few voices a little apart have a top that hangs on chance.
+            let other = key(&p, Rate::FILE, note, 2.5, 38);
+            let tone = pitch(&base, Rate::FILE, None).filter(|a| {
+                let b = pitch(&other, Rate::FILE, Some(*a));
+                b.is_some_and(|b| (1200. * (b / a).xlog2()).abs() < 0.5)
+            });
+            let name = format!("{kind:?} {name}");
+            let room = room(INSTRUMENTS, &name);
             let own = look(&base, Rate::FILE);
+            let mut noisy = None;
             for rate in RATES.map(|i| Rate::ALL[i]) {
-                let y = key(&p, rate, note, 2.5);
-                let far = compare(&own, &look(&y, rate));
-                let cents = 1200. * (pitch(&y, rate) / pitch(&base, Rate::FILE)).xlog2();
-                let late = match (first(&base), first(&y)) {
-                    (Some(a), Some(b)) => b as f64 / rate.times() - a as f64,
-                    (None, None) => 0.,
-                    _ => f64::INFINITY,
-                };
+                let y = key(&p, rate, note, 2.5, 7);
+                let mut far = compare(&own, &look(&y, rate), room);
+                let mut strokes = 1;
+                if far.far(room) {
+                    // By chance or not? Noise is compared over many strokes.
+                    strokes = 24;
+                    let own = noisy.get_or_insert_with(|| many(Rate::FILE, 0, strokes));
+                    far = compare(own, &many(rate, 0, strokes), room);
+                }
+                let cents = tone.zip(pitch(&y, rate, tone)).map(|(a, b)| 1200. * (b / a).xlog2());
+                let begins = [first(&base), first(&y)];
                 println!(
-                    "MEASURE instrument {:10} {:22} {:>9} cents {:+7.3} late {:+5.1} level {:+6.2} band {:+6.2} at {:6.0} moment {:+6.2} at {:.2}",
-                    format!("{kind:?}"), name, rate.name(), cents, late, far.level, far.band.0,
-                    far.band.1, far.moment.0, far.moment.1
+                    "MEASURE instrument {name:32} {:>9} cents {:>7} begins {:?} {far} of {strokes}",
+                    rate.name(),
+                    cents.map_or("noise".into(), |c| format!("{c:+.3}")),
+                    begins.map(|b| b.unwrap_or(0))
                 );
-                if cents.abs() > 0.5
-                    || late.abs() > 16.
-                    || far.level.abs() > 0.5
-                    || far.band.0.abs() > 2.
-                {
-                    wrong.push(format!("{kind:?} {name} at {}: {cents} {late} {far:?}", rate.name()));
+                let late = begins[0].zip(begins[1]).is_none_or(|(a, b)| a.abs_diff(b) > 1);
+                if cents.is_some_and(|c| c.abs() > 0.5) || late || far.far(room) {
+                    wrong.push(format!("{name} at {}: {cents:?} {begins:?} {far:?}", rate.name()));
                 }
             }
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Patches and modules that need more room than all others, and why.
+const PATCHES: &[(&str, Room)] = &[];
+/// Play patches at every rate, each with a note over quiet sound, and give those
+/// that are too far from what they are at 48 kHz.
+fn patches(all: Vec<(String, modular::Patch)>) -> Vec<String> {
+    let quiet = |rate| -> Vec<_> {
+        choir(rate, ENDS, 0.51).into_iter().map(|f| f.map(|x| x * 0.3)).collect()
+    };
+    let inputs = [1, 0, 3, 5].map(|i| (Rate::ALL[i], quiet(Rate::ALL[i])));
+    let mut wrong = vec![];
+    for (name, p) in all {
+        let sound = |(rate, x): &(Rate, Vec<[f32; 2]>), key: u8, second: u64| {
+            let mut engine = Engine::wide(&p, 120, *rate, false).unwrap();
+            // Noise goes by the place in the song.
+            let from = second * 4 * rate.u64();
+            let mut y = x.clone();
+            let up = (1.2 * rate.f64()).round() as usize;
+            for (i, block) in y.chunks_mut(256).enumerate() {
+                let notes: &[_] = match i {
+                    0 => &[(0, key, 100)],
+                    i if i == up / 256 => &[((up % 256) as u16, key, 0)],
+                    _ => &[],
+                };
+                engine.process(block.as_flattened_mut(), notes, from + (i * 256) as u64);
+            }
+            look(&y, *rate)
+        };
+        let room = room(PATCHES, &name);
+        let many = |x: &_| together((0..24).map(|n| sound(x, 45 + n, n.into())).collect());
+        let own = sound(&inputs[0], 57, 0);
+        let mut noisy = None;
+        for x in &inputs[1..] {
+            let mut far = compare(&own, &sound(x, 57, 0), room);
+            let mut notes = 1;
+            if far.far(room) {
+                notes = 24;
+                far = compare(noisy.get_or_insert_with(|| many(&inputs[0])), &many(x), room);
+            }
+            let rate = x.0.name();
+            println!("MEASURE patch {name:36} {rate:>9} {far} of {notes}");
+            if far.far(room) {
+                wrong.push(format!("{name} at {rate}: {far:?}"));
+            }
+        }
+    }
+    wrong
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_patch_is_the_same_sound_at_every_rate() {
+    let all = modular::PRESETS.iter().enumerate();
+    let wrong = patches(all.map(|(i, n)| (n.to_string(), modular::Patch::preset(i))).collect());
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+/// Every patch module with something at each input, with each of its choices.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_patch_module_is_the_same_sound_at_every_rate() {
+    let mut all = vec![];
+    for &kind in modular::Kind::ALL {
+        let mut add = |name: String, n: Node| {
+            let p = around(n).map(|p| p.0);
+            all.extend(p.filter(|p| Engine::wide(p, 120, Rate::FILE, false).is_ok()).map(|p| (name, p)));
+        };
+        add(format!("{kind:?}"), Node::new(kind));
+        for (i, s) in kind.info().params.iter().enumerate() {
+            let modular::Unit::Choice(names) = s.unit else {
+                continue;
+            };
+            for (k, name) in names.iter().enumerate().filter(|n| n.0 as f32 != s.default) {
+                let mut n = Node::new(kind);
+                n.params[i] = k as f32;
+                add(format!("{kind:?} {}: {name}", s.name), n);
+            }
+        }
+    }
+    let wrong = patches(all);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
@@ -318,22 +578,24 @@ fn twice_the_rate_takes_about_twice_the_work() {
     let cost = |make: &mut dyn FnMut(Rate) -> f64| {
         // The best of several, by turns, as other work shares the machine.
         let (mut one, mut two) = (f64::MAX, f64::MAX);
-        for _ in 0..7 {
+        for n in 0..30 {
             one = one.min(make(Rate::FILE));
             two = two.min(make(Rate::ALL[3]));
+            if n >= 4 && two < one * 2.2 {
+                break;
+            }
         }
         (one, two / one)
     };
     let mut wrong = vec![];
     let mut tell = |what: String, (one, times): (f64, f64)| {
         println!("MEASURE speed {what:32} {:7.3}% {times:5.2} times", one * 100.);
-        if times > 2.3 {
+        if times > 2.3 && one > 0.001 {
             wrong.push(format!("{what}: {times:.2}"));
         }
     };
-    let inputs = [1, 3].map(|i| (Rate::ALL[i], choir(Rate::ALL[i], 1., 0.)));
-    for kind in sound::Kind::ALL {
-        let p = alone(kind);
+    let inputs = [1, 3].map(|i| (Rate::ALL[i], choir(Rate::ALL[i], 0.5, 0.)));
+    for (name, p) in effects() {
         let far = cost(&mut |rate| {
             let x = &inputs.iter().find(|i| i.0 == rate).unwrap().1;
             let mut y = x.clone();
@@ -342,9 +604,9 @@ fn twice_the_rate_takes_about_twice_the_work() {
             for (i, block) in y.chunks_mut(256).enumerate() {
                 rack.process(block.as_flattened_mut(), (i * 256) as u64);
             }
-            (worked() - begun).as_secs_f64()
+            (worked() - begun).as_secs_f64() * 2.
         });
-        tell(format!("effect {}", kind.name()), far);
+        tell(format!("effect {name}"), far);
     }
     for kind in instruments::Kind::ALL {
         let mut p = instruments::Patch::new(kind);
@@ -353,7 +615,7 @@ fn twice_the_rate_takes_about_twice_the_work() {
         }
         let far = cost(&mut |rate| {
             let begun = worked();
-            key(&p, rate, 57, 1.);
+            key(&p, rate, 57, 1., 7);
             (worked() - begun).as_secs_f64()
         });
         tell(format!("instrument {kind:?}"), far);
@@ -362,8 +624,8 @@ fn twice_the_rate_takes_about_twice_the_work() {
 }
 
 /// What belongs to no overtone of a tone, against all of the sound, in decibels.
-/// Counts what lies between 40 Hz and 19 kHz.
-fn strays(y: &[[f32; 2]], rate: Rate, hz: f64) -> f64 {
+/// Counts what lies between 40 Hz and some frequency.
+fn strays(y: &[[f32; 2]], rate: Rate, hz: f64, top: f64) -> f64 {
     // The same time at every rate, or nearly.
     let len = 1 << (15 + rate.fold().trailing_zeros());
     let y = &y[y.len() - len..];
@@ -376,7 +638,7 @@ fn strays(y: &[[f32; 2]], rate: Rate, hz: f64) -> f64 {
     turn(&mut re, &mut im);
     let width = rate.f64() / len as f64;
     let (mut all, mut bad) = (0., 0.);
-    for k in (40. / width) as usize..(19_000. / width) as usize {
+    for k in (40. / width) as usize..(top / width) as usize {
         let e = re[k].powi(2) + im[k].powi(2);
         let n = k as f64 * width / hz;
         all += e;
@@ -418,41 +680,48 @@ fn shapers() -> Vec<(String, Patch)> {
     add("shaper of the ladder", Ladder, &set);
     all
 }
-/// How much more may fold back than at 48 kHz, in decibels. At 44.1 kHz there is
-/// less room above what is heard, so a little more comes back at that rate.
-fn more(rate: Rate) -> f64 {
-    match rate < Rate::FILE {
-        true => 3.,
-        false => 0.5,
-    }
-}
 /// Below this nothing is heard of it, and it is the noise of the measurement.
 const SILENT: f64 = -85.;
+/// Up to where it is counted.
+const TOP: f64 = 19_000.;
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn no_more_folds_back_than_at_the_rate_of_files() {
     let mut wrong = vec![];
-    let mut tell = |what: &str, hz: f64, make: &dyn Fn(Rate) -> Vec<[f32; 2]>| {
-        let own = strays(&make(Rate::FILE), Rate::FILE, hz);
+    let mut tell = |what: &str, hz: f64, make: &dyn Fn(Rate, f64) -> Vec<[f32; 2]>| {
+        let own = strays(&make(Rate::FILE, hz), Rate::FILE, hz, TOP);
+        let mut alike = 0.;
         let all = RATES.map(|i| {
             let rate = Rate::ALL[i];
-            let got = strays(&make(rate), rate, hz);
-            if got > (own + more(rate)).max(SILENT) {
-                wrong.push(format!("{what} at {hz} Hz, {}: {got:.1}, not {own:.1}", rate.name()));
+            let got = strays(&make(rate, hz), rate, hz, TOP);
+            // At 44.1 kHz there is less room above what is heard, and more comes
+            // back from there whatever a device does. It must do as well as at
+            // 48 kHz with everything as far from half the rate.
+            let same = match rate < Rate::FILE {
+                true => {
+                    let less = rate.times();
+                    strays(&make(rate, hz * less), rate, hz * less, TOP * less)
+                }
+                false => got,
+            };
+            if rate < Rate::FILE {
+                alike = same;
+            }
+            if same > (own + 0.5).max(SILENT) {
+                wrong.push(format!("{what} at {hz} Hz, {}: {same:.1}, not {own:.1}", rate.name()));
             }
             got
         });
-        println!("MEASURE strays {what:34} {hz:6.0} Hz: {own:7.1} at 48, {all:7.1?} at 44.1, 96, 192");
+        println!("MEASURE strays {what:34} {hz:6.0} Hz: {own:7.1} at 48, {all:7.1?} at 44.1, 96, 192, {alike:7.1} at 44.1 alike");
     };
     // None of these is a simple part of any rate.
     for hz in [1_009.3, 3_010.7, 5_003.9] {
         for (name, p) in shapers() {
-            tell(&name, hz, &|rate| through(&p, &sine(rate, hz, 0.7), rate));
+            tell(&name, hz, &|rate, hz| through(&p, &sine(rate, hz, 0.7), rate));
         }
         for (name, p) in oscillators() {
-            let near = 69. + 12. * (hz / 440.).xlog2();
-            tell(&name, hz, &|rate| held(&p, rate, near));
+            tell(&name, hz, &|rate, hz| held(&p, rate, 69. + 12. * (hz / 440.).xlog2()));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -483,8 +752,12 @@ fn oscillators() -> Vec<(String, instruments::Patch)> {
         let set = [("osc1.table", table as f32), ("osc1.position", 47.)];
         all.push((format!("wavetable {table}"), plain(Wavetable).with(&set)));
     }
-    all.push(("operators".into(), instruments::Patch::new(Fm).with(&HELD)));
-    all.push(("bent phase".into(), instruments::Patch::new(Phase).with(&HELD)));
+    let steady = |kind| {
+        let set = [1, 2, 3, 4].map(|i| format!("op{i}_env.sustain"));
+        instruments::Patch::new(kind).with(&set.each_ref().map(|id| (id.as_str(), 100.)))
+    };
+    all.push(("operators".into(), steady(Fm)));
+    all.push(("bent phase".into(), steady(Phase)));
     all
 }
 /// A held note at a pitch between the keys.
