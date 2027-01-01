@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     audio::{
-        pace::worked,
+        pace::{undisturbed, worked},
         pool::{self, Away, Pool, Tasks, FORCED},
         takes::Roll,
         track_number,
@@ -94,7 +94,7 @@ fn wait_entry() {
         "answers" => answers(&s, cores),
         "silence" => silence(&s, cores),
         "hands" => hands(&s, cores),
-        "deaf" => deaf(&s, cores),
+        "deaf" => undisturbed(Duration::from_millis(1), || deaf(&s, cores)),
         what => panic!("{what}"),
     };
     done.unwrap();
@@ -343,24 +343,28 @@ fn played(s: &Session, threads: usize) -> Result<(u64, f64, Vec<f32>)> {
         }
     }
     rank::relax();
-    for i in &all[1..] {
-        assert_eq!(i.misses.load(Relaxed), 0, "{threads} threads");
-    }
+    let late = all[1..].iter().filter(|i| i.misses.load(Relaxed) > 0).count();
+    ensure!(late == 0, "{threads} threads: {late} others were late");
     let held = own.held.0.load(Relaxed) as f64 / 1000.;
     Ok((own.misses.load(Relaxed) - before, held, heard))
 }
 fn hands(s: &Session, cores: usize) -> Result<()> {
-    let (.., want) = played(s, 1)?;
+    // Whoever else has the core at this moment says nothing about this.
+    let most = Duration::from_millis(1);
+    let (.., want) = undisturbed(most, || played(s, 1))?;
     assert!(want.iter().any(|x| x.abs() > 0.01));
     for threads in [1, 2, 4] {
-        let (missed, held, got) = played(s, threads)?;
-        eprintln!("MEASURE {cores} cores, {threads} threads, under keys: at most {held} ms");
-        // An ordinary thread may have to wait for the rest of a loaded machine.
-        if pool::granted() == Some(true) {
-            assert_eq!(missed, 0, "{threads} threads, at most {held} ms");
-            let same = |(a, b): (&f32, &f32)| a.to_bits() == b.to_bits();
-            assert_eq!(got.iter().zip(&want).position(|x| !same(x)), None, "{threads}");
-        }
+        undisturbed(most, || {
+            let (missed, held, got) = played(s, threads)?;
+            eprintln!("MEASURE {cores} cores, {threads} threads, under keys: at most {held} ms");
+            // An ordinary thread may have to wait for the rest of a loaded machine.
+            if pool::granted() == Some(true) {
+                ensure!(missed == 0, "{threads} threads, {missed} late, at most {held} ms");
+                let same = |(a, b): (&f32, &f32)| a.to_bits() == b.to_bits();
+                assert_eq!(got.iter().zip(&want).position(|x| !same(x)), None, "{threads}");
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -396,7 +400,6 @@ fn deaf(s: &Session, cores: usize) -> Result<()> {
     let held = Duration::from_micros(bad.held.0.load(Relaxed));
     eprintln!("MEASURE {cores} cores, no answer under keys: held up for at most {held:?}, {blocks} blocks");
     let room = if pool::granted() == Some(true) { 10 } else { 500 };
-    assert!(held < block + Duration::from_millis(room), "{held:?}");
     // The other one is heard all the same.
     let (channel, key, velocity) = (0, 60, 100);
     let on = LiveMidi::On { channel, key, velocity };
@@ -408,6 +411,7 @@ fn deaf(s: &Session, cores: usize) -> Result<()> {
         assert_eq!((i.status(), i.misses.load(Relaxed)), (Status::Running, 0));
     }
     live::retire(bad.uid());
+    ensure!(held < block + Duration::from_millis(room), "held up for {held:?}");
     Ok(())
 }
 #[test]

@@ -50,7 +50,7 @@ pub struct Unit {
 impl Unit {
     /// Nothing that comes from it is a note for a track.
     pub(super) fn plays_nothing(&self) -> bool {
-        self.mackie.is_some()
+        self.motors.is_some()
     }
     /// It asks with exclusive messages of its own.
     pub fn answers(&self) -> bool {
