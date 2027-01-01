@@ -6,9 +6,9 @@
  *                           lazy)
  *   wayland clipboard TYPE  a window that prints the clipboard once it has the
  *                           keys
- *   wayland hand W H        read "move X Y", "down", "up", "key CODE" and
- *                           "press CODE", "release CODE" from the input, on a
- *                           screen of W by H */
+ *   wayland hand W H        read "move X Y", "down", "up", "key CODE",
+ *                           "press CODE", "release CODE" and "mods MASK" from
+ *                           the input, on a screen of W by H */
 #define _GNU_SOURCE
 #include "xdg-shell.h"
 #include <fcntl.h>
@@ -216,6 +216,8 @@ static int hand(int w, int h) {
       wl_proxy_marshal(k, 1, now(), code, 1);
     else if (sscanf(line, "release %d", &code) == 1)
       wl_proxy_marshal(k, 1, now(), code, 0);
+    else if (sscanf(line, "mods %d", &code) == 1)
+      wl_proxy_marshal(k, 2, code, 0, 0, 0);
     wl_proxy_marshal(p, 4);
     if (wl_display_roundtrip(d) < 0)
       return 4;
