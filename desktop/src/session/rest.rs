@@ -12,6 +12,7 @@ use crate::audio::{
 };
 use std::{
     borrow::Cow,
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -504,12 +505,28 @@ impl Session {
     }
 }
 
-/// What is deactivated on every track and bus, in short. Where it differs
-/// between two states of a project, the engine fades from one to the other.
+/// What is deactivated on every track and bus, in short, and where each of them
+/// goes. Where that differs between two states of a project, the engine fades
+/// from one to the other.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
     pub tracks: Vec<u64>,
     pub buses: Vec<(u16, u64)>,
+    /// Of the tracks, then of the buses.
+    ways: Vec<Goes>,
+}
+/// Where a track or bus goes: its output, and its sends with their taps.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Goes(routing::Output, Vec<(u16, bool)>);
+impl Goes {
+    fn of(out: routing::Output, sends: &[routing::Send]) -> Self {
+        Self(out, sends.iter().map(|s| (s.bus, s.pre)).collect())
+    }
+    /// Something that it went to has no more of it. A send that comes opens by
+    /// itself.
+    fn lost(&self, old: &Self) -> bool {
+        self.0 != old.0 || old.1.iter().any(|s| !self.1.contains(s))
+    }
 }
 impl Marks {
     pub fn of(s: &Session) -> Self {
@@ -564,7 +581,12 @@ impl Marks {
             devices(&mut hash, &b.effects);
             (b.id, hash.finish())
         };
+        let tracks = s.tracks.iter().map(|t| &t.lane.routing);
+        let tracks = tracks.map(|c| Goes::of(c.output, &c.sends));
+        let buses = s.routing.buses.iter();
+        let buses = buses.map(|b| Goes::of(b.output, &b.sends));
         Self {
+            ways: tracks.chain(buses).collect(),
             tracks: s.tracks.iter().map(track).collect(),
             buses: s.routing.buses.iter().map(bus).collect(),
         }
@@ -593,11 +615,20 @@ impl Marks {
     }
     /// Where this state differs from another one.
     pub fn against(&self, old: &Self) -> Turning {
+        let lost = |i: usize, j: usize| match (self.ways.get(i), old.ways.get(j)) {
+            (Some(new), Some(old)) => new.lost(old),
+            _ => false,
+        };
         let pairs = self.tracks.iter().zip(&old.tracks).enumerate();
-        let known = |b: &&(u16, u64)| old.buses.iter().any(|o| o.0 == b.0 && o.1 != b.1);
+        let places: HashMap<u16, usize> = old.buses.iter().map(|b| b.0).zip(0..).collect();
+        let (here, there) = (self.tracks.len(), old.tracks.len());
+        let known = |(i, b): &(usize, &(u16, u64))| {
+            let j = places.get(&b.0);
+            j.is_some_and(|&j| old.buses[j].1 != b.1 || lost(here + i, there + j))
+        };
         Turning {
-            tracks: pairs.filter(|(_, (a, b))| a != b).map(|x| x.0).collect(),
-            buses: self.buses.iter().filter(known).map(|b| b.0).collect(),
+            tracks: pairs.filter(|(i, (a, b))| a != b || lost(*i, *i)).map(|x| x.0).collect(),
+            buses: self.buses.iter().enumerate().filter(known).map(|b| b.1 .0).collect(),
         }
     }
 }

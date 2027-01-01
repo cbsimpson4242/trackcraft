@@ -1376,12 +1376,12 @@ impl Studio {
             let seek = matches!(a, Seek | Roll(_));
             if seek || (!d.changed && matches!(a, Clip(..))) {
                 let target = if seek { self.cursor } else { self.at(d.x) };
-                if self.play.is_some() {
+                if self.play.is_none() {
+                    self.cursor = target;
+                } else if seek {
                     self.pause()?;
                     self.cursor = target;
                     self.start_playing()?
-                } else if !seek {
-                    self.cursor = self.at(d.x);
                 }
             } else if d.changed {
                 self.commit(d.base);

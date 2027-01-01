@@ -29,6 +29,7 @@ use std::{
 };
 use trackcraft_native::{
     dsp::Effect,
+    glide::Glide,
     mixer::{BlockMixer, Controls},
     project::{Device as Insert, Project, Track},
     transport::Transport,
@@ -75,6 +76,10 @@ mod rows_tests;
 mod strum_tests;
 #[cfg(test)]
 mod reshape_tests;
+#[cfg(test)]
+mod edited_tests;
+#[cfg(test)]
+mod turned_tests;
 #[cfg(test)]
 mod shaped_tests;
 #[cfg(test)]
@@ -585,6 +590,8 @@ pub struct Graph {
     cursor: Transport,
     sources: Vec<Source>,
     master: f32,
+    /// That on its way from one value to the next.
+    lift: Glide<1>,
     /// Those that listen to other tracks have their last block already.
     heard: bool,
     /// Blocks run ahead to make up for latency on buses.
@@ -1047,6 +1054,7 @@ impl Graph {
             cursor,
             sources,
             master: s.master,
+            lift: Glide::new(trackcraft_native::mixer::moment(s.rate.hz())),
             heard: false,
             ahead,
             tail,
@@ -1129,17 +1137,17 @@ impl Graph {
                     dst[0] += stem[2 * i];
                     dst[1] += stem[2 * i + 1];
                 }
-                dst[0] *= self.master;
-                dst[1] *= self.master;
             }
+            graph::lift(&mut self.lift, self.master, &mut out[..frames]);
             graph::listen(&mut self.cue, frames, &self.mixer, Some(router));
             self.desk.hear(&out[..frames]);
             return Ok(beyond.map_or(frames, |b| b.1));
         }
         if !self.routed {
             for (dst, src) in out.iter_mut().zip(pcm.chunks_exact(2)) {
-                *dst = [src[0] * self.master, src[1] * self.master];
+                *dst = [src[0], src[1]];
             }
+            graph::lift(&mut self.lift, self.master, &mut out[..frames]);
             graph::listen(&mut self.cue, frames, &self.mixer, None);
             self.desk.hear(&out[..frames]);
             return Ok(frames);
@@ -1157,10 +1165,8 @@ impl Graph {
                     dst[ch] += stem[2 * i + ch] * source.post[i];
                 }
             }
-            for channel in dst {
-                *channel *= self.master;
-            }
         }
+        graph::lift(&mut self.lift, self.master, &mut out[..frames]);
         graph::listen(&mut self.cue, frames, &self.mixer, None);
         self.desk.hear(&out[..frames]);
         Ok(frames)
@@ -2106,7 +2112,7 @@ impl Playback {
                                 replacement.look(&looked);
                                 replacement.crew_from(&mut graph);
                                 replacement.show(&shown);
-                                replacement.mixer.follow(&graph.mixer);
+                                replacement.follow_strips(&graph);
                                 if startup.is_none() {
                                     replacement.veil(&turning, [0., 1.]);
                                 }

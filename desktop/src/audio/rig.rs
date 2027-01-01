@@ -1005,10 +1005,11 @@ impl Source {
             std::mem::swap(&mut self.deck, &mut old.deck);
             let (fresh, deck) = (&mut old.deck, &mut self.deck);
             deck.quantum = fresh.quantum;
+            deck.give_back(fresh);
             let (slots, follow) = fresh.surrender();
             deck.play = fresh.play;
             let clips = (&mut old.clips, &self.clips[..]);
-            deck.restretch(slots, follow, &mut old.reel, clips);
+            deck.restretch(slots, follow, (&mut old.reel, &self.reel), clips);
         }
         if let (Some(new), Some(old)) = (&mut self.modulation, &mut old.modulation) {
             new.adopt(old);

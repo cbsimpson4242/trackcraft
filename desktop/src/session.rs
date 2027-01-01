@@ -13,6 +13,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
+pub mod alike;
 pub mod analysis;
 pub mod autoclips;
 pub mod bank;

@@ -148,10 +148,10 @@ impl Graph {
         if old.costs.is_some() {
             self.crew_from(old);
         }
-        for (i, (new, was)) in self.sources.iter_mut().zip(&old.sources).enumerate() {
-            if !new.away && !was.away {
-                self.mixer.follow_track(i, &old.mixer);
-                if std::mem::take(&mut new.handed) {
+        for i in 0..self.sources.len().min(old.sources.len()) {
+            if !self.sources[i].away && !old.sources[i].away {
+                self.follow_strip(i, old);
+                if std::mem::take(&mut self.sources[i].handed) {
                     self.mixer.follow_sound(i, &mut old.mixer);
                 }
             }
@@ -258,7 +258,8 @@ impl Source {
         let (slots, follow) = fresh.surrender();
         (self.deck.quantum, self.deck.play) = (fresh.quantum, fresh.play);
         let (mut reel, mut clips) = (old.reel.mirror(), old.clips.clone());
-        self.deck.restretch(slots, follow, &mut reel, (&mut clips, &self.clips));
+        let reels = (&mut reel, &self.reel);
+        self.deck.restretch(slots, follow, reels, (&mut clips, &self.clips));
     }
     /// Read what the other one will read for these frames.
     pub(in crate::audio) fn scout_on(&mut self, span: std::ops::Range<i64>) -> Result<()> {

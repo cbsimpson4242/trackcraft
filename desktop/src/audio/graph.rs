@@ -367,11 +367,22 @@ impl Graph {
                 dst.copy_from_slice(src);
             }
         }
-        for x in out.as_flattened_mut() {
-            *x *= self.master;
-        }
+        lift(&mut self.lift, self.master, out);
         self.desk.hear(out);
         Ok(beyond.map_or(frames, |b| b.1))
+    }
+}
+
+/// The fader of the master, which goes to another value in a moment.
+pub(super) fn lift(way: &mut Glide<1>, master: f32, out: &mut [Frame]) {
+    way.aim([f64::from(master)]);
+    if !way.moving() {
+        out.as_flattened_mut().iter_mut().for_each(|x| *x *= master);
+        return;
+    }
+    for f in out {
+        let gain = way.next()[0] as f32;
+        *f = f.map(|x| x * gain);
     }
 }
 

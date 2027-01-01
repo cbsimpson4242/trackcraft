@@ -61,10 +61,10 @@ impl Graph {
         if let Some(router) = &mut self.router {
             router.move_on(anew);
         }
-        for (i, (new, was)) in self.sources.iter_mut().zip(&old.sources).enumerate() {
-            if !new.away && !was.away {
-                new.handed = false;
-                self.mixer.follow_track(i, &old.mixer);
+        for i in 0..self.sources.len().min(old.sources.len()) {
+            if !self.sources[i].away && !old.sources[i].away {
+                self.sources[i].handed = false;
+                self.follow_strip(i, old);
                 self.mixer.follow_sound(i, &mut old.mixer);
             }
         }
