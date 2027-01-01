@@ -255,6 +255,33 @@ fn a_chosen_note_makes_its_layer_active() -> Result<()> {
     Ok(())
 }
 
+/// A layer far below the others comes into view with its keys, and one that is
+/// in view already leaves the view as it is.
+#[test]
+fn the_next_layer_shows_its_notes() -> Result<()> {
+    let mut a = stage()?;
+    together(&mut a, &[(KEYS, 0), (BASS, 0), (KIT, 0)])?;
+    let shown = |a: &Studio| {
+        let (roll, grid) = (&a.midi.roll, a.roll_grid());
+        let f = roll.frame(grid);
+        let own = a.layer_active().unwrap() as u16 + 1;
+        let all = roll.notes().iter().filter(|n| n.ops.layer == own);
+        all.filter(|n| {
+            let y = f.y(n.key.into());
+            y >= grid.y - 0.5 && y + f.row <= grid.y + grid.h + 0.5
+        })
+        .count()
+    };
+    bring(&mut a, 108);
+    assert_eq!(shown(&a), 0);
+    for _ in 0..3 {
+        nothing(&mut a, "next", |a| key(a, "Ctrl+5"))?;
+        see(&mut a);
+        assert!(shown(&a) > 0, "{:?}", a.layer_active());
+    }
+    Ok(())
+}
+
 #[test]
 fn drums_have_lanes_beside_the_keys() -> Result<()> {
     let mut a = stage()?;

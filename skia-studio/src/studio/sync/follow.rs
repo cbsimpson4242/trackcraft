@@ -399,6 +399,7 @@ impl Studio {
             return Ok(());
         }
         let beats = self.midi_beats();
+        self.beats_stir(&beats);
         self.follow_beats(beats)
     }
     pub(in crate::studio) fn follow_beats(&mut self, beats: Vec<(Instant, Beat)>) -> Result<()> {

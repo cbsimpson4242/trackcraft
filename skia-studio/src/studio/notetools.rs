@@ -332,7 +332,10 @@ impl Studio {
                         self.midi.roll.desk_value(Act::StepLength),
                         match self.control.ports.listening() {
                             Some(name) => format!("Listening to {name}"),
-                            None => "Choose a MIDI input on F4".into(),
+                            None => format!(
+                                "{} lets the letters play, or choose a MIDI input on F4",
+                                self.key_text("keys.piano")
+                            ),
                         }
                     ),
                     false => "Step input off".into(),

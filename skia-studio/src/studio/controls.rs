@@ -1139,7 +1139,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Shuffle", "Step", "goes back one", "Size of the steps that shuffle"),
             ("Shuffle", "Triplet feel", "=", "Turn on an even triplet shuffle"),
             ("Shuffle", "Reset groove", "=", "Put the groove back to its defaults"),
-            ("Accent", "Amount", "", "How much louder accented steps are"),
+            ("Accent", "Amount", "", "How much louder notes on an accent are, and softer those between"),
             ("Accent", "Every", "goes back one", "Distance between accents"),
             ("Accent", "Phase", "", "Shift the accents along the bar"),
             ("Accent", "Fills", "goes back one", "When notes marked On fill play"),

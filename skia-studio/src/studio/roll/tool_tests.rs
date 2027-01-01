@@ -822,9 +822,12 @@ fn folded_rows_draw_and_hit_what_they_show() {
 
     let notes = [(0, 60, 240, 90), (480, 61, 240, 90), (960, 67, 240, 90)];
     let mut r = roll(&notes, 1);
-    r.tools.keys = vec![(0, key(0, "major"))];
     tap(&mut r, Act::Fold, 1);
     assert_eq!(r.tools.fold, Fold::Key);
+    // Without a key there is nothing that does not belong.
+    assert_eq!(r.rows, all);
+    r.tools.keys = vec![(0, key(0, "major"))];
+    r.refold();
     // Seven rows for an octave, and one more for the C# that is there.
     assert_eq!(r.rows.count(), 75 + 1);
     assert!(r.rows.has(61) && !r.rows.has(63));
