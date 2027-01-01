@@ -125,6 +125,8 @@ mod split_tests;
 #[cfg(test)]
 mod through_tests;
 #[cfg(test)]
+mod control_tests;
+#[cfg(test)]
 mod crowd_tests;
 #[cfg(test)]
 mod stretch_tests;

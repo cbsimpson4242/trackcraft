@@ -83,7 +83,12 @@ impl Gear {
         }
         let bay = Bay::after(s, old, Some(bay::near(self.block)));
         // It counts the frames of the device itself and needs no word of gaps.
-        let (crane, _) = bay::join(&bay, &self.plan(), &self.clock, true)?;
+        // A pass that keeps the returns is never played live.
+        let plan = bay::Plan {
+            print: None,
+            ..self.plan()
+        };
+        let (crane, _) = bay::join(&bay, &plan, &self.clock, true)?;
         Ok(Some((bay, crane)))
     }
 }

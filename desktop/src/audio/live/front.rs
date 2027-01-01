@@ -871,6 +871,10 @@ impl Front {
         let comes = comes || self.due.iter().any(turns);
         comes || self.hands.len() >= tracks
     }
+    /// Something was passed on to it that it has not read.
+    pub fn told(&self) -> bool {
+        self.ends.news.slots() > 0
+    }
     /// Whether the thread behind has nothing to do.
     pub fn settled(&self) -> bool {
         let held = self.graph.joint.as_ref().map_or(0, |j| j.window.len());

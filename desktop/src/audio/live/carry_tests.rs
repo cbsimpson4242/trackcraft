@@ -50,6 +50,8 @@ pub(super) enum Act {
     Joined,
     /// The project is another one from here on.
     Edit(fn(&mut Session)),
+    /// A control is moved, in the project and in what plays.
+    Move(fn(&mut Session, &Playback)),
     /// Whether the inputs are heard.
     Gate(bool),
     /// What comes in is late, and there with the next callback.
@@ -75,6 +77,8 @@ pub(super) struct Player {
     /// What the device has asked for.
     sat: usize,
     stands: bool,
+    /// The thread behind gets all the time that it wants.
+    settles: bool,
     roll: fn(bool) -> Roll,
     pub voices: Option<Voices>,
     pub heard: Vec<Frame>,
@@ -96,6 +100,7 @@ impl Player {
             block,
             sat: 0,
             stands: true,
+            settles: false,
             roll,
             voices: None,
             heard: vec![],
@@ -164,6 +169,13 @@ impl Player {
                 edit(&mut self.s);
                 self.act(Act::Join(&[0]))?;
             }
+            Act::Move(hand) => {
+                hand(&mut self.s, &self.p);
+                self.settles = true;
+                if self.stands {
+                    wait("nobody hears of it", || self.out.front().unwrap().told());
+                }
+            }
             Act::Joined => wait("nobody joins", || self.out.front().unwrap().joined(2)),
             Act::Gate(on) => {
                 let v = self.voices.as_ref().context("nobody sings")?;
@@ -205,6 +217,9 @@ impl Player {
             assert_eq!(memory::asked(), asked, "the callback asked for memory");
             self.heard.extend_from_slice(data.as_chunks::<2>().0);
             self.sat += self.block;
+            if self.settles {
+                self.out.settle();
+            }
             self.p.faded();
         }
         assert_eq!(self.p.meter().1, 0, "the queue ran dry");
