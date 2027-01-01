@@ -87,6 +87,7 @@ fn names_of_hits_are_told_apart() -> Result<()> {
         let mut q = Sequence::new(120, 1);
         let mut p = Patch::new(Kind::Drums);
         (0..20).for_each(|i| p.dress(i, 1 + i));
+        p.pads.resize_with(20, Default::default);
         for (pad, name) in p.pads.iter_mut().zip(["Deep", "Soft", "Bright"].iter().cycle()) {
             if own {
                 pad.name = format!("{name} conga");

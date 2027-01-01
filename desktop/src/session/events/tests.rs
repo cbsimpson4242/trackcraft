@@ -449,7 +449,7 @@ fn an_attack_at_the_edge_leaves_no_splinter() -> Result<()> {
     go(&mut s, &[0], Op::Slice(Cut::Onsets, None))?;
     assert_eq!(starts(&s), [0, found[1].at, found[2].at]);
     near(&render(&s)?, &before, 0.);
-    go(&mut own, &[0], Op::Onsets(Mark::Add(300)))?;
+    go(&mut own, &[0], Op::Onsets(Mark::Add(LEAD + 300)))?;
     go(&mut own, &[0], Op::Slice(Cut::Onsets, None))?;
     assert_eq!(starts(&own), [0, 300, found[1].at, found[2].at]);
     Ok(())
@@ -462,11 +462,13 @@ fn pieces_of_a_bent_clip_keep_audio_to_fade_over() -> Result<()> {
     let mut s = session(track(96_000, tone(220.)));
     go(&mut s, &[0], Op::Open)?;
     let len = events(&s)[0].len;
+    let from = events(&s)[0].start;
+    // Warp markers count from the start of the song, where the clip begins.
     let warp = vec![Edit::Mode(Mode::Raw), Edit::Add(len / 4), Edit::Add(len / 2)];
     go(&mut s, &[0], Op::Warp(warp))?;
-    go(&mut s, &[0], Op::Warp(vec![Edit::Move(1, len / 4 + 3_000)]))?;
+    go(&mut s, &[0], Op::Warp(vec![Edit::Move(0, len / 4 + 3_000)]))?;
     let before = render(&s)?;
-    let cut = vec![s.tracks[0].lane.clips[0].offset + len / 2 + 5_000];
+    let cut = vec![from + len / 2 + 5_000];
     let all = go(&mut s, &[0], Op::Split(cut, None))?;
     near(&render(&s)?, &before, 0.);
     let cross = Cross { len: 2_000, shape: Fade::Linear };
