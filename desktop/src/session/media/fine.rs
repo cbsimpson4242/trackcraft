@@ -233,6 +233,28 @@ impl Media {
         }
         true
     }
+    /// All of a stretch is there in the frames of a rate, and not converted.
+    pub(in crate::session) fn has_at(&self, rate: Rate, from: u64, len: u64) -> bool {
+        let (mut at, end) = (from, from.saturating_add(len).min(self.frames));
+        if rate == self.rate {
+            return true;
+        }
+        for f in self.layout.fine.iter().filter(|f| f.sheet.rate == rate) {
+            if f.at <= at {
+                at = at.max(f.end());
+            }
+        }
+        at >= end
+    }
+    /// The same stretches of both have originals at the same rates. Where the
+    /// audio is the same as well, those are too.
+    pub(in crate::session) fn as_fine(&self, other: &Self, from: u64, to: u64) -> bool {
+        let cut = |m: &Self| {
+            let inside = m.layout.fine.iter().filter_map(|f| f.moved((from, to), from));
+            inside.map(|f| (f.at, f.len, f.sheet.rate)).collect::<Vec<_>>()
+        };
+        cut(self) == cut(other)
+    }
     /// Go on with what was converted of the media that this was made from.
     pub(super) fn keep_turned(&mut self, old: &Self) {
         let all = old.turned.lock().unwrap_or_else(|e| e.into_inner());
@@ -473,6 +495,21 @@ impl Media {
         let mut pairs = self.layout.fine.windows(2);
         ensure!(pairs.all(|w| w[0].end() <= w[1].at), "Invalid original audio");
         Ok(())
+    }
+    /// If all of it is one original at this rate: how many frames of that make
+    /// it up when they are converted as a file is.
+    pub(in crate::session) fn original_at(&self, rate: Rate) -> Option<u64> {
+        let [f] = &self.layout.fine[..] else {
+            return None;
+        };
+        if f.sheet.rate != rate || (f.at, f.len) != (0, self.frames) {
+            return None;
+        }
+        let kernel = kernel(rate, self.rate).ok()?;
+        let near = rate.long(self.frames);
+        // Rather a silent frame too many than one too few.
+        let all = [near, near + 1, near.saturating_sub(1)];
+        all.into_iter().find(|n| kernel.length(*n) == self.frames)
     }
     /// Its first frames are those of an original that begins with them.
     pub(in crate::session) fn set_original(&mut self, sheet: Sheet) {

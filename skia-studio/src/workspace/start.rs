@@ -353,6 +353,12 @@ fn row(
     if said.is_empty() && g.title != f.name() {
         said = g.title.clone();
     }
+    if let Some(rate) = g.rate_name() {
+        said = match said.is_empty() {
+            true => rate,
+            false => format!("{rate}  •  {said}"),
+        };
+    }
     let said = fit(d, &said, 11., c.tools - c.comment - 12.);
     d.text(c.comment, cy, 11., &said, MID);
 }
