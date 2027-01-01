@@ -44,7 +44,9 @@ impl Studio {
         let spot = spot.context("There is nothing to be done with this")?;
         // The help and the tour are beside everything.
         let beside = ["help", "tour"].map(|k| self.access_top(&spot, k));
-        ensure!(clear(&tree, i, &beside), BELOW);
+        let keys = self.window_ids()[self.shown_seat().0];
+        let keys = super::tree::mark(&format!("window {keys}"));
+        ensure!(clear(&tree, i, keys, &beside), BELOW);
         ensure!(
             n.state.has(State::ENABLED),
             "{}",
@@ -607,10 +609,20 @@ impl Studio {
 fn with(spot: &Spot, way: Way) -> Spot {
     Spot { way, ..*spot }
 }
-/// Nothing that wants an answer first lies over this node.
-fn clear(t: &Tree, i: usize, beside: &[Id]) -> bool {
-    let modal = |n: &tree::Node| n.state.has(State::MODAL);
-    let Some(top) = t.nodes.iter().rposition(modal) else {
+/// Nothing that wants an answer first lies over this node: in the window with
+/// the keys, which is `keys`, or in its own.
+fn clear(t: &Tree, i: usize, keys: Id, beside: &[Id]) -> bool {
+    let frame = |mut i: usize| {
+        while i != 0 && t.nodes[i].parent != 0 {
+            i = t.nodes[i].parent;
+        }
+        t.nodes[i].id
+    };
+    let last = |of: Id| {
+        let modal = |i: &usize| t.nodes[*i].state.has(State::MODAL) && frame(*i) == of;
+        (0..t.nodes.len()).rev().find(modal)
+    };
+    let Some(top) = last(keys).or_else(|| last(frame(i))) else {
         return true;
     };
     let mut at = i;

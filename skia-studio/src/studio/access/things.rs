@@ -655,9 +655,10 @@ impl Studio {
 
     // ----------------------------------------------------- over the workspace
 
-    /// Everything that lies over the pages of the window with the keys. What is
-    /// returned has the keys, if any of it does.
-    pub(super) fn tell_over(&self, s: &mut Sheet) -> Option<Focus> {
+    /// Everything that lies over the pages of the window on show. What is
+    /// returned has the keys, if any of it does. The ring of a finger is in the
+    /// window with the keys, which is `here`.
+    pub(super) fn tell_over(&self, s: &mut Sheet, here: bool) -> Option<Focus> {
         let d = &self.desk;
         let mut focus = None;
         if let Some(b) = &d.board {
@@ -727,7 +728,7 @@ impl Studio {
             }
             focus = Some(Focus::Key(format!("choice {}", a.at)));
         }
-        if self.ring().is_some() {
+        if here && self.ring().is_some() {
             focus = self.tell_ring(s);
         }
         if let Some(t) = &d.help.tour {
@@ -756,6 +757,14 @@ impl Studio {
         };
         let text = self.words_of(&said, true).join(" ");
         say::list([text.as_str(), &end])
+    }
+    /// The browser of a part of the window that has not got the keys.
+    pub(super) fn tell_found(&self, s: &mut Sheet) {
+        if self.browser.shown.is_some() && self.browser.form.is_none() {
+            s.lone = true;
+            self.tell_browser(s);
+            s.lone = false;
+        }
     }
     fn tell_palette(&self, s: &mut Sheet, p: &palette::Palette) -> Option<Focus> {
         let hint = say::line(p.scope.hint());

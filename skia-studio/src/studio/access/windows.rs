@@ -17,6 +17,10 @@ impl Studio {
         let w = self.windows.focus.min(self.windows.list.len() - 1);
         (w, self.windows.list[w].pane)
     }
+    /// The pane of a window that had the keys last.
+    pub(in crate::studio) fn shown_front(&self, w: usize) -> usize {
+        self.windows.list[w].pane
+    }
     pub(in crate::studio) fn shown_at(&self) -> (usize, usize) {
         self.windows.here()
     }

@@ -18,6 +18,8 @@ const DRAGS: &[(&str, &[&str])] = &[
     ("Arrange(Strand(Graph()))", &["automation.up", "automation.later", "automation.extend-next", "automation.insert"]),
     ("Arrange(Time)", &["arrange.range-left", "arrange.range-right", "view.zoom-range"]),
     ("Carried(Area)", &["curves.up", "curves.later", "curves.add", "curves.extend-next"]),
+    ("Carried(Knob(Amount))", &["curves.more", "curves.less"]),
+    ("Carried(Knob(Length))", &["curves.longer", "curves.shorter"]),
     ("Clip(, )", &["arrange.nudge-left", "arrange.nudge-right", "arrange.carry-up", "arrange.copy"]),
     ("Curve", &["automation.up", "automation.later", "automation.extend-next", "automation.insert"]),
     ("Curves(Canvas)", &["board.up", "board.later", "board.add", "board.line"]),
@@ -42,22 +44,29 @@ const DRAGS: &[(&str, &[&str])] = &[
     ("Grid(Across)", &["launcher.page-left", "launcher.page-right"]),
     ("Grid(Cell(, ))", &["launcher.carry-left", "launcher.carry-down", "launcher.copy"]),
     ("Grid(Down)", &["launcher.page-up", "launcher.page-down"]),
+    ("Grid(Group(, ))", &["launcher.carry-up", "launcher.carry-down"]),
+    ("Grid(Rail(, ))", &["launcher.carry-left", "launcher.carry-right"]),
     ("Grid(Scene())", &["launcher.carry-left", "launcher.carry-right"]),
+    ("Help(Edge)", &["panel.wider", "panel.narrower"]),
     ("Inspect(Edge)", &["view.side-wider", "view.side-narrower"]),
     ("Inspect(Row())", &["inspector.raise", "inspector.lower"]),
     ("Left(, )", &["audio.start-left", "audio.start-right", "inspector.raise"]),
     ("Library(Row())", &["browse.use", "browse.use-new"]),
+    ("Master", &["mixer.up", "mixer.down"]),
     ("Nest(Row())", &["tree.up", "tree.down", "tree.into", "tree.out"]),
     ("Pan()", &["mixer.up", "inspector.raise"]),
+    ("Patch(Canvas)", &["patch.scroll-left", "patch.scroll-up", "patch.extend-right"]),
     ("Resize", &["view.dock-taller", "view.dock-shorter"]),
     ("Right(, )", &["audio.end-left", "audio.end-right", "inspector.raise"]),
     ("Roll(Grid)", &["notes.nudge-right", "notes.transpose-up", "notes.extend-right", "notes.lengthen", "notes.insert"]),
     ("Roll(Keys)", &["notes.listen", "keys.panel"]),
+    ("Roll(PitchBar)", &["notes.scroll-up", "notes.scroll-down"]),
     ("Roll(Ruler)", &["notes.locate", "notes.left", "notes.right"]),
     ("Roll(TimeBar)", &["notes.scroll-left", "notes.scroll-right", "notes.zoom-in"]),
     ("Roll(Velocity)", &["notes.louder", "notes.softer", "notes.ramp"]),
     ("Rows(Cell(, ))", &["rows.raise", "rows.toggle", "rows.tie"]),
     ("Seek", &["arrange.cursor-left", "arrange.cursor-right", "marker.next"]),
+    ("Strip(Desk())", &["mixer.next-part", "mixer.up"]),
     ("Strip(Pan())", &["mixer.next-part", "mixer.up"]),
     ("Strip(View(Edge))", &["mixer.lanes-higher", "mixer.lanes-lower"]),
     ("Strip(Volume())", &["mixer.up", "mixer.down"]),
@@ -75,8 +84,8 @@ const DRAGS: &[(&str, &[&str])] = &[
     ("Wave(Wave)", &["audio.extend-left", "audio.extend-right", "audio.point-up"]),
 ];
 /// Buttons are pressed and not dragged. What moves in the window while one is
-/// held goes on by itself.
-const BUTTONS: [&str; 3] = ["Do(", "Pick(", "Tab("];
+/// held goes on by itself, and the ground of a window is not dragged.
+const STILL: [&str; 6] = ["Do(", "Pick(", "Tab(", "Name(", "Power(", "Panel)"];
 
 #[derive(Default)]
 struct Pulls {
@@ -102,7 +111,7 @@ impl Pulls {
                 look(a);
             }
             let kind: String = format!("{:?}", h.action).chars().filter(|c| !c.is_ascii_digit()).collect();
-            if BUTTONS.iter().any(|b| kind.contains(b)) {
+            if STILL.iter().any(|b| kind.contains(b)) {
                 continue;
             }
             let tried = self.tried.entry(kind.clone()).or_default();
@@ -169,6 +178,9 @@ fn whatever_is_dragged_has_a_command() -> Result<()> {
         false => Ok(()),
     })?;
     every_panel(PROFILES[0], &mut |a, what| all.go(a, what))?;
+    println!("tried {:?}", all.tried.keys().collect::<Vec<_>>());
+    let gone: Vec<_> = DRAGS.iter().map(|d| d.0).filter(|k| !all.tried.contains_key(*k)).collect();
+    anyhow::ensure!(gone.is_empty(), "nowhere shown: {gone:?}");
     let known: BTreeMap<_, _> = DRAGS.iter().copied().collect();
     let missing: Vec<_> = all.drags.iter().filter(|(k, _)| !known.contains_key(k.as_str())).collect();
     let text: Vec<_> = missing.iter().map(|(k, v)| format!("{k}: {v}")).collect();

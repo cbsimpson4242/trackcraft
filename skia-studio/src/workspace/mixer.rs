@@ -950,7 +950,8 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
         let ink = if bad { RED } else { TEXT };
         if low {
             let ly = d.py(ly);
-            let (lh, cy) = (each - 1., ly + (each - 1.) / 2.);
+            // Two edges so close need more than a hair between them.
+            let (lh, cy) = (each - 2., ly + (each - 2.) / 2.);
             d.bezel(lx, ly, lw, lh, 3., mix(EDGE, TEXT, hot * 0.4), WELL);
             d.text(lx + 4., cy, 10., short, DIM);
             d.right(lx + lw - 4., cy, 10., &show(value), ink);

@@ -146,6 +146,10 @@ pub(super) struct Sheet {
     owned: Vec<(usize, [Id; 2], bool)>,
     /// The transport lies around the parts of the window that is told.
     apart: bool,
+    /// So do the pages to choose from.
+    paged: bool,
+    /// Only what is in this part of the window counts as told.
+    pub lone: bool,
 }
 /// A spot of a window, by the number of the window and of the pane. What lies
 /// around the panes has none.
@@ -174,6 +178,8 @@ impl Sheet {
             met: vec![],
             owned: vec![],
             apart: false,
+            paged: false,
+            lone: false,
         }
     }
     pub fn mark(&self, key: &str) -> Id {
@@ -182,7 +188,7 @@ impl Sheet {
     pub fn known(&self, key: &str) -> Option<usize> {
         let own = self.keys.get(&self.mark(key));
         let top = || self.keys.get(&mark(&format!("{}{key}", self.top)));
-        own.or_else(top).copied()
+        own.or_else(|| top().filter(|_| !self.lone)).copied()
     }
     /// A fader is in a row of the arrangement or on a strip of the mixer. It
     /// has a mark of its own in each, as readers remember where a thing was.
@@ -536,16 +542,27 @@ impl Studio {
             };
             sheet.top = format!("{id}/top/");
             let from = sheet.tree.nodes.len();
-            let (mut over, mut outside) = (None, None);
-            if here {
-                self.shown_sit(seat);
-                sheet.pane = seat.1;
-                sheet.scope = sheet.top.clone();
-                over = self.tell_over(&mut sheet);
-            }
+            let mut outside = None;
+            // A question is in the window with the keys alone. All else that
+            // lies over the pages stays where it was opened.
+            let d = &mut self.desk;
+            let away = (
+                d.ask.take_if(|_| !here),
+                d.dialog.take_if(|_| !here),
+                d.help.tour.take_if(|_| !here),
+            );
+            let front = (w, self.shown_front(w));
+            self.shown_sit(front);
+            sheet.pane = front.1;
+            sheet.scope = sheet.top.clone();
+            let over = self.tell_over(&mut sheet, here);
+            let mut over = over.filter(|_| here);
             let frame = sheet.frame;
             let mut parts = vec![frame; seen.panes];
-            sheet.apart = self.shown_over(w).iter().any(|h| h.action == Action::Play);
+            let around = self.shown_over(w);
+            sheet.apart = around.iter().any(|h| h.action == Action::Play);
+            let page = |h: &Hit| matches!(h.action, Action::Window(windows::Part::Page(_)));
+            sheet.paged = around.iter().any(page);
             for p in 0..seen.panes {
                 // Parts of a window one above the other hold things of the same
                 // name, so each of them is a group.
@@ -563,6 +580,9 @@ impl Studio {
                 let page = page.then(|| self.tell_page(&mut sheet, &hits)).unwrap_or_default();
                 self.tell_strands(&mut sheet, &hits);
                 self.tell_opened(&mut sheet, &hits);
+                if (w, p) != front {
+                    self.tell_found(&mut sheet);
+                }
                 if (w, p) == seat {
                     let own = self.tell_focus(&mut sheet, page);
                     let own = self.assigned(&hits).or(own);
@@ -583,11 +603,8 @@ impl Studio {
             }
             sheet.frame = frame;
             // What lies around the panes.
-            let around = self.shown_over(w);
-            if here {
-                self.shown_sit(seat);
-                sheet.pane = seat.1;
-            }
+            self.shown_sit(front);
+            sheet.pane = front.1;
             sheet.scope = sheet.top.clone();
             if !around.is_empty() {
                 self.tell(&mut sheet, &around, outside.map(Some));
@@ -606,6 +623,10 @@ impl Studio {
             sheet.scope = sheet.top.clone();
             self.tell_meters(&mut sheet, &around);
             self.tell_words(&mut sheet, w, from);
+            let d = &mut self.desk;
+            d.ask = away.0.or(d.ask.take());
+            d.dialog = away.1.or(d.dialog.take());
+            d.help.tour = away.2.or(d.help.tour.take());
         }
         self.shown_sit(before);
         self.access.search.borrow_mut().retain_mut(Search::again);
@@ -722,6 +743,11 @@ impl Studio {
             // have tools of its own.
             if s.scope != s.top && s.apart && c.rooms.first().is_some_and(|r| r.key == "bar") {
                 c.rooms = vec![room("tools above", Role::Panel, "Tools")];
+            }
+            // Where the pages are chosen around the parts, one that stands on a
+            // page is a button of it.
+            if s.scope != s.top && s.paged && c.rooms.first().is_some_and(|r| r.key == "pages") {
+                (c.rooms, c.role) = (vec![self.page_room()], Role::Button);
             }
             if let Some(i) = s.keys.get(&s.mark(&self.control_key(a))) {
                 // The same in a second place.

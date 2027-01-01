@@ -616,7 +616,6 @@ impl Studio {
             ),
             tool("Look", "Interface scale", self.scale_text(), s.scale != 0),
             tool("Look", "Track height", s.rows.name(), false),
-            tool("Look", "Motion", if s.less_motion { "Less" } else { "Full" }, s.less_motion),
             tool("Look", "Back to session", key("go.session"), false),
             tool(
                 "Saving",
@@ -787,7 +786,10 @@ impl Studio {
         ]
         .into_iter()
         .chain(self.display_tools())
-        .chain([tool("Displays", "Meter law", s.law.name(), false)])
+        .chain([
+            tool("Displays", "Meter law", s.law.name(), false),
+            tool("Displays", "Motion", if s.less_motion { "Less" } else { "Full" }, s.less_motion),
+        ])
         .collect()
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -806,7 +808,7 @@ impl Studio {
                 rows.step(d);
                 return self.rows_preset(rows);
             }
-            ("Look", "Motion") => self.prefer(|s| s.less_motion = !s.less_motion),
+            ("Displays", "Motion") => self.prefer(|s| s.less_motion = !s.less_motion),
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
             (_, "Display system") => return self.open_display(),

@@ -2175,36 +2175,40 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
             _ => groups.push(vec![(i, tool)]),
         }
     }
-    // Short neighbours share it. The order of the controls stays.
-    let mut columns: Vec<Vec<_>> = groups.into_iter().map(|g| vec![g]).collect();
     // A long card may have two columns of its own.
     let parts = |c: &[Vec<(usize, &Tool)>]| folded(c[0].len(), h).0;
     let units = |all: &[Vec<Vec<(usize, &Tool)>>]| all.iter().map(|c| parts(c)).sum::<usize>();
     let wide = |n: usize| ((w - 24. - 10. * (n as f32 - 1.)) / n as f32).min(360.);
     let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(|g| folded(g.len(), h).1).sum::<usize>();
-    let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
+    let most = groups.iter().map(|g| folded(g.len(), h).1).max().unwrap_or(0);
     // What is left for a row below so many headings.
     let share = |cards: usize, rows: usize| (h - 6. - 42. * cards as f32) / rows as f32;
-    while columns.len() > many && wide(units(&columns)) < least {
-        let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
-        let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
-        let fits = |i: &usize| {
-            let row = share(cards(i), both(i));
-            let short = parts(&columns[*i]) + parts(&columns[*i + 1]) == 2;
-            short && (row >= LOW || both(i) <= most && row >= FLAT)
-        };
-        let pairs = (0..columns.len() - 1).filter(fits);
-        let Some(i) = pairs.min_by_key(both) else {
-            break;
-        };
-        let next = columns.remove(i + 1);
-        columns[i].extend(next);
-    }
-    let unit = wide(units(&columns));
-    let across = |c: &Vec<_>| (unit + 10.) * parts(c) as f32 - 10.;
-    let mut widths: Vec<f32> = columns.iter().map(across).collect();
-    let mut gap = 10.;
-    if unit < least {
+    // Short neighbours share it. The order of the controls stays.
+    let joined = |low: f32| {
+        let mut columns: Vec<Vec<_>> = groups.iter().map(|g| vec![g.clone()]).collect();
+        while columns.len() > many && wide(units(&columns)) < least {
+            let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
+            let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
+            let fits = |i: &usize| {
+                let row = share(cards(i), both(i));
+                let short = parts(&columns[*i]) + parts(&columns[*i + 1]) == 2;
+                short && (row >= low || both(i) <= most && row >= FLAT)
+            };
+            let pairs = (0..columns.len() - 1).filter(fits);
+            let Some(i) = pairs.min_by_key(both) else {
+                break;
+            };
+            let next = columns.remove(i + 1);
+            columns[i].extend(next);
+        }
+        columns
+    };
+    let gapped = |columns: &[Vec<Vec<(usize, &Tool)>>]| {
+        let unit = wide(units(columns));
+        let across = |c: &Vec<_>| (unit + 10.) * parts(c) as f32 - 10.;
+        if unit >= least {
+            return (columns.iter().map(across).collect::<Vec<f32>>(), 10.);
+        }
         // No room for equal ones: each is as wide as what it says.
         let need = |t: &Tool| d.measure(&t.label, 11.) + d.measure(&t.value, 11.) + 48.;
         let most = |c: &Vec<Vec<(usize, &Tool)>>| {
@@ -2212,15 +2216,38 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
             all.fold(SLIM, f32::max).ceil() * parts(c) as f32
         };
         let needs: Vec<f32> = columns.iter().map(most).collect();
-        gap = 8.;
+        let gap = 8.;
         let room = w - 24. - gap * (needs.len() as f32 - 1.);
-        widths = shared(&needs, room);
-    }
-    let (y, (mut row, mut tall)) = (y + 8., row_height(v, h));
-    for c in columns.iter().filter(|c| c.len() > 1) {
+        (shared(&needs, room), gap)
+    };
+    let lowest = |columns: &[Vec<Vec<(usize, &Tool)>>]| {
+        let joint = columns.iter().filter(|c| c.len() > 1);
         // A heading and a gap more for every card below the first.
-        row = row.min(share(c.len(), rows(c)));
+        joint.fold(row_height(v, h).0, |row, c| row.min(share(c.len(), rows(c))))
+    };
+    // Whether every name and every value finds room, below or beside the other.
+    let says = |columns: &[Vec<Vec<(usize, &Tool)>>]| {
+        let row = lowest(columns);
+        let two = row - spare(row) >= TWICE;
+        let (widths, _) = gapped(columns);
+        columns.iter().zip(widths).all(|(c, cw)| {
+            let inner = (cw - 8.) / parts(c) as f32 - 31.;
+            c.iter().flatten().all(|(_, t)| {
+                let (a, b) = (d.measure(&t.label, TINY), d.measure(&t.value, TINY));
+                if two { a.max(b) <= inner } else { a + b + 8. <= inner }
+            })
+        })
+    };
+    // Lower rows only where that leaves more to read.
+    let mut columns = joined(LOW[0]);
+    if !says(&columns) {
+        let low = joined(LOW[1]);
+        if says(&low) {
+            columns = low;
+        }
     }
+    let (widths, gap) = gapped(&columns);
+    let (y, row, mut tall) = (y + 8., lowest(&columns), row_height(v, h).1);
     if columns.iter().any(|c| c.len() > 1) {
         // As high as the highest column with such rows.
         let height = |c: &Vec<_>| rows(c) as f32 * row + 42. * c.len() as f32 - 10.;
@@ -2240,8 +2267,8 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
             let own = (cw - 8.) / parts as f32;
             for (n, (i, t)) in group.iter().enumerate() {
                 let (c, r) = ((n / deep) as f32, (n % deep) as f32);
-                let gap = (row - 18.).clamp(2.5, 5.);
-                tool(d, v, *i, t, x + 8. + c * own, top + 26. + r * row, own - 8., row - gap);
+                let high = row - spare(row);
+                tool(d, v, *i, t, x + 8. + c * own, top + 26. + r * row, own - 8., high);
             }
             top += h + 10.;
         }
@@ -2274,9 +2301,17 @@ const NARROW: f32 = 200.;
 /// The narrowest card that is still easy to hit.
 const SLIM: f32 = 168.;
 const MANY: usize = 6;
-/// The lowest row that can still be read and hit, with the gap below it. Where
-/// rows are low the gap gives way first.
-const LOW: f32 = 20.5;
+/// The lowest rows that can still be read and hit, with the gap below them: as
+/// a rule, and where a page says more that way.
+const LOW: [f32; 2] = [23., 20.5];
+/// The gap below a row. Where rows are low it gives way first.
+fn spare(row: f32) -> f32 {
+    (row - 18.).clamp(2.5, 5.)
+}
+/// A control of this height has its value below its name.
+const TWICE: f32 = 20.;
+/// The smallest letters of a control.
+const TINY: f32 = SIZES[SIZES.len() - 1];
 /// The least height of a row whose text stays on its control.
 const FLAT: f32 = 18.5;
 /// What the settings need above the usual height, so that short cards can
@@ -2319,7 +2354,7 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
     if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
         d.text(left, cy, size, &t.label, TEXT);
         d.right(left + inner, cy, size, &t.value, ink);
-    } else if !key && h >= 20. {
+    } else if !key && h >= TWICE {
         // One below the other, and a long one in two lines where they fit.
         let mut lines = vec![];
         for (text, ink) in [(&*t.label, TEXT), (&*t.value, ink)] {
