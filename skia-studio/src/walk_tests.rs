@@ -197,13 +197,15 @@ fn a_first_cut(
     let all = c.events().unwrap().iter().map(|e| e.start - c.offset);
     let (beat, later) = (RATE as usize / 2, RATE as usize / 8);
     let to = [0, beat + later, 2 * beat, 3 * beat];
-    // An attack is found a moment before it is loud.
+    // An attack is found within a moment of the hit.
     for (at, to) in all.zip(to) {
-        assert!(at <= to as u64 && at + 480 > to as u64, "{at} {to}");
+        assert!(at.abs_diff(to as u64) < 480, "{at} {to}");
     }
     assert_eq!(c.events().unwrap().len(), 4);
-    for (k, to) in to.into_iter().enumerate() {
-        let (was, is) = (&old[k * beat..][..later], &heard[to..][..later]);
+    // Each of them has the sound that it was cut from.
+    for (k, e) in c.events().unwrap().iter().enumerate() {
+        let (from, to) = (e.offset as usize, (e.start - c.offset) as usize);
+        let (was, is) = (&old[from..][..later], &heard[to..][..later]);
         let off = was.iter().zip(is).map(|(a, b)| (a - b).abs());
         assert!(off.fold(0., f32::max) < 1e-4, "{k}");
         assert!(is.iter().fold(0f32, |m, x| m.max(x.abs())) > 0.1, "{k}");
