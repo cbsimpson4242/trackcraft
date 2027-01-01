@@ -3925,7 +3925,7 @@ pub fn ring(s: &Session, track: usize) -> Result<Option<u64>> {
     }
     let t = &s.tracks[track];
     let seq = t.sequence()?;
-    Ok(Some(match seq.program(&t.bank, s.rate)? {
+    Ok(Some(match seq.program(&t.bank, s.rate, &s.sections())? {
         Some(p) => {
             let spots = dials(s, track, lines(s, Owner::Track(track)));
             p.longest(&spots.iter().map(|d| d.1).collect::<Vec<_>>())

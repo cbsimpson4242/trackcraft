@@ -11,6 +11,9 @@
 //! What is converted depends on nothing but its place in the audio. So it makes
 //! no difference who reads first, in what order or how much at a time, and two
 //! threads that come to the same part write the same into it.
+//!
+//! Stretched sound that is still being written is converted as it is made, see
+//! `flow.rs`, and the samples are the same once more.
 use super::*;
 use crate::{
     audio::rate::Kernel,
@@ -23,6 +26,9 @@ use std::{
         Mutex,
     },
 };
+
+mod flow;
+use flow::Flows;
 
 /// Frames that are converted at a time.
 const BLOCK: u64 = 4096;
@@ -157,6 +163,7 @@ impl Media {
                 cache: self.cache(rate)?,
                 fine,
                 plain: Reader { frames: self.frames, ..plain },
+                flows: None,
             })),
             // The one inside reads the files.
             ..Reader::plain(wave::open(&self.path)?)
@@ -192,7 +199,8 @@ impl Media {
             if stop() {
                 break;
             }
-            if turn.cache.at(b).is_none() {
+            // Nobody waits here for what is still being written.
+            if turn.cache.at(b).is_none() && !turn.unwritten(b) {
                 turn.make(b, &mut block)?;
             }
         }
@@ -292,8 +300,16 @@ pub(super) struct Turn {
     cache: Arc<Cache>,
     fine: Vec<(Fine, Option<Arc<Kernel>>)>,
     plain: Reader,
+    /// What converts sound that may have to be made as it plays.
+    flows: Option<Flows>,
 }
 impl Turn {
+    /// Whether a block needs sound that is not written yet.
+    fn unwritten(&self, block: u64) -> bool {
+        let (from, len) = self.kernel.span(block * BLOCK, BLOCK);
+        let to = (from + len as i64).max(0) as u64;
+        self.plain.unwritten(from.max(0) as u64, to)
+    }
     /// Frames from `at` on, which are all inside.
     pub fn read(&self, mut at: u64, mut out: &mut [f32]) -> Result<()> {
         let mut made = vec![];
@@ -370,7 +386,9 @@ impl Turn {
                 return Ok(());
             }
             let part = &mut out[lead as usize * 2..(lead + n) as usize * 2];
-            self.plain.fetch((from + lead) as u64, part)
+            let from = (from + lead) as u64;
+            self.plain.settle(from, from + n as u64)?;
+            self.plain.fetch(from, part)
         })
     }
 }

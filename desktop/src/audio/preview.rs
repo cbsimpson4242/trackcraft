@@ -324,6 +324,9 @@ fn render(
     let s = show.session.at_own();
     let own = s.rate;
     let mut graph = Graph::new(&s, own.long(show.from), false)?;
+    // What is stretched is made as it goes. Nobody here waits for a deadline, so
+    // all of it is as it should be.
+    graph.play_live(&Default::default())?;
     let frames = own.long(show.from + show.frames) - own.long(show.from);
     let mut convert = Resampler::new(own.hz(), rate);
     let end = own.long(2400);

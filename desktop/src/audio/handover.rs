@@ -407,6 +407,7 @@ impl Playback {
         };
         let roll = takes::Roll {
             begin: None,
+            carried: self.carried(count, roll.slip),
             ..roll
         };
         let (rate, buffer) = (self.rate, hand.buffer);

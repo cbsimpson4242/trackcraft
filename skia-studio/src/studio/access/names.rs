@@ -544,7 +544,8 @@ impl Studio {
             Auto(part) => self.curve_card(v, a, part)?,
             Action::Cell(i) => {
                 let s = self.inst()?;
-                let pads = matches!(s.page, InstrumentPage::Pads | InstrumentPage::Mixer);
+                use InstrumentPage::{Mixer, PadStretch, Pads};
+                let pads = matches!(s.page, Pads | Mixer | PadStretch);
                 let (list, at) = match pads {
                     true => (room("pads", Role::List, "Pads"), s.pad),
                     false => (room("zones", Role::List, "Zones"), s.zone),

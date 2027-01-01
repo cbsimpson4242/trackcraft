@@ -6,7 +6,39 @@
 //! and without it.
 use super::*;
 use crate::audio::curves::{places, Dot, Drawing, Line, MOST};
-use session::{folders::Row, stemtypes::Type};
+use session::{
+    folders::Row,
+    stemtypes::Type,
+    stretch::{Mode, Style},
+};
+
+/// Some zones of a sampler stretch as clips do, in one mode or another.
+pub(super) fn stretches(p: &mut instruments::Patch) {
+    for (i, z) in p.zones.iter_mut().enumerate() {
+        let d = &mut Dice::new(18_000 + 8 * u64::from(z.root) + i as u64);
+        if d.one(4) {
+            z.way = instruments::Way::Stretched;
+            z.stretch = Some(mode(d.of(Mode::VOICES.len())));
+        }
+    }
+}
+/// One more zone that does, above the others of a track with a sampler.
+pub(super) fn stretched_zone(n: usize, t: &mut session::Track) {
+    let patch = t.lane.sequence.as_mut().and_then(|q| q.patch.as_mut());
+    let p = patch.filter(|p| p.kind == instruments::Kind::Sampler).expect("a sampler");
+    let mut z = p.zones[0].clone();
+    z.name = instruments::Way::Stretched.name().into();
+    (z.low, z.high) = (84, 95);
+    z.way = instruments::Way::Stretched;
+    z.stretch = Some(mode(n % Mode::VOICES.len()));
+    p.zones.push(z);
+}
+fn mode(at: usize) -> Style {
+    Style {
+        mode: Mode::VOICES[at],
+        ..Style::fresh()
+    }
+}
 
 /// Stem types on some tracks, folders and buses, and trims of them, some of
 /// which move or are moved.

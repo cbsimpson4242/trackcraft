@@ -78,9 +78,9 @@ fn alone(song: &Session, track: usize, c: &session::Clip, place: u64, from: u64)
         index: 0,
     };
     s.put_track(&sound, top)?;
-    let mut part = ClipSound::of(song, track, c)?;
+    let mut part = ClipSound::to_hear(song, track, c)?;
     part.clip.off = false;
-    let (track, clip, _) = s.put_clip(&part, Spot::Song(Some(0), place))?;
+    let (track, clip, _) = s.hear_clip(&part, Spot::Song(Some(0), place))?;
     s.conform()?;
     let c = &s.tracks[track].lane.clips[clip.unwrap_or(0)];
     let from = from.clamp(c.start, c.end().saturating_sub(1));

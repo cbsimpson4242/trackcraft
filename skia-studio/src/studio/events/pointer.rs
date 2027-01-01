@@ -708,6 +708,7 @@ impl Studio {
         let step = match self.events.lane {
             Lane::Pitch => 100. / (2. * GLIDE as f32),
             Lane::Formant => 100. / (2. * THROAT as f32),
+            Lane::Setting(s) => return s.round(v),
             _ if (v - 0.5).abs() < 0.02 => return 0.5,
             _ => return v,
         };
