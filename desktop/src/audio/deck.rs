@@ -405,6 +405,8 @@ enum State {
 }
 /// How many tails that are over wait for the next graph.
 const SPENT: usize = 16;
+/// The most that fade out at once.
+const TAILS: usize = 8;
 #[derive(Clone)]
 struct Tail {
     state: State,
@@ -478,6 +480,8 @@ impl Deck {
     pub fn mirror(&mut self) -> Self {
         let mut deck = self.clone();
         deck.spent = Vec::with_capacity(SPENT);
+        // A copy of a list has room for what is in it and no more.
+        deck.tails.reserve_exact(self.tails.capacity().max(TAILS) - self.tails.len());
         for (new, old) in deck.tails.iter_mut().zip(&mut self.tails) {
             new.reel = old.reel.as_mut().map(Reel::mirror);
         }
@@ -513,7 +517,7 @@ impl Deck {
             state: State::Arrangement,
             rise: None,
             even: false,
-            tails: Vec::with_capacity(8),
+            tails: Vec::with_capacity(TAILS),
             spent: Vec::with_capacity(SPENT),
             past: VecDeque::with_capacity(8),
             again: false,
@@ -803,7 +807,7 @@ impl Deck {
             road: self.road.clone(),
             bank: self.bank.clone(),
             state: self.state.clone(),
-            tails: Vec::with_capacity(8),
+            tails: Vec::with_capacity(TAILS),
             spent: Vec::with_capacity(SPENT),
             past: self.past.clone(),
             pending: self.pending.clone(),
