@@ -319,7 +319,7 @@ The [page.modular|patch canvas] has a list of its modules and a list of its cabl
 The map of the [page.sampler|sampler] is a table with a row for each zone: its name, the lowest and highest key, the softest and loudest velocity, the key at which it sounds as recorded, and more. Raising or lowering a cell changes it.
 - <zones.next> and <zones.previous> choose a zone and play it.
 - <zones.low-down>, <zones.low-up>, <zones.high-down> and <zones.high-up> move its lowest and highest key, <zones.soft-down>, <zones.soft-up>, <zones.loud-down> and <zones.loud-up> its velocities, and <zones.root-down> and <zones.root-up> its root key.
-The page “Waveform” has a list of the markers of the recording, each with its time: where it starts and ends, its loop, and the cuts.
+The page with the waveform of a zone has a list of the markers of the recording, each with its time: where it starts and ends, its loop, and the cuts.
 - <sample.next-marker> and <sample.previous-marker> choose a marker, <sample.carry-left> and <sample.carry-right> move it, and <sample.cut> cuts at the cursor.
 The page “Slices” has a table with a row for each slice and its three values. Raising or lowering a cell changes the value, and so do “Slice” and “Value 1” to “Value 3” among the controls.
 ## Curves
