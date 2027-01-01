@@ -25,7 +25,7 @@ fn held(s: &Session) -> Vec<((usize, String, u16, u64), String)> {
             }
         }
         walk(list, &mut |m| {
-            if let Some(ms) = m.too_short(s.bpm.f64(), s.rate) {
+            if let Some(ms) = m.too_short(s.bpm.f64(), s.chosen) {
                 let text = format!(
                     "{} on {name} repeats every {ms:.1} ms, as fast as the devices in its loop let it",
                     m.title()
