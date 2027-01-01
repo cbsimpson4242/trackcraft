@@ -9,7 +9,10 @@ use super::{
     keymap::{Chord, Keymap},
     *,
 };
-use crate::session::older::Report;
+use crate::{
+    audio::automation::{Owner, Param},
+    session::older::Report,
+};
 use std::collections::BTreeMap;
 
 /// The older name, the one of today, and the key that the older one had.
@@ -140,6 +143,19 @@ impl Studio {
         self.status = said.line();
         self.exchange.last = Some(("What became of older parts".into(), said.results()));
         self.exchange.top = 0;
+        self.renew_shown();
+    }
+    /// What the editor shows and holds of an old setting is its successor now.
+    fn renew_shown(&mut self) {
+        let owner = self.curve_owner();
+        let s = &self.now.session;
+        let to = |owner: Owner, p: &mut Param| *p = s.of_today(owner, p.clone(), 0.).0;
+        to(owner, &mut self.envelope.param);
+        let l = &mut self.arrange.strands;
+        l.at.iter_mut().for_each(|x| to(x.owner, &mut x.param));
+        l.chosen.iter_mut().for_each(|x| to(x.owner, &mut x.param));
+        let pairs = l.marked.iter_mut().chain(&mut l.into).chain(&mut l.touched);
+        pairs.for_each(|(owner, p)| to(*owner, p));
     }
     pub(super) fn renew_refusal(&self) -> Option<&'static str> {
         if self.capturing() || self.live.running {
