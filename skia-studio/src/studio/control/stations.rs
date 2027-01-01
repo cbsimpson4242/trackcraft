@@ -1038,6 +1038,14 @@ impl Studio {
         }
         used
     }
+    /// Whether a script has made this control one of the user's own knobs,
+    /// which are learned as such.
+    pub(super) fn station_frees(&mut self, h: &Heard, id: &str) -> bool {
+        let mut all = self.stations_on(id).into_iter();
+        all.any(|serial| {
+            self.station_event(serial, h.at, |s, w| s.turns_free(h.message, w, h.at)) == Some(true)
+        })
+    }
     /// Exclusive messages of the ports of scripts.
     pub(super) fn stations_system(&mut self) {
         let all = self.control.stations.list.iter();

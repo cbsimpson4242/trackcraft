@@ -1109,6 +1109,12 @@ pub(super) fn bytes(
         if l.volume > 1. {
             report.rough("Levels above unity are written as the loudest MIDI has");
         }
+        if effects && l.changed_by_plugins() {
+            report.rough(
+                "What note plug-ins make of the notes is not in the file. \
+                 \"Record plug-in notes\" notes it down",
+            );
+        }
         if zone {
             let pitches = notes.iter().flat_map(|n| n.expression.points(Move::Pitch));
             let far = pitches.map(|p| p.1.unsigned_abs()).max().unwrap_or(0);
