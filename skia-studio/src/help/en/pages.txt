@@ -28,7 +28,7 @@ Type to search. Every word has to be in the name, the folder, the title, the aut
 - The projects that were open lately, wherever they are, and every project in your project folders and the folders in them. Links to other folders are not followed.
 - The folders are a setting: “Project folders” on the [page.settings|settings page] and <start.add-folder> here add one; a right click on the setting, or <focus.lower>, takes the last one away. Without a choice of yours it is the folder of the program inside your music folder.
 - They are read in the background, so you can go on meanwhile. What was found is remembered, and only files that changed are read again.
-- Date and length, the first tempo, the number of tracks and the comment come from the file itself. “From” in front of a tempo means that it changes on the way. A file that cannot be opened says why.
+- Date and length, the first tempo, the number of tracks and the comment come from the file itself. “From” in front of a tempo means that it changes on the way. A [page.project|sample rate] other than 48 kHz stands before the comment. A file that cannot be opened says why.
 ## Keep the list tidy
 <start.pin> keeps a project at the top, and <start.sort> sorts the others by date or by name. <start.remove> takes one off the list, and never deletes a file; <start.restore> brings back all that were taken off. <start.folder> shows the folder that a project is in.
 ## When a project was moved
@@ -255,7 +255,8 @@ Undo reaches back up to 1000 steps, and the history lists them with their names.
 ## The sample rate
 “Sample rate” is the rate at which the whole project is worked out: every instrument, effect and mix. A new project has 48 kHz. There are six rates, from 44,100 to 192,000 samples in a second. Double the rate is about double the work for the processor.
 Set it at any time. Nothing in the project moves, because clips, notes and points keep their places. The sound stays the same but for what depends on the rate itself, such as the highest frequencies and what distortion folds back into them. With the rate of the device on Auto the [page.audio-device|device] follows the project if it can; otherwise what it plays is converted, and the footer names both rates.
-- A take, a bounce and a file that you import while the project has the rate keep their own frames. Audio from before is converted when it is played.
+- A take, a bounce and a file that you import while the project has the rate keep their own frames. Audio from before is converted when it is played, and the footer counts the tracks where that is so. Import a file again to get its own frames. Nothing else has to be made anew; a bounce keeps the frames that it was made with.
+- A template gives its rate to the projects that begin with it. Whatever you bring in from a project at another rate takes on that of this one, and lies at the same moments.
 - An [page.export|export] has the rate of the project and is not converted, unless you choose another one there.
 - Settings that count in samples, such as the delay of hardware, mean those of 48 kHz in every project, so they last as long as before.
 - Older versions of the program refuse a project at another rate than 48 kHz, and leave it as it is.
