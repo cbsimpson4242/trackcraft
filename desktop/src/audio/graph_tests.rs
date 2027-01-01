@@ -857,8 +857,8 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
     let board = performance::Board::default();
     let mut click = click::Click::new(s, cycle);
     click.on = d.one(2);
-    let heard = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len(), Rate::FILE));
-    let mut tap = levels::Tap::new(heard.clone(), Rate::FILE);
+    let heard = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len(), s.chosen));
+    let mut tap = levels::Tap::new(heard.clone(), s.chosen);
     let mut out = [[0.; 2]; BLOCK];
     // Parts of the mix are recorded on the way, as resampling does it.
     let dir = tempfile::tempdir()?;
@@ -923,7 +923,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
         board.collect(&mut g);
         take.sent.extend(board.pulses());
         for tap in &mut taps {
-            tap.hear(&g, began, &out[..n]);
+            tap.hear(&g, (s.chosen.back(began), began), &out[..n]);
         }
         click.add(began, &mut out[..n]);
         tap.hear(&g.mixer, g.router.as_ref(), &out[..n]);
@@ -981,6 +981,9 @@ pub(crate) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) 
             assert_eq!(one.mix.len(), other.mix.len());
             let apart = one.mix.iter().zip(&other.mix).position(|(a, b)| a != b);
             assert_eq!(apart, None, "seed {seed}, {crew:?} threads, round {round}");
+            let apart = one.rest.iter().zip(&other.rest).position(|(a, b)| a != b);
+            assert_eq!(apart, None, "seed {seed}, {crew:?} threads, beside the mix");
+            assert_eq!(one.events, other.events, "seed {seed}, {crew:?} threads");
             assert!(one == other, "seed {seed}, {crew:?} threads, round {round}");
         }
     }
@@ -1309,7 +1312,7 @@ fn playback_goes_on_untouched_while_threads_come_and_go() -> Result<()> {
 /// Export a song as a mix and as stems with each number of threads, and compare
 /// every byte with what the first one wrote. Returns how many were made. Mixes
 /// that are not finite are refused, whoever makes them.
-fn compare_exports(
+pub(super) fn compare_exports(
     s: &Session,
     what: &str,
     opts: mastering::Options,
@@ -1365,7 +1368,10 @@ fn compare_exports(
                     assert_eq!(apart, None, "{which}");
                 }
             }
-            (a, b) => assert_eq!(a.as_ref().err(), b.as_ref().err(), "{what}"),
+            (a, b) => {
+                assert_eq!(a.as_ref().err(), b.as_ref().err(), "{what}");
+                println!("{what} cannot be exported: {:?}", a.as_ref().err());
+            }
         }
         // Many stems take a lot of room.
         let _ = std::fs::remove_file(&mix);

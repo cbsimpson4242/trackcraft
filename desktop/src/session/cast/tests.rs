@@ -137,7 +137,6 @@ fn clips_go_to_the_nearest_frame_and_what_met_still_meets() -> Result<()> {
 }
 
 /// An engine that gets the copy sounds as long and begins at the same moments.
-/// So far only tests let one run at another rate.
 #[test]
 fn an_engine_plays_the_copy_in_time() -> Result<()> {
     let start = 24_691;
@@ -380,6 +379,8 @@ fn at_twice_the_rate_only_frames_double() -> Result<()> {
             // A slot is told how long its loop is, also where all else is as
             // usual, and then writes down all that it could say.
             let (mut t, mut u) = (t.clone(), u.clone());
+            // Clips that double as slots are given to the engine as slots.
+            t.lane.slots = Some(t.lane.launches());
             for l in [&mut t.lane, &mut u.lane] {
                 let slots = l.slots.iter_mut().flatten().flatten();
                 slots.for_each(|c| c.set_cue(|cue| cue.round = 1));

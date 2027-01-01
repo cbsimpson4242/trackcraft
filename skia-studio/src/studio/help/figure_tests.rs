@@ -44,7 +44,7 @@ use crate::{
         stems, stretch,
         takes::{rounds, MAX_TAKES},
         tempo::Bpm,
-        RATE,
+        Rate, RATE,
     },
 };
 use std::collections::{BTreeMap, HashSet};
@@ -110,6 +110,18 @@ fn counted() -> Vec<Counted> {
             "48,000 samples in a second and 32 bits",
             vec![RATE as usize, 8 * std::mem::size_of::<f32>()],
         ),
+        (
+            "page.project",
+            "six rates, from 44,100 to 192,000 samples in a second",
+            {
+                let all = Rate::ALL.map(|r| r.hz() as usize);
+                vec![all.len(), all[0], all[all.len() - 1]]
+            },
+        ),
+        ("page.start", "sample rate other than 48 kHz", vec![RATE as usize / 1000]),
+        ("page.project", "A new project has 48 kHz", vec![RATE as usize / 1000]),
+        ("page.project", "at another rate than 48 kHz", vec![RATE as usize / 1000]),
+        ("page.project", "mean those of 48 kHz in every project", vec![RATE as usize / 1000]),
         ("panel.browser-filters", "Ten columns", vec![Facet::ALL.len()]),
         ("container.Corners", "Four instruments", vec![nest::corners(0., 0., false).len()]),
         ("container.Corners", "All four play", vec![nest::corners(0., 0., false).len()]),

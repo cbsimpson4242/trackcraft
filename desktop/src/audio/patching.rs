@@ -115,7 +115,7 @@ impl Playback {
     /// Cross over to another patch on one track. The caller makes sure that
     /// the track's notes reach it.
     pub fn patch(&self, s: &Session, track: usize) -> Result<()> {
-        self.change(track, Way::default(), Change::of(s, track)?)
+        self.change(track, Way::default(), Change::of(&s.at_own(), track)?)
     }
     /// Move one setting of a patch while a knob is turned.
     pub fn tweak(&self, track: usize, way: Way, node: u16, param: usize, value: f32) -> Result<()> {
@@ -196,6 +196,58 @@ mod tests {
         play.tweak(2, Way::default(), 4, 1, 500.)?;
         assert_eq!(play.patches.bins.borrow()[2].slots(), 0);
         assert!(play.patch(&s, 9).is_err());
+        Ok(())
+    }
+
+    /// A patch that comes while the song plays is made for the rate that it
+    /// plays at.
+    #[test]
+    fn a_new_patch_has_the_pitch_of_the_one_before_at_every_rate() -> Result<()> {
+        let mut s = song()?;
+        for t in &mut s.tracks[..2] {
+            t.lane.mute = true;
+        }
+        let mut p = Patch {
+            enabled: true,
+            ..Patch::default()
+        };
+        for kind in [Kind::Oscillator, Kind::Envelope, Kind::Amp, Kind::Output] {
+            p.add(Node::new(kind))?;
+        }
+        for (from, to, input) in [(0, 2, 0), (1, 2, 1), (2, 3, 0)] {
+            let amount = 1.;
+            p.connect(Cable { from, output: 0, to, input, amount })?;
+        }
+        s.tracks[2].lane.modular = p;
+        for rate in session::Rate::ALL {
+            s.run_at(rate);
+            let (play, mut out) = Playback::simulated(&s, 0, true, rate.hz())?;
+            // How much there is of the key that is played, in parts of its one
+            // bar of equal notes, each of which begins anew.
+            let mut level = |tenths: usize| {
+                let all: Vec<f32> = (0..(rate.usize() * tenths).div_ceil(5_120))
+                    .flat_map(|_| out.play(512, Instant::now()))
+                    .collect();
+                let turn = std::f64::consts::TAU * 440. * 2f64.powf(-0.75) / rate.f64();
+                let parts = all.chunks_exact(rate.usize() / 10).map(|part| {
+                    let (mut a, mut b) = (0., 0.);
+                    for (i, x) in part.iter().enumerate() {
+                        let (sin, cos) = (i as f64 * turn).sin_cos();
+                        (a, b) = (a + sin * f64::from(*x), b + cos * f64::from(*x));
+                    }
+                    f64::hypot(a, b) * 2. / part.len() as f64
+                });
+                parts.sum::<f64>() / tenths as f64
+            };
+            let _ = level(2);
+            let old = level(5);
+            s.tracks[2].lane.modular.nodes[0].params[4] *= 0.99;
+            play.patch(&s, 2)?;
+            let _ = level(2);
+            let new = level(5);
+            assert!(old > 1e-3, "{}: {old}", rate.name());
+            assert!((0.7..1.4).contains(&(new / old)), "{}: {new} after {old}", rate.name());
+        }
         Ok(())
     }
 

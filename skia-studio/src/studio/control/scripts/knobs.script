@@ -35,6 +35,14 @@ on start
     enter own
   end
 end
+# Chosen while it runs.
+on setting changed
+  if turns == "User knobs"
+    enter own
+  else
+    enter pages
+  end
+end
 
 bind page_back to remote.previous_page
 bind page_on to remote.next_page

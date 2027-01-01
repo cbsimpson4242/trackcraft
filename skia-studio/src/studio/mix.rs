@@ -55,6 +55,10 @@ impl Studio {
         // Behind what the edit itself has to say.
         if self.drag.is_none() {
             if let Some(said) = self.mix.renewed.take() {
+                // An edit of a curve alone does not tell playback of new buses.
+                if self.play.is_some() {
+                    self.rebuild()?;
+                }
                 self.renew_told(&said);
             }
         }

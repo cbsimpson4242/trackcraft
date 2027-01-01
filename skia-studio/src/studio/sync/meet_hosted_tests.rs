@@ -116,7 +116,7 @@ fn a_plugin_that_gets_later_stays_on_the_beats_of_the_session() -> Result<()> {
     i.follow(app.now.session.plugin(seat).unwrap());
     until(&mut room, "the latency", |r| {
         let app = &r.seats[b].app;
-        i.latency() == 3000 && app.now.session.seats()[0].2.latency() == 3000
+        i.latency() == 3000 && app.now.session.seats()[0].2.latency(crate::session::Rate::FILE) == 3000
     })?;
     let plays = room.app(b).live.desk.as_ref().unwrap().len();
     room.run(5.)?;

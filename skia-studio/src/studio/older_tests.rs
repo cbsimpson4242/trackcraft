@@ -260,6 +260,49 @@ fn the_first_edit_of_an_older_part_brings_it_up_to_date() -> Result<()> {
     Ok(())
 }
 
+/// A page that shows the curve of an older setting shows that of its successor
+/// afterwards, and what plays has the new buses.
+#[test]
+fn an_edit_of_an_older_curve_goes_on_with_its_successor() -> Result<()> {
+    use audio::automation::{Owner, Param};
+    let (mut a, _) = opened("rooms")?;
+    // A curve that was not there.
+    a.automate(Owner::Track(0), Param::Room)?;
+    a.tick()?;
+    assert!(!a.now.session.has_old_parts(), "{}", a.status);
+    let today = |a: &Studio, i: usize| a.now.session.successor(Owner::Track(i), &Param::Room).map(|m| m.to);
+    assert!(a.curve_param().is_some() && a.curve_param() == today(&a, 0), "{:?}", a.curve_param());
+    // One that plays, with another point in it.
+    let (mut a, _) = opened("rooms")?;
+    let has = |i: &usize| a.now.session.tracks[*i].lane.curves.iter().any(|c| c.param == Param::Room);
+    let i = (0..5).find(has).context("no curve of a room")?;
+    let buses = a.now.session.routing.buses.len();
+    a.looping = false;
+    let (p, mut l) = audio::Playback::silent(&a.now.session, 0, false)?;
+    a.play = Some(p);
+    a.action(Select(i))?;
+    a.automate(Owner::Track(i), Param::Room)?;
+    assert!(a.now.session.has_old_parts() && a.undo.is_empty());
+    see(&mut a);
+    let area = a.hits.iter().rev().find(|h| h.action == Curve);
+    let h = *area.context("no graph")?;
+    a.press(h.x + h.w * 0.6, h.y + h.h * 0.3)?;
+    a.release()?;
+    a.tick()?;
+    assert!(!a.now.session.has_old_parts() && a.undo.len() == 1, "{}", a.status);
+    assert!(a.curve_param().is_some() && a.curve_param() == today(&a, i), "{:?}", a.curve_param());
+    assert!(a.now.session.routing.buses.len() > buses);
+    for _ in 0..40 {
+        l.hear(800);
+        a.tick()?;
+    }
+    let p = a.play.as_ref().context("stopped")?;
+    let heard = (buses..a.now.session.routing.buses.len()).any(|n| p.levels().bus(n) > 0.);
+    assert!(heard, "the new buses are silent");
+    drop(l);
+    Ok(())
+}
+
 #[test]
 fn places_of_controllers_and_addresses_reach_the_successors() -> Result<()> {
     use audio::automation::{Owner, Param};

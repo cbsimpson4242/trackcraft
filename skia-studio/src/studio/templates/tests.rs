@@ -203,6 +203,8 @@ fn templates_are_described_copied_deleted_and_brought_back() -> Result<()> {
 #[test]
 fn a_project_begins_from_the_page_and_leaves_the_template_alone() -> Result<()> {
     let mut h = Home::new()?;
+    let (usual, other) = (h.a.now.session.chosen, session::Rate::ALL[3]);
+    h.a.project_rate(other)?;
     h.a.template_save("Band")?;
     let file = fs::read(&h.a.templates()[0].1)?;
     h.a.action(Mute(0))?;
@@ -220,6 +222,8 @@ fn a_project_begins_from_the_page_and_leaves_the_template_alone() -> Result<()> 
     keys(&mut h.a, "Right Enter")?;
     assert_eq!((h.a.title.as_str(), h.a.tab_count()), ("Untitled", 2));
     assert!(!h.a.stock_shown() && !h.a.now.session.tracks.is_empty());
+    // It works at the rate of the template, and an empty one at the usual.
+    assert_eq!(h.a.now.session.chosen, other);
     h.a.open_stock()?;
     settle(&mut h.a)?;
     keys(&mut h.a, "Right")?;
@@ -228,6 +232,7 @@ fn a_project_begins_from_the_page_and_leaves_the_template_alone() -> Result<()> 
     see(&mut h.a);
     click(&mut h.a, part(Part::Do(Key::Use)))?;
     assert!(h.a.now.session.tracks.is_empty());
+    assert_eq!(h.a.now.session.chosen, usual);
     assert!(fs::read(&h.a.templates()[0].1)? == file);
     Ok(())
 }

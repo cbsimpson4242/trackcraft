@@ -733,6 +733,69 @@ impl Editor {
             _ => vec![],
         }
     }
+    /// What the box over the list says while it waits for a key or an answer.
+    pub fn question(&self, map: &keymap::Keymap) -> Option<(String, String)> {
+        let reg = registry();
+        let name = |i: usize| reg.list[i].name.as_ref();
+        let choices = self.choices(map);
+        Some(match self.mode {
+            Mode::Browse => return None,
+            Mode::Capture { command, add } => (
+                format!("Press the new keys for {}", name(command)),
+                if add {
+                    "Its other keys stay. Esc cancels".to_string()
+                } else if map.keys(command).is_empty() {
+                    "Hold Ctrl, Alt or Shift with another key if you like. Esc cancels".into()
+                } else {
+                    let old: Vec<_> = map.keys(command).iter().map(Chord::to_string).collect();
+                    format!("They replace {}. Esc cancels", old.join(", "))
+                },
+            ),
+            Mode::Find => (
+                "Press the keys to look up".into(),
+                "The list then shows what they do on every page".into(),
+            ),
+            Mode::Ask {
+                command,
+                chord,
+                other,
+                ..
+            } => {
+                let place = match reg.list[command].context {
+                    Context::Global => String::new(),
+                    place => format!("{}: ", place.name()),
+                };
+                match chord {
+                    Some(k) => {
+                        let old = map.keys(command).first();
+                        let swap = old
+                            .filter(|_| choices.len() == 3)
+                            .map_or(String::new(), |o| {
+                                format!("Swap keys gives {o} to the other. ")
+                            });
+                        (
+                            format!("{k} already runs {}", name(other)),
+                            format!("{place}{swap}Use it here takes it from the other"),
+                        )
+                    }
+                    None => (
+                        format!("A default key of {} is in use", name(command)),
+                        format!("{place}it runs {} now", name(other)),
+                    ),
+                }
+            }
+            Mode::ResetAll { .. } => (
+                "Reset every shortcut?".into(),
+                match map.changes() {
+                    _ if map.set().is_some() => {
+                        format!("The set {} stays, and can be chosen again", map.set_name())
+                    }
+                    1 => "The changed action goes back to its default keys".into(),
+                    n => format!("{n} changed actions go back to their default keys"),
+                },
+            ),
+        })
+    }
     pub fn answer(&mut self) -> Option<&mut usize> {
         match &mut self.mode {
             Mode::Ask { at, .. } | Mode::ResetAll { at } => Some(at),

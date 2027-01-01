@@ -196,6 +196,18 @@ impl Waves {
         self.first.store(first, Relaxed);
         self.end.store(first, Relaxed);
     }
+    /// Time is counted anew and goes on at this frame. Whoever is late and looks
+    /// back from there finds the last value in the lanes that `holds` names, and
+    /// silence in all others.
+    pub fn stand(&self, now: i64, holds: impl Fn(usize) -> bool) {
+        let (end, first) = (self.end.load(Relaxed), now - self.depth() / 2);
+        for lane in 0..self.lanes {
+            let last = if holds(lane) { self.at(lane, end - 1) } else { 0. };
+            (first..now).for_each(|frame| self.put(lane, frame, last));
+        }
+        self.first.store(first, Relaxed);
+        self.end.store(now, Relaxed);
+    }
     /// Silence where nothing is known.
     pub fn at(&self, lane: usize, frame: i64) -> f32 {
         let end = self.end.load(Relaxed);
@@ -238,5 +250,37 @@ impl Waves {
     pub fn lend(&self, old: &Self, (to, from): (usize, usize)) {
         let (first, end) = (self.first.load(Relaxed), self.end.load(Relaxed));
         (first..end).for_each(|frame| self.put(to, frame, old.at(from, frame)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A track that is late reads what was written some time ago. Where time is
+    /// counted anew, a wave that turns it down must not let go for that long.
+    #[test]
+    fn where_time_is_counted_anew_a_wave_keeps_its_last_value() {
+        let waves = Waves::new(2, 2_048);
+        waves.begin(0);
+        for frame in 0..5_000 {
+            waves.put(0, frame, -0.5 - frame as f32 * 1e-5);
+            waves.put(1, frame, 1.);
+        }
+        waves.done(5_000);
+        let last = waves.at(0, 4_999);
+        for now in [70_000, 64] {
+            waves.stand(now, |lane| lane == 0);
+            for back in 1..=2_048 {
+                assert_eq!((waves.at(0, now - back), waves.at(1, now - back)), (last, 0.), "{back}");
+            }
+            // Nothing is known of what is still to come.
+            assert_eq!(waves.at(0, now), 0.);
+            waves.put(0, now, -0.25);
+            waves.put(1, now, 0.75);
+            waves.done(now + 1);
+            assert_eq!((waves.at(0, now), waves.at(0, now - 1), waves.at(1, now)), (-0.25, last, 0.75));
+            waves.put(0, now, last);
+        }
     }
 }

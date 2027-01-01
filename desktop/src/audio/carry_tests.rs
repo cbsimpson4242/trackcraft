@@ -111,10 +111,10 @@ impl Run {
         Ok(())
     }
     /// Slots in the order they played, with the beats they began on.
-    fn beats(&self, bpm: u32) -> Vec<(usize, Option<usize>, f64)> {
+    fn beats(&self, bpm: u32, rate: Rate) -> Vec<(usize, Option<usize>, f64)> {
         let mut all = performance::Waiting::default();
         self.told.iter().for_each(|e| all.push(e.clone()));
-        let beat = |f: u64| f as f64 * bpm as f64 / 2_880_000.;
+        let beat = |f: u64| f as f64 * bpm as f64 / (rate.f64() * 60.);
         all.take(u64::MAX)
             .map(|e| (e.track, e.slot, beat(e.frame)))
             .collect()
@@ -123,9 +123,15 @@ impl Run {
 /// Launch some things, change the tempo after so many beats, and compare with a
 /// song that had the other one from its beginning.
 fn change(s: &Session, all: &[(f64, Command)], turn: f64) -> Result<()> {
+    change_at(s, all, turn, Rate::FILE)
+}
+/// The same with an engine at some rate. What one playback tells the next counts
+/// as the project does.
+fn change_at(s: &Session, all: &[(f64, Command)], turn: f64, rate: Rate) -> Result<()> {
     let (old, new) = (120u32, 91u32);
-    let other = at_tempo(s, new)?;
-    let frame = |beat: f64, bpm: u32| (beat * 2_880_000. / bpm as f64).round() as u64;
+    let other = at_tempo(s, new)?.at_rate(rate).into_owned();
+    let board = performance::Board::new(Road::of(&s.at_rate(rate), false, &s.sections().into()));
+    let frame = |beat: f64, bpm: u32| (beat * rate.f64() * 60. / bpm as f64).round() as u64;
     let play = |mut run: Run, bpm: u32, from: f64, to: f64| -> Result<Run> {
         for (at, c) in all.iter().filter(|c| c.0 >= from && c.0 <= to) {
             run.to(frame(*at, bpm))?;
@@ -141,17 +147,20 @@ fn change(s: &Session, all: &[(f64, Command)], turn: f64) -> Result<()> {
     };
     let until = turn + 30.;
     let start = |s: &Session| Ok::<_, anyhow::Error>(Run::new(Graph::new(s, 0, false)?, 0));
-    let before = play(start(s)?, old, 0., turn)?;
+    let before = play(start(&s.at_rate(rate))?, old, 0., turn)?;
     let want = play(start(&other)?, new, 0., until)?;
-    let at = before.graph.now;
-    let begin = (at as f64 * old as f64 / new as f64).round() as u64;
+    let at = board.gauge().back(before.graph.now);
+    let begin = rate.long((at as f64 * old as f64 / new as f64).round() as u64);
     let mut waiting = performance::Waiting::default();
-    before.told.iter().for_each(|e| waiting.push(e.clone()));
+    before.told.iter().for_each(|e| waiting.push(board.tell(e.clone())));
     let on = waiting.take(at + 1).map(|e| (e.track, e)).collect();
     let carried = Carried {
         on,
         waiting: waiting.iter().cloned().collect(),
-        scene: scenes::Scenes::heard(before.graph.scenes.told()),
+        scene: {
+            let scene = scenes::Scenes::heard(before.graph.scenes.told());
+            scene.map(|(j, at)| (j, board.told(at)))
+        },
         map: s.sections(),
         lap: None,
         at,
@@ -159,20 +168,21 @@ fn change(s: &Session, all: &[(f64, Command)], turn: f64) -> Result<()> {
     };
     let graph = Graph::open_at(&other, begin, false, (0, 0), true)?;
     let mut got = Run::new(graph, begin);
-    got.graph.carry_on(&carried, &got.tx);
+    got.graph.carry_on(&carried, &(&got.tx).into());
     let got = play(got, new, turn, until)?;
     // The edges of its beats may lie a frame beside those, and so may the
     // pieces of a second that lie around them where sound is turned.
     let want_at = |i: i64| want.sound[(begin as i64 + i) as usize];
+    let near = rate.of(3) as i64;
     let both = got.sound.len().min(want.sound.len() - begin as usize) as i64;
-    let off = (0..both - 4).filter(|&i| {
+    let off = (0..both - near - 1).filter(|&i| {
         let x = got.sound[i as usize];
-        (-3..=3).all(|d| (x - want_at(i + d)).abs() > 2e-3)
+        (-near..=near).all(|d| (x - want_at(i + d)).abs() > 2e-3)
     });
     let off: Vec<_> = off.collect();
     assert!(
-        off.len() < 200,
-        "at {turn}: {} frames differ, from {} on",
+        off.len() < rate.of(200),
+        "at {turn} and {rate:?}: {} frames differ, from {} on",
         off.len(),
         begin + off[0] as u64
     );
@@ -180,7 +190,7 @@ fn change(s: &Session, all: &[(f64, Command)], turn: f64) -> Result<()> {
     let late = |all: Vec<(usize, Option<usize>, f64)>| -> Vec<_> {
         all.into_iter().filter(|e| e.2 > turn + 0.1).collect()
     };
-    let (a, b) = (late(got.beats(new)), late(want.beats(new)));
+    let (a, b) = (late(got.beats(new, rate)), late(want.beats(new, rate)));
     assert_eq!(a.len(), b.len(), "at {turn}: {a:?} {b:?}");
     for (a, b) in a.iter().zip(&b) {
         assert_eq!((a.0, a.1), (b.0, b.1), "at {turn}");
@@ -238,6 +248,44 @@ fn a_scene_is_followed_when_its_bars_are_over() -> Result<()> {
     }
     for turn in TURNS {
         change(&s, &[(0., Command::Launch(None, Some(0)))], turn)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn they_go_on_in_an_engine_at_another_rate_as_well() -> Result<()> {
+    let mut s = song()?;
+    for j in 0..3 {
+        cue(&mut s, 0, j, |c| {
+            (c.looped, c.plays) = (true, 2);
+            c.next = Some(After::RoundRobin);
+        });
+    }
+    cue(&mut s, 1, 2, |c| {
+        (c.looped, c.loop_start, c.loop_len) = (true, BEAT, 2 * BEAT);
+        (c.bars, c.beats) = (2, 1);
+        c.next = Some(After::Previous);
+    });
+    let mut scenes = s.clone();
+    scenes.launcher.scenes = (0..3)
+        .map(|j| Scene {
+            follow: (j < 2).then_some(Follow {
+                bars: 3,
+                then: Then::Next,
+            }),
+            ..Scene::default()
+        })
+        .collect();
+    let launch = [
+        (0., Command::Launch(Some(0), Some(0))),
+        (0.5, Command::Launch(Some(1), Some(2))),
+    ];
+    for hertz in [44_100, 96_000, 176_400] {
+        let rate = Rate::try_from(hertz).unwrap();
+        for turn in [4.6, 7.9, 14.05] {
+            change_at(&s, &launch, turn, rate)?;
+            change_at(&scenes, &[(0., Command::Launch(None, Some(0)))], turn, rate)?;
+        }
     }
     Ok(())
 }

@@ -2267,8 +2267,8 @@ pub struct Rack {
     notes: NoteLog,
     /// What hosted plug-ins need on top, if there are any.
     hosted: Option<Box<hosted::Desk>>,
-    /// The patch as it stands, for one that is late or repeats what it hears
-    /// and may have to go on in place of another one.
+    /// The patch as it stands, for one that is late, is played by hand or
+    /// repeats what it hears, and may have to go on in place of another one.
     made: Option<Box<Patch>>,
     /// It goes on from another rack that is ahead, and so many frames of the
     /// run-up are still to be left out; see `handed.rs`.
@@ -2290,6 +2290,7 @@ impl Rack {
         let patch = known.as_ref().unwrap_or(patch);
         let active = patch.enabled && !patch.is_empty();
         let latency = patch.latency_at(rate);
+        let by_hand = super::live::hands::Open::now();
         let ears = match active {
             true => ear::Ring::all(patch, latency),
             false => vec![],
@@ -2322,7 +2323,8 @@ impl Rack {
             .into(),
             failed: None,
             ticks: 0,
-            made: (active && (latency > 0 || patch.repeats())).then(|| Box::new(patch.clone())),
+            made: (active && (latency > 0 || by_hand || patch.repeats()))
+                .then(|| Box::new(patch.clone())),
             resumed: false,
             skip: 0,
             hosted,

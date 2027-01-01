@@ -116,6 +116,11 @@ pub mod carried;
 mod mastering;
 #[path = "studio/metronome.rs"]
 mod metronome;
+#[path = "studio/handplay.rs"]
+mod handplay;
+#[cfg(test)]
+#[path = "studio/handplay_tests.rs"]
+mod handplay_tests;
 #[path = "studio/midi.rs"]
 mod midi;
 #[path = "studio/mix.rs"]
@@ -337,6 +342,7 @@ pub struct Studio {
     keep: saving::Keeping,
     prefs: settings::Prefs,
     playing: piano::Piano,
+    handplay: handplay::HandPlay,
     phones: cue::Listening,
     out: outgoing::Out,
     manners: manners::Manners,
@@ -480,6 +486,7 @@ impl Studio {
             keep: Default::default(),
             prefs: Default::default(),
             playing: Default::default(),
+            handplay: Default::default(),
             phones: Default::default(),
             out: Default::default(),
             manners: Default::default(),
@@ -580,6 +587,7 @@ impl Studio {
             piano: &self.playing,
             settings: &self.prefs.set,
             tabs: self.tabs(),
+            converted: self.converted(),
             devices: [false, true].map(|input| Some(self.device_title(input))),
             sheet: self.sheet(),
             live: &self.live,
@@ -735,12 +743,22 @@ impl Studio {
         self.dub_end();
         if let Some(mut p) = self.play.take() {
             let clock = p.clock();
-            let result = p.stop();
-            self.cursor = p.position();
+            let kept = self.hand_stops(&p);
+            let (at, performed, looped) = (p.position(), p.performed(), p.lap().is_some());
+            let result = if kept { p.rest() } else { p.stop() };
             self.live.listen(&p);
-            let mix = self.master_close(p.performed(), &clock);
-            let take = self.take_stop(p.performed(), &clock);
-            self.finish_launch(p.performed(), p.lap().is_some())?;
+            let (at, performed) = match kept {
+                true => (at, performed),
+                false => (p.position(), p.performed()),
+            };
+            self.cursor = at;
+            match kept && result.is_ok() {
+                true => self.hand_keep(p),
+                false => drop(p),
+            }
+            let mix = self.master_close(performed, &clock);
+            let take = self.take_stop(performed, &clock);
+            self.finish_launch(performed, looped)?;
             take?;
             mix?;
             result?;
@@ -751,7 +769,6 @@ impl Studio {
         self.start_with(None)
     }
     fn start_with(&mut self, opening: audio::performance::Opening) -> Result<()> {
-        self.midi.idle_cue = None;
         self.midi.roll.follow = true;
         self.now.session.cycle = self.arrange.cycle.or(self.wave_cycle());
         if self.cursor >= self.now.session.end() {
@@ -789,11 +806,15 @@ impl Studio {
         if self.sway_sync() {
             return Ok(());
         }
+        self.hand_stale();
         self.patch_sync()?;
         // Plug-ins get their settings in any case.
         let hosted = self.hosted_follow();
         let whole = self.arrange.lanes_of.alone.is_none();
-        if whole && (hosted || self.live_sync()? || self.sound_sync()) {
+        // At another rate everything is made anew.
+        let base = self.live.base.as_ref();
+        let paced = base.is_none_or(|b| b.chosen == self.now.session.chosen);
+        if whole && paced && (hosted || self.live_sync()? || self.sound_sync()) {
             return Ok(());
         }
         if let Some(p) = &self.play {
@@ -817,7 +838,7 @@ impl Studio {
         Ok(())
     }
     fn update_mix(&self) {
-        if let Some(p) = &self.play {
+        if let Some(p) = self.sounding() {
             // A take that is heard alone stays where it is.
             let alone = self.lanes_heard().ok().flatten();
             p.update(alone.as_ref().unwrap_or(&self.now.session))

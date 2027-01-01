@@ -31,7 +31,7 @@ impl Playback {
             },
             ..roll
         };
-        Self::simulated_roll(s, start, cycle, s.rate.hz(), None, roll)
+        Self::simulated_roll(s, start, cycle, s.chosen.hz(), None, roll)
     }
     pub fn simulated(s: &Session, start: u64, cycle: bool, rate: u32) -> Result<(Self, Output)> {
         Self::simulated_with(s, start, cycle, rate, None)
@@ -73,7 +73,7 @@ impl Playback {
 pub struct Mouth(takes::Ear);
 impl takes::Line {
     pub fn simulated(rate: u32, channels: usize) -> (Self, Mouth) {
-        let (line, ear) = Self::new(rate, channels, Rate::FILE);
+        let (line, ear) = Self::new(rate, channels);
         (line, Mouth(ear))
     }
 }
@@ -93,6 +93,12 @@ impl Output {
             Way::Plain(s) => s,
             Way::Wide(p, _) => p.speaker(),
         }
+    }
+    /// The live part, also one that the next callback begins with.
+    pub(super) fn front(&self) -> Option<&live::front::Front> {
+        let s = self.speaker();
+        let next = || s.fronts.as_ref()?.peek().ok();
+        s.front.as_ref().or_else(next).map(|f| &**f)
     }
     /// Strands in the queue.
     fn width(&self) -> usize {
@@ -118,7 +124,14 @@ impl Output {
     fn queue(&self, frames: usize) {
         let deadline = Instant::now() + Duration::from_secs(20);
         let (rx, width) = (&self.speaker().rx, self.width());
-        while rx.slots() < frames * width && !rx.is_abandoned() {
+        loop {
+            let ready = match self.front() {
+                Some(front) => front.ready(frames),
+                None => rx.slots() >= frames * width || rx.is_abandoned(),
+            };
+            if ready {
+                break;
+            }
             assert!(Instant::now() < deadline, "the queue never filled");
             thread::sleep(Duration::from_micros(50));
         }
@@ -166,13 +179,34 @@ impl Output {
         self.settle();
         data
     }
+    /// These tracks, by their numbers, are played by now. True as well while
+    /// that is for another playback to do, which has to be heard first.
+    pub fn plays(&self, tracks: &[u16]) -> bool {
+        let next = self.speaker().relay.as_ref().and_then(|r| r.waiting());
+        next.is_some() || self.front().is_none_or(|f| f.plays(tracks))
+    }
+    /// The same, or the next block of the device goes on with it.
+    pub fn told(&self, tracks: &[u16]) -> bool {
+        let next = self.speaker().relay.as_ref().and_then(|r| r.waiting());
+        next.is_some() || self.front().is_none_or(|f| f.told(tracks))
+    }
     /// Wait until the renderer has nothing left to do.
     pub fn settle(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);
         let (speaker, width) = (self.speaker(), self.width());
         let next = speaker.relay.as_ref().and_then(|r| r.waiting());
         for rx in [Some(&speaker.rx), next].into_iter().flatten() {
-            while !rx.is_abandoned() && rx.buffer().capacity() - rx.slots() >= BLOCK * width {
+            loop {
+                let done = match self.front() {
+                    Some(front) => front.settled(),
+                    None => {
+                        let free = rx.buffer().capacity() - rx.slots();
+                        rx.is_abandoned() || free < BLOCK * width
+                    }
+                };
+                if done {
+                    break;
+                }
                 assert!(Instant::now() < deadline, "the renderer never caught up");
                 thread::sleep(Duration::from_micros(50));
             }

@@ -12,6 +12,7 @@ pub use ahead::prepare;
 pub use resume::{Before, On};
 use super::{
     aside::{Aside, Entry},
+    live::{pages, report::Report},
     modulation::carried::{Clock, Sounding},
     notes::Next,
     *,
@@ -19,9 +20,9 @@ use super::{
 use session::{
     carried::Carry,
     events::Pass,
-    follow,
     launcher::{
-        rounds::{line_after, Wait, Ways},
+        road::Road,
+        rounds::{Wait, Ways},
         After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND,
     },
     notefx::{Play, Song},
@@ -111,6 +112,18 @@ pub(super) struct Reel {
     tape: Option<session::Reader>,
     live: Option<session::Live>,
 }
+/// Only what it reads from files, and nothing that makes stretched sound. That
+/// goes to one of them alone, see `mirror`.
+impl Clone for Reel {
+    fn clone(&self) -> Self {
+        let media = self.media.as_ref().filter(|_| self.live.is_none());
+        Self {
+            media: media.map(session::Reader::copy),
+            tape: self.tape.as_ref().map(session::Reader::copy),
+            live: None,
+        }
+    }
+}
 impl Reel {
     /// How often the notes of a clip were opened. See `Notes::passes`.
     #[cfg(test)]
@@ -126,6 +139,22 @@ impl Reel {
     }
     pub fn with(self, tape: Option<session::Reader>) -> Self {
         Self { tape, ..self }
+    }
+    /// What another one reads that goes along with this one.
+    pub fn mirror(&mut self) -> Self {
+        // Notes that are played as they are written need no file.
+        let media = self.media.as_mut().filter(|_| self.live.is_none());
+        Self {
+            media: media.map(session::Reader::scout),
+            tape: self.tape.as_mut().map(session::Reader::scout),
+            live: None,
+        }
+    }
+    /// The same, without the stored audio of notes that are played live.
+    pub fn scout(&mut self, played: bool) -> Self {
+        let mut new = self.mirror();
+        new.media.take_if(|_| played);
+        new
     }
     /// The same, for a hand-over away from it. Nothing is left here.
     pub fn leave(&mut self) -> Self {
@@ -224,9 +253,12 @@ impl Ramp {
 }
 
 /// A recording that is still being written, played before it joins the track.
+#[derive(Clone)]
 pub(super) struct Take {
     pub slot: usize,
-    file: File,
+    file: Arc<File>,
+    /// See `pages`.
+    id: u64,
     /// Byte where the samples start.
     data: u64,
     /// Source frame of the clip that frame `skip` of the file belongs to.
@@ -238,7 +270,8 @@ impl Take {
     pub fn raw(file: File, slot: usize, base: u64, skip: i64) -> Self {
         Self {
             slot,
-            file,
+            file: Arc::new(file),
+            id: pages::number(),
             data: 0,
             base,
             skip,
@@ -258,7 +291,6 @@ impl Take {
 /// Frames that are not in the file yet are silent.
 impl session::Frames for Take {
     fn read(&mut self, at: u64, out: &mut [f32]) -> Result<()> {
-        use std::os::unix::fs::FileExt;
         out.fill(0.);
         let first = at as i64 - self.base as i64 + self.skip;
         let lead = (-first).clamp(0, out.len() as i64 / 2) as usize;
@@ -268,7 +300,7 @@ impl session::Frames for Take {
             let bytes = &mut bytes[..out.len() * 4];
             let mut got = 0;
             while got < bytes.len() {
-                match self.file.read_at(&mut bytes[got..], from + got as u64)? {
+                match pages::read_at(&self.file, self.id, &mut bytes[got..], from + got as u64)? {
                     0 => break,
                     n => got += n,
                 }
@@ -358,6 +390,7 @@ enum State {
     Stopped,
     Playing(Voice),
 }
+#[derive(Clone)]
 struct Tail {
     state: State,
     since: u64,
@@ -369,6 +402,7 @@ struct Tail {
     even: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Deck {
     track: usize,
     rate: Rate,
@@ -386,6 +420,8 @@ pub(super) struct Deck {
     /// What random choices and fills of its events go by.
     pub play: Play,
     sections: Arc<[Section]>,
+    /// The beats that launches wait for.
+    pub road: Road,
     state: State,
     rise: Option<u64>,
     even: bool,
@@ -404,7 +440,7 @@ pub(super) struct Deck {
     pub turns: u64,
     /// Events with curves for settings of the track in this block.
     sounding: Vec<Sounding>,
-    pub report: Option<mpsc::Sender<Launch>>,
+    pub report: Option<Report>,
     /// The bank that comes now has waited, and whether a round begins here.
     pub waited: Option<bool>,
     /// The clip that plays has a newer version, but was about to end when that
@@ -420,6 +456,15 @@ pub(super) fn bank(lane: &session::Lane) -> Vec<Option<Arc<Clip>>> {
         .collect()
 }
 impl Deck {
+    /// One that does the same from here on, and tells nobody.
+    pub fn mirror(&mut self) -> Self {
+        let mut deck = self.clone();
+        for (new, old) in deck.tails.iter_mut().zip(&mut self.tails) {
+            new.reel = old.reel.as_mut().map(Reel::mirror);
+        }
+        deck.report = None;
+        deck
+    }
     pub fn new(track: usize, s: &Session, start: u64, cycle: bool, map: Arc<[Section]>) -> Self {
         let lane = &s.tracks[track].lane;
         Self::alone(track, (bank(lane), lane.follow), s, start, cycle, map)
@@ -444,6 +489,7 @@ impl Deck {
             follow,
             quantum: s.launch_quantum(),
             play: s.play,
+            road: Road::of(s, cycle, &map),
             sections: map,
             state: State::Arrangement,
             rise: None,
@@ -469,7 +515,7 @@ impl Deck {
     }
     fn tell(&self, e: &Launch) {
         if let Some(tx) = &self.report {
-            let _ = tx.send(e.clone());
+            tx.send(e);
         }
     }
     /// Timeline frame of a performance frame.
@@ -479,11 +525,11 @@ impl Deck {
     /// The next launch point after a performance frame. The loop point counts
     /// as one, since the bars start over there.
     pub fn boundary(&self, after: u64, q: Quantum) -> u64 {
-        line_after(&self.sections, self.lap, after, q)
+        self.road.line_after(after, q)
     }
     /// The performance frame so many bars and beats after another.
     pub fn after(&self, at: u64, bars: u16, beats: u8) -> u64 {
-        follow::after(&self.sections, self.lap, at, bars, beats)
+        self.road.after(at, bars, beats)
     }
     /// Whether something waits for this frame or a later one.
     pub fn claimed(&self, frame: u64) -> bool {
@@ -734,6 +780,7 @@ impl Deck {
     pub fn beside(&self) -> Self {
         Self {
             sections: self.sections.clone(),
+            road: self.road.clone(),
             bank: self.bank.clone(),
             state: self.state.clone(),
             tails: Vec::with_capacity(8),
@@ -854,8 +901,7 @@ impl Deck {
     /// What its waits go by.
     fn ways(&self) -> Ways<'_> {
         Ways {
-            map: &self.sections,
-            lap: self.lap,
+            road: &self.road,
             quantum: self.quantum,
             follow: self.follow,
         }

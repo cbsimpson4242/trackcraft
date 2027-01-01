@@ -216,8 +216,11 @@ fn bends_pressure_brightness_and_pedal_reach_the_instrument() -> Result<()> {
     Ok(())
 }
 
+/// That is the cue alone, which is heard where no track is played live: for a
+/// track without anything to play notes, and beside hardware in a project.
+/// Patches and plug-ins under live keys are in `live/reach_tests.rs`.
 #[test]
-fn tracks_the_callback_cannot_play_get_the_tone() -> Result<()> {
+fn what_the_cue_has_no_voices_for_gets_the_tone() -> Result<()> {
     let (mut cue, mut keys) = Cue::pair(RATE, Rate::FILE);
     let mut tone = |t: Option<&session::Track>| -> Result<(bool, usize)> {
         let own = cue.voice(t, 1.)?;

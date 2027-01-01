@@ -79,13 +79,20 @@ impl Run {
     }
     /// Wait for a line that begins like this.
     pub fn until(&mut self, what: &str) -> String {
+        self.told(what, |line| line.starts_with(what))
+    }
+    /// The same for a line that only ends with this.
+    pub fn until_end(&mut self, what: &str) -> String {
+        self.told(what, |line| line.ends_with(what))
+    }
+    fn told(&mut self, what: &str, is: impl Fn(&str) -> bool) -> String {
         let end = Instant::now() + MOST;
         loop {
             let rest = end.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(rest) {
                 Ok(line) => {
                     self.heard.push(line.clone());
-                    if line.starts_with(what) {
+                    if is(&line) {
                         return line;
                     }
                 }
@@ -122,6 +129,12 @@ impl Run {
         let input = self.input.as_mut().unwrap();
         writeln!(input, "{line}").unwrap();
         self.until("OK");
+    }
+    /// Holds the program still, as if it were busy, or lets it go on.
+    pub fn hold(&self, still: bool) {
+        let id = self.child.id().to_string();
+        let how = if still { "-STOP" } else { "-CONT" };
+        assert!(Command::new("kill").args([how, &id]).status().unwrap().success());
     }
     /// Without a word, as a crash or a power cut does it.
     pub fn kill(&mut self) {

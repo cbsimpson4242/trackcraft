@@ -23,7 +23,7 @@ impl Module {
         let hosted = self
             .hosted
             .as_ref()
-            .map_or(0, |p| whole(p.latency() as usize));
+            .map_or(0, |p| whole(p.latency(rate) as usize));
         catalog::latency(self.kind, &self.params, rate) + hosted + nest::slowest(self, rate)
     }
     /// Whether a parameter only takes effect when the sound is prepared.

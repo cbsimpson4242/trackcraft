@@ -35,6 +35,11 @@ impl Transport {
         self.position
     }
 
+    /// Whether it goes back to the start of a loop.
+    pub fn cycles(&self) -> bool {
+        self.cycle.is_some()
+    }
+
     /// A seek before the loop permits a lead-in. Seeking to or beyond the
     /// exclusive loop end exits cycling instead of silently moving the cursor.
     pub fn seek(&mut self, frame: i64) -> Result<(), TransportError> {

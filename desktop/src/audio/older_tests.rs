@@ -118,6 +118,23 @@ fn brought_up_to_date_they_sound_the_same() -> Result<()> {
     }
     Ok(())
 }
+/// Nothing of it goes by the number of frames in a second.
+#[test]
+fn brought_up_to_date_they_sound_the_same_at_other_rates() -> Result<()> {
+    let all = session::Rate::ALL.into_iter().filter(|r| [44_100, 96_000].contains(&r.hz()));
+    for rate in all {
+        let hz = rate.hz();
+        for old in &ALL {
+            let (mut before, mut after, _) = renewed(old.0)?;
+            before.run_at(rate);
+            after.run_at(rate);
+            let far = apart(&render(&before.at_own())?, &render(&after.at_own())?);
+            println!("{} at {hz}: {far:.1} dBFS", old.0);
+            assert!(far < -115., "{} moved by {far} dBFS at {hz}", old.0);
+        }
+    }
+    Ok(())
+}
 #[test]
 fn brought_up_to_date_they_are_the_same_everywhere() -> Result<()> {
     for (seed, old) in ALL.iter().enumerate() {

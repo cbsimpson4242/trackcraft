@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The shortest walks through the program as somebody uses it: the whole of it,
 //! in an empty home, with keys alone and a sound card that is not there.
-use super::tests::PROGRAM;
+use super::tests::{APPROVED, PROGRAM};
 use crate::{
     audio::{
         automation::{self as auto, Layer, Owner, Param},
         io::card_tests::card,
+        plugins::{census::Census, use_config},
         sound::Kind,
     },
     display::outgoing::desk_tests::{Run, Sway, Xvfb},
-    session::{create, Session, RATE},
+    session::{
+        create, interchange,
+        sequence::{sequence_track, Note, Sequence},
+        Session, Track, Voice, RATE,
+    },
     studio::shell_tests::render,
 };
 use std::{
@@ -234,6 +239,109 @@ fn a_first_device(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     as_exported(home, &s);
 }
 
+/// Plug-ins are looked for, one that is late and one that crashes go on a
+/// track, and the second comes back. All of it is in the project and the file.
+fn a_first_plugin(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    let list = ["ctrl+k", "l", "i", "s", "t", "space", "o", "f", "space", "p", "l", "u", "g", "Return"];
+    let look = ["ctrl+k", "l", "o", "o", "k", "space", "f", "o", "r", "space", "p", "l", "u", "g", "Return"];
+    press(&look);
+    app.until("STATUS Each plug-in is run once");
+    press(&look);
+    app.until_end("plug-ins here");
+    press(&list);
+    press(&["l", "a", "t", "e", "Return"]);
+    app.until("STATUS Inserted Late");
+    press(&list);
+    press(&["b", "r", "e", "a", "k", "Return"]);
+    app.until("STATUS Inserted Break");
+    // The second page has its one setting.
+    press(&["ctrl+alt+x", "Tab", "Return", "Tab", "Tab", "Tab", "Tab", "Return"]);
+    app.until("STATUS Break stopped");
+    press(&["shift+Return", "ctrl+alt+shift+w"]);
+    app.until("STATUS Loading it again");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    use_config(&home.join(APPROVED));
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let names: Vec<_> = s.seats().iter().map(|x| x.2.name()).collect();
+    assert_eq!(names, ["Late", "Break"]);
+    // The delay is made up for: the tone begins at once.
+    let heard = as_exported(home, &s);
+    let loudest = heard.iter().fold(0f32, |m, x| m.max(x.abs()));
+    let first = heard.iter().position(|x| x.abs() > loudest / 2.);
+    assert!(loudest > 0.01 && first.unwrap() < 50, "{loudest} {first:?}");
+}
+/// A song with notes and sound leaves the program in three ways. The files of
+/// other programs, opened again, are the song that was exported.
+fn a_first_exchange(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    // Typed while the program is busy, so that all keys wait for it at once.
+    app.hold(true);
+    press(&["ctrl+k", "d", "a", "w", "p", "r", "o", "j", "e", "c", "t", "Return"]);
+    app.hold(false);
+    let said = app.until("STATUS Exported");
+    assert!(said.contains(".dawproject"), "{said}");
+    press(&["ctrl+k", "a", "l", "l", "space", "m", "i", "d", "i", "Return"]);
+    let said = app.until("STATUS Exported");
+    assert!(said.contains(".mid"), "{said}");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let all = std::fs::read_dir(home.join("Music/TrackCraft/Skia")).unwrap();
+    let all: Vec<_> = all.flatten().map(|f| f.path()).collect();
+    let file = |end: &str| {
+        let fits = |p: &&PathBuf| p.extension().is_some_and(|e| e == end);
+        all.iter().find(fits).expect("an export")
+    };
+    let progress = Default::default();
+    let back = interchange::open(file("dawproject"), &progress).unwrap();
+    let heard = as_exported(home, &back.session);
+    assert!(heard.iter().any(|x| x.abs() > 0.05));
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let music = interchange::read_midi(file("mid"), &s, false, Default::default(), &progress).unwrap();
+    let notes = |t: &Track| t.lane.sequence.as_ref().unwrap().notes.clone();
+    assert_eq!(music.tracks.len(), 1);
+    assert_eq!(notes(&music.tracks[0]), notes(&s.tracks[1]));
+}
+/// A command goes on the bar and another key is given to it. Both are still
+/// there in the next run, and do what the command does.
+fn a_first_habit(home: &Path, start: impl Fn() -> Run, mut press: impl FnMut(&[&str])) {
+    let double = ["d", "u", "p", "l", "i", "c", "a", "t", "e", "space", "t", "r", "a", "c", "k", "Return"];
+    let key = ["ctrl+alt+shift+d"];
+    let mut app = start();
+    app.until("STATUS ");
+    press(&["ctrl+k", "p", "i", "n", "space", "a", "space", "c", "o", "m", "m", "a", "n", "d", "Return"]);
+    press(&double);
+    app.until("STATUS Duplicate track is on the bar");
+    press(&["ctrl+F8"]);
+    press(&double);
+    press(&key);
+    press(&["Escape"]);
+    press(&key);
+    app.until("STATUS Duplicate 1 track");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    drop(app);
+
+    let mut app = start();
+    app.until("STATUS ");
+    press(&key);
+    app.until("STEPS 1");
+    press(&["ctrl+k", "g", "o", "space", "t", "o", "space", "p", "i", "n", "Return", "Return"]);
+    app.until("STEPS 2");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    drop(app);
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    assert_eq!(s.tracks.len(), 4);
+}
+
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
     let track = create("Tone".into(), |w| {
@@ -248,11 +356,47 @@ fn tone(home: &Path) -> PathBuf {
     s.save(&path, false).unwrap();
     path
 }
+/// The tone, and a track with a few notes.
+fn song(home: &Path) -> PathBuf {
+    let path = tone(home);
+    let mut s = Session::open(&path).unwrap();
+    let mut q = Sequence::new(120, 1);
+    q.notes = [(0, 60), (480, 64), (960, 67)]
+        .map(|(tick, key)| Note {
+            tick,
+            key,
+            len: 400,
+            velocity: 90,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .into();
+    let t = sequence_track("Lead".into(), q, Voice::Saw, 0, &[]).unwrap();
+    s.tracks.push(t);
+    s.save(&path, true).unwrap();
+    path
+}
 fn home() -> Option<(tempfile::TempDir, PathBuf)> {
     let home = tempfile::tempdir().unwrap();
     let dir = card(home.path())?;
     room(&dir);
     Some((home, dir))
+}
+
+/// A home with the synthetic plug-ins in the place where they are looked for.
+fn plugins() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".clap");
+    std::fs::create_dir(&dir).unwrap();
+    crate::audio::plugins::tests::compile_with(&dir, "studio_clap.c", "Studio.clap", "-DPLAIN");
+    // The program of a test looks nowhere else.
+    use_config(&home.path().join(APPROVED));
+    Census::change(|c| {
+        c.folders.push(dir);
+        Ok(())
+    })
+    .unwrap();
+    home
 }
 
 /// Press keys in the window of the program, by the names of the X11 tool.
@@ -279,6 +423,7 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             "Right" => 106,
             "Insert" => 110,
             "space" => 57,
+            "F8" => 66,
             "F10" => 68,
             _ => {
                 let row = ROWS.iter().find_map(|(at, row)| Some(at + row.find(key)? as u32));
@@ -393,4 +538,62 @@ fn a_device_is_kept_moved_and_replaced_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&tone(home.path())));
     a_first_device(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_plugin_crashes_and_comes_back_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = plugins();
+    let app = on_x(&x, home.path(), Some(&tone(home.path())));
+    a_first_plugin(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_plugin_crashes_and_comes_back_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = plugins();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&tone(home.path())));
+    a_first_plugin(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_song_goes_out_and_comes_back_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let app = on_x(&x, home.path(), Some(&song(home.path())));
+    a_first_exchange(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_song_goes_out_and_comes_back_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&song(home.path())));
+    a_first_exchange(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_key_and_a_button_are_kept_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (home, song) = (home.path(), tone(home.path()));
+    a_first_habit(home, || on_x(&x, home, Some(&song)), |keys| by_x(&x, keys));
+}
+#[test]
+fn a_key_and_a_button_are_kept_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (home, song) = (home.path(), tone(home.path()));
+    let mut hand = hand(&mut w);
+    let press = |keys: &[&str]| by_hand(&mut hand, keys);
+    a_first_habit(home, || on_wayland(&w, home, Some(&song)), press);
 }

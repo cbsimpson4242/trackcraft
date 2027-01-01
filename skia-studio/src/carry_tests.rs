@@ -67,6 +67,8 @@ fn program(dir: &Path) -> Command {
     }
     command
 }
+/// Where plug-ins that are approved are noted down, below the home.
+pub const APPROVED: &str = ".config/trackcraft";
 /// Not a test by itself.
 #[test]
 fn the_program_itself() {
@@ -75,6 +77,10 @@ fn the_program_itself() {
         let path = std::env::args_os().nth(1).map(PathBuf::from);
         // Started with nothing, as from a menu.
         let path = path.filter(|p| p != Path::new("--exact"));
+        // What is approved stands in the home of this run.
+        if let Some(home) = std::env::var_os("HOME") {
+            crate::audio::plugins::use_config_everywhere(Path::new(&home).join(APPROVED));
+        }
         crate::run(path).unwrap();
     }
 }

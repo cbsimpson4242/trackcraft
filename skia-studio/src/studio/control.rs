@@ -18,6 +18,8 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 #[path = "control/external.rs"]
 pub mod external;
+#[path = "control/direct.rs"]
+pub mod direct;
 #[path = "control/mapping.rs"]
 pub mod mapping;
 #[path = "control/motors.rs"]
@@ -402,7 +404,7 @@ impl Studio {
         let ports = &self.control.ports;
         let fresh =
             |id: &String| !ports.setups.contains_key(id) && ports.known.iter().any(|p| p.id == *id);
-        let rate = self.now.session.rate;
+        let rate = self.now.session.chosen;
         let named = self.now.session.tracks.iter();
         let named = named.enumerate().flat_map(|(i, t)| instruments(i, t, rate));
         let own = self.senders().into_iter().filter_map(|s| s.port);
@@ -479,12 +481,7 @@ impl Studio {
     /// Let every key go, everywhere.
     pub fn panic(&mut self) -> Result<()> {
         self.control.external.panic();
-        if let Some(p) = &self.play {
-            p.cue.silence();
-        }
-        if let Some(c) = &self.midi.idle_cue {
-            c.silence();
-        }
+        self.midi_hush();
         self.piano_quiet();
         self.status = "All notes off".into();
         Ok(())
@@ -494,11 +491,14 @@ impl Studio {
 
     /// Everything that has come in, and what is left of it for the notes: the
     /// moment, the message on a channel of its own port, and the port.
-    pub(super) fn control_messages(&mut self) -> Vec<(Instant, LiveMidi, usize)> {
+    /// What has come to be played: when, from where, and whether tracks play it
+    /// already.
+    pub(super) fn control_messages(&mut self) -> Vec<(Instant, LiveMidi, usize, bool)> {
         if let Err(e) = self.control_connect() {
             self.status = format!("{e:#}");
         }
         let heard = self.control.ports.drain();
+        let own = |(at, m)| (at, m, piano::SLOT, false);
         let mut notes = vec![];
         self.stations_system();
         for h in heard {
@@ -512,17 +512,20 @@ impl Studio {
             if !learning {
                 self.sway_midi(h.message, &id, h.at.elapsed());
             }
-            let used = (roles.surface || learning) && self.control_message(&h, &id);
+            // A knob that its script gives away is learned as what it is there.
+            let free = learning && scripted && self.station_frees(&h, &id);
+            let used =
+                (roles.surface || learning) && !free && self.control_message(&h, &id);
             // A mapping goes before a script, and a script before the notes.
             let used = used || (scripted && self.station_message(&h, &id));
             let played = self.stations_notes().into_iter();
-            notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
+            notes.extend(played.map(own));
             if used || !(roles.notes || self.control.stations.plays(&id)) {
                 continue;
             }
             self.control
                 .ports
-                .notes(&h, |m| notes.push((h.at, m, h.slot)));
+                .notes(&h, |m| notes.push((h.at, m, h.slot, h.struck)));
         }
         self.guests_hear();
         if self.control.lost.is_some() {
@@ -536,8 +539,9 @@ impl Studio {
         self.control.notice.pass(Instant::now());
         self.surfaces_show();
         let played = self.stations_notes().into_iter().chain(far);
-        notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
-        notes.extend(self.playing.drain());
+        notes.extend(played.map(own));
+        let keys = self.playing.drain();
+        notes.extend(keys.map(|(at, m, slot)| (at, m, slot, false)));
         notes
     }
     /// Exclusive messages of the ports that play notes. Those of surfaces are
