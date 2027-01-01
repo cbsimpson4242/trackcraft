@@ -300,7 +300,7 @@ DAWproject is an open format that keeps tracks, clips, notes, levels and automat
 - What a device [guide.listening|listens to] is in a DAWproject file as well, but only TrackCraft reads it. If another program has written the file again, tracks and buses are no longer known as sources; inputs still are.
 - Imports run in the background. A file that cannot be read says why, and the others go on.
 - Loops that carry their length in beats can follow the tempo of the song at once.
-- “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove.
+- “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove. What note plug-ins do to them, or modulators to the effects, is only known while they play and is never in the file. <plugin.record> notes down what the plug-ins play.
 - One import or export runs at a time. Undo takes an import back in one step.
 ! file.exchange file.export-dawproject file.export-folder file.export-midi file.export-clips file.export-parts file.results file.cancel-exchange
 
@@ -360,7 +360,7 @@ Each row is something that can go out. Drag it, click it to copy the files, or r
 - “Made lately” lists what exports and bounces have made since the program began.
 ## How files are made
 “Audio” decides what an audio clip becomes. “As recorded” is the part of the recording that the clip shows, sample for sample. “Printed” has its fades, gain and stretch; joined tracks and the loop range always have them. The devices of the track are in neither; [page.bounce|bounce] the clip for that. All audio in a project has 48,000 samples in a second and 32 bits, also when its file had others, and so do these files.
-“Notes” decides whether a note clip is a MIDI file as it is written, or as the note effects play it. The file holds the tempo and the key.
+“Notes” decides whether a note clip is a MIDI file as it is written, or as the note effects play it, though without note plug-ins. The file holds the tempo and the key.
 “Names” takes the same fields as an [page.export|export]. {marker} is the name of the clip, if it has one of its own.
 Files are written while you drag, and long ones show how far they are. If you let go earlier, the other program waits for them. “Cancel” stops the writing.
 ## The folder

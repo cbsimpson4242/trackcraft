@@ -332,6 +332,17 @@ impl Session {
         t.lane.clips = vec![new];
         self.midi(one, (begin + take.start, begin + take.end()), shape)
     }
+    /// The file holds notes, and plug-ins of their track change them in a way
+    /// that is not in it.
+    pub fn leaves_plugins_out(&self, piece: &Piece, shape: Shape) -> bool {
+        let of = |i: usize| self.tracks.get(i).map(|t| &t.lane);
+        let (track, notes) = match piece {
+            Piece::Clip(i, p) | Piece::Take(i, p, _) => (*i, of(*i).is_some_and(|l| l.keys_at(*p))),
+            Piece::Track(i, k) | Piece::Span(i, _, k) => (*i, *k == Kind::Notes),
+            Piece::Slice { track, .. } => (*track, false),
+        };
+        shape.effects && notes && of(track).is_some_and(|l| l.changed_by_plugins())
+    }
     /// The notes of a project with one track between two frames.
     fn midi(&self, mut one: Session, (from, to): (u64, u64), shape: Shape) -> Result<Body> {
         one.tonal = self.tonal.clone();
