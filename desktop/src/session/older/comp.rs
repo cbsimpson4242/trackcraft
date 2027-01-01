@@ -197,6 +197,29 @@ fn stack(runs: &[Run], names: &[String]) -> Result<Clip> {
     })
 }
 
+/// Frames of files that take a whole number of frames at every rate.
+const TURN: u64 = 160;
+/// Silence between two recordings, longer than any filter between two rates.
+const GAP: u64 = 10 * TURN;
+
+/// Lay a recording behind the audio of a track, so that an engine at any rate
+/// converts it as it did where it was. Returns where it begins.
+fn behind(t: &mut Track, media: &Arc<Media>) -> Result<u64> {
+    let gap = (t.media.frames + GAP).next_multiple_of(TURN) - t.media.frames;
+    let mut from = media.reader()?;
+    let at = t.append_audio(gap + media.frames, |k, out| {
+        let quiet = gap.saturating_sub(k).min(out.len() as u64 / 2);
+        let (rest, sound) = out.split_at_mut(quiet as usize * 2);
+        rest.fill(0.);
+        match sound.is_empty() {
+            true => Ok(()),
+            false => from.read(k + quiet - gap, sound),
+        }
+    })?;
+    let to = Arc::get_mut(&mut t.media).context("This audio is in use")?;
+    to.bring(media, (0, media.frames), at + gap);
+    Ok(at + gap)
+}
 /// Lay all tracks of a group into the first one.
 fn merge(s: &mut Session, all: &[usize]) -> Result<()> {
     let names: Vec<String> = s.tracks.iter().map(|t| t.lane.name.clone()).collect();
@@ -207,9 +230,8 @@ fn merge(s: &mut Session, all: &[usize]) -> Result<()> {
         if other.lane.is_blank() {
             continue;
         }
-        let mut from = other.media.reader()?;
         // All of the recording comes along, so that a take can be made longer.
-        let at = t.append_audio(other.media.frames, |k, out| from.read(k, out))?;
+        let at = behind(&mut t, &other.media)?;
         other.relaid(&|x| x + at);
         list.extend(runs(i, other.lane.clips));
     }

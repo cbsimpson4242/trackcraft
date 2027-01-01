@@ -11,6 +11,23 @@ pub struct Look {
     row: f32,
 }
 impl Roll {
+    /// Go up or down to the nearest of the chosen notes, or of those in the
+    /// active clip, unless one of them is in view.
+    pub(in crate::studio) fn bring(&mut self, own: bool, area: Area) {
+        let top = self.frame(area).top as f32;
+        let low = top - (area.h / self.row).floor();
+        let beside = |r: f32| (r + 1. - top).max(low - r).max(0.);
+        let layer = self.deck.own;
+        let all = self.notes.iter().zip(&self.picked);
+        let near = all
+            .filter(|(n, p)| if own { n.ops.layer == layer } else { **p })
+            .map(|(n, _)| self.rows.row(n.key.into()) as f32)
+            .min_by(|a, b| beside(*a).total_cmp(&beside(*b)));
+        if let Some(r) = near.filter(|r| beside(*r) > 0.) {
+            self.middle = r + 0.5;
+            self.settle_rows(area);
+        }
+    }
     pub(in crate::studio) fn look_now(&self) -> Look {
         Look {
             start: self.start,
