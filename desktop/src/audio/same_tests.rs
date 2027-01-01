@@ -56,6 +56,7 @@ fn share(part: usize, of: usize, hear: &mut dyn FnMut(&str, &[f32])) -> Result<(
     let kept = sound::checks::kept::all();
     let kept = kept.chain(sound::checks::spaces::all());
     let kept = kept.chain(instruments::before_tests::all());
+    let kept = kept.chain(modular::tests::compat::all());
     for (name, play) in kept.chain(instruments::kept_tests::all()) {
         if mine() {
             hear(&name, &play());

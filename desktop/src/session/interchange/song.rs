@@ -404,6 +404,9 @@ pub struct Exact {
     pub stems: Box<stems::Shared>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stretching: Option<Mode>,
+    /// The rate that it plays at, if that is not the usual one.
+    #[serde(default, skip_serializing_if = "crate::session::is_file")]
+    pub rate: Rate,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -443,6 +446,7 @@ impl Exact {
             strands,
             stems,
             stretching,
+            chosen,
             // Only parts of projects have these.
             outside: _,
         } = s;
@@ -463,6 +467,7 @@ impl Exact {
             strands: strands.clone(),
             stems: stems.clone(),
             stretching: *stretching,
+            rate: *chosen,
             ..Self::default()
         }
     }
@@ -1028,6 +1033,7 @@ impl Builder<'_> {
                 s.tonal.clone_from(&x.tonal);
             }
             s.stretching = x.stretching;
+            s.chosen = x.rate;
             if x.strands.valid() {
                 s.strands.clone_from(&x.strands);
             }

@@ -46,7 +46,7 @@ pub(super) fn straightened(tick: f64, swing: u8) -> f64 {
 }
 impl<'a> Path<'a> {
     pub fn of(seq: &Sequence, swing: u8, c: &'a Clip) -> Self {
-        let axis = Axis::of(seq.bpm, c.flow.as_ref());
+        let axis = Axis::on(seq.bpm, c);
         let place = |tick: u32| swung(tick as f64, swing);
         let turn = c.repeat().and_then(|r| {
             let start = seq.phrase(c.notes.as_ref()?.phrase)?.start() + r.from;
@@ -148,8 +148,8 @@ impl<'a> Path<'a> {
                 other => other.clone(),
             };
             let axis = Axis {
-                scale: self.axis.scale,
                 flow: flow.as_ref(),
+                ..self.axis
             };
             let start = c.start + at - c.offset;
             let from = match (&flow, run.round) {
@@ -233,6 +233,9 @@ impl Track {
     }
     /// The same. `named` keeps on every stretch what its clip is called.
     pub(in crate::session) fn laid_out(&self, named: bool) -> Cow<'_, [Clip]> {
+        if let (Some(all), false) = (&self.laid, named) {
+            return Cow::Borrowed(all);
+        }
         let clips = &self.lane.clips;
         let plain = |c: &Clip| c.repeat().is_none() && c.reel.is_none();
         let Some(seq) = self

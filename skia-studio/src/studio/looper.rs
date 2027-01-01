@@ -101,7 +101,7 @@ impl Take {
 /// When the notes of a launched clip sound.
 fn timing(s: &Session, t: &Track, clip: &Region, (from, spot): (u64, Spot)) -> Result<Timing> {
     let bpm = t.sequence()?.bpm;
-    let lean = s.lean(t, clip).map(|g| g.on(from, spot));
+    let lean = s.lean(t, clip).map(|g| g.on(from, spot, session::rate::Grid::default()));
     Ok(Timing::new(bpm, t.lane.swing, lean, s.rate))
 }
 /// Swing and groove delay offbeats when notes are played. Move recorded ones

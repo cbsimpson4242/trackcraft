@@ -655,6 +655,7 @@ mod tests {
             song: Song::default(),
             pass: 0,
             spot: Default::default(),
+            grid: Grid::default(),
         }
     }
     /// Everything a plan says, asked for in steps of so many frames.

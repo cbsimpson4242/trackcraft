@@ -70,7 +70,7 @@ impl Track {
     /// Move the ends of a clip to other ticks of its source. Its content stays
     /// where it is on the timeline.
     fn recut(&self, c: &Clip, seq: &Sequence, first: f64, last: f64) -> Result<Clip> {
-        let axis = Axis::of(seq.bpm, c.flow.as_ref());
+        let axis = Axis::on(seq.bpm, c);
         ensure!(last > first, "Nothing would be left of this clip");
         let offset = match first == axis.whole(c.offset, self.lane.swing) {
             true => c.offset,
@@ -211,7 +211,7 @@ impl Session {
             return Ok(());
         }
         let place = |tick: u32| swung((phrase.start() + tick.min(phrase.ticks())) as f64, swing);
-        let axis = Axis::of(seq.bpm, c.flow.as_ref());
+        let axis = Axis::on(seq.bpm, c);
         let first = axis.whole(c.offset, swing);
         let last = axis.whole(c.offset + c.len, swing);
         let mut new = c.clone();
@@ -302,14 +302,14 @@ impl Session {
                 r.len = r.len.min(p.ticks() - r.from);
                 continue;
             }
-            let axis = Axis::of(seq.bpm, c.flow.as_ref());
+            let axis = Axis::on(seq.bpm, c);
             let first = axis.whole(c.offset, swing);
             let end = p.end() as f64;
             if first >= end {
                 // It showed nothing but those. It stays, with the last bar.
                 *c = c.shifted((end - BAR as f64 - first) as i64, seq.bpm, swing);
             }
-            let axis = Axis::of(seq.bpm, c.flow.as_ref());
+            let axis = Axis::on(seq.bpm, c);
             c.len = c.len.min(axis.frame(end).saturating_sub(c.offset)).max(1);
         }
         t.retape(seq)
@@ -456,7 +456,7 @@ impl Session {
                     r.len = end.saturating_sub(r.from);
                     ensure!(r.len >= LEAST, "This loop would be too short");
                 }
-                let axis = Axis::of(seq.bpm, x.flow.as_ref());
+                let axis = Axis::on(seq.bpm, x);
                 let first = axis.whole(x.offset, swing);
                 let last = axis.whole(x.offset + x.len, swing);
                 let (a, b) = (place(first), place(last));
@@ -562,7 +562,7 @@ impl Session {
             // starts in its loop has another round there.
             let mut c = c;
             let swing = t.lane.swing;
-            let axis = Axis::of(seq.bpm, c.flow.as_ref());
+            let axis = Axis::on(seq.bpm, &c);
             let place = |tick: u32| axis.frame(swung(tick as f64, swing)) as i64;
             let (at, first) = (c.offset as i64 + back, axis.whole(c.offset, swing));
             let round =
@@ -734,7 +734,7 @@ impl Session {
             let seq = t.sequence()?;
             let swing = t.lane.swing;
             let p = *seq.phrase(v.phrase).context("Missing notes")?;
-            let axis = Axis::of(seq.bpm, c.flow.as_ref());
+            let axis = Axis::on(seq.bpm, &c);
             let first = axis.whole(c.offset, swing) + by as f64 - p.start() as f64;
             let mut by = by;
             match v.repeat {
@@ -786,7 +786,7 @@ impl Session {
             let seq = t.sequence()?;
             let p = *seq.phrase(v.phrase).context("Missing notes")?;
             let swing = t.lane.swing;
-            let axis = Axis::of(seq.bpm, c.flow.as_ref());
+            let axis = Axis::on(seq.bpm, &c);
             let first = straightened(axis.whole(c.offset, swing), swing);
             let last = match v.repeat {
                 Some(r) => {
@@ -949,7 +949,7 @@ impl Track {
             let Some(p) = phrase.filter(|_| !c.curves.is_empty()) else {
                 return;
             };
-            let axis = Axis::of(seq.bpm, c.flow.as_ref());
+            let axis = Axis::on(seq.bpm, c);
             let place = |tick: u32| axis.frame(swung((p.start() + tick) as f64, swing));
             let (a, b) = (place(from), place(to).max(place(from) + 1) - 1);
             for x in c.curves.iter_mut().filter(|x| !x.points.is_empty()) {

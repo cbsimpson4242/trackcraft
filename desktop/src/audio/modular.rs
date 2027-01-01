@@ -32,8 +32,6 @@ mod engine;
 mod factory;
 pub mod gear;
 mod kinds;
-#[cfg(test)]
-mod legacy;
 pub mod many;
 pub(super) mod part;
 mod remarks;
