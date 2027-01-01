@@ -106,9 +106,9 @@ Cut short | wooden hard beat | So short that only the strike is left
   knobs filter.cutoff Cutoff, filter.resonance Edge, amp_env.attack Attack, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, pitch_env.depth Knock, play.tune Tune
   level -13.2
 Rubber stamp | nasal rough beat | Resonant and snappy
-  filter.cutoff 900, filter.resonance 40, filter.envelope 2, env filter_env 0 90 0 60, lfo1_to.pitch 0, filter.drive 45, env amp_env 0 800 0 300
+  filter.mode 2, filter.cutoff 900, filter.resonance 40, filter.envelope 2, env filter_env 0 90 0 60, lfo1_to.pitch 0, filter.drive 45, env amp_env 0 420 0 90
   knobs filter.cutoff Cutoff, lfo1_to.cutoff Movement, filter.resonance Edge, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, lfo1_to.pitch Wobble
-  level -15.6
+  level 1.7
 Ringing fence | thin metallic arpeggio | The upper half rings longer than the lower
   filter.mode 3, filter.cutoff 1100, filter.envelope -1, filter.resonance 30, env filter_env 0 700 0 500, env amp_env 0 1400 0 700
   knobs amp_env.sustain Sustain, lfo1_to.pitch Wobble, amp_env.attack Attack, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, play.fine Fine tune

@@ -10,6 +10,7 @@
 //! ```
 use super::{measure::*, tests::each, worth::*, *};
 use crate::{audio::modular, session::library::factory::Thing};
+use preset::rack::Voice;
 
 const SUMS: &str = include_str!("sums.txt");
 /// What is kept of each, in seconds.
@@ -25,7 +26,12 @@ pub fn things() -> Vec<Thing> {
 /// through it, the notes that it makes as numbers, or how it moves a tone.
 pub fn piece(thing: Thing) -> Result<Vec<f32>> {
     let content = thing.content()?;
-    let rack = content.rack().context("no devices")?;
+    let mut rack = content.rack().context("no devices")?.clone();
+    // The sound of one pad, in a kit that has nothing else.
+    if let Some((kit, bank)) = rack.pad.take() {
+        rack.voice = Some(Voice::Collected(kit, bank));
+    }
+    let rack = &rack;
     let effect = match thing {
         Thing::Patch(i) => modular::preset_is_effect(i),
         Thing::Sound(i) => all()[i].sort == Sort::Patch(Role::Effect),
@@ -66,7 +72,7 @@ pub fn piece(thing: Thing) -> Result<Vec<f32>> {
     let low = |k: u8| keys(&[k], 100, PIECE * 0.6)[0];
     let notes = match rack.voice {
         // The first pads of a kit, close together.
-        Some(preset::rack::Voice::Collected(ref p, _)) if p.kind == instruments::Kind::Drums => {
+        Some(Voice::Collected(ref p, _)) if p.kind == instruments::Kind::Drums => {
             let strike = |i: usize| Key {
                 at: i as f64 * 0.02,
                 ..low(p.key_of(i))

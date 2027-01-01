@@ -114,7 +114,7 @@ Dust cover | soft wooden song | A small old piano with the lid closed
   mod Timbre | | op2.out 0.17
   knobs to1.from2 Bark, lfo1_to.pitch Wobble, op1_env.decay Decay, op3.out Second, op2_env.decay Length, filter.cutoff Cutoff, op3.ratio Alloy, op1_env.release Release
   level -19.7
-Glass keys | glassy cold layer | Made to lie on top of another keyboard
+Glazed keys | glassy cold layer | Made to lie on top of another keyboard
   op2.ratio 4, to1.from2 13, env op2_env 0 1500 10 400, op4.ratio 11, to1.from4 18, env op4_env 0 400 0 300, op3.ratio 2, op3.out 45, env op3_env 0 2600 0 500, env op1_env 0 2800 0 500
   knobs to1.from2 Bark, to1.from4 Tine, op1_env.decay Decay, op3.out Second, op2_env.decay Length, lfo1_to.pitch Wobble, op3.ratio Alloy, op1_env.release Release
   level -19.5

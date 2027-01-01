@@ -10,7 +10,7 @@ Sleepy climb | slow soft fewer | One note a beat, each leaning into the next
 Rain gauge | fast light more shorter | Quick drops that fall faster and slower
   Arpeggiator | Order Random, Rate 1/32, Gate 25, Octaves 3, Vary velocity 60, Seed 11
   Velocity | Highest 100
-Outside in | clean strange more | From both ends of the chord to its middle
+Ends before the middle | clean strange more | From both ends of the chord to its middle
   Arpeggiator | More orders Outside in, Rate 1/16, Octaves 2
 Trance gate for ten fingers | fast hard more | The whole chord on every sixteenth but one
   Arpeggiator | Order Chord, Rate 1/16, Gate 45
@@ -72,7 +72,7 @@ Diminished corridor | dark strange more | The same step again and again
 == Rhythm
 Knock three times | dry hard more shorter | Each note comes as three
   Repeats | Rate 1/16, Hits 3, Steps 4, Gate 40
-Gallop | fast hard more | One long and two short, for as long as the key is down
+On horseback | fast hard more | One long and two short, for as long as the key is down
   Repeats | Rate 1/16, Hits 3, Steps 4, Rotate 1, Gate 50, Accents Even, Accent count 1, Accent steps 4
 Answer a fifth lower | dark slow more lower | One echo, lower and softer
   Echo | Repeats 1, Time 1/4, Feedback 65, Pitch step -7
@@ -121,7 +121,7 @@ Short of breath | dry hard shorter | Every note is a sixteenth, however long the
   Length | Mode Fixed, Length 1/16
 Nothing ends | slow soft longer | Each note holds until the next one comes
   Length | Mode Legato
-  Velocity | Curve -30, Highest 95
+  Velocity | Fixed 64
 Twice as long | slow warm longer | Runs into what follows
   Length | Mode Scaled, Scale 200
 Only as the key comes up | odd late shorter | Silence while you hold, sound when you let go

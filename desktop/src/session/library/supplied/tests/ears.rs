@@ -113,3 +113,35 @@ fn the_list_for_ears_has_every_sound_once() {
     }
     assert_eq!(here.values().sum::<usize>(), all().len());
 }
+
+/// How many there were and how many there are, for the description of a change.
+#[test]
+#[ignore = "prints a table for people"]
+fn print_the_table() {
+    let mut of: BTreeMap<(String, String), [usize; 2]> = BTreeMap::new();
+    for item in factory::all() {
+        let Origin::Factory(thing) = item.origin else {
+            continue;
+        };
+        if thing.plain() {
+            continue;
+        }
+        let new = is_new(thing);
+        let role = |r: Role| format!("Patch as {r:?}");
+        let sort = match thing {
+            factory::Thing::Sound(i) => match all()[i].sort {
+                Sort::Patch(r) => role(r),
+                _ => sort_of(thing),
+            },
+            _ => sort_of(thing),
+        };
+        for category in [item.about.category.clone(), "all".into()] {
+            let n = of.entry((sort.clone(), category)).or_default();
+            n[0] += usize::from(!new);
+            n[1] += 1;
+        }
+    }
+    for ((sort, category), [old, now]) in of {
+        println!("TABLE {sort} | {category} | {old} | {now}");
+    }
+}

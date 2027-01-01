@@ -766,6 +766,13 @@ fn there_are_enough_of_every_sort_and_in_every_category() {
     for a in AIMS {
         let n = all().iter().filter(|s| s.category == a.category).count();
         assert!(n >= 10, "{}: {n}", a.category);
+        // What plays keys can make something of every category. The drum
+        // instrument plays single strokes.
+        for kind in I::ALL.iter().filter(|k| !matches!(k, I::Drums | I::Drum)) {
+            let mut here = all().iter().filter(|s| s.category == a.category);
+            let found = here.any(|s| s.sort == Sort::Instrument(*kind));
+            assert!(found, "{} for {kind:?}", a.category);
+        }
     }
 }
 fn is_new(t: factory::Thing) -> bool {
@@ -822,7 +829,8 @@ fn each_goes_into_a_project_and_comes_back_to_the_byte() {
 /// word of what is said about it.
 #[test]
 fn the_library_finds_each_by_category_tag_and_a_word_of_its_line() {
-    let items: Vec<Item> = factory::all();
+    let mut items: Vec<Item> = factory::all();
+    items.iter_mut().for_each(Item::settle);
     let c = Arc::new(Catalogue {
         items: items.iter().cloned().map(Arc::new).collect(),
         ..Catalogue::default()

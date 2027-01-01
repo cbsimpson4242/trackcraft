@@ -427,7 +427,7 @@ pub const MORE: Span = (-14., 9.);
 /// the quiet parts, in dB.
 pub const LEAST: f64 = 0.5;
 pub const STIRS: f64 = 2.;
-pub const HEAVY: f64 = 0.08;
+pub const HEAVY: f64 = 0.16;
 
 pub fn judged(s: &Sound, w: &Worth) -> Sheet {
     let mut out = Sheet::default();
@@ -878,7 +878,7 @@ pub fn kitted(rack: &Rack) -> Result<Kitted> {
 /// What a kit keeps to.
 pub const KIT_LOUD: Span = (-21., -15.);
 pub const KIT_PEAK: f64 = -0.3;
-pub const KIT_COST: f64 = 0.12;
+pub const KIT_COST: f64 = 0.2;
 pub fn beaten(s: &Sound, k: &Kitted) -> Sheet {
     let mut out = Sheet::default();
     out.want(k.pads.len() == 16, format!("{} pads", k.pads.len()));

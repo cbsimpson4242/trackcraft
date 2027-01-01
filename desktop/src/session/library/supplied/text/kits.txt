@@ -152,7 +152,7 @@ Under the motorway | roomy dark club | Long tails that run into each other
 Silk and wire | thin precise club | Mostly clicks, and one very low note
   level -5.8
   Kick: Sweep kick, tune -6, Sweep 95, Sweep time 5, Click 60, decay 1.2, Harmonics 15; Snare: Claves, tune 3, Click 95, decay 0.6; Clap: FM rimshot, tune 12, Index 90, decay 0.3; Rim: Wood block, tune 17, decay 0.4; Low tom: Zap, Range 10, tune 5, decay 0.3, Pulse 0; Mid tom: Zap, Range 10, tune 12, decay 0.25, Pulse 0; High tom: Zap, Range 10, tune 19, decay 0.2, Pulse 0; Closed hat: Shaker, Tone 95, Grain 5, decay 0.3; Open hat: Shaker, Tone 95, Grain 5, decay 1.4; Ride: FM closed hat, Ratio 90, decay 1.2, gain -10; Zap: Alloy bell, tune 24, decay 0.1, gain -10
-Foundry | rough loud club | Overdriven until the kick and the room are one thing
+Blast furnace | rough loud club | Overdriven until the kick and the room are one thing
   level -8.4
   Kick: Fold kick, tune 2, Fold 90, Drive 95, Grit 40, decay 1.3; Snare: FM clap, Drive 90, Index 80, Room 90, decay 1.5; Clap: Tone snare, Drive 100, Snap 100, tune -7; Ride: Crash, Strike 80, Wash 100, decay 0.5, gain -10; Closed hat: FM closed hat, Drive 90, Noise 90, Index 90; Open hat: FM open hat, Drive 90, Noise 90, Index 90, decay 0.6; Low noise: Fold kick, tune 10, Grit 100, Fold 100, decay 0.5, gain -7; High noise: FM open hat, tune 12, Drive 80, decay 1.5
   all Drive 20
@@ -190,7 +190,7 @@ Window seat | clean light slow | Small bright sounds for a line that is spoken a
 * Low tom: Low tom; Closed hat: Closed hat; Mid tom: Mid tom; Pedal hat: Closed hat, decay 0.6, Tone 40
 * High tom: High tom; Open hat: Open hat, decay 0.5; Crash: Crash; Ride: Ride
 * Ride cup: Ride, Bell 95, Density 25, decay 0.7; Second kick: Sweep kick, tune 3, decay 0.5, gain -3; Shaker: Shaker; Tambourine: Tambourine
-Double speed | bright tight fast | High snares and ticking rides for a hundred and seventy beats
+Hundred and seventy | bright tight fast | High snares and ticking rides for a hundred and seventy beats
   level -7.5
   Kick: Sweep kick, tune 4, Sweep 70, Click 70, decay 0.45; Snare: Tone snare, tune 8, Snap 80, Snap tone 85, decay 0.55; Ghost snare: Tone snare, tune 7, Snap 90, decay 0.25, gain -12; Ride: Ride, Tone 70, decay 0.6, tune 3; Closed hat: Closed hat, Tone 85, decay 0.7; Crash: Crash, Tone 75, decay 0.6
   all decay 0.8

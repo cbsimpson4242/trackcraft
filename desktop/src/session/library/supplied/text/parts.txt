@@ -179,7 +179,7 @@ Wooden spoon | wooden hard beat | A bowl, a spoon and no soup
   osc.type 1, filter.type 2, tone.poles 3, filter.cutoff 700, filter.resonance 20, filter.envelope 3, env filter_env 0 35 0 40, env amp_env 0 200 0 100, noise.level 10, noise.colour 2
   knobs filter.cutoff Cutoff, filter.resonance Edge, osc.tune Tune, filter_env.decay Length, amp_env.attack Attack, sub.level Depth, amp_env.sustain Sustain, noise.level Noise
   level -4.2
-Slow guitar | warm soft song | Strings that are old and have been played a lot
+Porch guitar | warm soft song | Strings that are old and have been played a lot
   osc.type 2, filter.type 3, filter.cutoff 450, filter.resonance 10, filter.envelope 2.8, env filter_env 0 320 0 200, env amp_env 1 1700 0 300, noise.colour 1, noise.level 4
   level -13.9
 Bent string | nasal metallic beat | Pulled sideways and let go
@@ -269,9 +269,9 @@ Ring pull | metallic hard beat | Opens with a crack
   knobs filter.cutoff Cutoff, filter.resonance Ring, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, noise.level Noise, amp_env.sustain Sustain, amp_env.attack Attack
   level -5.1
 Sand paper | breathy rough beat | One stroke, against the grain
-  osc.level 0, noise.colour 3, noise.level 70, filter.type 4, tone.model 5, filter.cutoff 3500, filter.resonance 20, env filter_env 20 120 0 60, env amp_env 15 170 0 90
+  osc.level 0, noise.colour 3, noise.level 70, filter.type 4, tone.model 5, filter.cutoff 3500, filter.resonance 20, env filter_env 20 120 0 60, env amp_env 30 260 0 160
   knobs filter.cutoff Cutoff, amp_env.attack Attack, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, filter_env.attack Swell, filter_env.sustain Hold
-  level -9.1
+  level -10.3
 == Effect
 * voice.mode 1, env amp_env 2 1000 85 500, amp_env.hold 0, filter.resonance 30
 * wheel filter.cutoff 0.25, filter.drive 0.2

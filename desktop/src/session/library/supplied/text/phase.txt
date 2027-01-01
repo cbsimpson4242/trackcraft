@@ -22,9 +22,9 @@ Quiet floor | soft round song | A sine that only leans a little
   knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Depth, to1.from2 Growl, op2.ratio Colour, lfo1_to.pitch Wobble, op1_env.release Release
   level -11.7
 Pressed steel | rough dirty club | Bent, and bent again by its neighbour
-  op1_bend.bend 80, env bend_env 0 600 60 100, op2.ratio 1, op2.out 50, op2_bend.bend 90, op3.ratio 0.5, op3.out 18, to1.from2 26, op2_bend.bend 70, filter.cutoff 6500, filter.resonance 15
+  op1_bend.bend 80, env bend_env 0 600 60 100, op2.ratio 1, op2.out 50, op2_bend.bend 90, op3.ratio 0.5, op3.out 18, to1.from2 26, op2_bend.bend 70, filter.cutoff 6500, filter.resonance 15, env op1_env 25 700 90 260, env op2_env 25 700 90 260
   knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Depth, to1.from2 Growl, lfo1_to.pitch Wobble, op2.ratio Colour, op1_env.release Release
-  level -14.8
+  level -16.1
 == Lead
 * voice.mode 1, voice.glide 30, env op1_env 4 600 88 140, env op2_env 4 600 88 140, env bend_env 2 700 55 150, lfo1.rate 5.5, lfo1.fade 350
 * wheel lfo1_to.pitch 0.01, op1_bend.bend 0.2
@@ -123,7 +123,7 @@ Ring of plates | metallic rough film | Thin brass, hit at the edge
   op1_bend.shape 7, op1_bend.bend 50, op2.ratio 3.6, op2.out 30, op2_bend.bend 50, to1.from2 20
   knobs to1.from2 Metal, op2.ratio Alloy, op1_bend.bend Strike, lfo1_to.pitch Wobble, op1_env.decay Decay, bend_env.decay Length, filter.cutoff Cutoff, op1_env.release Release
   level -20.5
-Night watch | round metallic film | A deep bell with a slow shine on it
+Watchman's bell | round metallic film | A deep bell with a slow shine on it
   op1_bend.shape 1, op1_bend.bend 25, op2.ratio 2.8, op2.out 30, op2_bend.bend 10, to1.from2 14, env op1_env 0 6500 0 3800, env op2_env 0 4000 0 3000, env bend_env 300 2500 10 1500
   knobs to1.from2 Metal, op2.ratio Alloy, op1_bend.bend Strike, op2.out Second, op1_env.decay Decay, lfo1_to.pitch Wobble, op2_env.decay Length, op1_env.release Release
   level -20.3
