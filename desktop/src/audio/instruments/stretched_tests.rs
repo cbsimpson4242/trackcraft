@@ -6,7 +6,7 @@ use crate::audio::pace;
 use crate::session::{
     create,
     elastic::{Edit, Warp},
-    stretch::{Mode, Progress},
+    stretch::{self, Mode, Progress},
     Session,
 };
 use std::f64::consts::TAU;
@@ -473,6 +473,7 @@ fn what_a_voice_costs() {
         let begun = pace::worked();
         let watch = pace::Watch::start();
         let p = program(&sampler(z), &wave, 120, Rate::FILE);
+        stretch::wait_for_notes(std::time::Duration::from_secs(60));
         let ready = (watch.elapsed(), pace::worked() - begun);
         let mut host = Host::new(p);
         let count = stretched::VOICES as u64 / style.weight() as u64;

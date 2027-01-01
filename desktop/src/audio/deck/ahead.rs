@@ -13,7 +13,11 @@ impl Graph {
     /// Play what is not written yet instead of waiting for it. Made for the
     /// thread that plays; whatever exports reads without this and waits.
     pub(in crate::audio) fn play_live(&mut self, haste: &Haste) -> Result<()> {
-        self.sources.iter_mut().try_for_each(|s| s.play_live(haste))
+        self.sources
+            .iter_mut()
+            .try_for_each(|s| s.play_live(haste))?;
+        crate::session::stretch::warm();
+        Ok(())
     }
 }
 impl Source {

@@ -9,8 +9,9 @@
 //! has the part that it lies in written first, or, as the engine does, makes
 //! the frames as it goes (`play.rs`). The same machines do both, so nobody can
 //! tell from the samples which way they came.
-use super::{super::media::Slot, *};
+use super::{super::media::Slot, voice::Kit, *};
 use std::{
+    collections::VecDeque,
     sync::{
         atomic::{AtomicU8, Ordering},
         Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak,
@@ -263,6 +264,9 @@ struct Pool {
 #[derive(Default)]
 struct List {
     all: Vec<Weak<Fresh>>,
+    /// Recordings of instruments whose notes get their beginnings, which waits
+    /// for everything else.
+    kits: VecDeque<Weak<Kit>>,
     threads: usize,
     /// Nobody takes anything while this is above zero.
     held: usize,
@@ -285,6 +289,9 @@ pub(super) fn hands() -> usize {
 pub(in crate::session) fn write_later(new: &Arc<Fresh>) {
     let mut list = lock(&pool().list);
     list.all.push(Arc::downgrade(new));
+    hire(&mut list);
+}
+fn hire(list: &mut List) {
     while list.threads < hands() {
         let made = std::thread::Builder::new()
             .name(format!("stretch {}", list.threads))
@@ -296,7 +303,47 @@ pub(in crate::session) fn write_later(new: &Arc<Fresh>) {
     }
     pool().bell.notify_all();
 }
+/// How long a song waits for the notes of its instruments before it starts.
+const PATIENCE: Duration = Duration::from_millis(300);
+/// Make ready what notes begin with in every stretched instrument that plays
+/// now. That is most often done before this returns, and else goes on behind it.
+pub(crate) fn warm() {
+    wait_for_notes(PATIENCE);
+}
+pub(crate) fn wait_for_notes(most: Duration) {
+    let new = voice::cold();
+    if new.is_empty() {
+        return;
+    }
+    let mut list = lock(&pool().list);
+    list.kits.extend(new.iter().map(Arc::downgrade));
+    hire(&mut list);
+    if list.held > 0 {
+        return;
+    }
+    let busy = |_: &mut List| !new.iter().all(|k| k.has_heads());
+    let done = pool().told.wait_timeout_while(list, most, busy);
+    drop(done);
+}
 impl List {
+    /// The next notes to be made ready, a few for each recording in turn.
+    fn notes(&mut self) -> Option<(Arc<Kit>, std::ops::Range<usize>)> {
+        if self.held > 0 {
+            return None;
+        }
+        loop {
+            let Some(kit) = self.kits.pop_front()?.upgrade() else {
+                continue;
+            };
+            if let Some((which, more)) = kit.claim() {
+                if more {
+                    self.kits.push_back(Arc::downgrade(&kit));
+                }
+                return Some((kit, which));
+            }
+            pool().told.notify_all();
+        }
+    }
     /// What is heard soonest and not written yet.
     fn next(&mut self) -> Option<(Arc<Fresh>, usize)> {
         if self.held > 0 {
@@ -349,12 +396,20 @@ fn write() {
             continue;
         }
         drop(own.take());
+        if let Some((kit, which)) = list.notes() {
+            drop(list);
+            kit.make_heads(which);
+            drop(kit);
+            list = lock(&pool.list);
+            pool.told.notify_all();
+            continue;
+        }
         let (again, late) = pool
             .bell
             .wait_timeout(list, Duration::from_secs(5))
             .unwrap_or_else(|e| e.into_inner());
         list = again;
-        if late.timed_out() && list.all.is_empty() {
+        if late.timed_out() && list.all.is_empty() && list.kits.is_empty() {
             list.threads -= 1;
             return;
         }

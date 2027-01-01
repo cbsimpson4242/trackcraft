@@ -39,7 +39,8 @@ pub use curved::{curve_of, set_curve, valid_curves, Curved, Curves};
 pub use cyclic::Loop;
 pub use hits::{After, Cutting};
 #[cfg(test)]
-pub(crate) use live::Hold;
+pub(crate) use live::{wait_for_notes, Hold};
+pub(crate) use live::warm;
 pub use live::{strained, yield_to_others, Haste};
 use steps::Press;
 pub(super) use steps::Score;

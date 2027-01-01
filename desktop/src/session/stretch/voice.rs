@@ -20,9 +20,11 @@ use super::{
 };
 use std::sync::{Mutex, Weak};
 
+mod heads;
 #[cfg(test)]
 #[path = "voice_tests.rs"]
 mod tests;
+use heads::Heads;
 
 /// A recording in memory as an instrument plays it: turned round, or with its
 /// loop written out one round after the other.
@@ -169,21 +171,22 @@ pub(crate) struct Kit {
     region: (u64, u64),
     /// By speed, and then by pitch.
     tunes: Vec<Tune>,
-    /// What each of them begins with, where a note could not wait for it.
-    heads: Vec<Vec<f32>>,
+    heads: Heads,
     /// What a machine needs that plays them.
     room: Room,
+    /// Bytes of all but the heads.
+    size: usize,
 }
 /// The kits that there are. Those that were asked for last stay a while after
 /// nothing plays them any more: a song that is stopped and played again, or
 /// written to a file, would have to wait for all of them otherwise.
 struct Shelf {
     all: Vec<(Vec<i64>, Spec, Weak<Kit>)>,
-    /// With their size, the last one at the end.
-    last: Vec<(usize, Arc<Kit>)>,
+    /// The last one at the end.
+    last: Vec<Arc<Kit>>,
 }
 /// Bytes of kits that nothing may be playing.
-const SHELF: usize = 128 << 20;
+const SHELF: usize = 64 << 20;
 static KITS: Mutex<Shelf> = Mutex::new(Shelf {
     all: vec![],
     last: vec![],
@@ -195,18 +198,28 @@ impl Shelf {
         all.find_map(|k| k.2.upgrade())
     }
     /// Keep it in front of the others, and give back what has no room.
-    fn keep(&mut self, kit: &Arc<Kit>, most: usize) -> Vec<(usize, Arc<Kit>)> {
-        self.last.retain(|k| !Arc::ptr_eq(&k.1, kit));
-        self.last.push((kit.size(), kit.clone()));
+    fn keep(&mut self, kit: &Arc<Kit>, most: usize) -> Vec<Arc<Kit>> {
+        self.last.retain(|k| !Arc::ptr_eq(k, kit));
+        self.last.push(kit.clone());
         let mut room = most;
-        let fits = |k: &&(usize, Arc<Kit>)| {
-            let some = k.0 <= room;
-            room = room.saturating_sub(k.0);
+        let fits = |k: &&Arc<Kit>| {
+            let size = k.size();
+            let some = size <= room;
+            room = room.saturating_sub(size);
             some
         };
         let stay = self.last.iter().rev().take_while(fits).count();
         self.last.drain(..self.last.len() - stay).collect()
     }
+}
+
+/// Those that something plays and that have no beginnings yet.
+pub(super) fn cold() -> Vec<Arc<Kit>> {
+    let shelf = KITS.lock().unwrap_or_else(|e| e.into_inner());
+    let all = shelf.all.iter().filter_map(|k| k.2.upgrade());
+    // The shelf has one, and this another.
+    let played = all.filter(|k| Arc::strong_count(k) > 2);
+    played.filter(|k| k.wants_heads()).collect()
 }
 
 impl Kit {
@@ -219,7 +232,7 @@ impl Kit {
         let kit = match there {
             Some(kit) => kit,
             None => {
-                let kit = Arc::new(Self::new(ground, spec)?.begun()?);
+                let kit = Arc::new(Self::new(ground, spec)?);
                 let weak = Arc::downgrade(&kit);
                 lock().all.push((key, kit.spec.clone(), weak));
                 kit
@@ -232,10 +245,7 @@ impl Kit {
     }
     /// About the memory that it takes, with its recording.
     fn size(&self) -> usize {
-        let parts: usize = self.scores().map(|s| s.parts.len()).sum();
-        let heads: usize = self.heads.iter().map(Vec::len).sum();
-        let tunes = self.tunes.len() * size_of::<Tune>() + parts * size_of::<Part>();
-        self.ground.size() + tunes + heads * size_of::<f32>()
+        self.size + self.heads.bytes()
     }
     fn new(ground: Arc<dyn Ground>, mut spec: Spec) -> Result<Self> {
         let (a, b) = spec.way;
@@ -300,71 +310,22 @@ impl Kit {
         tunes.sort_by_key(|t| t.0);
         let tunes: Vec<Tune> = tunes.into_iter().map(|t| t.1).collect();
         let legs = tunes.iter().flatten().flatten();
-        let room = Room::of(legs.map(|l| &l.score));
+        let room = Room::of(legs.clone().map(|l| &l.score));
+        let parts: usize = legs.map(|l| l.score.parts.len()).sum();
+        let size = ground.size() + count * size_of::<Tune>() + parts * size_of::<Part>();
         Ok(Self {
             ground,
+            heads: Heads::new(&spec),
             spec,
             region: (a, if round.is_some() { u64::MAX / 4 } else { b }),
             tunes,
-            heads: vec![],
             room,
+            size,
         })
-    }
-    /// Make what the tunes begin with. In Stretch a machine works out most of a
-    /// part before the first frame that is not the source itself, and a chord
-    /// would want all of that at once.
-    fn begun(mut self) -> Result<Self> {
-        let count = self.tunes.len();
-        if self.spec.style.mode != Mode::Stretch || count > HEADS {
-            return Ok(self);
-        }
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let work = || -> Result<Vec<(usize, Vec<f32>)>> {
-            let (mut own, mut machine) = (vec![], Machine::new(&self.room));
-            let mut raw = Out::new(CHUNK);
-            loop {
-                let i = next.fetch_add(1, Relaxed);
-                let Some(tune) = self.tunes.get(i) else {
-                    return Ok(own);
-                };
-                let leg = tune[WAY].as_ref().context("Missing leg")?;
-                let most = (leg.len() as usize - 1).min(AHEAD) * 2;
-                let (mut out, mut part) = (Vec::with_capacity(most), 0);
-                let mut feed = Feed::over(&*self.ground, false, self.region);
-                while out.len() < most {
-                    raw.clear();
-                    machine.begin(&leg.score, part, 0)?;
-                    let long = (leg.at[part + 1] - leg.at[part]) as usize * 2;
-                    let end = (out.len() + long).min(most);
-                    while out.len() < end {
-                        machine.step(&leg.score, &mut feed, &mut raw)?;
-                        let n = raw.all().len().min(end - out.len());
-                        out.extend_from_slice(&raw.all()[..n]);
-                        raw.take(n / 2);
-                    }
-                    part += 1;
-                }
-                own.push((i, out));
-            }
-        };
-        let mut all = std::thread::scope(|s| {
-            let others: Vec<_> = (1..hands().min(count)).map(|_| s.spawn(work)).collect();
-            let mut own = work()?;
-            for h in others {
-                own.extend(h.join().ok().context("Stretch worker stopped")??);
-            }
-            Ok::<_, anyhow::Error>(own)
-        })?;
-        all.sort_by_key(|h| h.0);
-        self.heads = all.into_iter().map(|h| h.1).collect();
-        Ok(self)
     }
     /// See `Style::weight`.
     pub fn weight(&self) -> u8 {
         self.spec.style.weight()
-    }
-    fn scores(&self) -> impl Iterator<Item = &Score> {
-        self.tunes.iter().flatten().flatten().map(|l| &l.score)
     }
     /// The pitch that is nearest to one in cents.
     pub fn cents(&self, cents: f32) -> i32 {
@@ -407,8 +368,6 @@ const WINDOW: usize = AHEAD + 3 * CHUNK;
 const PACE: u64 = 128;
 /// Steps that are not worth to be spread.
 const FEW: u64 = 2;
-/// Most pitches and speeds of one recording whose beginnings are kept.
-const HEADS: usize = 512;
 /// What is made now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Spot {
@@ -515,7 +474,7 @@ impl Player {
         if let Some(leg) = self.leg() {
             let mut at = (leg.len() as f64 * late.clamp(0., 1.) as f64) as u64;
             let head = kit.heads.get(speed * kit.spec.cents.len() + pitch);
-            let head = head.filter(|_| at == 0).map_or(&[][..], |h| h);
+            let head = head.filter(|_| at == 0).unwrap_or_default();
             at += head.len() as u64 / 2;
             let part = leg.part(at);
             let from = at - leg.at[part];
