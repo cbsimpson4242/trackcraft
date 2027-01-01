@@ -1,0 +1,1193 @@
+# A list for ears
+
+Nobody has listened to any of these sounds yet. Each one was made to a written
+aim, and its settings were found by measuring what it gives. That holds its
+loudness, its pitch, its times and its weight, and that two of a kind are not the
+same. It does not tell whether a sound is a good one.
+
+One line for each sound: what it is meant to be, what was measured, and what is
+least certain about it. Those that come closest to a limit, those that are most
+like another one, and those that are named after something that is blown, bowed,
+sung or struck stand first. The number behind "next to" is the distance, where 1
+is the least that is allowed. "Touched" is what the wheel, pressure and the slide
+of a finger change, in dB, and a word in brackets is a control and what a quarter
+turn of it changes. `write_the_list_for_ears` in
+`desktop/src/session/library/supplied/tests/ears.rs` writes this file again.
+
+- **Short bow** (Polysynth, Strings): Quick strokes that stop when the key does. -23.0 LUFS, rises in 10 ms, -8 dB a second later, weight at 651 Hz; close to its limit: rise 10, and no measure tells whether it is like its name.
+- **Short strokes** (Wavetable, Strings): Detached, for a marching figure. -23.0 LUFS, rises in 10 ms, -5 dB a second later, weight at 602 Hz; close to its limit: rise 10, and no measure tells whether it is like its name.
+- **Marching bows** (Parts synth, Strings): Down, down, down, up. -23.0 LUFS, rises in 10 ms, -7 dB a second later, weight at 466 Hz; close to its limit: rise 10, and no measure tells whether it is like its name.
+- **Quick bow** (Multi sampler, Strings): Short strokes. -23.0 LUFS, rises in 10 ms, -7 dB a second later, weight at 289 Hz; close to its limit: rise 10, and no measure tells whether it is like its name.
+- **Trumpet stop** (Organ, Brass): The pipes that stand out at the front. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 777 Hz; next to Lips and a tube (1.0), and no measure tells whether it is like its name.
+- **Lips and a tube** (Patch, Brass): The loudness of a note decides its colour. -23.0 LUFS, rises in 10 ms, -2 dB a second later, weight at 696 Hz; next to Trumpet stop (1.0), and no measure tells whether it is like its name.
+- **Sixteen chairs** (Patch, Strings): A section, where nobody begins at the same moment. -23.0 LUFS, rises in 260 ms, -5 dB a second later, weight at 987 Hz; close to its limit: touched [0.0, 1.5, 0.0], and no measure tells whether it is like its name.
+- **Long tuba** (Wavetable, Brass): Takes its time and a lot of air. -23.0 LUFS, rises in 60 ms, -3 dB a second later, weight at 205 Hz; close to its limit: weight 205, and no measure tells whether it is like its name.
+- **Hoarse reed** (Multi sampler, Reed): The same mouth, shouting. -23.0 LUFS, rises in 20 ms, -1 dB a second later, weight at 308 Hz; close to its limit: weight 308, and no measure tells whether it is like its name.
+- **Any reed** (Multi sampler, Reed): A narrow mouth in front of the sample. -23.0 LUFS, rises in 20 ms, -3 dB a second later, weight at 309 Hz; close to its limit: weight 309, and no measure tells whether it is like its name.
+- **Section A** (Wavetable, Brass): Three horns in a tight line. -23.0 LUFS, rises in 20 ms, -3 dB a second later, weight at 554 Hz; close to its limit: touched [2.0, 1.6, 0.1], and no measure tells whether it is like its name.
+- **Electric parlour** (Wavetable, Keys): Tines under felt. -23.0 LUFS, rises in 0 ms, -16 dB a second later, weight at 340 Hz; next to Glazed keys (1.1), and no measure tells whether it is like its name.
+- **Glazed keys** (FM synth, Keys): Made to lie on top of another keyboard. -23.0 LUFS, rises in 0 ms, -16 dB a second later, weight at 374 Hz; next to Electric parlour (1.1), and no measure tells whether it is like its name.
+- **Blue corner** (Parts synth, Reed): A tenor with a cold. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 310 Hz; close to its limit: weight 310, and no measure tells whether it is like its name.
+- **Stage tines** (FM synth, Keys): A tine and a bar, struck softly or hard. -23.0 LUFS, rises in 0 ms, -23 dB a second later, weight at 279 Hz; close to its limit: touched [2.5, 0.4, 1.6], and no measure tells whether it is like its name.
+- **Section with a mute** (Patch, Brass): The hand in front of the bell opens and closes. -23.0 LUFS, rises in 10 ms, -3 dB a second later, weight at 840 Hz; close to its limit: [Hand] turned 1.1, and no measure tells whether it is like its name.
+- **Smoke break** (Polysynth, Reed): A breathy horn in a small club, a little torn. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 597 Hz; next to Goose step (1.1), and no measure tells whether it is like its name.
+- **Goose step** (Phase synth, Reed): A narrow pulse with opinions. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 555 Hz; next to Smoke break (1.1), and no measure tells whether it is like its name.
+- **Receipt** (Polysynth, Keys): Short square keys for quick figures. -23.0 LUFS, rises in 0 ms, -11 dB a second later, weight at 550 Hz; next to Post office (1.2), and no measure tells whether it is like its name.
+- **Post office** (Parts synth, Keys): Square keys, stamped one after another. -23.0 LUFS, rises in 0 ms, -10 dB a second later, weight at 455 Hz; next to Receipt (1.2), and no measure tells whether it is like its name.
+- **Liquorice stick** (FM synth, Reed): Only odd partials, smooth over the whole range. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 439 Hz; next to Cork and cane (1.2), and no measure tells whether it is like its name.
+- **Cork and cane** (Parts synth, Reed): Dark wood, warmed up. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 390 Hz; next to Liquorice stick (1.2), and no measure tells whether it is like its name.
+- **Clarinet stop** (Organ, Reed): Odd harmonics only. -23.0 LUFS, rises in 10 ms, -0 dB a second later, weight at 619 Hz; next to Liquorice stick (1.2), and no measure tells whether it is like its name.
+- **Town band** (Polysynth, Brass): Several horns that come in together and a little late. -23.0 LUFS, rises in 20 ms, -1 dB a second later, weight at 489 Hz; next to Section A (1.2), and no measure tells whether it is like its name.
+- **Any whisper** (Multi sampler, Choir): The vowel of somebody who is not there. -23.0 LUFS, rises in 220 ms, -8 dB a second later, weight at 1349 Hz; close to its limit: fall -7.6, and no measure tells whether it is like its name.
+- **Low cloud** (FM synth, Brass): Tubas that take their time. -23.0 LUFS, rises in 30 ms, -1 dB a second later, weight at 220 Hz; close to its limit: weight 220, and no measure tells whether it is like its name.
+- **Evensong** (Wavetable, Choir): A choir that has sung this for two hundred years. -23.0 LUFS, rises in 90 ms, -6 dB a second later, weight at 955 Hz; close to its limit: touched [9.2, 0.8, 1.7], and no measure tells whether it is like its name.
+- **Lamp light** (Polysynth, Keys): Sines and triangles that ring for three seconds. -23.0 LUFS, rises in 0 ms, -11 dB a second later, weight at 330 Hz; next to Rented room (1.3), and no measure tells whether it is like its name.
+- **Rented room** (Parts synth, Keys): Quiet keys with thin walls. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 369 Hz; next to Lamp light (1.3), and no measure tells whether it is like its name.
+- **Stab memory** (Parts synth, Keys): A chord that was played once and kept. -23.0 LUFS, rises in 0 ms, -26 dB a second later, weight at 429 Hz; close to its limit: cents0 13, and no measure tells whether it is like its name.
+- **Glass harp** (FM synth, Bell): Rubbed rather than struck. -23.0 LUFS, rises in 30 ms, -6 dB a second later, weight at 719 Hz; close to its limit: rise 30.
+- **Sunday morning** (Organ, Organ): The first three bars, a slow speaker and nothing else. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 242 Hz; close to its limit: end 10.
+- **Corner table** (Organ, Organ): Two bars and a struck third, for a small trio. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 223 Hz; close to its limit: end 10.
+- **Full house** (Organ, Organ): Everything pulled out, the speaker at full speed. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 543 Hz; close to its limit: end 10.
+- **Smoke ring** (Organ, Organ): Low bars through a speaker that is turned up too far. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 218 Hz; close to its limit: end 10.
+- **Whistle stop** (Organ, Organ): Top and bottom with a hole between them. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 458 Hz; close to its limit: end 10.
+- **Sharp suit** (Organ, Organ): A short organ with a loud click. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 216 Hz; close to its limit: end 10.
+- **Ferris wheel** (Organ, Organ): Trembles and turns over the fairground. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 571 Hz; close to its limit: end 10.
+- **Soap opera** (Organ, Organ): Trembling hands over a quiet registration. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 317 Hz; close to its limit: end 10.
+- **Green room** (Organ, Organ): One bar only. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 279 Hz; close to its limit: end 10.
+- **Gravel road** (Organ, Organ): The same organ after twenty years in a van. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 304 Hz; close to its limit: end 10.
+- **Third floor** (Organ, Organ): Fifths and nothing in between. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 531 Hz; close to its limit: end 10.
+- **Silver spoon** (Organ, Organ): Only the small bars. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 1217 Hz; close to its limit: end 10.
+- **Key click** (Organ, Percussion): The contact of the key and almost nothing else. -34.8 LUFS, rises in 0 ms, -60 dB a second later, weight at 847 Hz; close to its limit: ring 20.
+- **Closed for lunch** (Drum voice, Percussion): A dry closed hat. -33.1 LUFS, rises in 0 ms, -60 dB a second later, weight at 8070 Hz; close to its limit: ring 20.
+- **Pocket hats** (Drum voice, Percussion): A small closed hat out of two sines. -27.3 LUFS, rises in 0 ms, -60 dB a second later, weight at 7184 Hz; close to its limit: ring 20.
+- **Doubled by hand** (Delay+): So close that it counts as one. -2.5 LU, changes 2.4 dB, width +3.0 dB, rings 0.03 s; close to its limit: echoes 1.00.
+- **Two notes at odds** (Patch, Lead): A ring modulator whose second note follows at a fixed ratio. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 1022 Hz; close to its limit: own2 0.50.
+- **More stick** (Transient): The stroke and not the drum. +0.7 LU, changes 3.7 dB, width -2.4 dB, rings 0.00 s; next to Dry as a box (1.0).
+- **Dry as a box** (Transient): Shorter without a gate. +1.1 LU, changes 5.5 dB, width -3.0 dB, rings 0.00 s; next to More stick (1.0).
+- **Kite string** (Parts synth, Lead): High-passed until only the line is left. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 3036 Hz; close to its limit: [Length] turned 1.0.
+- **Low folded bass** (Drum voice, Bass): The folded kick on the keys. -24.5 LUFS, rises in 0 ms, -12 dB a second later, weight at 51 Hz; close to its limit: loud -24.5.
+- **Fairground find** (Multi sampler, Organ): Trembles all the time. -23.0 LUFS, rises in 0 ms, -8 dB a second later, weight at 918 Hz; close to its limit: fall -8.0.
+- **Duck pond** (Polysynth, Reed): A double reed that talks through its nose. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 1165 Hz; next to Shawm (1.3), and no measure tells whether it is like its name.
+- **Shawm** (FM synth, Reed): Loud, narrow and made for outdoors. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 1226 Hz; next to Duck pond (1.3), and no measure tells whether it is like its name.
+- **Broken machinery** (Kit): The same jobs, done by something that is about to fail. -18.0 LUFS, weight at 1096 Hz, pads ring 572 ms; close to its limit: dark 1096.
+- **Living room** (Kit): A small set with towels on the drums, played by somebody who has neighbours. -18.0 LUFS, weight at 1183 Hz, pads ring 172 ms; next to Brushed evening (1.0).
+- **Brushed evening** (Kit): Low tuning, long cymbals, and hardly a hard edge anywhere. -18.0 LUFS, weight at 1253 Hz, pads ring 292 ms; next to Living room (1.0).
+- **Turns with the bar** (Patch among the effects): The stereo picture goes round once in two beats. -1.6 LU, changes 2.2 dB, width +6.0 dB, rings 0.00 s; close to its limit: moving 0.51.
+- **Cellos in fog** (Parts synth, Strings): Low strings, far off. -23.0 LUFS, rises in 80 ms, -5 dB a second later, weight at 229 Hz; close to its limit: weight 229, and no measure tells whether it is like its name.
+- **Sizzle** (Drum voice, Percussion): Open, bright and full of air. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 8880 Hz; close to its limit: weight 8880.
+- **Temple steps** (Kit): Large blocks and a gong, with time in between. -18.0 LUFS, weight at 609 Hz, pads ring 457 ms; close to its limit: roomy 457.
+- **Gut string** (FM synth, Pluck): A short soft string under the finger. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 311 Hz; close to its limit: [Second] turned 1.0.
+- **Close the door behind it** (Gate): Drums without the room between them. -0.0 LU, changes 0.0 dB, width +0.0 dB, rings 0.00 s; next to Only hum goes (1.0).
+- **Only hum goes** (Gate): Opens softly and never shuts quite, so nobody hears it work. -0.0 LU, changes 0.1 dB, width +0.2 dB, rings 0.00 s; next to Close the door behind it (1.0).
+- **Night shift** (Wavetable, Bass): A saw that leans over and back again. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 64 Hz; close to its limit: touched [5.5, 0.7, 1.5].
+- **Saturday piano** (Kit): Made for a loud piano and a louder singer. -18.0 LUFS, weight at 1226 Hz, pads ring 213 ms; close to its limit: bright 1226.
+- **Rehearsal at ten** (Kit): A basement, a borrowed set, and the snare wires are loose. -18.0 LUFS, weight at 1218 Hz, pads ring 460 ms; close to its limit: roomy 460.
+- **Kick with a neck** (Broad EQ): Lifts and cuts at the same place, which makes it firm. -1.9 LU, changes 1.6 dB, width -0.8 dB, rings 0.00 s; close to its limit: fuller 0.53.
+- **Any voice** (Multi sampler, Choir): Makes something like an open vowel out of a tone. -23.0 LUFS, rises in 130 ms, -7 dB a second later, weight at 655 Hz; close to its limit: fall -7.5, and no measure tells whether it is like its name.
+- **Dark section** (Phase synth, Strings): Low strings with the curtains drawn. -23.0 LUFS, rises in 150 ms, -2 dB a second later, weight at 231 Hz; close to its limit: weight 231, and no measure tells whether it is like its name.
+- **Pinned down** (Comp+): Nothing gets away. -13.8 LU, changes 9.2 dB, width +4.1 dB, rings 0.00 s; close to its limit: louder by -13.8.
+- **Two cliffs** (Patch, Bass): One saw through two filters that open at different speeds. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 72 Hz; close to its limit: touched [0.0, 1.6, 0.0].
+- **Pipe with a valve** (Patch, Organ): The air comes first, and then the pipe speaks. -23.0 LUFS, rises in 10 ms, -0 dB a second later, weight at 691 Hz; close to its limit: [Air] turned 1.0.
+- **Metal shop** (Chain of devices): Nothing leaves the way it came in. -8.1 LU, changes 7.8 dB, width -0.0 dB, rings 0.16 s; close to its limit: tail 0.16.
+- **Four pipes** (FM synth, Organ): Each operator is one pipe, none bends another. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 453 Hz; next to Paper pipes (1.1).
+- **Paper pipes** (Phase synth, Organ): Squares that are almost sines. -23.0 LUFS, rises in 10 ms, -0 dB a second later, weight at 408 Hz; next to Four pipes (1.1).
+- **String evening** (Chorus): The sweep that made cheap keyboards sound like many. -4.9 LU, changes 6.8 dB, width +2.8 dB, rings 0.01 s; next to Thick twelve (1.1).
+- **Thick twelve** (Chorus): As if every string were doubled. -4.5 LU, changes 7.0 dB, width +2.6 dB, rings 0.01 s; next to String evening (1.1).
+- **Sine under the bass** (Pitch osc): A pure tone one octave below what is played. -4.1 LU, changes 6.1 dB, width -2.5 dB, rings 0.00 s; next to Square shadow (1.1).
+- **Square shadow** (Pitch osc): Hard and hollow, just behind the string. -4.6 LU, changes 5.4 dB, width -2.4 dB, rings 0.00 s; next to Sine under the bass (1.1).
+- **Chalk line** (Phase synth, Reed): Low and woody, with very little edge. -23.0 LUFS, rises in 20 ms, -1 dB a second later, weight at 350 Hz; close to its limit: weight 350, and no measure tells whether it is like its name.
+- **Side door** (Chain of devices): The middle leaves and the sides stay. -9.6 LU, changes 8.5 dB, width +13.5 dB, rings 0.01 s; close to its limit: hollow 2.69.
+- **Opens by the bar** (Patch, Pad): A pad that takes four bars to open and begins again with the song. -23.0 LUFS, rises in 150 ms, -4 dB a second later, weight at 530 Hz; close to its limit: cents0 24.
+- **Sharp S, soft hand** (De-esser): Only the hiss, and only when it comes. -0.0 LU, changes 0.6 dB, width +0.0 dB, rings 0.00 s; close to its limit: changes 0.6.
+- **Pressed steel** (Phase synth, Bass): Bent, and bent again by its neighbour. -23.0 LUFS, rises in 10 ms, -2 dB a second later, weight at 92 Hz; close to its limit: [Depth] turned 1.0.
+- **Eighths against dotted** (Dual echo): Left keeps time and right runs ahead. -3.5 LU, changes 4.1 dB, width +7.4 dB, rings 2.25 s; next to Handed over (1.1).
+- **Handed over** (Dual echo): Each side answers the other. -3.5 LU, changes 4.0 dB, width +1.4 dB, rings 2.00 s; next to Eighths against dotted (1.1).
+- **Mid scoop** (Contour): Out with the middle, in eight steps. -0.6 LU, changes 1.5 dB, width +1.0 dB, rings 0.01 s; close to its limit: hollow 2.72.
+- **Blue in C** (Chain of note effects): Bends wrong notes into a blues. 15 notes of 15, 1.34 beats long, velocity 86; next to Majors become minors (1.1).
+- **Majors become minors** (Chain of note effects): Every E turns into an E flat, and so on. 15 notes of 15, 1.34 beats long, velocity 86; next to Blue in C (1.1).
+- **Folding piano** (Wavetable, Keys): A keyboard that folds its tone at the strike. -23.0 LUFS, rises in 0 ms, -24 dB a second later, weight at 369 Hz; close to its limit: touched [7.4, 0.0, 1.9], and no measure tells whether it is like its name.
+- **Steep into the dark** (Contour): Each step is lower than the last. +7.4 LU, changes 5.4 dB, width -3.2 dB, rings 0.01 s; close to its limit: peak -0.0.
+- **Log** (Polysynth, Percussion): A hollow piece of wood, tuned by the key. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 335 Hz; next to Wood chip (1.1).
+- **Wood chip** (FM synth, Percussion): Two small blocks at once. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 295 Hz; next to Log (1.1).
+- **Pedal board** (Organ, Bass): Played with the left foot. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 42 Hz; close to its limit: weight 42.
+- **Chord in the letterbox** (Patch, Rhythm): A chord that is cut into sixteenths, with holes where you draw them. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 881 Hz; close to its limit: touched [0.0, 1.6, 0.0].
+- **Under the motorway** (Kit): Long tails that run into each other. -18.0 LUFS, weight at 825 Hz, pads ring 468 ms; close to its limit: roomy 468.
+- **Sides up** (Stereo): What was wide already gets wider. +0.4 LU, changes 0.8 dB, width +5.0 dB, rings 0.00 s; next to Low end on one leg (1.1).
+- **Low end on one leg** (Stereo): Bass in the middle and the rest untouched. +0.0 LU, changes 0.1 dB, width +0.0 dB, rings 0.00 s; next to Sides up (1.1).
+- **Boxed tom** (FM synth, Percussion): A drum that somebody stuffed with a pillow. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 150 Hz; next to Cardboard tom (1.1).
+- **Cardboard tom** (Phase synth, Percussion): A drum out of a moving box. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 165 Hz; next to Boxed tom (1.1).
+- **Barn door** (Kit): Everything rings, and nobody has closed the doors. -18.0 LUFS, weight at 1384 Hz, pads ring 484 ms; next to Church hall kit (1.1).
+- **Church hall kit** (Kit): Played far away from the listener under a high ceiling. -18.0 LUFS, weight at 1207 Hz, pads ring 483 ms; next to Barn door (1.1).
+- **Deep end** (Kit): The kick of a low ceiling, and shakers that do the work. -18.0 LUFS, weight at 1068 Hz, pads ring 206 ms; next to Saturday piano (1.1).
+- **Harsh middle** (De-esser): Lower than for a voice, and slower. -0.1 LU, changes 1.5 dB, width -0.1 dB, rings 0.00 s; next to Sharp S, soft hand (1.1).
+- **Cellar light** (Wavetable, Pad): Dark, close and even. -23.0 LUFS, rises in 200 ms, -2 dB a second later, weight at 386 Hz; close to its limit: touched [11.1, 1.4, 1.6].
+- **Yes and no** (Wavetable, Choir): The vowel turns over in the middle of the note. -23.0 LUFS, rises in 60 ms, -7 dB a second later, weight at 1203 Hz; close to its limit: fall -7.4, and no measure tells whether it is like its name.
+- **Tube breath** (Saturator): A little hair on the loud words. +1.3 LU, changes 2.0 dB, width +0.4 dB, rings 0.04 s; next to Tape, a good evening (1.1).
+- **Tape, a good evening** (Saturator): Rounds the peaks and thickens the rest. +2.1 LU, changes 2.6 dB, width +0.4 dB, rings 0.00 s; next to Tube breath (1.1).
+- **Office tower** (Phase synth, Bass): A saw that closes again before the next step. -23.0 LUFS, rises in 10 ms, -5 dB a second later, weight at 60 Hz; close to its limit: touched [1.2, 1.6, 4.7].
+- **Mouths of a crowd** (Patch, Choir): Each voice says its own vowel, and changes its mind. -23.0 LUFS, rises in 100 ms, -4 dB a second later, weight at 455 Hz; close to its limit: velocity 3.6, and no measure tells whether it is like its name.
+- **Table leg** (Parts synth, Bass): A short thud with a hollow knock. -23.0 LUFS, rises in 0 ms, -13 dB a second later, weight at 61 Hz; close to its limit: touched [1.1, 1.6, 2.3].
+- **Struck string, two bridges** (Patch, Keys): A string that is heard at both of its ends. -23.1 LUFS, rises in 10 ms, -20 dB a second later, weight at 788 Hz; close to its limit: mono 2.6, and no measure tells whether it is like its name.
+- **Tape crossing itself** (Flanger): The moment when both machines are in step. -3.2 LU, changes 4.6 dB, width +1.6 dB, rings 0.00 s; close to its limit: hollow 2.83.
+- **Swarm below** (Parts synth, Bass): Seven saws underneath, with a sine that keeps them together. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 56 Hz; close to its limit: cents1 14.
+- **Mouth organ** (FM synth, Reed): Breath in, breath out, several reeds at once. -23.0 LUFS, rises in 20 ms, -3 dB a second later, weight at 439 Hz; close to its limit: velocity 3.7, and no measure tells whether it is like its name.
+- **Three rooms in a row** (Patch among the effects): Each band has a room of its own size. -0.1 LU, changes 2.8 dB, width +1.0 dB, rings 2.30 s; close to its limit: fuller 0.57.
+- **Open window** (Kit): Air around every stroke. -18.0 LUFS, weight at 1206 Hz, pads ring 239 ms; next to Sunday league (1.1).
+- **Sunday league** (Kit): Played a little behind, by somebody with heavy sticks. -18.0 LUFS, weight at 1028 Hz, pads ring 217 ms; next to Open window (1.1).
+- **Square clavier** (Phase synth, Keys): Plucked squares with a short release. -23.0 LUFS, rises in 0 ms, -49 dB a second later, weight at 350 Hz; close to its limit: fall -49.3, and no measure tells whether it is like its name.
+- **Old master bus** (Broad EQ): A little of each end. +0.3 LU, changes 1.7 dB, width -1.2 dB, rings 0.00 s; close to its limit: brighter 0.11.
+- **Triplet bounce** (Ping-pong): Three to a beat. -4.2 LU, changes 3.8 dB, width +2.1 dB, rings 1.33 s; next to Starts on the right (1.1).
+- **Starts on the right** (Ping-pong): Answers from the other side, without the bass. -4.1 LU, changes 3.9 dB, width +1.2 dB, rings 2.25 s; next to Triplet bounce (1.1).
+- **Crossed throats** (Wavetable, Choir): Two singers in one body. -23.0 LUFS, rises in 160 ms, -6 dB a second later, weight at 1232 Hz; close to its limit: touched [16.5, 0.8, 1.9], and no measure tells whether it is like its name.
+- **Basement horns** (Phase synth, Brass): Played into a pillow. -23.0 LUFS, rises in 20 ms, -2 dB a second later, weight at 240 Hz; close to its limit: weight 240, and no measure tells whether it is like its name.
+- **Talking plate** (FM synth, Keys): Short chords with a vowel in them. -23.9 LUFS, rises in 0 ms, -22 dB a second later, weight at 377 Hz; close to its limit: loud -23.9, and no measure tells whether it is like its name.
+- **Hot transistors** (Ladder): The input is driven before it is closed. +8.5 LU, changes 10.1 dB, width +1.6 dB, rings 0.00 s; close to its limit: louder by 8.5.
+- **Hundred and seventy** (Kit): High snares and ticking rides for a hundred and seventy beats. -18.0 LUFS, weight at 1277 Hz, pads ring 151 ms; close to its limit: bright 1277.
+- **Thin octave above** (Pitch+): An octave above, thin and exact. -2.9 LU, changes 4.0 dB, width -0.0 dB, rings 0.00 s; close to its limit: brighter 0.12.
+- **Hardly there** (Comp): Two decibels, for the feeling that it belongs together. -1.1 LU, changes 1.3 dB, width -0.0 dB, rings 0.00 s; close to its limit: even -1.16.
+- **Reed keys** (FM synth, Keys): A reed that barks when the hand is heavy. -23.0 LUFS, rises in 0 ms, -25 dB a second later, weight at 352 Hz; next to Dust cover (1.5), and no measure tells whether it is like its name.
+- **Dust cover** (FM synth, Keys): A small old piano with the lid closed. -23.0 LUFS, rises in 0 ms, -26 dB a second later, weight at 275 Hz; next to Reed keys (1.5), and no measure tells whether it is like its name.
+- **Electric piano, late set** (Chain of devices): A little dirt and a slow turn. -2.9 LU, changes 3.6 dB, width +3.6 dB, rings 0.61 s; close to its limit: driven -24.14, and no measure tells whether it is like its name.
+- **Beaten pipes** (Resonator): Drums fall into a row of tubes. -5.4 LU, changes 5.7 dB, width -0.8 dB, rings 0.21 s; next to Bell above the beat (1.2).
+- **Bell above the beat** (Resonator): Every stroke rings a small bell. -5.8 LU, changes 5.9 dB, width +0.9 dB, rings 0.36 s; next to Beaten pipes (1.2).
+- **Double bass pizz** (Polysynth, Pluck): Thumbed low strings that also work an octave up. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 222 Hz; next to Gut string (1.2).
+- **Abacus** (Polysynth, Pluck): One knock per key, nearly without a tail. -25.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 398 Hz; next to Paper clip (1.2).
+- **Paper clip** (Phase synth, Pluck): Bent, let go, gone. -24.2 LUFS, rises in 0 ms, -60 dB a second later, weight at 466 Hz; next to Abacus (1.2).
+- **Bow on the edge** (Patch, Strings): The bow lets go of the string a little earlier each time. -23.0 LUFS, rises in 30 ms, -2 dB a second later, weight at 461 Hz; close to its limit: [Rosin] turned 1.2, and no measure tells whether it is like its name.
+- **Tack board** (Wavetable, Keys): Pins in the hammers. -23.0 LUFS, rises in 0 ms, -46 dB a second later, weight at 418 Hz; next to Square clavier (1.5), and no measure tells whether it is like its name.
+- **Quiet parts come up** (Saturator): Loud and quiet get a curve each. +3.0 LU, changes 3.1 dB, width +0.1 dB, rings 0.00 s; next to Tape, a good evening (1.2).
+- **Six coins for a hat** (Patch, Percussion): Squares that do not fit together, and a length for every velocity. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 8385 Hz; close to its limit: weight 8385.
+- **Wood that answers** (Patch, Percussion): A click in two tuned boxes, one inside the other. -32.4 LUFS, rises in 0 ms, -60 dB a second later, weight at 313 Hz; close to its limit: [Box] turned 1.1.
+- **Pebble** (Wavetable, Pluck): A small smooth thing that falls into water. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 681 Hz; next to Dry twig (1.2).
+- **Dry twig** (Polysynth, Pluck): Short, dry and made for fast patterns. -23.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 611 Hz; next to Pebble (1.2).
+- **Telephone answering machine** (Crusher): Not broken, only old. -0.3 LU, changes 2.2 dB, width -0.5 dB, rings 0.00 s; next to Sand in the gears (1.2).
+- **Sand in the gears** (Crusher): The clock trembles. +0.0 LU, changes 1.8 dB, width +0.2 dB, rings 0.00 s; next to Telephone answering machine (1.2).
+- **Drum shop** (Isolator): More of both ends. +1.0 LU, changes 2.4 dB, width -2.5 dB, rings 0.00 s; close to its limit: fuller 0.59.
+- **Snap on the front** (Comp): Lets the stroke through and pulls down what follows. -2.5 LU, changes 4.6 dB, width -0.4 dB, rings 0.00 s; next to Bass on a rail (1.2).
+- **Bass on a rail** (Comp): Every note as loud as the last. -3.6 LU, changes 4.9 dB, width +0.2 dB, rings 0.00 s; next to Snap on the front (1.2).
+- **As loud as it goes** (Chain of devices): Three bands, a clipper and a wall. +8.4 LU, changes 11.0 dB, width +3.0 dB, rings 0.01 s; close to its limit: louder by 8.4.
+- **Long way down the combs** (Patch, Pad): Breath that is caught in tuned pipes. -23.0 LUFS, rises in 210 ms, -7 dB a second later, weight at 579 Hz; close to its limit: own2 0.44.
+- **Wobble board** (FM synth, Bass): The bend goes round in eighths with the song. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 71 Hz; next to Any floor (1.2).
+- **Any floor** (Multi sampler, Bass): Turns any tone into a plain bass an octave down. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 59 Hz; next to Wobble board (1.2).
+- **Heavy traffic** (Kit): The same street at night, with lorries. -18.0 LUFS, weight at 1015 Hz, pads ring 217 ms; close to its limit: dark 1015.
+- **Saw brass** (Wavetable, Brass): Not one horn among them. -23.0 LUFS, rises in 20 ms, -3 dB a second later, weight at 545 Hz; close to its limit: cents1 15, and no measure tells whether it is like its name.
+- **Cathedral ice** (FM synth, Texture): Freezes slowly and sings while it does. -23.0 LUFS, rises in 620 ms, -2 dB a second later, weight at 372 Hz; close to its limit: touched [4.8, 1.0, 1.7].
+- **Once in two bars** (Chorus): Goes round with the song. -3.8 LU, changes 4.4 dB, width +8.7 dB, rings 0.00 s; close to its limit: moving 0.60.
+- **Two bars of shimmer** (Flanger): A thin shimmer that turns with two bars. -2.9 LU, changes 3.6 dB, width +0.6 dB, rings 0.00 s; close to its limit: moving 0.60.
+- **Hard top** (True peak): Short and audible. +8.4 LU, changes 8.6 dB, width +0.7 dB, rings 0.00 s; close to its limit: louder by 8.4.
+- **Radio tick** (FM synth, Percussion): A click with a colour. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 1774 Hz; close to its limit: velocity 3.3.
+- **Clap of four hands** (Patch, Percussion): Three short bursts and a long one, counted out. -26.1 LUFS, rises in 0 ms, -60 dB a second later, weight at 2596 Hz; close to its limit: mono 2.8.
+- **Formants without a filter** (Patch, Choir): Windows over a phase do what a mouth does. -23.0 LUFS, rises in 80 ms, -6 dB a second later, weight at 794 Hz; close to its limit: velocity 3.8, and no measure tells whether it is like its name.
+- **Funk drawer** (Kit): A drummer who never hits the same thing twice, near the microphone. -18.0 LUFS, weight at 1160 Hz, pads ring 172 ms; next to Sunday league (1.2).
+- **Overblown** (FM synth, Organ): Too much wind, and the pipes begin to growl. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 521 Hz; close to its limit: touched [5.0, 0.7, 1.7].
+- **Slow fanfare** (Parts synth, Brass): For the end of the film, not the beginning. -23.0 LUFS, rises in 40 ms, -2 dB a second later, weight at 246 Hz; close to its limit: weight 246, and no measure tells whether it is like its name.
+- **Big stone church** (Organ, Organ): All the large pipes at once. -23.0 LUFS, rises in 50 ms, -1 dB a second later, weight at 380 Hz; close to its limit: [Eight] turned 1.1.
+- **Backing voices in a row** (Chain of devices): Thin, level and far to both sides. -13.3 LU, changes 12.4 dB, width +7.7 dB, rings 0.85 s; close to its limit: louder by -13.3.
+- **Paper choir** (Parts synth, Choir): More breath than voice. -23.0 LUFS, rises in 180 ms, -5 dB a second later, weight at 412 Hz; close to its limit: own2 0.45, and no measure tells whether it is like its name.
+- **Tin foil** (Drum voice, Percussion): Rods instead of plates. -27.6 LUFS, rises in 0 ms, -60 dB a second later, weight at 8227 Hz; close to its limit: weight 8227.
+- **Mud drain** (Mid EQ): One deep dip at three hundred. -2.8 LU, changes 2.8 dB, width -1.8 dB, rings 0.00 s; close to its limit: hollow 3.06.
+- **Chorus keys** (Phase synth, Keys): Two of them, each a little off. -23.0 LUFS, rises in 0 ms, -12 dB a second later, weight at 293 Hz; close to its limit: velocity 3.8, and no measure tells whether it is like its name.
+- **Basement singers** (FM synth, Choir): Low voices, humming. -23.0 LUFS, rises in 90 ms, -2 dB a second later, weight at 248 Hz; close to its limit: weight 248, and no measure tells whether it is like its name.
+- **Rubber band** (Polysynth, Pluck): Snaps back and twangs. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 530 Hz; next to Abacus (1.2).
+- **Hollow reed** (Polysynth, Reed): Only the odd partials, woody and calm. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 591 Hz; next to Liquorice stick (1.5), and no measure tells whether it is like its name.
+- **Harbour keys** (Polysynth, Keys): Two slightly different keyboards played at once. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 483 Hz; close to its limit: cents1 11, and no measure tells whether it is like its name.
+- **Nine sliders in one table** (Patch, Organ): Registers that the finger pulls out while you play. -22.9 LUFS, rises in 0 ms, -4 dB a second later, weight at 349 Hz; close to its limit: velocity 3.4.
+- **Comb that breathes** (Patch among the effects): The holes in the spectrum open and close with the loudness. -1.1 LU, changes 3.5 dB, width +2.2 dB, rings 0.02 s; close to its limit: hollow 3.10.
+- **Shuffle it** (Chain of note effects): Every second sixteenth comes late. 15 notes of 15, 1.34 beats long, velocity 86; next to Player who sits back (1.2).
+- **Player who sits back** (Chain of note effects): A little late and never twice the same. 15 notes of 15, 1.34 beats long, velocity 84; next to Shuffle it (1.2).
+- **Talking back** (Ladder): The pick opens it, the string lets go. -1.4 LU, changes 9.5 dB, width +2.2 dB, rings 0.01 s; close to its limit: moving 2.49.
+- **Machine clap** (Drum voice, Percussion): Short, sharp and not at all human. -26.7 LUFS, rises in 0 ms, -60 dB a second later, weight at 3380 Hz; close to its limit: loud -26.7.
+- **Monorail** (FM synth, Bass): Even and a little electric, for lines that do not stop. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 69 Hz; next to Square root (1.2).
+- **Square root** (Wavetable, Bass): An opening square above a plain low sine. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 77 Hz; next to Monorail (1.2).
+- **Right side late** (Nudge): Ten milliseconds make one guitar two. -0.0 LU, changes 0.6 dB, width +16.0 dB, rings 0.01 s; next to Left side late (1.2).
+- **Left side late** (Nudge): The same to the other side, far enough to hear an echo. -0.0 LU, changes 1.1 dB, width +15.9 dB, rings 0.02 s; next to Right side late (1.2).
+- **Insects at dusk** (Patch, Texture): Many small oscillators that start and stop by themselves. -23.0 LUFS, rises in 50 ms, -11 dB a second later, weight at 1479 Hz; close to its limit: touched [0.0, 1.8, 1.4].
+- **Soft on the left** (Patch among the effects): Two filters that swing against each other. -0.3 LU, changes 3.2 dB, width +3.2 dB, rings 0.00 s; close to its limit: moving 2.50.
+- **Siren street** (Polysynth, Lead): Seven saws in one key that fill the whole width. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 1908 Hz; close to its limit: touched [4.5, 1.6, 1.8].
+- **Thumb piano** (FM synth, Pluck): Metal tongues on a box, played with both thumbs. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 432 Hz; next to Marimba lane (1.3).
+- **Marimba lane** (FM synth, Pluck): Bars of wood with tubes below. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 288 Hz; next to Thumb piano (1.3).
+- **Steel sheet** (Reverb+): Dense and bright from the first moment. -2.5 LU, changes 2.7 dB, width +3.5 dB, rings 1.19 s; next to Thin air (1.3).
+- **Thin air** (Reverb+): A space with no low end at all. -2.9 LU, changes 3.3 dB, width +1.8 dB, rings 1.41 s; next to Steel sheet (1.3).
+- **Long signal** (FM synth, Lead): Two lines a hair apart that beat against each other. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 672 Hz; close to its limit: touched [5.2, 0.6, 1.8].
+- **Tar road** (Polysynth, Bass): Two heavy saws a little apart, slow and sticky. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 79 Hz; next to Wobble board (1.3).
+- **Opens when struck** (Twin filt): Follows the hand. +0.9 LU, changes 9.6 dB, width +1.2 dB, rings 0.01 s; close to its limit: moving 2.53.
+- **Chamber drums** (Kit): Small, high and open, for a trio that listens. -18.0 LUFS, weight at 1390 Hz, pads ring 264 ms; next to Brushed evening (1.3).
+- **Slow learner** (Pitch osc): Slides to where the tune was. -4.5 LU, changes 6.0 dB, width -1.4 dB, rings 0.00 s; close to its limit: shifted -25.67.
+- **Long service** (Organ, Organ): For holding four bars without anybody noticing. -23.0 LUFS, rises in 20 ms, -3 dB a second later, weight at 271 Hz; close to its limit: cents2 13.
+- **Endless stair** (Phaser): Notches that only go up. -3.2 LU, changes 4.1 dB, width +10.5 dB, rings 0.02 s; close to its limit: moving 0.63.
+- **Warm pencil** (Parts synth, Lead): Drawn with one soft line. -23.0 LUFS, rises in 10 ms, -2 dB a second later, weight at 591 Hz; next to Long signal (1.3).
+- **Divided twice** (Patch, Bass): Square waves one and two octaves below, made by counting. -23.0 LUFS, rises in 0 ms, -11 dB a second later, weight at 121 Hz; close to its limit: touched [0.0, 1.8, 0.0].
+- **Box out of the room** (Emphasis): A broad dip for small rooms. -1.5 LU, changes 2.3 dB, width -2.5 dB, rings 0.00 s; close to its limit: hollow -1.28.
+- **Marching orders** (Kit): High snares and large drums in the open air. -18.0 LUFS, weight at 1422 Hz, pads ring 218 ms; next to Chamber drums (1.3).
+- **Dull the cymbals** (EQ): A shelf for a kit that hisses. -0.0 LU, changes 0.8 dB, width +0.0 dB, rings 0.00 s; close to its limit: changes 0.8.
+- **Cellar door** (Polysynth, Bass): A plain low tone with a soft knock at the front, to lie under everything. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 59 Hz; next to Slap tin (1.3).
+- **Slap tin** (FM synth, Bass): The string hits the fret, then hums. -23.0 LUFS, rises in 0 ms, -8 dB a second later, weight at 66 Hz; next to Cellar door (1.3).
+- **Morning fog** (Polysynth, Pad): Mostly air, with a chord that only shows when it is held. -23.0 LUFS, rises in 710 ms, -0 dB a second later, weight at 366 Hz; close to its limit: velocity 3.4.
+- **Deep well** (FM synth, Bass): Nothing but depth, with a slow swell inside. -23.0 LUFS, rises in 20 ms, -5 dB a second later, weight at 55 Hz; close to its limit: touched [4.3, 0.7, 1.8].
+- **Shoe box** (Parts synth, Percussion): A lid, a box and a flat hand. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 102 Hz; next to Cable kick (1.3).
+- **Cable kick** (Drum voice, Percussion): A kick with a modulated front, closer to a machine than to a drum. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 80 Hz; next to Shoe box (1.3).
+- **Fog horn** (Polysynth, Brass): Low and wide, more felt than heard. -23.0 LUFS, rises in 40 ms, -5 dB a second later, weight at 254 Hz; close to its limit: weight 254, and no measure tells whether it is like its name.
+- **A touch of heat** (Drive): Hardly more than thicker. +3.0 LU, changes 3.5 dB, width +0.4 dB, rings 0.00 s; close to its limit: driven -31.82.
+- **Old church tuning** (Chain of note effects): Thirds that do not beat, in C. 15 notes of 15, 1.34 beats long, velocity 86; next to Pure on C (1.3).
+- **Pure on C** (Chain of note effects): Chords in C stand perfectly still. 15 notes of 15, 1.34 beats long, velocity 86; next to Old church tuning (1.3).
+- **Rough all over** (Clipper): Three bands, all of them over. +8.1 LU, changes 13.4 dB, width +4.2 dB, rings 0.01 s; close to its limit: louder by 8.1.
+- **Horse on stone** (Four-tap): Two close together, then two more. -2.6 LU, changes 4.3 dB, width +2.7 dB, rings 0.50 s; next to Away from you (1.3).
+- **Away from you** (Four-tap): Each one further out and further off. -3.1 LU, changes 4.6 dB, width +0.9 dB, rings 1.12 s; next to Horse on stone (1.3).
+- **Cello stop** (Organ, Strings): The string register of a large organ. -23.0 LUFS, rises in 120 ms, -1 dB a second later, weight at 358 Hz; close to its limit: [Two] turned 1.3, and no measure tells whether it is like its name.
+- **Gong that turns over** (Patch, Bell): The weight of the sound climbs while it fades. -23.0 LUFS, rises in 0 ms, -6 dB a second later, weight at 483 Hz; close to its limit: own2 0.26.
+- **Anything can be a kick** (Patch, Percussion): A sine that falls five octaves in the time of a click. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 66 Hz; close to its limit: [Drop] turned 1.2.
+- **Shave the snare** (Clipper): Only the needles go. +3.9 LU, changes 4.0 dB, width +0.0 dB, rings 0.00 s; next to Soft shoulders (1.3).
+- **Soft shoulders** (Clipper): Nothing breaks, it only leans. +4.6 LU, changes 4.9 dB, width +0.2 dB, rings 0.00 s; next to Shave the snare (1.3).
+- **Wrapped wire** (Wavetable, Pluck): Wound steel with a hard plectrum. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 981 Hz; close to its limit: [Bite] turned 1.2.
+- **Long corridor** (Phase synth, Texture): A tone at the far end that never comes nearer. -23.0 LUFS, rises in 690 ms, -3 dB a second later, weight at 190 Hz; close to its limit: velocity 3.5.
+- **Ripple** (Folder): The first bend in the wave. +4.0 LU, changes 4.5 dB, width +0.5 dB, rings 0.00 s; close to its limit: driven -30.67.
+- **Drain pipe** (FM synth, Bass): One wave bent by one other, dark at once and never sharp. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 57 Hz; next to Plain truth (1.3).
+- **Plain truth** (Parts synth, Bass): Triangle and sine and no tricks. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 52 Hz; next to Drain pipe (1.3).
+- **Engine room** (Polysynth, Rhythm): Sixteenths from an opening filter, for the left hand. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 256 Hz; close to its limit: cents2 21.
+- **Winter light** (Organ, Pad): High bars that arrive slowly. -23.0 LUFS, rises in 550 ms, -2 dB a second later, weight at 929 Hz; close to its limit: cents2 21.
+- **Euclid at the door** (Patch, Rhythm): Five strokes spread over sixteen steps, as evenly as it goes. -23.0 LUFS, rises in 0 ms, -16 dB a second later, weight at 652 Hz; close to its limit: cents0 21.
+- **Half a harpsichord** (Multi sampler, Keys): Everything low is gone and the release is short. -23.6 LUFS, rises in 0 ms, -32 dB a second later, weight at 1634 Hz; close to its limit: loud -23.6, and no measure tells whether it is like its name.
+- **Slow in the chapel** (Rotary): The drum hardly turns. +0.2 LU, changes 1.3 dB, width +4.7 dB, rings 0.00 s; next to Last chorus (1.3).
+- **Last chorus** (Rotary): At full speed from the first note. +0.0 LU, changes 2.0 dB, width +6.9 dB, rings 0.00 s; next to Slow in the chapel (1.3).
+- **Round table organ** (Phase synth, Organ): Three sines and a knock. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 425 Hz; close to its limit: [Octave] turned 1.2.
+- **Three decibels and no more** (Comp+): The squeeze has a floor. -0.5 LU, changes 0.8 dB, width +0.2 dB, rings 0.00 s; close to its limit: changes 0.8.
+- **Close to the middle** (Stereo): For what takes too much room. -0.2 LU, changes 0.5 dB, width -16.0 dB, rings 0.00 s; next to Low end on one leg (1.3).
+- **Pulled stops** (Wavetable, Organ): One more pipe with every turn of the table. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 1074 Hz; close to its limit: touched [5.2, 1.8, 0.0].
+- **Cold section** (FM synth, Strings): A section drawn with a ruler. -23.0 LUFS, rises in 60 ms, -5 dB a second later, weight at 330 Hz; close to its limit: [Second] turned 1.3, and no measure tells whether it is like its name.
+- **Closed pipes** (Wavetable, Organ): Stopped wood, only the odd ones. -23.0 LUFS, rises in 10 ms, -0 dB a second later, weight at 628 Hz; close to its limit: velocity 3.5.
+- **Parlour pump** (Organ, Reed): A small organ with a treadle. -23.0 LUFS, rises in 50 ms, -2 dB a second later, weight at 428 Hz; close to its limit: [One] turned 1.3, and no measure tells whether it is like its name.
+- **Office piano** (Phase synth, Keys): A piano as an office machine would think of it. -23.0 LUFS, rises in 0 ms, -31 dB a second later, weight at 356 Hz; close to its limit: velocity 4.0, and no measure tells whether it is like its name.
+- **Lift the tails** (Up/down): Notes ring longer than they did. +2.7 LU, changes 2.4 dB, width -0.0 dB, rings 0.00 s; close to its limit: louder 2.68.
+- **Children in row two** (Organ, Choir): An octave up, and a little too loud. -23.0 LUFS, rises in 130 ms, -3 dB a second later, weight at 585 Hz; close to its limit: cents1 17, and no measure tells whether it is like its name.
+- **Scattered to the corners** (Patch among the effects): Strokes land somewhere else each time. -0.4 LU, changes 1.9 dB, width +4.8 dB, rings 0.01 s; next to Turns with the bar (1.3).
+- **Rubber filter** (Chain of devices): Opens with every note and closes before the next. +0.5 LU, changes 11.0 dB, width +1.1 dB, rings 0.01 s; close to its limit: moving 2.70.
+- **Three of me** (Patch, Lead): One voice copied three times, each with its own filter. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 1659 Hz; next to Siren street (1.4).
+- **Knock and hum** (FM synth, Organ): A low organ with a knock, for the left hand or for a house. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 405 Hz; close to its limit: velocity 3.5.
+- **Stair runner** (Wavetable, Pluck): Steps up and down a staircase of its own. -23.2 LUFS, rises in 0 ms, -60 dB a second later, weight at 610 Hz; next to Dry twig (1.4).
+- **Low harp** (Phase synth, Pluck): Soft strings below middle C. -23.0 LUFS, rises in 0 ms, -34 dB a second later, weight at 294 Hz; close to its limit: touched [1.9, 0.5, 2.7].
+- **Blue hour** (Phase synth, Pad): Squares that hardly open. -23.0 LUFS, rises in 310 ms, -2 dB a second later, weight at 469 Hz; close to its limit: [Bend] turned 1.2.
+- **Bass does not pull** (Comp+): Listens only above a hundred and fifty hertz. -0.9 LU, changes 1.7 dB, width -0.1 dB, rings 0.00 s; next to Three decibels and no more (1.4).
+- **Ladder to the cellar** (Parts synth, Bass): A saw down a ladder filter, one rung at a time. -23.0 LUFS, rises in 0 ms, -6 dB a second later, weight at 57 Hz; next to Night shift (1.4).
+- **Slow hands on the fader** (Comp+): Evens out phrases and not syllables. -1.6 LU, changes 3.6 dB, width -0.3 dB, rings 0.00 s; close to its limit: even -1.36.
+- **Felted strings** (FM synth, Strings): Bowed with cloth between hair and string. -23.0 LUFS, rises in 120 ms, -0 dB a second later, weight at 283 Hz; close to its limit: touched [3.6, 0.9, 2.2], and no measure tells whether it is like its name.
+- **Box of reeds** (Patch, Reed): Two rows, one a little sharp, and bellows that move both. -23.0 LUFS, rises in 80 ms, -3 dB a second later, weight at 825 Hz; close to its limit: touched [0.0, 2.2, 2.1], and no measure tells whether it is like its name.
+- **Studio B** (Kit): Close microphones, a good tuning and not much else. -18.0 LUFS, weight at 1186 Hz, pads ring 176 ms; next to Chamber drums (1.4).
+- **Box tom** (Drum voice, Percussion): A tom recorded from the next room, or so it seems. -24.6 LUFS, rises in 0 ms, -60 dB a second later, weight at 158 Hz; next to Cardboard tom (1.4).
+- **Parade** (Polysynth, Brass): A synthetic fanfare across the whole width. -23.0 LUFS, rises in 20 ms, -4 dB a second later, weight at 719 Hz; close to its limit: [Second] turned 1.3, and no measure tells whether it is like its name.
+- **Growing** (Four-tap): The last is the loudest. -1.3 LU, changes 4.4 dB, width -0.2 dB, rings 0.50 s; next to Horse on stone (1.4).
+- **Clockwork clavier** (FM synth, Keys): Plucked wire under small hammers. -23.0 LUFS, rises in 0 ms, -49 dB a second later, weight at 412 Hz; close to its limit: fall -49.0, and no measure tells whether it is like its name.
+- **Stapler** (Phase synth, Percussion): Two clicks, one after the other. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 2566 Hz; close to its limit: touched [1.9, 0.3, 4.6].
+- **Old tape drums** (Kit): Driven a little too hot, with the tops gone. -18.0 LUFS, weight at 1191 Hz, pads ring 224 ms; next to Barn door (1.4).
+- **Cup ride** (Drum voice, Percussion): Played on the cup with the shoulder of the stick. -26.5 LUFS, rises in 0 ms, -57 dB a second later, weight at 2035 Hz; close to its limit: loud -26.5.
+- **Catalogue strings** (Phase synth, Strings): What the first digital keyboards called an orchestra. -23.0 LUFS, rises in 150 ms, -4 dB a second later, weight at 385 Hz; close to its limit: [Second] turned 1.3, and no measure tells whether it is like its name.
+- **Hooded figures** (Parts synth, Choir): Walk slowly and hum. -23.0 LUFS, rises in 80 ms, -6 dB a second later, weight at 289 Hz; close to its limit: [Throat] turned 1.3, and no measure tells whether it is like its name.
+- **Hard hands** (Chain of note effects): Nobody plays softly any more. 15 notes of 15, 1.34 beats long, velocity 119; next to One loudness (1.4).
+- **One loudness** (Chain of note effects): Like a machine that has never heard of touch. 15 notes of 15, 1.34 beats long, velocity 100; next to Hard hands (1.4).
+- **Lone bow** (Phase synth, Strings): One string, slow and close. -23.0 LUFS, rises in 50 ms, -1 dB a second later, weight at 391 Hz; next to Rosin (1.7), and no measure tells whether it is like its name.
+- **Rosin** (Wavetable, Strings): One player and a lot of arm. -23.0 LUFS, rises in 50 ms, -1 dB a second later, weight at 472 Hz; next to Lone bow (1.7), and no measure tells whether it is like its name.
+- **Robots at prayer** (FM synth, Choir): Nobody breathes here. -23.0 LUFS, rises in 40 ms, -1 dB a second later, weight at 522 Hz; close to its limit: rise 40, and no measure tells whether it is like its name.
+- **Kick in tune** (Drum voice, Bass): A long kick that plays the bass line as well. -23.0 LUFS, rises in 0 ms, -11 dB a second later, weight at 49 Hz; next to Low folded bass (1.4).
+- **Mix, a breath of air** (EQ+): Only the very top, and only on the sides. +0.4 LU, changes 0.4 dB, width +0.2 dB, rings 0.00 s; close to its limit: brighter 0.14.
+- **Thin ice strings** (Wavetable, Strings): High, held and nervous. -23.0 LUFS, rises in 210 ms, -2 dB a second later, weight at 3019 Hz; close to its limit: weight 3019, and no measure tells whether it is like its name.
+- **Falcon** (Phase synth, Lead): The whistle of a closed filter that was never there. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 1805 Hz; next to Third rail (1.4).
+- **Third rail** (Wavetable, Lead): Every third overtone and a good deal of current. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 1216 Hz; next to Falcon (1.4).
+- **Slow hand on the wah** (Chain of devices): A band-pass that follows the hand. +7.8 LU, changes 10.9 dB, width +7.5 dB, rings 0.01 s; close to its limit: louder by 7.8.
+- **Dew** (FM synth, Pluck): Falls in drops, without any edge. -23.0 LUFS, rises in 0 ms, -48 dB a second later, weight at 319 Hz; close to its limit: velocity 3.6.
+- **Pocket electric** (Phase synth, Keys): Small electric keys with soft hammers. -23.0 LUFS, rises in 0 ms, -18 dB a second later, weight at 483 Hz; close to its limit: velocity 4.0, and no measure tells whether it is like its name.
+- **Ee** (Polysynth, Choir): Teeth and smile, high above the rest. -23.0 LUFS, rises in 170 ms, -4 dB a second later, weight at 1013 Hz; close to its limit: [Second] turned 1.3, and no measure tells whether it is like its name.
+- **Three desks** (Wavetable, Strings): Six players, two to a stand. -23.0 LUFS, rises in 100 ms, -4 dB a second later, weight at 584 Hz; close to its limit: cents0 13, and no measure tells whether it is like its name.
+- **Nine desks** (Parts synth, Strings): Nine players with nine opinions about the tuning. -23.0 LUFS, rises in 60 ms, -5 dB a second later, weight at 679 Hz; close to its limit: cents0 13, and no measure tells whether it is like its name.
+- **Festival gate** (Parts synth, Pluck): The pluck before the drop. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 952 Hz; close to its limit: cents0 12.
+- **Frozen in the river** (Patch, Pad): A chord that goes round and round in a loop of soft rooms. -22.9 LUFS, rises in 80 ms, -10 dB a second later, weight at 797 Hz; close to its limit: cents1 20.
+- **Speaker takes off** (Organ, Effect): The speaker turns so hard that the chord leans. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 595 Hz; close to its limit: touched [1.2, 3.4, 1.9].
+- **Short change** (Multi sampler, Bass): The same, but quick. -23.9 LUFS, rises in 0 ms, -5 dB a second later, weight at 69 Hz; close to its limit: loud -23.9.
+- **Any horn** (Multi sampler, Brass): Opens a moment after the key, as lips do. -23.0 LUFS, rises in 10 ms, -3 dB a second later, weight at 267 Hz; close to its limit: weight 267, and no measure tells whether it is like its name.
+- **Lo-fi loop** (Chain of devices): Twelve bits and a tired tape. +2.6 LU, changes 3.8 dB, width +0.5 dB, rings 0.00 s; close to its limit: driven -26.66.
+- **Bent sine floor** (Patch, Bass): A sine whose cycle leans over as you play harder. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 49 Hz; next to Ladder to the cellar (1.4).
+- **Metal throat** (Flanger): A short comb that hardly moves. -6.4 LU, changes 6.0 dB, width +1.7 dB, rings 0.10 s; close to its limit: forward 1.41.
+- **Only the loud ones** (Modulator, Velocity): Does nothing until a key is struck hard. moves 8 dB, 0.5 turns a second; close to its limit: range 8.5.
+- **Radio between towns** (Patch, Effect): A carrier that slips away while you look for it. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 1075 Hz; close to its limit: velocity 3.6.
+- **Says the same word** (Patch, Rhythm): Four vowels in a row, in time with the song. -23.0 LUFS, rises in 10 ms, -12 dB a second later, weight at 355 Hz; close to its limit: velocity 3.6.
+- **Combo** (Phase synth, Organ): The thin organ of a garage band. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 785 Hz; close to its limit: [Octave] turned 1.2.
+- **Tap kick** (Drum voice, Percussion): Small enough for a beat next to an acoustic guitar. -27.2 LUFS, rises in 0 ms, -60 dB a second later, weight at 100 Hz; next to Cardboard tom (1.4).
+- **Alone at night** (Polysynth, Strings): One player with a slow vibrato that comes in late. -23.0 LUFS, rises in 60 ms, -1 dB a second later, weight at 746 Hz; next to Rosin (1.7), and no measure tells whether it is like its name.
+- **Noise comes with you** (Patch among the effects): Dust that lies on the record only while it plays. +2.2 LU, changes 3.1 dB, width +0.5 dB, rings 0.13 s; close to its limit: driven -26.16.
+- **Low section** (Polysynth, Strings): Cellos and basses, slow off the string. -23.0 LUFS, rises in 170 ms, -2 dB a second later, weight at 364 Hz; close to its limit: [Edge] turned 1.4, and no measure tells whether it is like its name.
+- **Glass drawbars** (Organ, Keys): High bars with a struck octave, like a keyboard made of cups. -23.0 LUFS, rises in 0 ms, -13 dB a second later, weight at 670 Hz; close to its limit: [One] turned 1.4, and no measure tells whether it is like its name.
+- **Voices stop** (Organ, Choir): The register that is called after people. -23.0 LUFS, rises in 100 ms, -2 dB a second later, weight at 269 Hz; close to its limit: weight 269, and no measure tells whether it is like its name.
+- **Tiled corner** (Reverb): Short and bright, near the sound. -2.4 LU, changes 2.7 dB, width +3.5 dB, rings 0.51 s; next to Behind the singer (1.4).
+- **Behind the singer** (Reverb): A gap first, so that the words stay clear. -1.8 LU, changes 2.3 dB, width +3.4 dB, rings 0.73 s; next to Tiled corner (1.4).
+- **Ghost flute** (FM synth, Lead): Hardly bent, with air in front. -23.0 LUFS, rises in 20 ms, -1 dB a second later, weight at 574 Hz; next to Bent nail (1.4).
+- **Bent nail** (Parts synth, Lead): One oscillator bends the other fast enough to ring. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 533 Hz; next to Ghost flute (1.4).
+- **Row of overtones** (Wavetable, Rhythm): Plays a little tune of overtones over your chord. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 995 Hz; close to its limit: touched [12.2, 1.6, 1.9].
+- **Steady hands** (Wavetable, Keys): Stays while it is held. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 386 Hz; close to its limit: touched [4.4, 1.4, 2.2], and no measure tells whether it is like its name.
+- **Loud enough to be seen** (Patch among the effects): A compressor made from a follower and a little arithmetic. -1.9 LU, changes 3.7 dB, width +3.3 dB, rings 0.00 s; close to its limit: driven -25.59.
+- **Dub drums** (Chain of devices): Strokes that come back dirty. -3.7 LU, changes 4.4 dB, width +3.9 dB, rings 3.75 s; close to its limit: driven -25.59.
+- **Numbers only** (Kit): All sines bent by sines, from the years of small displays. -18.0 LUFS, weight at 888 Hz, pads ring 221 ms; next to Night display (1.4).
+- **Night display** (Kit): Glass, chrome and a very quiet street. -18.0 LUFS, weight at 883 Hz, pads ring 234 ms; next to Numbers only (1.4).
+- **Blue neon** (FM synth, Lead): A glassy line above everything. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 767 Hz; next to Hollow point (1.4).
+- **Hollow point** (Phase synth, Lead): A square that opens in the middle of the note. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 770 Hz; next to Blue neon (1.4).
+- **Glass boys** (FM synth, Choir): High voices from the far gallery. -23.0 LUFS, rises in 90 ms, -1 dB a second later, weight at 356 Hz; close to its limit: velocity 4.1, and no measure tells whether it is like its name.
+- **Desk toy** (Phase synth, Keys): Loud for its size. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 400 Hz; next to Bent clock keys (1.7), and no measure tells whether it is like its name.
+- **Bent clock keys** (Patch, Keys): A square that is a sine with its phase pulled apart. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 452 Hz; next to Desk toy (1.7), and no measure tells whether it is like its name.
+- **Ratchet** (Phase synth, Rhythm): Sixteenths with teeth. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 622 Hz; close to its limit: touched [1.9, 1.8, 4.3].
+- **Squeeze** (Polysynth, Reed): Many small reeds behind one bellows. -23.0 LUFS, rises in 30 ms, -5 dB a second later, weight at 802 Hz; close to its limit: fall -4.9, and no measure tells whether it is like its name.
+- **Front room combo** (Amp): A small speaker at a friendly level. +2.0 LU, changes 6.1 dB, width +1.1 dB, rings 0.01 s; close to its limit: driven -25.25.
+- **Short horn** (Multi sampler, Brass): One accent. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 271 Hz; close to its limit: weight 271, and no measure tells whether it is like its name.
+- **Ah** (Polysynth, Choir): Open mouths, several people. -23.0 LUFS, rises in 110 ms, -4 dB a second later, weight at 1038 Hz; close to its limit: [Second] turned 1.4, and no measure tells whether it is like its name.
+- **Bass with a floor and a face** (EQ+): Low shelf, a clean gap and some growl. +0.4 LU, changes 2.3 dB, width -0.3 dB, rings 0.00 s; close to its limit: fuller 0.72.
+- **Bowed wire** (Multi sampler, Strings): A single thin line with a wide vibrato. -23.0 LUFS, rises in 90 ms, -7 dB a second later, weight at 1183 Hz; close to its limit: fall -6.9, and no measure tells whether it is like its name.
+- **Borrowed weight** (Multi sampler, Bass): Driven, slid and held. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 59 Hz; next to Any floor (1.5).
+- **Wide top, firm floor** (L/R pan): Sides out above, one below. -0.8 LU, changes 0.7 dB, width +3.2 dB, rings 0.00 s; close to its limit: changes 1.0.
+- **Plastic trumpet** (Phase synth, Lead): Bright and made of one piece. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 958 Hz; next to Third rail (1.5).
+- **Rumble seat** (Organ, Bass): The pedal with all that the amplifier has. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 53 Hz; close to its limit: touched [0.2, 3.1, 2.0].
+- **Peaks and people** (Parts synth, Choir): A filter of peaks sings better than it should. -23.0 LUFS, rises in 170 ms, -4 dB a second later, weight at 679 Hz; close to its limit: velocity 4.1, and no measure tells whether it is like its name.
+- **Eight mirrors** (Patch among the effects): A chorus of short delays, each in another place. +1.1 LU, changes 3.1 dB, width +9.2 dB, rings 0.22 s; close to its limit: tail 0.22.
+- **Market reed** (Parts synth, Reed): Meant to be heard over a crowd. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 939 Hz; next to Duck pond (1.8), and no measure tells whether it is like its name.
+- **Monk** (Polysynth, Choir): One low singer who slides from note to note. -23.0 LUFS, rises in 50 ms, -1 dB a second later, weight at 514 Hz; close to its limit: velocity 4.2, and no measure tells whether it is like its name.
+- **Hum along** (Phase synth, Choir): Lips closed, all together. -23.0 LUFS, rises in 110 ms, -2 dB a second later, weight at 431 Hz; close to its limit: velocity 4.2, and no measure tells whether it is like its name.
+- **Warm wire** (Wavetable, Lead): An old valve tone that never was one. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 673 Hz; next to Blue neon (1.5).
+- **Ooh** (Polysynth, Choir): Closed lips, dark and far. -23.0 LUFS, rises in 230 ms, -3 dB a second later, weight at 297 Hz; close to its limit: velocity 4.2, and no measure tells whether it is like its name.
+- **Nylon thread** (Polysynth, Pluck): Close to a soft guitar, round at the front. -23.0 LUFS, rises in 0 ms, -33 dB a second later, weight at 400 Hz; next to Zither alley (1.5).
+- **Zither alley** (FM synth, Pluck): Two strings for each note, never quite together. -23.0 LUFS, rises in 0 ms, -32 dB a second later, weight at 373 Hz; next to Nylon thread (1.5).
+- **Fifth floor** (Polysynth, Bass): Root and fifth in one key, for riffs on two notes. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 96 Hz; next to Foundry (1.5).
+- **Foundry** (Polysynth, Bass): Low and bent by ring modulation, iron rather than wood. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 83 Hz; next to Fifth floor (1.5).
+- **Roller rink** (Polysynth, Organ): Bright and always trembling a little. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 693 Hz; next to Combo (1.5).
+- **Porcelain** (FM synth, Pad): Clear and still, with a fine edge on top. -23.0 LUFS, rises in 270 ms, -1 dB a second later, weight at 322 Hz; close to its limit: velocity 3.7.
+- **Dusty crate** (Kit): Found under a staircase, wiped with a sleeve. -18.0 LUFS, weight at 847 Hz, pads ring 190 ms; next to Brass knuckles (1.5).
+- **Brass knuckles** (Kit): Too much of everything, on purpose. -18.0 LUFS, weight at 986 Hz, pads ring 215 ms; next to Dusty crate (1.5).
+- **Sine choir in a chapel** (Patch, Pad): Eight pure tones, each with its own shake. -23.0 LUFS, rises in 490 ms, -11 dB a second later, weight at 355 Hz; close to its limit: cents1 19.
+- **Glass stick** (Drum voice, Percussion): A rim of glass, for very quiet beats. -35.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 813 Hz; next to Key click (1.5).
+- **Bit of a piano** (Wavetable, Keys): Too few bits for the job. -23.0 LUFS, rises in 0 ms, -33 dB a second later, weight at 334 Hz; close to its limit: velocity 4.2, and no measure tells whether it is like its name.
+- **Acid rain** (Polysynth, Bass): A narrow filter that whistles and squeals with the key. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 87 Hz; next to Grinder (1.5).
+- **Grinder** (FM synth, Bass): Bent by itself until it is almost noise. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 65 Hz; next to Acid rain (1.5).
+- **Half squeezed** (Comp+): The open sound keeps its strokes. -4.7 LU, changes 3.4 dB, width +0.7 dB, rings 0.00 s; next to Slow hands on the fader (1.5).
+- **Filter chapter** (Kit): Sounds like a loop that was played too often. -18.0 LUFS, weight at 1099 Hz, pads ring 225 ms; next to Saturday piano (1.5).
+- **Bronze fog** (Drum voice, Percussion): Starts quietly and hangs in the air. -24.5 LUFS, rises in 0 ms, -15 dB a second later, weight at 3084 Hz; close to its limit: ring 2460.
+- **Rubber sole** (Polysynth, Bass): Triangle against pulse with a vowel in the middle of each note. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 102 Hz; next to Rust belt (1.5).
+- **Rust belt** (Parts synth, Bass): The ladder is driven until it gives way. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 92 Hz; next to Rubber sole (1.5).
+- **Cold air** (Wavetable, Choir): Singers outdoors in January. -23.0 LUFS, rises in 270 ms, -4 dB a second later, weight at 1917 Hz; close to its limit: velocity 4.2, and no measure tells whether it is like its name.
+- **Pipe that jumps** (Patch, Reed): Press harder and it jumps to the twelfth. -23.1 LUFS, rises in 10 ms, -1 dB a second later, weight at 492 Hz; close to its limit: velocity 4.2, and no measure tells whether it is like its name.
+- **Slow opening** (Parts synth, Pad): The ladder climbs for five seconds. -23.0 LUFS, rises in 250 ms, -2 dB a second later, weight at 397 Hz; next to Cellar light (1.5).
+- **Pocket solo** (Phase synth, Lead): Small, dry and easy to place. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 1144 Hz; next to Plastic trumpet (1.5).
+- **Five notes of the desert** (Chain of note effects): Whatever is played stays in a minor scale of five. 15 notes of 15, 1.34 beats long, velocity 86; next to Blue in C (1.5).
+- **Wide parlour** (Wavetable, Keys): The same instrument twice, left and right. -23.0 LUFS, rises in 0 ms, -10 dB a second later, weight at 399 Hz; close to its limit: cents1 9, and no measure tells whether it is like its name.
+- **Loose tape** (Multi sampler, Lead): The pitch never stands quite still. -23.0 LUFS, rises in 10 ms, -2 dB a second later, weight at 526 Hz; close to its limit: cents0 15.
+- **One step back** (Tool): Six decibels, and nothing else. -6.0 LU, changes 5.9 dB, width -0.0 dB, rings 0.00 s; close to its limit: quieter -6.00.
+- **Loud group, still breathing** (Chain of devices): Dense, but the strokes come through. +3.5 LU, changes 4.7 dB, width +1.4 dB, rings 0.00 s; next to First listen in the car (1.5).
+- **First listen in the car** (Chain of devices): A plain finish for a mix that is already good. +5.0 LU, changes 4.6 dB, width +0.4 dB, rings 0.02 s; next to Loud group, still breathing (1.5).
+- **Four gentle hands** (Multiband): A little in each of four bands. -1.3 LU, changes 1.3 dB, width +0.3 dB, rings 0.00 s; close to its limit: even -1.51.
+- **Drawbar strings** (Organ, Strings): All bars rising like an orchestra on paper. -23.0 LUFS, rises in 110 ms, -2 dB a second later, weight at 967 Hz; close to its limit: [Two] turned 1.4, and no measure tells whether it is like its name.
+- **Cable car** (Phase synth, Bass): A whistle that runs down inside the note. -23.0 LUFS, rises in 0 ms, -6 dB a second later, weight at 66 Hz; next to Grinder (1.5).
+- **Turn it all down** (De-esser): The whole voice ducks when it hisses. -6.0 LU, changes 6.6 dB, width +0.4 dB, rings 0.00 s; close to its limit: quieter -6.03.
+- **Horns behind a hill** (Patch, Brass): Fifths that are always there, far off. -23.0 LUFS, rises in 60 ms, -1 dB a second later, weight at 522 Hz; close to its limit: end 1080, and no measure tells whether it is like its name.
+- **Breathing room** (Wavetable, Pad): Half air, half chord. -23.0 LUFS, rises in 320 ms, -2 dB a second later, weight at 361 Hz; close to its limit: velocity 3.8.
+- **Lead voice, ready to sing** (Chain of devices): Rumble out, words level, hiss down, a small plate behind. -4.4 LU, changes 5.1 dB, width +3.4 dB, rings 0.78 s; close to its limit: even -1.51.
+- **Steam hats** (Drum voice, Percussion): More steam than metal. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 7315 Hz; close to its limit: weight 7315.
+- **Catch what jumps out** (Limiter): Only the highest strokes. -2.3 LU, changes 1.0 dB, width +1.5 dB, rings 0.00 s; close to its limit: changes 1.0.
+- **Old bugle** (Parts synth, Brass): Dented, and proud of it. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 421 Hz; close to its limit: velocity 4.2, and no measure tells whether it is like its name.
+- **Concrete** (Kit): A kick with a cellar of its own, and everything else kept short. -18.0 LUFS, weight at 811 Hz, pads ring 220 ms; next to Acid test (1.5).
+- **Acid test** (Kit): The sort of drums that a squealing bass line wants. -18.0 LUFS, weight at 1064 Hz, pads ring 202 ms; next to Concrete (1.5).
+- **Any cloud** (Multi sampler, Pad): Rounds off what is hard and lets it float. -23.0 LUFS, rises in 290 ms, -2 dB a second later, weight at 233 Hz; next to Opening gate (1.5).
+- **Opening gate** (Multi sampler, Pad): Opens for three seconds however short the sample is. -23.0 LUFS, rises in 300 ms, -2 dB a second later, weight at 228 Hz; next to Any cloud (1.5).
+- **Solid slab** (FM synth, Bass): A short hard front on a plain low sine. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 65 Hz; close to its limit: touched [2.0, 0.4, 2.8].
+- **Low string on a board** (Patch, Bass): A hammer of noise in a tuned comb, with the board behind it. -23.6 LUFS, rises in 0 ms, -16 dB a second later, weight at 405 Hz; close to its limit: weight 405.
+- **Tin soldiers** (FM synth, Brass): Small horns in a straight row. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 347 Hz; next to Press release (1.8), and no measure tells whether it is like its name.
+- **Press release** (Phase synth, Brass): A short loud sentence. -23.0 LUFS, rises in 10 ms, -4 dB a second later, weight at 355 Hz; next to Tin soldiers (1.8), and no measure tells whether it is like its name.
+- **Claw** (Polysynth, Keys): Plucked from both sides, short and funky. -23.0 LUFS, rises in 0 ms, -12 dB a second later, weight at 691 Hz; close to its limit: [Second] turned 1.4, and no measure tells whether it is like its name.
+- **Kick under the floor** (Chain of devices): For a low drum that should be felt and not heard. +2.4 LU, changes 4.0 dB, width -1.3 dB, rings 0.00 s; close to its limit: fuller 0.76.
+- **Bright spit** (Saturator): All the heat above. +5.4 LU, changes 7.1 dB, width +2.6 dB, rings 0.00 s; close to its limit: driven -21.19.
+- **Tired reels** (Delay+): Each round a little darker and a little dirtier. -2.5 LU, changes 4.6 dB, width +1.4 dB, rings 3.00 s; close to its limit: driven -21.11.
+- **Weather vane** (Polysynth, Pad): Turns slowly from one pulse width to another. -23.0 LUFS, rises in 140 ms, -3 dB a second later, weight at 660 Hz; close to its limit: velocity 3.8.
+- **Wide awake** (Polysynth, Pluck): The bright stab of a large room at night. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 760 Hz; close to its limit: cents0 11.
+- **Slow shutters** (Phase synth, Pad): Light comes in and goes again. -23.0 LUFS, rises in 280 ms, -3 dB a second later, weight at 410 Hz; next to Porcelain (1.5).
+- **Second row** (Polysynth, Strings): A section in the middle of the hall, neither near nor far. -23.0 LUFS, rises in 100 ms, -1 dB a second later, weight at 655 Hz; close to its limit: [Second] turned 1.4, and no measure tells whether it is like its name.
+- **Thin notches** (Comb): No ringing, only gaps. -2.0 LU, changes 2.9 dB, width +1.9 dB, rings 0.00 s; close to its limit: hollow 3.84.
+- **Old memory keys** (Multi sampler, Keys): As if it was kept in very little memory. -23.0 LUFS, rises in 0 ms, -42 dB a second later, weight at 401 Hz; close to its limit: touched [3.3, 0.8, 2.3], and no measure tells whether it is like its name.
+- **Koi pond** (Phase synth, Pluck): Each note leaves a ring on the water. -23.0 LUFS, rises in 0 ms, -30 dB a second later, weight at 636 Hz; close to its limit: velocity 3.8.
+- **Long exposure** (Polysynth, Pad): Takes two seconds to arrive and as long to leave, to sit behind another sound. -23.0 LUFS, rises in 1160 ms, -11 dB a second later, weight at 465 Hz; close to its limit: fall -11.2.
+- **Four phasers, one hand** (Patch among the effects): One knob walks through four stages that hang on each other. +0.2 LU, changes 5.4 dB, width +2.7 dB, rings 0.02 s; close to its limit: hollow 3.86.
+- **Trombone stop** (Organ, Brass): The same pipes, an octave lower and older. -23.0 LUFS, rises in 20 ms, -1 dB a second later, weight at 331 Hz; close to its limit: [Two] turned 1.4, and no measure tells whether it is like its name.
+- **Hollow hill** (Polysynth, Pad): Squares two octaves apart with nothing in between. -23.0 LUFS, rises in 450 ms, -4 dB a second later, weight at 541 Hz; close to its limit: velocity 3.8.
+- **Tubes** (FM synth, Bell): Hanging brass pipes and a soft mallet. -23.0 LUFS, rises in 0 ms, -10 dB a second later, weight at 701 Hz; close to its limit: touched [2.5, 0.7, 2.1].
+- **Temple yard** (Polysynth, Bell): Low for a bell, and long. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 500 Hz; close to its limit: weight 500.
+- **Small radio** (Band-pass): A kitchen shelf, some time ago. -12.3 LU, changes 13.1 dB, width +6.8 dB, rings 0.00 s; close to its limit: louder by -12.3.
+- **Chest** (Emphasis): A wide lift where a voice has its weight. +2.5 LU, changes 1.3 dB, width -0.6 dB, rings 0.01 s; close to its limit: darker -0.16.
+- **Loft chords** (Polysynth, Keys): The stab of an old chord memory, closed and dusty. -23.0 LUFS, rises in 0 ms, -16 dB a second later, weight at 375 Hz; close to its limit: [Edge] turned 1.4, and no measure tells whether it is like its name.
+- **Kitchen upright** (Polysynth, Keys): Struck and fading, a plain keyboard for writing songs. -23.0 LUFS, rises in 0 ms, -21 dB a second later, weight at 378 Hz; next to Pocket electric (1.9), and no measure tells whether it is like its name.
+- **Glass roof** (Polysynth, Pad): High and clear with an octave on top, for snow and empty rooms. -23.0 LUFS, rises in 270 ms, -4 dB a second later, weight at 763 Hz; close to its limit: velocity 3.8.
+- **Shimmer with no end** (Patch among the effects): A hall in which the sound rises like heat. -1.0 LU, changes 2.5 dB, width +0.7 dB, rings 1.42 s; close to its limit: shifted -15.44.
+- **Organ through the box** (Chain of devices): The amplifier first, and then the turning speaker. +3.4 LU, changes 3.8 dB, width +4.9 dB, rings 0.00 s; close to its limit: driven -6.33, and no measure tells whether it is like its name.
+- **Quiet floor** (Phase synth, Bass): A sine that only leans a little. -23.0 LUFS, rises in 20 ms, -3 dB a second later, weight at 62 Hz; next to Deep well (1.6).
+- **Tuned storm** (Chain of devices): Noise goes in and a chord comes out. -5.7 LU, changes 5.1 dB, width +0.6 dB, rings 0.87 s; close to its limit: driven -19.76.
+- **Loud side, quiet side** (Patch among the effects): What is loud stays, what is quiet is bent. +2.6 LU, changes 4.8 dB, width +2.2 dB, rings 0.00 s; close to its limit: driven -19.67.
+- **From side to side** (Tremolo): The level walks over the stage in two beats. -3.4 LU, changes 4.3 dB, width +13.1 dB, rings 0.00 s; close to its limit: moving 0.78.
+- **Standing notches** (Phaser): Stays where it is, for colour. -6.2 LU, changes 6.1 dB, width +1.4 dB, rings 0.02 s; close to its limit: hollow 3.92.
+- **Clay pipe** (Polysynth, Lead): A triangle with breath around it, closer to a whistle than to a synthesizer. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 696 Hz; next to Blue neon (1.6).
+- **Second voice from below** (Patch among the effects): A flip-flop under the tune, an octave down. +1.0 LU, changes 4.4 dB, width -3.9 dB, rings 0.05 s; next to Drone under everything (1.6).
+- **Drone under everything** (Patch among the effects): The last thing you played goes on humming below it. +3.6 LU, changes 3.6 dB, width -7.0 dB, rings 0.50 s; next to Second voice from below (1.6).
+- **Snare in the face** (Comp+): Slow to grab, quick to let go. +3.2 LU, changes 3.1 dB, width -0.0 dB, rings 0.00 s; close to its limit: louder 3.16.
+- **Ring around** (Parts synth, Bell): Two tones multiplied until neither is left. -23.0 LUFS, rises in 0 ms, -6 dB a second later, weight at 801 Hz; close to its limit: own2 0.32.
+- **Sun terrace** (Kit): Wood, skin and not too much bass. -18.0 LUFS, weight at 1245 Hz, pads ring 194 ms; next to Deep end (1.6).
+- **Brass ladder** (Parts synth, Brass): Four horns climb in step. -23.0 LUFS, rises in 10 ms, -6 dB a second later, weight at 457 Hz; next to Town band (1.9), and no measure tells whether it is like its name.
+- **Geiger counter** (Patch, Effect): Clicks that come by chance, more of them higher up the keys. -23.7 LUFS, rises in 30 ms, -60 dB a second later, weight at 2087 Hz; close to its limit: loud -23.7.
+- **Basement hum** (Wavetable, Bass): Dust on a very low note. -23.0 LUFS, rises in 20 ms, -5 dB a second later, weight at 51 Hz; close to its limit: weight 51.
+- **Square meal** (Phase synth, Bass): A square with weight below it. -23.0 LUFS, rises in 10 ms, -7 dB a second later, weight at 60 Hz; next to Cable car (1.6).
+- **Left hand** (Organ, Bass): Two bars and a knock, to walk with. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 51 Hz; close to its limit: weight 51.
+- **Middle of the stage** (Reverb): A room that does not get wider than the drum. -2.8 LU, changes 2.9 dB, width -0.3 dB, rings 0.65 s; next to Tiled corner (1.6).
+- **House floor** (Organ, Bass): Short, deep and hollow, with the third struck. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 51 Hz; close to its limit: weight 51.
+- **Two sticks** (Drum voice, Percussion): Hard wood, high and short. -33.4 LUFS, rises in 0 ms, -60 dB a second later, weight at 3415 Hz; next to Glass stick (1.6).
+- **Resonant mist** (Phase synth, Pad): A tone wanders through the overtones. -23.0 LUFS, rises in 360 ms, -5 dB a second later, weight at 662 Hz; close to its limit: velocity 3.9.
+- **Calm the middle** (Multiband): For a voice that gets sharp when it gets loud. -2.1 LU, changes 3.1 dB, width -3.4 dB, rings 0.00 s; close to its limit: even -1.12.
+- **Lantern** (Polysynth, Pluck): A hollow pluck with a long soft end. -23.0 LUFS, rises in 0 ms, -17 dB a second later, weight at 437 Hz; close to its limit: [Second] turned 1.3.
+- **Evening choir hall** (FM synth, Pad): Voices without words in a wooden room. -23.0 LUFS, rises in 180 ms, -2 dB a second later, weight at 282 Hz; close to its limit: touched [3.7, 1.1, 2.1].
+- **Slow comet** (Polysynth, Lead): Comes in late and drags a long tail of echoes of itself. -23.0 LUFS, rises in 80 ms, -5 dB a second later, weight at 1250 Hz; close to its limit: cents0 14.
+- **Overpass** (Parts synth, Lead): Distortion first, melody second. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 1416 Hz; close to its limit: cents0 14.
+- **Minor room** (Resonator): A chord that is always in the air. -3.1 LU, changes 3.2 dB, width -0.1 dB, rings 0.24 s; close to its limit: tail 0.24.
+- **Broken cone** (Saturator): Torn, but in time. +7.2 LU, changes 9.7 dB, width +2.5 dB, rings 0.04 s; close to its limit: louder by 7.2.
+- **Stadium clap** (Drum voice, Percussion): The room is larger than the clap. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 2368 Hz; close to its limit: mono 2.4.
+- **Bent string** (Parts synth, Pluck): Pulled sideways and let go. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 629 Hz; next to Thumb piano (1.6).
+- **Plain stage** (Polysynth, Keys): Holds its chord for as long as the keys are down. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 489 Hz; next to Steady hands (1.9), and no measure tells whether it is like its name.
+- **Tide table** (Polysynth, Pad): The filter opens and closes once in eight seconds by itself. -23.0 LUFS, rises in 250 ms, -3 dB a second later, weight at 562 Hz; close to its limit: velocity 3.9.
+- **Just the grain** (Crusher): A rough copy under the clean one. +0.1 LU, changes 1.6 dB, width +0.4 dB, rings 0.00 s; close to its limit: driven -17.67.
+- **Bias that sags** (Patch among the effects): The amplifier gets tired when you lean on it. +2.7 LU, changes 4.5 dB, width +1.6 dB, rings 0.03 s; close to its limit: driven -17.60.
+- **Saw bow** (FM synth, Strings): One string, close, and not polite. -23.0 LUFS, rises in 30 ms, -1 dB a second later, weight at 599 Hz; next to Bow on the edge (1.9), and no measure tells whether it is like its name.
+- **Vowels for a drum** (Patch among the effects): Each stroke says another vowel. -3.0 LU, changes 14.4 dB, width +11.7 dB, rings 0.07 s; close to its limit: moving 3.22.
+- **Any riddle** (Multi sampler, Rhythm): Another brightness with every step. -23.0 LUFS, rises in 0 ms, -15 dB a second later, weight at 696 Hz; close to its limit: [Drive] turned 1.3.
+- **Everything a little closer** (Chain of devices): The last one and a half decibels of agreement. +0.7 LU, changes 1.1 dB, width +0.4 dB, rings 0.00 s; close to its limit: changes 1.1.
+- **Wooden spoon** (Parts synth, Pluck): A bowl, a spoon and no soup. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 193 Hz; close to its limit: weight 193.
+- **Synth bass with teeth** (Chain of devices): Folded above, clean below, and never louder than the kick. -3.4 LU, changes 3.9 dB, width +2.7 dB, rings 0.00 s; close to its limit: driven -17.39.
+- **Pressed through a speaker** (Chain of devices): The smallest loudspeaker in the house, at full volume. +7.2 LU, changes 13.2 dB, width +10.1 dB, rings 0.01 s; close to its limit: louder by 7.2.
+- **Short breath hat** (Drum voice, Percussion): Opens a little and closes again. -27.4 LUFS, rises in 0 ms, -60 dB a second later, weight at 7013 Hz; close to its limit: weight 7013.
+- **Bell-hop** (Parts synth, Keys): Goes up and down between bell and keyboard. -23.0 LUFS, rises in 0 ms, -11 dB a second later, weight at 367 Hz; close to its limit: velocity 4.4, and no measure tells whether it is like its name.
+- **Empty block** (Drum voice, Percussion): A block with a deep slot. -33.7 LUFS, rises in 0 ms, -60 dB a second later, weight at 683 Hz; next to Glass stick (1.6).
+- **Morse chords** (FM synth, Rhythm): Sixteenths, cut clean. -23.0 LUFS, rises in 0 ms, -14 dB a second later, weight at 340 Hz; close to its limit: velocity 3.9.
+- **Breathing in turns** (Patch, Pad): Each voice of a chord rises while another sinks. -23.0 LUFS, rises in 160 ms, -3 dB a second later, weight at 704 Hz; next to Weather vane (1.6).
+- **Brass rubbing** (Polysynth, Pad): Close to a slow horn section, swelling after the key. -23.0 LUFS, rises in 120 ms, -2 dB a second later, weight at 490 Hz; next to Cellar light (1.6).
+- **Lamp in the fog** (Phaser): Uneven, as if a bulb were glowing and fading. -3.5 LU, changes 4.5 dB, width +10.9 dB, rings 0.00 s; next to Wide and slow (1.6).
+- **Wide and slow** (Phaser): Left and right go different ways. -3.0 LU, changes 4.2 dB, width +9.4 dB, rings 0.00 s; next to Lamp in the fog (1.6).
+- **Cellar bass** (Amp): One large cone and no highs. +6.1 LU, changes 7.6 dB, width -0.1 dB, rings 0.02 s; close to its limit: driven -16.92.
+- **Hot desk** (Drive): The input is too loud, and it suits it. +2.9 LU, changes 5.0 dB, width +1.8 dB, rings 0.00 s; close to its limit: driven -16.90.
+- **Hatch** (FM synth, Effect): A heavy door far below the deck. -23.0 LUFS, rises in 0 ms, -15 dB a second later, weight at 310 Hz; close to its limit: [Speed] turned 1.3.
+- **Copper wire** (Polysynth, Lead): A single saw driven hard through a narrow band. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 2448 Hz; next to Torn sail (1.6).
+- **Torn sail** (Wavetable, Lead): A saw that starts over before it is done. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 2207 Hz; next to Copper wire (1.6).
+- **Silk road** (Phase synth, Pad): Pulses that drift against each other. -23.0 LUFS, rises in 390 ms, -3 dB a second later, weight at 348 Hz; close to its limit: [Release] turned 1.3.
+- **Five people** (Drum voice, Percussion): They clap nearly together. -26.1 LUFS, rises in 0 ms, -60 dB a second later, weight at 1871 Hz; close to its limit: mono 2.4.
+- **Heavy hats** (Drum voice, Percussion): Thick brass, pressed together. -29.6 LUFS, rises in 0 ms, -60 dB a second later, weight at 4662 Hz; next to Short breath hat (1.6).
+- **Sunken bell tower** (Multi sampler, Texture): Two octaves down, where every sample is strange. -23.0 LUFS, rises in 670 ms, -6 dB a second later, weight at 78 Hz; close to its limit: weight 78.
+- **Full crash** (Drum voice, Percussion): Everything at once, on the one. -24.5 LUFS, rises in 0 ms, -23 dB a second later, weight at 5839 Hz; close to its limit: [Fine] turned 1.3.
+- **Into the grid** (Chain of note effects): Everything moves to the nearest eighth, and ends there. 15 notes of 15, 1.48 beats long, velocity 86; next to Shuffle it (1.6).
+- **Village tower** (FM synth, Bell): Large, cast long ago, heard across fields. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 518 Hz; close to its limit: weight 518.
+- **Pumping bars** (Organ, Rhythm): Drawbars that are pushed and pulled with the song. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 216 Hz; close to its limit: [Five] turned 1.3.
+- **Toy carillon** (FM synth, Bell): Little plates in a row, one octave higher than they look. -23.0 LUFS, rises in 0 ms, -31 dB a second later, weight at 984 Hz; close to its limit: velocity 4.0.
+- **Organ sequencer** (Organ, Rhythm): Another bar with every eighth. -23.0 LUFS, rises in 120 ms, -6 dB a second later, weight at 488 Hz; close to its limit: cents0 17.
+- **Boiler** (Phase synth, Texture): Under pressure, for hours. -23.0 LUFS, rises in 840 ms, -3 dB a second later, weight at 191 Hz; close to its limit: [Layer] turned 1.3.
+- **Front stoop** (Kit): Boxes, buckets and a good deal of attitude. -18.0 LUFS, weight at 813 Hz, pads ring 186 ms; next to Cassette four (1.6).
+- **Cassette four** (Kit): Four tracks, no money and plenty of ideas. -18.0 LUFS, weight at 808 Hz, pads ring 168 ms; next to Front stoop (1.6).
+- **Zip line** (Wavetable, Bass): Pulled from a wide pulse to a needle. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 105 Hz; close to its limit: [Depth] turned 1.3.
+- **Nasal clavier** (Wavetable, Keys): Through the nose, short and proud. -23.0 LUFS, rises in 0 ms, -21 dB a second later, weight at 804 Hz; close to its limit: velocity 4.4, and no measure tells whether it is like its name.
+- **Velvet rope** (Polysynth, Pad): Broad saws that open with the hand, made for a break without drums. -23.0 LUFS, rises in 90 ms, -2 dB a second later, weight at 684 Hz; close to its limit: [Second] turned 1.3.
+- **Cathedral fifths** (Wavetable, Organ): Octaves and fifths in a large stone room. -23.0 LUFS, rises in 40 ms, -1 dB a second later, weight at 403 Hz; close to its limit: touched [4.7, 2.1, 0.0].
+- **Any section** (Multi sampler, Strings): A slow bow on whatever is there. -23.0 LUFS, rises in 90 ms, -3 dB a second later, weight at 294 Hz; close to its limit: weight 294, and no measure tells whether it is like its name.
+- **Hail** (Polysynth, Pluck): Small hard drops with a narrow pulse. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 1680 Hz; next to Wrapped wire (1.6).
+- **Sand paper** (Parts synth, Percussion): One stroke, against the grain. -24.5 LUFS, rises in 10 ms, -60 dB a second later, weight at 6924 Hz; close to its limit: weight 6924.
+- **Brightness by the beat** (Patch among the note effects): Notes pass, and their timbre swings with the song. 15 notes of 15, 1.34 beats long, velocity 86; close to its limit: changes 3.6.
+- **Longer when low** (Patch among the note effects): Low notes ring on, high ones stop at once. 15 notes of 15, 2.13 beats long, velocity 86; next to Brightness by the beat (1.7).
+- **Rubber stamp** (Multi sampler, Pluck): Resonant and snappy. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 760 Hz; next to Stair runner (1.7).
+- **Carpet kick** (Drum voice, Percussion): No click at all, only the push. -30.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 52 Hz; close to its limit: weight 52.
+- **Ringing fence** (Multi sampler, Pluck): The upper half rings longer than the lower. -23.1 LUFS, rises in 0 ms, -44 dB a second later, weight at 1245 Hz; close to its limit: [Knock] turned 1.3.
+- **Cane** (Wavetable, Reed): Dry cane between the lips. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 912 Hz; close to its limit: velocity 4.4, and no measure tells whether it is like its name.
+- **Double manual** (Parts synth, Keys): Plucked on two keyboards at once. -23.0 LUFS, rises in 0 ms, -31 dB a second later, weight at 1593 Hz; close to its limit: velocity 4.4, and no measure tells whether it is like its name.
+- **Shouted across a yard** (Chain of devices): Broken at the edge, with one answer from the other wall. -0.9 LU, changes 2.8 dB, width +1.5 dB, rings 0.39 s; close to its limit: driven -15.31.
+- **Any piano** (Multi sampler, Keys): Dies away like something that was struck. -23.0 LUFS, rises in 0 ms, -28 dB a second later, weight at 319 Hz; close to its limit: [Edge] turned 1.5, and no measure tells whether it is like its name.
+- **Wire harp** (FM synth, Pluck): Thin steel strings with a long ring. -23.0 LUFS, rises in 0 ms, -21 dB a second later, weight at 336 Hz; close to its limit: velocity 4.0.
+- **One person** (Drum voice, Percussion): Claps once, close by. -28.9 LUFS, rises in 0 ms, -60 dB a second later, weight at 2097 Hz; next to Machine clap (1.7).
+- **Whispered psalm** (Polysynth, Choir): More air than tone. -23.0 LUFS, rises in 360 ms, -3 dB a second later, weight at 1369 Hz; close to its limit: velocity 4.4, and no measure tells whether it is like its name.
+- **Strobe** (Kit): Flashes of white noise over a very straight kick. -18.0 LUFS, weight at 1177 Hz, pads ring 211 ms; next to Acid test (1.7).
+- **Table organ** (Parts synth, Organ): The built-in organ table with a soft pedal. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 439 Hz; close to its limit: cents0 10.
+- **Singing edge** (Patch, Lead): A saw that restarts a second one, with the sweep on your finger. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 2381 Hz; next to Torn sail (1.7).
+- **Porch guitar** (Parts synth, Pluck): Strings that are old and have been played a lot. -23.0 LUFS, rises in 0 ms, -18 dB a second later, weight at 354 Hz; close to its limit: velocity 4.0.
+- **Low end held, top left alone** (Multiband): Only the lowest band works. -1.6 LU, changes 1.2 dB, width +2.0 dB, rings 0.00 s; close to its limit: changes 1.2.
+- **Gold leaf** (Polysynth, Brass): Bright trumpets for short accents. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 591 Hz; close to its limit: [Second] turned 1.5, and no measure tells whether it is like its name.
+- **Slap in the corner** (Drum voice, Percussion): The high drum, slapped and held. -38.1 LUFS, rises in 0 ms, -60 dB a second later, weight at 581 Hz; next to Glass stick (1.7).
+- **Bass clarinet walk** (Wavetable, Reed): Walks slowly and stays low. -23.0 LUFS, rises in 10 ms, -2 dB a second later, weight at 1049 Hz; next to Liquorice stick (2.0), and no measure tells whether it is like its name.
+- **Rain on rods** (Drum voice, Percussion): Long thin rods that keep sounding. -24.5 LUFS, rises in 0 ms, -44 dB a second later, weight at 6839 Hz; close to its limit: weight 6839.
+- **Hats on a leash** (De-esser): Cymbals step back when they are hit. -0.1 LU, changes 1.8 dB, width -0.0 dB, rings 0.00 s; next to Harsh middle (1.7).
+- **Struck third** (Organ, Pluck): A short knock on the fifth above the octave. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 794 Hz; close to its limit: touched [2.2, 3.7, 1.9].
+- **Any line** (Multi sampler, Lead): One key at a time, with a vibrato that comes late. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 642 Hz; close to its limit: [Edge] turned 1.3.
+- **Sixty-four to the second** (Patch among the effects): Time is cut into slices, and each slice is held. -0.3 LU, changes 2.1 dB, width -0.6 dB, rings 0.00 s; close to its limit: driven -14.33.
+- **Torn velvet** (Parts synth, Lead): One oscillator tears the other, and a ladder catches both. -23.0 LUFS, rises in 10 ms, -2 dB a second later, weight at 909 Hz; next to Warm pencil (1.7).
+- **Both ways at once** (Freq shift): One side up, the other down. -2.1 LU, changes 3.7 dB, width +11.1 dB, rings 0.01 s; close to its limit: shifted -11.09.
+- **Close and dry** (Chain of devices): Near the ear, without any room. -0.7 LU, changes 5.7 dB, width -0.9 dB, rings 0.00 s; close to its limit: peak -0.3.
+- **Two amps, left and right** (Chain of devices): The same hand twice. +6.9 LU, changes 10.4 dB, width +18.7 dB, rings 0.03 s; close to its limit: louder by 6.9.
+- **Soft switch** (Modulator, Gate): On with the key, with rounded edges. moves 28 dB, 2.5 turns a second; next to Slow door (1.7).
+- **Slow door** (Modulator, Gate): Takes its time both ways. moves 29 dB, 0.2 turns a second; next to Soft switch (1.7).
+- **Loud and still clean** (True peak): Slow, smooth and well ahead of the peaks. +6.9 LU, changes 7.9 dB, width +1.8 dB, rings 0.00 s; close to its limit: louder by 6.9.
+- **Hard shoulder** (Polysynth, Lead): The second oscillator is torn back by the first, and the filter follows. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 2094 Hz; next to Third rail (1.7).
+- **Vending machine bell** (Phase synth, Bell): Tells that the coin was taken. -23.0 LUFS, rises in 0 ms, -29 dB a second later, weight at 1324 Hz; close to its limit: velocity 4.0.
+- **Any drum** (Multi sampler, Percussion): Every sample falls two octaves and becomes a drum. -30.8 LUFS, rises in 0 ms, -60 dB a second later, weight at 167 Hz; next to Folding chair (1.7).
+- **Folding chair** (Drum voice, Percussion): A short folded kick with a bark. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 120 Hz; next to Any drum (1.7).
+- **Smile with brakes** (Multiband): Lows and highs up, but never too far. +0.2 LU, changes 2.8 dB, width -0.6 dB, rings 0.01 s; close to its limit: even -1.69.
+- **Angle iron** (FM synth, Lead): Edges that open when the key is struck hard. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 622 Hz; next to Electric eel (1.7).
+- **Electric eel** (FM synth, Lead): Snarls at the front and calms down. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 430 Hz; next to Angle iron (1.7).
+- **Reed that closes** (Patch, Reed): The pulse gets thinner when you blow harder. -23.0 LUFS, rises in 10 ms, -2 dB a second later, weight at 906 Hz; close to its limit: velocity 4.5, and no measure tells whether it is like its name.
+- **Old machine** (Polysynth, Strings): The string keyboard of a small band, bright and shaking. -23.0 LUFS, rises in 40 ms, -4 dB a second later, weight at 1549 Hz; close to its limit: velocity 4.5, and no measure tells whether it is like its name.
+- **Cornet** (FM synth, Brass): One player who means it. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 354 Hz; next to Saxon (2.0), and no measure tells whether it is like its name.
+- **Saxon** (Phase synth, Brass): Half horn, half engine. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 403 Hz; next to Cornet (2.0), and no measure tells whether it is like its name.
+- **Tin piano** (Polysynth, Keys): Narrow pulses that remember a toy. -23.0 LUFS, rises in 0 ms, -37 dB a second later, weight at 1049 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **High wire** (Polysynth, Strings): Held very high and quietly, for what is about to happen. -23.0 LUFS, rises in 260 ms, -2 dB a second later, weight at 2008 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Mute** (Polysynth, Brass): A horn with a hand in the bell. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 1419 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Plaster angels** (Phase synth, Choir): They open their mouths and nothing moves. -23.0 LUFS, rises in 160 ms, -3 dB a second later, weight at 830 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Toy organ keys** (Organ, Keys): Small keys that speak at once and stop at once. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 503 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Wooden keys** (Organ, Keys): Mostly the knock of the key itself. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 271 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Street corner** (Wavetable, Reed): A horn with a hoarse throat after midnight. -23.0 LUFS, rises in 30 ms, -1 dB a second later, weight at 860 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Low voices** (Wavetable, Choir): Four men in a stairwell. -23.0 LUFS, rises in 180 ms, -4 dB a second later, weight at 1855 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Parlour upright** (Parts synth, Keys): Felt, wood and a little wire. -23.0 LUFS, rises in 0 ms, -16 dB a second later, weight at 367 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Village quartet** (Parts synth, Strings): Four players, one of them new. -23.0 LUFS, rises in 30 ms, -3 dB a second later, weight at 1314 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Harbour trumpets** (Parts synth, Brass): Bright and across the water. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 631 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Stage chord** (Multi sampler, Keys): Holds as long as the keys do. -23.0 LUFS, rises in 0 ms, -6 dB a second later, weight at 284 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Hammers on glass** (Patch, Keys): Three sines, where the highest one is gone before you hear it. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 442 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Loose tines** (Patch, Keys): Two forks that are never quite in tune, with a tremble that follows the key. -23.0 LUFS, rises in 0 ms, -25 dB a second later, weight at 491 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Typewriter piano** (Patch, Keys): Two bits for the strike and eight for the rest. -23.0 LUFS, rises in 0 ms, -17 dB a second later, weight at 403 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Plucked and bowed at once** (Patch, Strings): One key, two players. -23.0 LUFS, rises in 110 ms, -5 dB a second later, weight at 802 Hz; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Piano with the lid closed** (Chain of devices): For songs that are sung quietly. -5.4 LU, changes 5.7 dB, width +0.2 dB, rings 0.00 s; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Strings out of a machine** (Chain of devices): A chorus of four and a hall with no low end. -8.0 LU, changes 8.0 dB, width +4.0 dB, rings 1.72 s; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Plucks in a row** (Chain of devices): Each note answered from the other side. -5.4 LU, changes 4.7 dB, width +2.5 dB, rings 2.25 s; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Synth that stands still** (Chain of devices): Everything opened up and nothing moving. -0.9 LU, changes 3.4 dB, width +13.1 dB, rings 0.01 s; nothing is close to a limit, and no measure tells whether it is like its name.
+- **Ring pull** (Parts synth, Percussion): Opens with a crack. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 2709 Hz; next to Two bells on a stick (1.7).
+- **Two bells on a stick** (Drum voice, Percussion): The cowbell that everybody asks for. -30.7 LUFS, rises in 0 ms, -60 dB a second later, weight at 1809 Hz; next to Ring pull (1.7).
+- **Picked through an amp** (Chain of devices): A bass player, a cable and one large cone. +4.7 LU, changes 8.8 dB, width +5.2 dB, rings 0.02 s; close to its limit: driven -13.45.
+- **Glue for eight drums** (Comp+): The group moves as one. -4.0 LU, changes 4.5 dB, width +0.3 dB, rings 0.00 s; next to Half squeezed (1.7).
+- **Music box lid** (Polysynth, Bell): Tiny tines for a slow melody high up. -23.0 LUFS, rises in 0 ms, -32 dB a second later, weight at 975 Hz; close to its limit: [Cutoff] turned 1.4.
+- **Fifth machine** (Pitch osc): A second voice that never leaves. -4.3 LU, changes 4.4 dB, width -0.7 dB, rings 0.00 s; close to its limit: shifted -10.31.
+- **Shop door** (Polysynth, Bell): A small bell that rings once and is done. -23.0 LUFS, rises in 0 ms, -10 dB a second later, weight at 720 Hz; next to Tubes (1.7).
+- **Hand ring** (Drum voice, Percussion): Small discs in a wooden ring. -30.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 5773 Hz; next to Tin foil (1.7).
+- **Glass stairwell** (Chain of devices): Each floor is an octave higher. -6.3 LU, changes 5.4 dB, width +7.6 dB, rings 3.13 s; close to its limit: shifted -10.26.
+- **Dark growl** (Saturator): All the heat below. +6.3 LU, changes 7.6 dB, width +1.9 dB, rings 0.00 s; close to its limit: driven -13.00.
+- **Crowd surfer** (Wavetable, Lead): Many overtones at once across the whole width. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 2730 Hz; close to its limit: touched [12.6, 2.2, 1.1].
+- **Blower room** (Organ, Texture): Air, leather and the lowest pipes. -23.0 LUFS, rises in 490 ms, -1 dB a second later, weight at 250 Hz; close to its limit: touched [1.2, 4.1, 2.2].
+- **Out by a little** (Pitch): The same again, twenty cents lower. -3.3 LU, changes 4.3 dB, width +0.1 dB, rings 0.04 s; close to its limit: shifted -9.84.
+- **Full tambourine** (Drum voice, Percussion): With a skin, shaken and struck. -25.6 LUFS, rises in 0 ms, -60 dB a second later, weight at 6724 Hz; close to its limit: weight 6724.
+- **Gong drum** (Wavetable, Percussion): Half drum, half gong. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 656 Hz; close to its limit: [Drop] turned 1.4.
+- **Tape that is running out** (Patch among the effects): It slows, it dims, and the edges break. +1.5 LU, changes 4.1 dB, width +1.0 dB, rings 0.01 s; close to its limit: driven -12.55.
+- **Lowered flag** (Wavetable, Lead): A reed that swells when it is held. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 1612 Hz; next to Blue neon (1.7).
+- **First home computer** (Crusher): Few bits and fewer samples. -1.7 LU, changes 3.2 dB, width +2.1 dB, rings 0.00 s; close to its limit: driven -12.23.
+- **Reception desk** (FM synth, Bell): One small bell and somebody comes. -23.0 LUFS, rises in 0 ms, -20 dB a second later, weight at 661 Hz; close to its limit: velocity 4.1.
+- **Open and bright** (Chain of devices): For a mix that was made in a dark room. +0.7 LU, changes 1.3 dB, width +2.4 dB, rings 0.00 s; close to its limit: brighter 0.17.
+- **Hard edge, soft body** (Saturator): A clipped copy under the drum. +4.0 LU, changes 6.6 dB, width +2.5 dB, rings 0.00 s; close to its limit: driven -12.14.
+- **Beside the fuzz** (Drive): Broken sound under a clean one. +4.5 LU, changes 7.9 dB, width +3.3 dB, rings 0.00 s; close to its limit: driven -12.11.
+- **Eighth wonder** (Polysynth, Rhythm): A held chord cut into eighths. -23.0 LUFS, rises in 0 ms, -12 dB a second later, weight at 585 Hz; close to its limit: [Gate] turned 1.4.
+- **Plastic cowbell** (Drum voice, Percussion): From a toy shop. -34.3 LUFS, rises in 0 ms, -60 dB a second later, weight at 1046 Hz; next to Temple block (1.7).
+- **Temple block** (Drum voice, Percussion): Tuned and soft, one of a row of five. -31.3 LUFS, rises in 0 ms, -60 dB a second later, weight at 1040 Hz; next to Plastic cowbell (1.7).
+- **Crushed below, open above** (Chain of devices): A torn copy for the weight and sharp strokes on top. +1.8 LU, changes 3.8 dB, width +1.9 dB, rings 0.00 s; close to its limit: driven -11.92.
+- **Fall apart** (Chain of devices): Bits, folds and a comb that will not hold still. +0.4 LU, changes 3.4 dB, width +4.2 dB, rings 0.03 s; close to its limit: driven -11.73.
+- **Whistle on the wind** (Patch, Lead): Noise that a very narrow filter turns into a note. -23.0 LUFS, rises in 10 ms, -4 dB a second later, weight at 532 Hz; close to its limit: velocity 4.1.
+- **Rice** (Drum voice, Percussion): A handful of it, in a tube. -24.5 LUFS, rises in 20 ms, -60 dB a second later, weight at 6667 Hz; close to its limit: weight 6667.
+- **Stacked octaves** (Wavetable, Pad): Octaves that come in one after the other. -23.0 LUFS, rises in 260 ms, -1 dB a second later, weight at 640 Hz; close to its limit: touched [8.7, 2.2, 0.0].
+- **Parallel dirt** (Chain of devices): A return that only carries the torn copy. -4.1 LU, changes 4.2 dB, width +4.2 dB, rings 0.00 s; close to its limit: driven -11.59.
+- **Hull** (Polysynth, Bass): A low pulse that slowly changes its width, for a scene without a beat. -23.0 LUFS, rises in 10 ms, -2 dB a second later, weight at 110 Hz; close to its limit: [Drive] turned 1.4.
+- **Small cast bell** (Drum voice, Bell): Bright at the front and quickly gone. -23.0 LUFS, rises in 0 ms, -40 dB a second later, weight at 821 Hz; close to its limit: [Bite] turned 1.4.
+- **Needle** (Polysynth, Lead): High, straight and without any movement, to cut through a full mix. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 2607 Hz; close to its limit: [Depth] turned 1.4.
+- **Gravel shaker** (Drum voice, Percussion): Larger stones. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 3977 Hz; next to Heavy hats (1.7).
+- **Factory gate** (Wavetable, Rhythm): Opens and shuts twice in a bar. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 562 Hz; close to its limit: velocity 4.1.
+- **Snare of two halves** (Patch, Percussion): Skin and wires, each with its own room to decay. -28.9 LUFS, rises in 0 ms, -60 dB a second later, weight at 1294 Hz; close to its limit: velocity 4.1.
+- **Long bass** (Kit): The kick is the bass, and everything else stays out of its way. -18.0 LUFS, weight at 964 Hz, pads ring 203 ms; next to Saturday piano (1.8).
+- **Voice down the line** (Chain of devices): A bad telephone in a worse film. +2.9 LU, changes 15.2 dB, width +7.7 dB, rings 0.00 s; close to its limit: driven -11.14.
+- **Transistor on the beach** (Amp): Nothing under five hundred hertz survives. +5.2 LU, changes 12.2 dB, width +8.7 dB, rings 0.00 s; close to its limit: driven -11.14.
+- **Four rooms** (Four-tap): Each tap through a filter of its own. -3.1 LU, changes 4.8 dB, width +5.0 dB, rings 1.50 s; next to Away from you (1.8).
+- **Shifted bell** (Multi sampler, Bell): The partials are pushed apart until it sounds like metal. -23.0 LUFS, rises in 0 ms, -22 dB a second later, weight at 3994 Hz; close to its limit: [Length] turned 1.4.
+- **Saw tooth fairy** (Wavetable, Pluck): A light pluck that closes at once. -23.0 LUFS, rises in 0 ms, -46 dB a second later, weight at 405 Hz; next to Dew (1.8).
+- **Finds its own tune** (Patch, Rhythm): A short tune that is drawn by chance and then repeated. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 499 Hz; close to its limit: touched [0.0, 1.5, 2.3].
+- **Burnt between** (Twin filt): Filter, fire, filter. -5.1 LU, changes 6.8 dB, width +3.8 dB, rings 0.08 s; close to its limit: driven -11.06.
+- **Wool blanket** (Polysynth, Pad): Low, closed and even, to lie under a voice. -23.0 LUFS, rises in 280 ms, -4 dB a second later, weight at 394 Hz; next to Cellar light (1.8).
+- **Slow sunrise** (FM synth, Pad): Begins as a sine and grows for four seconds. -23.0 LUFS, rises in 150 ms, -8 dB a second later, weight at 319 Hz; next to Evening choir hall (1.8).
+- **Roto** (Drum voice, Percussion): A tom that bends down a good way. -29.2 LUFS, rises in 0 ms, -60 dB a second later, weight at 256 Hz; close to its limit: [Overtone] turned 1.4.
+- **Metal dust** (Ring mod): A clink above every stroke. -2.2 LU, changes 3.5 dB, width +0.0 dB, rings 0.00 s; close to its limit: shifted -8.39.
+- **Cut short** (Multi sampler, Pluck): So short that only the strike is left. -25.4 LUFS, rises in 0 ms, -60 dB a second later, weight at 239 Hz; close to its limit: loud -25.4.
+- **Stick on the edge** (Drum voice, Percussion): A rim with a good deal of wood. -34.8 LUFS, rises in 0 ms, -60 dB a second later, weight at 685 Hz; next to Two sticks (1.8).
+- **Corner chapel** (Polysynth, Organ): Two squares an octave apart, as small pipes would do it. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 602 Hz; close to its limit: velocity 4.1.
+- **Two cents wide** (Pitch+): A copy that is only just somewhere else. -1.0 LU, changes 3.2 dB, width -1.6 dB, rings 0.00 s; close to its limit: shifted -8.28.
+- **Robot sneeze** (Wavetable, Effect): Gathers itself and then it happens. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 649 Hz; close to its limit: velocity 4.1.
+- **Robot with manners** (Chain of devices): You still understand every word. -11.7 LU, changes 14.4 dB, width -3.7 dB, rings 0.26 s; close to its limit: louder by -11.7.
+- **Folded in on itself** (Crusher): The loud parts turn round and come back. +6.7 LU, changes 11.1 dB, width +5.5 dB, rings 0.00 s; close to its limit: louder by 6.7.
+- **Cut and pasted** (Kit): A break that went through three machines on its way here. -18.0 LUFS, weight at 1224 Hz, pads ring 195 ms; next to Hundred and seventy (1.8).
+- **Reed box** (Polysynth, Organ): Pumped by hand, two reeds not quite in tune. -23.0 LUFS, rises in 30 ms, -4 dB a second later, weight at 689 Hz; close to its limit: velocity 4.1.
+- **Brush** (Polysynth, Percussion): A short sweep of wire over skin. -24.5 LUFS, rises in 10 ms, -60 dB a second later, weight at 4210 Hz; next to Sand paper (1.8).
+- **Halo** (Blur): A small glow around each note. -2.5 LU, changes 3.1 dB, width +9.0 dB, rings 0.46 s; next to Grainy plate (1.8).
+- **Grainy plate** (Blur): Few reflections, all of them hard. -2.9 LU, changes 3.3 dB, width +7.9 dB, rings 0.59 s; next to Halo (1.8).
+- **Telegram** (FM synth, Lead): Narrow and busy, made for short notes. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 1168 Hz; close to its limit: [Attack] turned 1.4.
+- **Small splash** (Drum voice, Percussion): Over before the next beat. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 6151 Hz; next to Short breath hat (1.8).
+- **Night parade** (Parts synth, Lead): Nine saws that have waited for this moment. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 1575 Hz; next to Three of me (1.8).
+- **Last evening organ** (Parts synth, Organ): An organ amplifier on its last evening. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 380 Hz; close to its limit: velocity 4.2.
+- **Cold store** (FM synth, Pad): Partials that do not belong to the chord, far away. -23.0 LUFS, rises in 490 ms, -8 dB a second later, weight at 290 Hz; close to its limit: velocity 4.2.
+- **Against the wall** (Limiter): Pushed in until it stands still. +6.6 LU, changes 7.6 dB, width +1.4 dB, rings 0.00 s; close to its limit: louder by 6.6.
+- **Snap back** (Phase synth, Pluck): A rubber pulse for off beats. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 637 Hz; next to Ladder drops (1.8).
+- **Ladder drops** (Parts synth, Pluck): Each note falls down the same ladder. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 433 Hz; next to Snap back (1.8).
+- **Screech owl** (Parts synth, Bass): Resonance that tips over into a howl. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 117 Hz; next to Rubber sole (1.8).
+- **Only a seam** (Folder): Folds beside the clean sound. +1.7 LU, changes 5.2 dB, width +3.4 dB, rings 0.00 s; close to its limit: driven -9.64.
+- **Broken chandelier** (FM synth, Bell): Every key gives other splinters. -23.0 LUFS, rises in 0 ms, -19 dB a second later, weight at 1400 Hz; close to its limit: touched [2.3, 1.2, 4.1].
+- **Sheet metal** (Wavetable, Bell): A bent sheet in a cold workshop. -23.0 LUFS, rises in 0 ms, -25 dB a second later, weight at 5085 Hz; close to its limit: weight 5085.
+- **Ice tray** (Polysynth, Bell): Clear partials without any weight below. -23.0 LUFS, rises in 0 ms, -19 dB a second later, weight at 722 Hz; close to its limit: [Strike] turned 1.4.
+- **Growl without losing the floor** (Chain of devices): The heat is above two hundred and the floor stays clean. -3.4 LU, changes 4.0 dB, width +3.9 dB, rings 0.00 s; close to its limit: driven -9.41.
+- **Two in the morning** (Kit): The room has thinned out and the record got deeper. -18.0 LUFS, weight at 797 Hz, pads ring 193 ms; close to its limit: dark 797.
+- **Tin lid** (Polysynth, Percussion): Ring modulated and noisy, struck with a spoon. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 2770 Hz; next to Dust storm (1.8).
+- **Dust storm** (Wavetable, Percussion): A short gust with sand in it. -25.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 3092 Hz; next to Tin lid (1.8).
+- **Dirty keys** (Amp): Sags on every chord. +1.8 LU, changes 7.8 dB, width +5.0 dB, rings 0.02 s; close to its limit: driven -9.25.
+- **Two lamps** (Parts synth, Pad): Two pulses an octave apart, perfectly still. -23.0 LUFS, rises in 130 ms, -1 dB a second later, weight at 630 Hz; close to its limit: [Edge] turned 1.4.
+- **Meteor** (FM synth, Effect): Falls and burns up. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 575 Hz; close to its limit: velocity 4.2.
+- **Struck second** (Organ, Pluck): Only the struck harmonic, the bars almost closed. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 539 Hz; close to its limit: velocity 4.2.
+- **Wide guitars, clear middle** (EQ+): The centre steps back for the singer. -2.1 LU, changes 3.8 dB, width +2.5 dB, rings 0.01 s; close to its limit: hollow 4.50.
+- **Wide harpist** (Wavetable, Pluck): Two hands on two harps. -23.0 LUFS, rises in 0 ms, -25 dB a second later, weight at 431 Hz; close to its limit: cents1 9.
+- **Tick** (Polysynth, Percussion): Nothing but the front of a sound. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 3121 Hz; next to Any tick (1.8).
+- **Any tick** (Multi sampler, Percussion): A very small piece from the front. -31.2 LUFS, rises in 0 ms, -60 dB a second later, weight at 4098 Hz; next to Tick (1.8).
+- **Late bus home** (Kit): Tired, and glad about it. -18.0 LUFS, weight at 821 Hz, pads ring 211 ms; next to Brass knuckles (1.8).
+- **Two singers out of one** (Chain of devices): One a little higher and one a little late. -4.7 LU, changes 5.2 dB, width +16.6 dB, rings 0.01 s; close to its limit: shifted -6.71.
+- **Any panic** (Multi sampler, Effect): Jumps about with a mind of its own. -23.0 LUFS, rises in 10 ms, -14 dB a second later, weight at 696 Hz; close to its limit: [Dive] turned 1.4.
+- **Wine glass** (Wavetable, Bell): A finger on the rim. -23.0 LUFS, rises in 10 ms, -7 dB a second later, weight at 2469 Hz; close to its limit: [Length] turned 1.4.
+- **Radio presenter** (Mid EQ): Chest and teeth. -1.1 LU, changes 1.7 dB, width +0.3 dB, rings 0.00 s; close to its limit: brighter 0.18.
+- **Short wood** (Resonator): Hardly rings at all, only knocks. -4.9 LU, changes 6.2 dB, width -1.3 dB, rings 0.08 s; next to Beaten pipes (1.8).
+- **Edge of breaking** (Amp): Clean when touched and rough when struck. +6.0 LU, changes 9.8 dB, width +5.9 dB, rings 0.02 s; close to its limit: driven -8.33.
+- **Deep field** (Polysynth, Texture): An octave below everything, with stars above. -23.0 LUFS, rises in 1310 ms, -12 dB a second later, weight at 109 Hz; close to its limit: velocity 4.2.
+- **Undertow** (FM synth, Pad): Moves slowly from dark to less dark and back. -23.0 LUFS, rises in 260 ms, -3 dB a second later, weight at 214 Hz; close to its limit: touched [3.5, 1.2, 2.3].
+- **Drum group, glued** (Chain of devices): One hand on all of the drums. -0.7 LU, changes 2.1 dB, width -0.2 dB, rings 0.00 s; next to Everything a little closer (1.8).
+- **Any eighths** (Multi sampler, Rhythm): Cuts whatever is held into eighths. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 258 Hz; close to its limit: [Gate] turned 1.4.
+- **Cut above, kept below** (Patch among the effects): The heat is made from the low end and heard above it. +1.8 LU, changes 4.6 dB, width +7.9 dB, rings 0.01 s; close to its limit: driven -8.19.
+- **Sixteen steps of cellar** (Patch, Rhythm): A line that plays itself under one held key. -23.0 LUFS, rises in 0 ms, -12 dB a second later, weight at 180 Hz; close to its limit: touched [0.0, 2.3, 0.0].
+- **Self winding** (Parts synth, Rhythm): The filter starts over by itself as long as the key is down. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 355 Hz; next to Typing pool (1.8).
+- **Typing pool** (Parts synth, Rhythm): Quick, even and a little angry. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 343 Hz; next to Self winding (1.8).
+- **Ringing off** (Parts synth, Effect): A line that was cut in the middle. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 1945 Hz; close to its limit: velocity 4.2.
+- **Everything in the red** (Drive): No peaks left at all. +3.8 LU, changes 9.5 dB, width +5.7 dB, rings 0.00 s; close to its limit: driven -8.02.
+- **Cupboard bell** (Parts synth, Bell): The bell that called the kitchen. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 690 Hz; close to its limit: velocity 4.2.
+- **Limping horse** (Polysynth, Rhythm): Long, short, short: a figure of its own under one key. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 462 Hz; close to its limit: velocity 4.2.
+- **Crunch in a small room** (Chain of devices): An amplifier and the walls behind it. +4.8 LU, changes 9.5 dB, width +10.4 dB, rings 0.39 s; close to its limit: driven -7.87.
+- **Bass, ready for the mix** (Chain of devices): Level, tight and in the middle. -4.2 LU, changes 6.3 dB, width -0.9 dB, rings 0.01 s; close to its limit: even -1.83.
+- **Everything forward** (Multiband): Three bands, all squeezed hard. +0.4 LU, changes 3.2 dB, width +1.0 dB, rings 0.00 s; next to Low end held, top left alone (1.8).
+- **Slow crossing** (Twin filt): One goes up as the other comes down. +2.9 LU, changes 5.9 dB, width +1.6 dB, rings 0.01 s; close to its limit: moving 0.92.
+- **Half as wide** (L/R pan): Both sides move in. +2.2 LU, changes 1.9 dB, width -7.7 dB, rings 0.00 s; next to Leaning right (1.8).
+- **Leaning right** (L/R pan): A wide sound put into one half. +2.2 LU, changes 1.9 dB, width +8.1 dB, rings 0.00 s; next to Half as wide (1.8).
+- **Fourth hand** (Pitch): A fourth above, a little behind. -2.7 LU, changes 3.2 dB, width -0.0 dB, rings 0.06 s; close to its limit: shifted -5.57.
+- **Swarm** (Polysynth, Texture): A cloud of saws that never agree. -23.0 LUFS, rises in 510 ms, -6 dB a second later, weight at 660 Hz; close to its limit: [Edge] turned 1.4.
+- **Talking eighths** (Wavetable, Rhythm): One syllable with every eighth. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 1329 Hz; close to its limit: velocity 4.3.
+- **Sixteenth rally** (Ping-pong): Quick and short-lived. -3.0 LU, changes 3.0 dB, width +2.4 dB, rings 0.62 s; next to Triplet bounce (1.8).
+- **Felt piano, closer** (EQ+): Wood and felt instead of wire. +1.8 LU, changes 3.1 dB, width -2.5 dB, rings 0.00 s; close to its limit: fuller 0.92.
+- **Any weather** (Multi sampler, Texture): Changes slowly and never repeats. -23.0 LUFS, rises in 720 ms, -4 dB a second later, weight at 234 Hz; close to its limit: [Drive] turned 1.4.
+- **Distant mass** (Polysynth, Organ): A full organ at the far end of a long building. -23.0 LUFS, rises in 50 ms, -3 dB a second later, weight at 239 Hz; close to its limit: [Depth] turned 1.4.
+- **Open palm** (Drum voice, Percussion): A low conga, struck open. -29.3 LUFS, rises in 0 ms, -60 dB a second later, weight at 233 Hz; next to Log (1.9).
+- **Bees in a jar** (Wavetable, Texture): They do not like it in there. -23.0 LUFS, rises in 890 ms, -8 dB a second later, weight at 913 Hz; close to its limit: velocity 4.3.
+- **Across the room** (Echo): Left, right, left. -3.5 LU, changes 3.2 dB, width +3.9 dB, rings 1.50 s; next to Dotted rain (1.9).
+- **Dotted rain** (Echo): Plays between the notes that you play. -4.9 LU, changes 4.8 dB, width +1.0 dB, rings 2.25 s; next to Across the room (1.9).
+- **Echo that learns to sing** (Patch among the effects): Every repeat is a fifth higher than the one before. -2.9 LU, changes 4.6 dB, width -0.2 dB, rings 1.31 s; close to its limit: shifted -5.07.
+- **Throat clear** (Wavetable, Bass): Says something low and impolite with every note. -23.0 LUFS, rises in 0 ms, -6 dB a second later, weight at 57 Hz; close to its limit: weight 57.
+- **Overheated cabinet** (Rotary): Fast and too loud. -2.3 LU, changes 2.3 dB, width +4.9 dB, rings 0.00 s; close to its limit: driven -6.39.
+- **Slow ride** (Drum voice, Percussion): Swims along without pushing. -24.5 LUFS, rises in 0 ms, -32 dB a second later, weight at 3742 Hz; close to its limit: [Bell] turned 1.4.
+- **Half a wave** (Crusher): Only the upper side remains. -0.6 LU, changes 2.7 dB, width -0.3 dB, rings 0.00 s; close to its limit: driven -6.28.
+- **Copper pipe** (Wavetable, Bass): Struck at one end, heard at the other. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 73 Hz; next to Square root (1.9).
+- **Town clock** (Wavetable, Bell): Strikes the hour and hangs in the air. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 1151 Hz; close to its limit: touched [6.4, 1.7, 2.4].
+- **Dice** (Polysynth, Rhythm): A new place of the filter with every sixteenth. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 713 Hz; close to its limit: velocity 4.3.
+- **Gate with a tail** (Patch among the effects): The room is let in by the stroke and thrown out by a timer. +3.4 LU, changes 2.3 dB, width +12.0 dB, rings 0.28 s; close to its limit: tail 0.28.
+- **Any pipe** (Multi sampler, Organ): On and off and nothing in between. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 315 Hz; close to its limit: velocity 4.3.
+- **Scrap bin** (FM synth, Percussion): Something falls into something else. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 511 Hz; close to its limit: velocity 4.3.
+- **Hypnosis** (Kit): Small changes to round things, for hours. -18.0 LUFS, weight at 730 Hz, pads ring 242 ms; next to Concrete (1.9).
+- **Solo over the edge** (Chain of devices): Long notes, with an echo that fills the gaps. -1.2 LU, changes 8.7 dB, width +8.6 dB, rings 1.87 s; close to its limit: driven -5.63.
+- **Tape dives** (Wavetable, Effect): Somebody leans on the reel. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 672 Hz; close to its limit: velocity 4.3.
+- **Solo drawbars** (Organ, Lead): The melody of an old evening programme. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 1057 Hz; next to Third hand (1.9).
+- **Third hand** (Organ, Lead): A line on top, one octave higher than it is played. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 1281 Hz; next to Solo drawbars (1.9).
+- **Steam hammer** (Parts synth, Rhythm): Four blows to the bar. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 186 Hz; close to its limit: cents0 14.
+- **Sea glass** (Wavetable, Pad): Bells without the strike. -23.0 LUFS, rises in 370 ms, -2 dB a second later, weight at 1100 Hz; close to its limit: velocity 4.3.
+- **Wall at the back** (Amp): Tight lows, and much too loud. +1.6 LU, changes 9.2 dB, width +7.6 dB, rings 0.03 s; close to its limit: driven -5.33.
+- **Snow globe** (Parts synth, Bell): Shake it and it starts again. -23.0 LUFS, rises in 0 ms, -15 dB a second later, weight at 1067 Hz; close to its limit: velocity 4.3.
+- **Third above** (Pitch+): The easy harmony for a minor tune. -2.8 LU, changes 3.5 dB, width -0.2 dB, rings 0.01 s; close to its limit: shifted -4.02.
+- **Towards the light** (Tilt EQ): One move for a dull recording. -1.7 LU, changes 3.4 dB, width +1.9 dB, rings 0.00 s; next to Seesaw at the low end (1.9).
+- **Seesaw at the low end** (Tilt EQ): Turns around two hundred hertz. -0.3 LU, changes 3.4 dB, width +2.8 dB, rings 0.00 s; next to Towards the light (1.9).
+- **Broken beat box** (Chain of devices): Bits, a turning comb and a gate on sixteenths. -8.2 LU, changes 8.3 dB, width +2.9 dB, rings 0.02 s; close to its limit: driven -5.11.
+- **Reed chest** (Parts synth, Organ): Reeds in a box, pumped with the foot. -23.0 LUFS, rises in 20 ms, -1 dB a second later, weight at 635 Hz; close to its limit: velocity 4.3.
+- **White label** (Kit): One kick, one clap, one hat, and the rest is courage. -18.0 LUFS, weight at 1037 Hz, pads ring 178 ms; next to Saturday piano (1.9).
+- **Any bell** (Multi sampler, Bell): An octave up and left to ring. -23.0 LUFS, rises in 0 ms, -13 dB a second later, weight at 1264 Hz; close to its limit: [Edge] turned 1.4.
+- **Voice in silk** (Broad EQ): A broad lift far above the words. +1.1 LU, changes 1.7 dB, width -0.1 dB, rings 0.00 s; next to Old master bus (1.9).
+- **Slow machine** (Polysynth, Texture): Ring modulation that turns on its own axis. -23.0 LUFS, rises in 450 ms, -2 dB a second later, weight at 334 Hz; close to its limit: velocity 4.3.
+- **Altar bells** (Organ, Bell): Top bars, struck and left to fade. -23.0 LUFS, rises in 0 ms, -21 dB a second later, weight at 1821 Hz; close to its limit: [Strike] turned 1.4.
+- **Ear trick** (Stereo): One side a little late. -0.0 LU, changes 0.7 dB, width +15.6 dB, rings 0.01 s; next to Sides up (1.9).
+- **Uneven folds** (Folder): More on one side than on the other. +1.7 LU, changes 4.9 dB, width +2.6 dB, rings 0.13 s; close to its limit: driven -4.53.
+- **Octave under the bass** (Pitch): The floor below the floor. -2.8 LU, changes 4.4 dB, width -0.1 dB, rings 0.00 s; close to its limit: shifted -3.52.
+- **Dust drum** (Polysynth, Percussion): A soft drum with a falling tone. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 189 Hz; next to Space tom (1.9).
+- **Space tom** (Drum voice, Percussion): A sine that falls through the beat. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 229 Hz; next to Dust drum (1.9).
+- **Any block** (Multi sampler, Percussion): Something hollow was hit. -30.6 LUFS, rises in 0 ms, -60 dB a second later, weight at 770 Hz; close to its limit: velocity 4.4.
+- **Rubber chord** (Phaser): Deep notches that chew. -4.2 LU, changes 5.0 dB, width +7.9 dB, rings 0.02 s; next to In three quarters (1.9).
+- **In three quarters** (Phaser): Turns once in three beats. -2.9 LU, changes 4.5 dB, width +8.2 dB, rings 0.00 s; next to Rubber chord (1.9).
+- **Jet over the yard** (Flanger): The long whistle going down and up. -4.2 LU, changes 4.1 dB, width +8.1 dB, rings 0.15 s; close to its limit: moving 0.95.
+- **Paper sky** (Wavetable, Pad): Two saws that drift apart and meet again. -23.0 LUFS, rises in 540 ms, -1 dB a second later, weight at 1436 Hz; close to its limit: [Second] turned 1.5.
+- **Lead voice, first pass** (EQ+): Rumble out, boxes out, air in. -0.6 LU, changes 4.2 dB, width +1.0 dB, rings 0.01 s; close to its limit: thinner -1.91.
+- **Pale vowels** (Parts synth, Pad): Slow mouths behind glass. -23.0 LUFS, rises in 180 ms, -5 dB a second later, weight at 673 Hz; next to Opens by the bar (1.9).
+- **Wall of fuzz** (Chain of devices): Three hands on the same knob. +1.5 LU, changes 8.6 dB, width +6.7 dB, rings 0.03 s; close to its limit: driven -4.18.
+- **Chopped glass** (Wavetable, Rhythm): Sixteenths with splinters. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 966 Hz; close to its limit: velocity 4.4.
+- **Waltz in the wires** (Polysynth, Rhythm): Triplets that swing from side to side of the filter. -23.0 LUFS, rises in 10 ms, -5 dB a second later, weight at 1219 Hz; close to its limit: velocity 4.4.
+- **Any dive** (Multi sampler, Effect): Falls three octaves and keeps falling. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 243 Hz; close to its limit: velocity 4.4.
+- **Paper kite** (Polysynth, Lead): A light pulse that sings on its own above quiet chords. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 1302 Hz; close to its limit: [Length] turned 1.5.
+- **Ring that follows the tune** (Patch among the effects): A multiplier that is tuned to what you play. -3.8 LU, changes 4.6 dB, width -0.1 dB, rings 0.00 s; close to its limit: shifted -3.01.
+- **Greenhouse** (Phase synth, Pad): Close, damp and full. -23.0 LUFS, rises in 160 ms, -3 dB a second later, weight at 226 Hz; next to Undertow (1.9).
+- **Wind in the attic** (Polysynth, Texture): Air that finds a new tone every few seconds. -23.0 LUFS, rises in 510 ms, -6 dB a second later, weight at 874 Hz; close to its limit: velocity 4.4.
+- **Distant factory** (Multi sampler, Texture): Something is made there, nobody knows what. -23.0 LUFS, rises in 900 ms, -7 dB a second later, weight at 360 Hz; close to its limit: velocity 4.4.
+- **Night bus** (Polysynth, Bass): Nearly a sine, with just enough above it for small speakers. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 80 Hz; close to its limit: [Edge] turned 1.5.
+- **Magnet room** (Parts synth, Texture): Everything in here is a little charged. -23.0 LUFS, rises in 310 ms, -1 dB a second later, weight at 192 Hz; close to its limit: velocity 4.4.
+- **Basement organ** (Polysynth, Organ): A hollow low organ that knocks when it begins. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 240 Hz; close to its limit: velocity 4.4.
+- **Stairway out** (Pitch): Every turn is a fifth higher. -2.5 LU, changes 3.3 dB, width -0.8 dB, rings 0.19 s; close to its limit: shifted -2.57.
+- **Soft machine kit** (Kit): All corners sanded off. -18.0 LUFS, weight at 833 Hz, pads ring 223 ms; next to Deep end (1.9).
+- **Thick with iron** (Comp+): Slow squeeze with colour in it. -3.0 LU, changes 3.8 dB, width +0.9 dB, rings 0.00 s; next to Glue for eight drums (1.9).
+- **Paper cut** (Wavetable, Lead): So narrow that nothing gets in its way. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 2442 Hz; close to its limit: velocity 4.4.
+- **Vowel movement** (Parts synth, Bass): Two peaks slide past each other like a mouth. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 88 Hz; next to Zip line (1.9).
+- **Hive** (Parts synth, Texture): Nine saws that were never friends. -23.0 LUFS, rises in 510 ms, -5 dB a second later, weight at 585 Hz; close to its limit: velocity 4.4.
+- **Rain on a wire** (Patch, Pluck): Plucks whose brightness is drawn by lot. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 517 Hz; close to its limit: cents0 8.
+- **Power line** (Polysynth, Texture): Hums on one note and its fifth. -23.0 LUFS, rises in 520 ms, -3 dB a second later, weight at 286 Hz; close to its limit: velocity 4.4.
+- **Ten years later** (Kit): The machine with the long kick, the sharp snare and the bell that everyone knows. -18.0 LUFS, weight at 993 Hz, pads ring 244 ms; next to Saturday piano (1.9).
+- **Thin triplets** (Echo): Out of the way of the bass. -4.4 LU, changes 4.0 dB, width +0.5 dB, rings 1.33 s; next to Across the room (1.9).
+- **Stutter on demand** (Patch among the effects): The last sixteenth again, whenever the dice say so. +6.2 LU, changes 8.4 dB, width -3.1 dB, rings 1.68 s; close to its limit: louder by 6.2.
+- **Under the ice** (Wavetable, Texture): Something large moves below. -23.0 LUFS, rises in 710 ms, -3 dB a second later, weight at 216 Hz; close to its limit: velocity 4.4.
+- **Coin drop** (Polysynth, Bass): Short and square, closed again before the next step. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 74 Hz; close to its limit: [Drive] turned 1.5.
+- **Fence wire** (Parts synth, Pluck): A wire that is plucked from the road. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 1482 Hz; close to its limit: velocity 4.4.
+- **Watchman's bell** (Phase synth, Bell): A deep bell with a slow shine on it. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 731 Hz; close to its limit: [Release] turned 1.5.
+- **Quarter mile** (Delay+): The repeats melt into a haze. -3.5 LU, changes 4.1 dB, width +9.2 dB, rings 4.61 s; next to Falls to pieces (1.9).
+- **Falls to pieces** (Delay+): Falls apart into small bright pieces. -4.2 LU, changes 5.0 dB, width +8.8 dB, rings 6.89 s; next to Quarter mile (1.9).
+- **Broken radio** (Polysynth, Effect): Jumps from one station to the next. -23.0 LUFS, rises in 0 ms, -8 dB a second later, weight at 1208 Hz; close to its limit: velocity 4.4.
+- **Candle smoke** (Organ, Pad): The low bars, faded in and out by hand. -23.0 LUFS, rises in 260 ms, -1 dB a second later, weight at 221 Hz; close to its limit: weight 221.
+- **Octave below, cleanly** (Pitch+): Keeps the strokes sharp. -3.5 LU, changes 5.0 dB, width +0.2 dB, rings 0.00 s; close to its limit: shifted -1.91.
+- **Sinking echoes** (Freq shift): Each repeat lies lower than the last. -2.9 LU, changes 4.5 dB, width +0.1 dB, rings 1.98 s; close to its limit: shifted -1.90.
+- **Beside the real one** (Vocoder): The machine hums along under the singer. -3.0 LU, changes 4.2 dB, width -1.3 dB, rings 0.34 s; close to its limit: shifted -1.74.
+- **Folded map** (Wavetable, Bass): A sine folded until it has corners. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 102 Hz; close to its limit: velocity 4.4.
+- **Falling lift** (Polysynth, Effect): Drops four octaves and takes the floor with it. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 548 Hz; close to its limit: velocity 4.4.
+- **Frost flower** (Polysynth, Bell): A bell that spreads out while it rings. -23.0 LUFS, rises in 0 ms, -8 dB a second later, weight at 723 Hz; close to its limit: [Cutoff] turned 1.5.
+- **Side stick** (Drum voice, Percussion): The stick lies on the skin and taps the rim. -36.1 LUFS, rises in 0 ms, -60 dB a second later, weight at 813 Hz; next to Slap in the corner (2.0).
+- **Ray** (Polysynth, Effect): One shot, straight down. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 1244 Hz; close to its limit: velocity 4.4.
+- **Warm engine** (Parts synth, Pad): A machine room with the lights dimmed. -23.0 LUFS, rises in 170 ms, -4 dB a second later, weight at 291 Hz; close to its limit: cents0 13.
+- **No cabinet at all** (Amp): Straight out of the amplifier. -0.2 LU, changes 8.3 dB, width +9.5 dB, rings 0.12 s; close to its limit: driven -1.78.
+- **Alarm clock** (Polysynth, Effect): Two tones in turn until somebody gets up. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 1551 Hz; close to its limit: velocity 4.4.
+- **Radio static** (Wavetable, Texture): Between two stations, late. -23.0 LUFS, rises in 430 ms, -3 dB a second later, weight at 2720 Hz; close to its limit: velocity 4.4.
+- **Nervous** (Tremolo): Fast enough to be nearly a tone. -2.5 LU, changes 3.1 dB, width +0.0 dB, rings 0.00 s; close to its limit: moving 0.98.
+- **From an old film** (Chain of devices): Narrow, noisy and never quite at speed. +0.6 LU, changes 11.3 dB, width +7.0 dB, rings 0.04 s; close to its limit: moving 0.98.
+- **Opening mouth** (Wavetable, Pad): One long vowel for the whole chord. -23.0 LUFS, rises in 280 ms, -4 dB a second later, weight at 921 Hz; close to its limit: velocity 4.5.
+- **Filter with a memory** (Patch among the effects): Takes a new place with every stroke and stays there. -8.8 LU, changes 11.3 dB, width +5.9 dB, rings 0.00 s; close to its limit: moving 3.94.
+- **Twice as long** (Chain of note effects): Runs into what follows. 15 notes of 15, 2.69 beats long, velocity 86; close to its limit: changes 4.9.
+- **Deep space laundry** (Wavetable, Texture): Goes round and round, far away. -23.0 LUFS, rises in 760 ms, -3 dB a second later, weight at 567 Hz; close to its limit: velocity 4.5.
+- **Any sixteenths** (Multi sampler, Rhythm): Faster, and with an edge. -23.0 LUFS, rises in 0 ms, -4 dB a second later, weight at 269 Hz; close to its limit: velocity 4.5.
+- **Frequency ladder** (Patch among the effects): Moves everything up by so many hertz, again and again. +1.6 LU, changes 4.4 dB, width +0.1 dB, rings 1.80 s; close to its limit: shifted -0.81.
+- **Battery snare** (Drum voice, Percussion): Modulated tone and hard noise. -25.6 LUFS, rises in 0 ms, -60 dB a second later, weight at 636 Hz; close to its limit: loud -25.6.
+- **Wire frame** (Kit): Tiny sounds with a lot of room between them. -19.0 LUFS, weight at 1317 Hz, pads ring 102 ms; close to its limit: loud -19.0.
+- **Slow carousel** (Organ, Pad): Turns while it swells. -23.0 LUFS, rises in 400 ms, -1 dB a second later, weight at 224 Hz; close to its limit: weight 224.
+- **Small voice** (Wavetable, Lead): Nearly a word, somewhere between two vowels. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 3351 Hz; close to its limit: weight 3351.
+- **Rising steam** (Polysynth, Effect): Noise that climbs for three seconds. -23.0 LUFS, rises in 1450 ms, -13 dB a second later, weight at 2599 Hz; close to its limit: velocity 4.5.
+- **Each side its own** (Comb): The same pipe cut to two lengths. -2.0 LU, changes 3.1 dB, width +2.0 dB, rings 0.05 s; close to its limit: wider 1.99.
+- **Slides into place** (Chain of note effects): Every note begins two steps too low. 15 notes of 15, 1.34 beats long, velocity 86; next to Siren (2.0).
+- **Siren** (Chain of note effects): An octave of slide on every key. 15 notes of 15, 1.34 beats long, velocity 86; next to Slides into place (2.0).
+- **Underneath** (Comp): A crushed copy below the open one. -4.2 LU, changes 3.3 dB, width +0.5 dB, rings 0.00 s; next to Snap on the front (2.0).
+- **High haze** (Multi sampler, Pad): Only what lies above, slowly in and slowly out. -23.0 LUFS, rises in 320 ms, -3 dB a second later, weight at 1342 Hz; close to its limit: velocity 4.5.
+- **Larger singer** (Pitch+): Three steps lower, and the voice goes along. -0.6 LU, changes 4.5 dB, width -0.2 dB, rings 0.01 s; close to its limit: darker -0.20.
+- **Knuckle** (Polysynth, Bass): A short hit with noise at the front, as if a string was slapped. -23.0 LUFS, rises in 0 ms, -10 dB a second later, weight at 89 Hz; nothing is close to a limit.
+- **Torch** (Polysynth, Lead): Two saws an octave apart behind a closed filter, for long slow lines. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 774 Hz; nothing is close to a limit.
+- **Two doors down** (Polysynth, Lead): Square with its own fifth, kept behind a wall. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 721 Hz; nothing is close to a limit.
+- **Railway tie** (Polysynth, Bell): Struck iron with a hard front. -23.0 LUFS, rises in 0 ms, -17 dB a second later, weight at 1258 Hz; nothing is close to a limit.
+- **Anvil** (FM synth, Percussion): Iron on iron, with a long hum. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 801 Hz; nothing is close to a limit.
+- **Fax line** (FM synth, Effect): Two machines that want to talk. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 577 Hz; nothing is close to a limit.
+- **Loom** (FM synth, Rhythm): The bend falls back with every eighth. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 445 Hz; nothing is close to a limit.
+- **Turnstile** (FM synth, Rhythm): Another colour with every step. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 283 Hz; nothing is close to a limit.
+- **Submarine** (FM synth, Texture): Far below, the hull complains. -23.0 LUFS, rises in 640 ms, -2 dB a second later, weight at 210 Hz; nothing is close to a limit.
+- **Transformer** (FM synth, Texture): Current behind a fence. -23.0 LUFS, rises in 920 ms, -3 dB a second later, weight at 235 Hz; nothing is close to a limit.
+- **Two hands** (Phase synth, Lead): Saw and pulse side by side, a little apart. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 686 Hz; nothing is close to a limit.
+- **Ring of plates** (Phase synth, Bell): Thin brass, hit at the edge. -23.0 LUFS, rises in 0 ms, -11 dB a second later, weight at 1416 Hz; nothing is close to a limit.
+- **Cog** (Phase synth, Percussion): A tooth of a wheel. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 882 Hz; nothing is close to a limit.
+- **Deep breath** (Phase synth, Effect): A tone climbs through the overtones and comes back. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 499 Hz; nothing is close to a limit.
+- **Lost signal** (Phase synth, Effect): Somebody turns the dial too fast. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 637 Hz; nothing is close to a limit.
+- **Window blinds** (Phase synth, Rhythm): The bend goes up and down in eighths. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 575 Hz; nothing is close to a limit.
+- **Empty pews** (Organ, Organ): Flutes of an old village church. -23.0 LUFS, rises in 30 ms, -1 dB a second later, weight at 363 Hz; nothing is close to a limit.
+- **Burnt toast** (Organ, Lead): Close to a guitar once it is pushed. -23.0 LUFS, rises in 0 ms, -0 dB a second later, weight at 1134 Hz; nothing is close to a limit.
+- **Cipher** (Organ, Texture): A pipe that will not stop sounding. -23.0 LUFS, rises in 640 ms, -5 dB a second later, weight at 1274 Hz; nothing is close to a limit.
+- **Two lifts** (Wavetable, Bass): Two starts of the same saw against each other. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 99 Hz; nothing is close to a limit.
+- **One climbs** (Wavetable, Lead): A single overtone climbs while the note stays. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 3324 Hz; nothing is close to a limit.
+- **Gap year** (Wavetable, Pad): Holes wander through the chord. -23.0 LUFS, rises in 430 ms, -5 dB a second later, weight at 1017 Hz; nothing is close to a limit.
+- **Brass monkey** (Wavetable, Pad): Brass that swells very slowly, for a winter scene. -23.0 LUFS, rises in 300 ms, -1 dB a second later, weight at 622 Hz; nothing is close to a limit.
+- **Handbell row** (Wavetable, Bell): Small bells in gloved hands. -23.0 LUFS, rises in 0 ms, -12 dB a second later, weight at 1577 Hz; nothing is close to a limit.
+- **Gong in the hall** (Wavetable, Bell): Opens after the strike instead of closing. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 3006 Hz; nothing is close to a limit.
+- **Combed strings** (Wavetable, Pluck): Strings with holes in them. -23.0 LUFS, rises in 0 ms, -34 dB a second later, weight at 949 Hz; nothing is close to a limit.
+- **Prime time** (Wavetable, Pluck): Overtones that share nothing with each other. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 809 Hz; nothing is close to a limit.
+- **Domino** (Wavetable, Percussion): The sound of bone on a table. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 1260 Hz; nothing is close to a limit.
+- **Band climb** (Wavetable, Effect): A narrow band of noise climbs for three seconds. -23.0 LUFS, rises in 640 ms, -1 dB a second later, weight at 3104 Hz; nothing is close to a limit.
+- **Storm window** (Wavetable, Texture): Wind that is kept outside. -23.0 LUFS, rises in 740 ms, -4 dB a second later, weight at 2483 Hz; nothing is close to a limit.
+- **Talking head** (Parts synth, Lead): Says the same vowel in every key. -23.0 LUFS, rises in 0 ms, -7 dB a second later, weight at 1516 Hz; nothing is close to a limit.
+- **Twin sirens** (Parts synth, Lead): Two pulses a fifth apart, nailed together. -23.0 LUFS, rises in 0 ms, -1 dB a second later, weight at 1250 Hz; nothing is close to a limit.
+- **Silver lining** (Parts synth, Pad): A large soft swarm with light above it. -23.0 LUFS, rises in 180 ms, -2 dB a second later, weight at 774 Hz; nothing is close to a limit.
+- **Attic window** (Parts synth, Pad): Dusty light, pink noise and a triangle. -23.0 LUFS, rises in 250 ms, -2 dB a second later, weight at 385 Hz; nothing is close to a limit.
+- **Pressure valve** (Parts synth, Effect): Lets go of everything at once and then slowly stops. -23.0 LUFS, rises in 0 ms, -19 dB a second later, weight at 3835 Hz; nothing is close to a limit.
+- **Swarm takes off** (Parts synth, Effect): Nine saws climb out of the ground. -23.0 LUFS, rises in 470 ms, -5 dB a second later, weight at 672 Hz; nothing is close to a limit.
+- **Low tide** (Parts synth, Texture): Water far out, and something in it that hums. -23.0 LUFS, rises in 390 ms, -2 dB a second later, weight at 236 Hz; nothing is close to a limit.
+- **Found siren** (Multi sampler, Lead): Everything but the middle is taken away. -23.0 LUFS, rises in 0 ms, -5 dB a second later, weight at 1893 Hz; nothing is close to a limit.
+- **Passing lights** (Multi sampler, Pad): A band goes back and forth over it. -23.0 LUFS, rises in 450 ms, -10 dB a second later, weight at 750 Hz; nothing is close to a limit.
+- **Any string** (Multi sampler, Pluck): The start of the sample and a quick filter. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 278 Hz; nothing is close to a limit.
+- **Any climb** (Multi sampler, Effect): Comes up from below while the filter opens. -23.0 LUFS, rises in 160 ms, -2 dB a second later, weight at 168 Hz; nothing is close to a limit.
+- **Front door kick** (Drum voice, Percussion): A dry kick with a clear front, good for most things. -30.2 LUFS, rises in 0 ms, -60 dB a second later, weight at 63 Hz; nothing is close to a limit.
+- **Warehouse kick** (Drum voice, Percussion): Driven, long and made for a large system. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 98 Hz; nothing is close to a limit.
+- **Long distance kick** (Drum voice, Percussion): Goes on for a second and a half and is a bass of its own. -24.5 LUFS, rises in 0 ms, -31 dB a second later, weight at 77 Hz; nothing is close to a limit.
+- **Mud kick** (Drum voice, Percussion): Folded and rumbling, for slow music. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 65 Hz; nothing is close to a limit.
+- **Dry skin snare** (Drum voice, Percussion): A snare in a small room with a blanket over the drum. -33.4 LUFS, rises in 0 ms, -60 dB a second later, weight at 373 Hz; nothing is close to a limit.
+- **Loose wires** (Drum voice, Percussion): The wires are not tight, and they answer for a while. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 3512 Hz; nothing is close to a limit.
+- **Crack shot** (Drum voice, Percussion): High, tight and loud. -32.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 1052 Hz; nothing is close to a limit.
+- **Fat Tuesday snare** (Drum voice, Percussion): Tuned low and hit in the middle. -27.8 LUFS, rises in 0 ms, -60 dB a second later, weight at 1228 Hz; nothing is close to a limit.
+- **Paper snare** (Drum voice, Percussion): Hardly more than a sheet of paper. -33.4 LUFS, rises in 0 ms, -60 dB a second later, weight at 485 Hz; nothing is close to a limit.
+- **Split plate** (Drum voice, Percussion): A cymbal with a crack in it. -24.5 LUFS, rises in 0 ms, -36 dB a second later, weight at 1772 Hz; nothing is close to a limit.
+- **Farm bell** (Drum voice, Percussion): A real one, from a real neck. -28.8 LUFS, rises in 0 ms, -60 dB a second later, weight at 639 Hz; nothing is close to a limit.
+- **Floor tom** (Drum voice, Percussion): Low, loose and close to the floor. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 108 Hz; nothing is close to a limit.
+- **Alloy in A** (Drum voice, Bell): Cast evenly, with a slow beat in it. -23.0 LUFS, rises in 0 ms, -18 dB a second later, weight at 860 Hz; nothing is close to a limit.
+- **Wooden bars** (Drum voice, Pluck): Bars of hard wood over tubes. -24.9 LUFS, rises in 0 ms, -60 dB a second later, weight at 320 Hz; nothing is close to a limit.
+- **Steel tongue** (Drum voice, Pluck): A steel drum with slots, played with the fingers. -23.0 LUFS, rises in 0 ms, -27 dB a second later, weight at 349 Hz; nothing is close to a limit.
+- **Laser pointer** (Drum voice, Effect): From very high to very low in a blink. -29.4 LUFS, rises in 0 ms, -60 dB a second later, weight at 263 Hz; nothing is close to a limit.
+- **Dying battery** (Drum voice, Effect): The same, but tired. -23.0 LUFS, rises in 0 ms, -35 dB a second later, weight at 299 Hz; nothing is close to a limit.
+- **Curtain up** (Drum voice, Effect): Air that rises for two seconds. -23.0 LUFS, rises in 80 ms, -17 dB a second later, weight at 2165 Hz; nothing is close to a limit.
+- **Curtain down** (Drum voice, Effect): And falls again. -23.0 LUFS, rises in 0 ms, -46 dB a second later, weight at 1016 Hz; nothing is close to a limit.
+- **Loop of its own** (Patch, Bass): A filter that is fed with what it gave before. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 94 Hz; nothing is close to a limit.
+- **Folded paper** (Patch, Lead): A sine that is folded over at its tops. -23.0 LUFS, rises in 0 ms, -2 dB a second later, weight at 1805 Hz; nothing is close to a limit.
+- **Answering itself** (Patch, Lead): Every note comes back from the other side, a fifth higher. -23.0 LUFS, rises in 0 ms, -3 dB a second later, weight at 2058 Hz; nothing is close to a limit.
+- **Pulse in two minds** (Patch, Lead): Both edges of a pulse walk, and each has its own pace. -23.1 LUFS, rises in 0 ms, -7 dB a second later, weight at 1374 Hz; nothing is close to a limit.
+- **Crossing clouds** (Patch, Pad): Four colours, and a hand that wanders between them. -23.0 LUFS, rises in 470 ms, -4 dB a second later, weight at 815 Hz; nothing is close to a limit.
+- **Koto for robots** (Patch, Pluck): A plucked string that is pushed sharp and settles. -23.0 LUFS, rises in 0 ms, -40 dB a second later, weight at 1788 Hz; nothing is close to a limit.
+- **Gate that lets light in** (Patch, Pluck): A wave through a gate that closes slowly and darkly. -23.8 LUFS, rises in 0 ms, -60 dB a second later, weight at 704 Hz; nothing is close to a limit.
+- **Harmonics under a thumb** (Patch, Pluck): Only some partials of a saw are let through. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 451 Hz; nothing is close to a limit.
+- **Seven dishes** (Patch, Bell): Seven sines at the ratios of a struck plate. -23.0 LUFS, rises in 0 ms, -9 dB a second later, weight at 1096 Hz; nothing is close to a limit.
+- **Bell from a clock tower** (Patch, Bell): The hum comes after the strike. -23.0 LUFS, rises in 0 ms, -6 dB a second later, weight at 644 Hz; nothing is close to a limit.
+- **Finger on a rim** (Patch, Bell): A rim that is rubbed until it sings. -23.0 LUFS, rises in 10 ms, -6 dB a second later, weight at 616 Hz; nothing is close to a limit.
+- **Organ in a seashell** (Patch, Organ): Each register moves through the room by itself. -23.1 LUFS, rises in 0 ms, -1 dB a second later, weight at 372 Hz; nothing is close to a limit.
+- **Tabla by feel** (Patch, Percussion): The palm slides over the skin while it still rings. -24.5 LUFS, rises in 0 ms, -60 dB a second later, weight at 327 Hz; nothing is close to a limit.
+- **Water in a bottle** (Patch, Percussion): Each pluck rises, as when something is being filled. -29.1 LUFS, rises in 0 ms, -60 dB a second later, weight at 279 Hz; nothing is close to a limit.
+- **Small change** (Patch, Percussion): Coins, not tuned to anything that you would sing. -24.5 LUFS, rises in 0 ms, -30 dB a second later, weight at 1838 Hz; nothing is close to a limit.
+- **Siren with a mind** (Patch, Effect): A pitch that is chased by a slower one. -23.0 LUFS, rises in 10 ms, -1 dB a second later, weight at 610 Hz; nothing is close to a limit.
+- **Dive through the floor** (Patch, Effect): Falls for as long as the key is down, and never gets there. -22.9 LUFS, rises in 10 ms, -1 dB a second later, weight at 485 Hz; nothing is close to a limit.
+- **One chord, two clocks** (Patch, Rhythm): The same chord told at two speeds at once. -23.0 LUFS, rises in 0 ms, -60 dB a second later, weight at 471 Hz; nothing is close to a limit.
+- **Walks up and waits** (Patch, Rhythm): A counter climbs the scale and starts over every fifth step. -23.0 LUFS, rises in 0 ms, -13 dB a second later, weight at 364 Hz; nothing is close to a limit.
+- **Snow on a screen** (Patch, Texture): Noise that is cut into grains and set down by chance. -23.0 LUFS, rises in 120 ms, -4 dB a second later, weight at 1862 Hz; nothing is close to a limit.
+- **Below the deck** (Patch, Texture): Three machines below the deck, out of step. -23.0 LUFS, rises in 330 ms, -3 dB a second later, weight at 178 Hz; nothing is close to a limit.
+- **Slow glass** (Patch, Texture): Partials that come and go, each in its own time. -23.0 LUFS, rises in 480 ms, -3 dB a second later, weight at 652 Hz; nothing is close to a limit.
+- **Everything is a loop** (Patch, Texture): A delay so short that it has a pitch, and it sings by itself. -23.0 LUFS, rises in 40 ms, -1 dB a second later, weight at 2127 Hz; nothing is close to a limit.
+- **First transistors** (Kit): The very first boxes: soft ticks and polite thumps, meant to go with an organ. -18.0 LUFS, weight at 1053 Hz, pads ring 187 ms; nothing is close to a limit.
+- **Eight small bits** (Kit): A handful of short sounds that had to fit into very little memory. -18.0 LUFS, weight at 1264 Hz, pads ring 167 ms; nothing is close to a limit.
+- **Live circuits** (Kit): Every contact crackles. -18.0 LUFS, weight at 1186 Hz, pads ring 214 ms; nothing is close to a limit.
+- **Toy laboratory** (Kit): Springs, bubbles and a small robot that keeps time. -18.0 LUFS, weight at 1077 Hz, pads ring 163 ms; nothing is close to a limit.
+- **Glasshouse** (Kit): House in a building made of windows. -18.0 LUFS, weight at 1242 Hz, pads ring 215 ms; nothing is close to a limit.
+- **Assembly hall** (Kit): Iron on iron, in time. -18.0 LUFS, weight at 872 Hz, pads ring 224 ms; nothing is close to a limit.
+- **Silk and wire** (Kit): Mostly clicks, and one very low note. -18.0 LUFS, weight at 1395 Hz, pads ring 103 ms; nothing is close to a limit.
+- **Blast furnace** (Kit): Overdriven until the kick and the room are one thing. -18.0 LUFS, weight at 1010 Hz, pads ring 280 ms; nothing is close to a limit.
+- **Window seat** (Kit): Small bright sounds for a line that is spoken and not shouted. -18.0 LUFS, weight at 1173 Hz, pads ring 162 ms; nothing is close to a limit.
+- **Glitch market** (Kit): A break made of everything but drums. -18.0 LUFS, weight at 1413 Hz, pads ring 138 ms; nothing is close to a limit.
+- **Harbour hands** (Kit): Hands on skins and crates, no cymbals to speak of. -18.0 LUFS, weight at 761 Hz, pads ring 158 ms; nothing is close to a limit.
+- **Kitchen drawer** (Kit): Spoons, lids and one pan. -18.0 LUFS, weight at 1340 Hz, pads ring 167 ms; nothing is close to a limit.
+- **Tuned wood** (Kit): Sixteen bars in one scale, for a line as much as for a beat. -18.0 LUFS, weight at 309 Hz, pads ring 600 ms; nothing is close to a limit.
+- **Bell garden** (Kit): Small bells in a scale without half steps. -18.0 LUFS, weight at 598 Hz, pads ring 667 ms; nothing is close to a limit.
+- **Rain forest at four** (Kit): Drops, frogs and something in the leaves. -18.0 LUFS, weight at 751 Hz, pads ring 164 ms; nothing is close to a limit.
+- **Parade square** (Kit): For people who walk and want to be heard. -18.0 LUFS, weight at 954 Hz, pads ring 185 ms; nothing is close to a limit.
+- **Night watch** (Kit): Pipes, doors and a clock somewhere in the house. -18.0 LUFS, weight at 352 Hz, pads ring 239 ms; nothing is close to a limit.
+- **Before the drop** (Kit): Risers, falls and blows for the bar between two parts. -18.0 LUFS, weight at 858 Hz, pads ring 544 ms; nothing is close to a limit.
+- **Soft landing** (Kit): For scenes that change without a noise. -18.0 LUFS, weight at 721 Hz, pads ring 648 ms; nothing is close to a limit.
+- **Small stage** (Kit): Door knocks, footsteps and other small events. -18.0 LUFS, weight at 726 Hz, pads ring 237 ms; nothing is close to a limit.
+- **Kick and hat room** (EQ): Makes way in the middle so that low and high drums stand clear. +0.1 LU, changes 1.8 dB, width -2.4 dB, rings 0.00 s; nothing is close to a limit.
+- **Voice without mumble** (EQ): Takes the chest out of a close voice and adds a little edge. -2.7 LU, changes 3.3 dB, width +3.8 dB, rings 0.00 s; nothing is close to a limit.
+- **Bass that reads on small speakers** (EQ): Lifts where the fingers are, not where the floor shakes. +0.9 LU, changes 2.1 dB, width +2.5 dB, rings 0.00 s; nothing is close to a limit.
+- **Acoustic sparkle** (EQ): Less boom from the box and more from the strings. -0.3 LU, changes 2.4 dB, width +1.9 dB, rings 0.00 s; nothing is close to a limit.
+- **Warm blanket** (EQ): Everything soft stays and everything sharp goes. +1.9 LU, changes 2.8 dB, width -1.5 dB, rings 0.00 s; nothing is close to a limit.
+- **Behind the door** (Low-pass): As if the party were next door. -0.5 LU, changes 8.4 dB, width -1.4 dB, rings 0.00 s; nothing is close to a limit.
+- **Dusk** (Low-pass): Only the last shine is gone. -0.1 LU, changes 2.1 dB, width -0.1 dB, rings 0.00 s; nothing is close to a limit.
+- **Round and nasal** (Low-pass): A bump where the filter closes. +1.6 LU, changes 6.6 dB, width +2.8 dB, rings 0.01 s; nothing is close to a limit.
+- **Half in shadow** (Low-pass): The dull copy lies under the clear one. -0.6 LU, changes 5.3 dB, width -1.2 dB, rings 0.00 s; nothing is close to a limit.
+- **Out of the kick's way** (High-pass): For everything that is not a bass. -2.1 LU, changes 3.2 dB, width +2.9 dB, rings 0.00 s; nothing is close to a limit.
+- **Thin line** (High-pass): Nothing left but the edges, for the bars before a drop. -6.9 LU, changes 12.7 dB, width +4.2 dB, rings 0.00 s; nothing is close to a limit.
+- **Peak at the gate** (High-pass): A narrow bump where the low end leaves. +4.5 LU, changes 6.7 dB, width +8.7 dB, rings 0.03 s; nothing is close to a limit.
+- **Only the sizzle** (High-pass): Cymbals and breath without what made them. -8.3 LU, changes 18.4 dB, width -0.5 dB, rings 0.00 s; nothing is close to a limit.
+- **One string** (Band-pass): A narrow window into the sound. -8.9 LU, changes 15.5 dB, width +5.4 dB, rings 0.01 s; nothing is close to a limit.
+- **Through the wall** (Band-pass): The dull knock of the neighbours. -4.0 LU, changes 12.8 dB, width -2.9 dB, rings 0.01 s; nothing is close to a limit.
+- **Vowel frame** (Band-pass): A nasal middle with the rest still there. -10.6 LU, changes 9.9 dB, width +2.5 dB, rings 0.00 s; nothing is close to a limit.
+- **Hold the singer** (Comp): Keeps words at one distance. -3.3 LU, changes 2.6 dB, width +1.2 dB, rings 0.00 s; nothing is close to a limit.
+- **Flat out** (Comp): Squeezed until the room comes up. -4.3 LU, changes 4.0 dB, width +3.8 dB, rings 0.00 s; nothing is close to a limit.
+- **Breathing wall** (Limiter): A slow release that you can hear. +4.4 LU, changes 5.6 dB, width +1.9 dB, rings 0.00 s; nothing is close to a limit.
+- **Snowed in** (Reverb): A large space that swallows the highs. -0.4 LU, changes 4.9 dB, width +13.1 dB, rings 2.03 s; nothing is close to a limit.
+- **Only the echo of it** (Reverb): The space without what is in it. +2.5 LU, changes 9.5 dB, width +16.6 dB, rings 2.00 s; nothing is close to a limit.
+- **Two of you** (Chorus): A second singer who knows the tune. -4.0 LU, changes 5.0 dB, width +4.1 dB, rings 0.03 s; nothing is close to a limit.
+- **Seasick** (Chorus): A slow, deep wobble without the dry sound. -0.0 LU, changes 1.6 dB, width +0.0 dB, rings 0.01 s; nothing is close to a limit.
+- **Bass with sides** (Chorus): Very slow and not too deep, so the note holds. -3.2 LU, changes 3.4 dB, width +3.7 dB, rings 0.02 s; nothing is close to a limit.
+- **Always rising** (Chorus): The pitch climbs and never arrives. -4.2 LU, changes 4.4 dB, width +8.3 dB, rings 0.02 s; nothing is close to a limit.
+- **Upside down** (Flanger): Negative feedback takes the bottom away. -4.2 LU, changes 4.0 dB, width +9.9 dB, rings 0.34 s; nothing is close to a limit.
+- **Downhill for ever** (Flanger): Falls and falls. -3.2 LU, changes 5.0 dB, width +10.8 dB, rings 0.01 s; nothing is close to a limit.
+- **Sunday organ** (Phaser): Two notches on a slow walk. -1.3 LU, changes 3.3 dB, width +3.8 dB, rings 0.00 s; nothing is close to a limit.
+- **Lonely guitar** (Tremolo): Deep and steady, for one chord at a time. -2.2 LU, changes 4.8 dB, width -0.1 dB, rings 0.00 s; nothing is close to a limit.
+- **Chopper** (Tremolo): Hard gaps on sixteenths. -2.1 LU, changes 5.9 dB, width -0.8 dB, rings 0.00 s; nothing is close to a limit.
+- **Breathing in halves** (Tremolo): One swell for each half note. -0.7 LU, changes 5.9 dB, width +0.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Slap behind the voice** (Echo): One answer, straight away. -2.2 LU, changes 2.5 dB, width +0.1 dB, rings 0.19 s; nothing is close to a limit.
+- **Dark quarters, one by one** (Echo): Each goes further into the distance. -2.8 LU, changes 3.5 dB, width +0.8 dB, rings 3.50 s; nothing is close to a limit.
+- **Tin corridor** (Echo): So short that it has a pitch. -3.0 LU, changes 4.2 dB, width +2.7 dB, rings 0.47 s; nothing is close to a limit.
+- **Small tin robot** (Ring mod): A low tone that speaks along. -3.0 LU, changes 6.4 dB, width -0.1 dB, rings 0.00 s; nothing is close to a limit.
+- **Bell tower** (Ring mod): Nothing in tune with anything. -1.6 LU, changes 8.9 dB, width -0.0 dB, rings 0.00 s; nothing is close to a limit.
+- **Trembling** (Ring mod): So slow that it only shakes. -2.2 LU, changes 4.1 dB, width +0.5 dB, rings 0.00 s; nothing is close to a limit.
+- **Two different bells** (Ring mod): Each side with a tone of its own. -3.6 LU, changes 5.4 dB, width +8.4 dB, rings 0.00 s; nothing is close to a limit.
+- **Barber** (Freq shift): Slides against itself, very slowly. -1.9 LU, changes 5.4 dB, width -0.2 dB, rings 0.01 s; nothing is close to a limit.
+- **Off the rails** (Freq shift): All partials move, and harmony goes. +1.0 LU, changes 9.1 dB, width +0.0 dB, rings 0.01 s; nothing is close to a limit.
+- **Climbing wires** (Freq shift): A spiral of higher and higher tones. +0.0 LU, changes 5.3 dB, width -0.1 dB, rings 0.88 s; nothing is close to a limit.
+- **Small people** (Pitch): Half an octave up, with all that comes with it. -0.8 LU, changes 7.3 dB, width +0.1 dB, rings 0.03 s; nothing is close to a limit.
+- **Chopped short** (Gate): Cuts the tail off every stroke. -0.2 LU, changes 7.3 dB, width -1.0 dB, rings 0.00 s; nothing is close to a limit.
+- **More room** (Transient): What rings after the stroke. -3.2 LU, changes 2.0 dB, width +2.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Felt hammers** (Transient): The front edge is rounded off. -6.4 LU, changes 4.9 dB, width +1.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Backing voices** (EQ+): Thin enough to lie round the lead. -4.1 LU, changes 8.3 dB, width +5.8 dB, rings 0.00 s; nothing is close to a limit.
+- **Snare out of the box** (EQ+): Body below, crack above, and less cardboard. +1.9 LU, changes 2.2 dB, width -0.3 dB, rings 0.01 s; nothing is close to a limit.
+- **Comb of notches** (EQ+): Six gaps on a ladder. -2.6 LU, changes 5.2 dB, width -3.4 dB, rings 0.01 s; nothing is close to a limit.
+- **Steep walls** (EQ+): Nothing under two hundred, nothing over five thousand. -4.9 LU, changes 9.3 dB, width +6.5 dB, rings 0.01 s; nothing is close to a limit.
+- **Whisper and shout** (Up/down): The quiet words come up and the loud ones down. -5.1 LU, changes 4.5 dB, width +0.6 dB, rings 0.00 s; nothing is close to a limit.
+- **All that was hiding** (Up/down): Brings up ghosts, rooms and rustle. -0.8 LU, changes 2.8 dB, width +1.1 dB, rings 0.00 s; nothing is close to a limit.
+- **Level ground** (Up/down): Almost one loudness. -6.5 LU, changes 6.9 dB, width +0.2 dB, rings 0.00 s; nothing is close to a limit.
+- **Soft step down** (Expander): Pauses sink instead of closing. -0.0 LU, changes 0.0 dB, width +0.0 dB, rings 0.00 s; nothing is close to a limit.
+- **Livelier than it was** (Expander): Puts back what a squeeze took. +1.8 LU, changes 1.7 dB, width -0.5 dB, rings 0.00 s; nothing is close to a limit.
+- **Night between words** (Expander): Silence where there was a room. -0.2 LU, changes 5.3 dB, width -0.7 dB, rings 0.00 s; nothing is close to a limit.
+- **Two decibels of room** (True peak): A careful ceiling for handing over. +3.0 LU, changes 2.7 dB, width +0.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Broom cupboard** (Reverb+): Nearer than near. -1.8 LU, changes 2.4 dB, width +4.0 dB, rings 0.22 s; nothing is close to a limit.
+- **Wooden studio** (Reverb+): A good room for drums that were played in none. -1.1 LU, changes 3.1 dB, width +8.4 dB, rings 0.57 s; nothing is close to a limit.
+- **Dark hall, row twelve** (Reverb+): Long in the lows and short in the highs. -1.6 LU, changes 4.3 dB, width +10.3 dB, rings 1.57 s; nothing is close to a limit.
+- **Stone nave** (Reverb+): Seven seconds under a stone roof. -2.8 LU, changes 4.1 dB, width +8.0 dB, rings 3.81 s; nothing is close to a limit.
+- **Breathing cloud** (Reverb+): The tail turns and drifts as it fades. -0.5 LU, changes 6.4 dB, width +14.6 dB, rings 3.84 s; nothing is close to a limit.
+- **Nothing but distance** (Reverb+): The sound itself has left. +2.4 LU, changes 10.6 dB, width +14.8 dB, rings 3.98 s; nothing is close to a limit.
+- **In the next room** (Convolver): Heard through an open door. +1.3 LU, changes 4.7 dB, width +15.0 dB, rings 0.47 s; nothing is close to a limit.
+- **Plate for a snare** (Convolver): Long enough to hear and short enough to keep. -2.5 LU, changes 2.2 dB, width +1.1 dB, rings 0.89 s; nothing is close to a limit.
+- **Spring behind the amp** (Convolver): Boing. -1.3 LU, changes 2.9 dB, width +5.5 dB, rings 1.34 s; nothing is close to a limit.
+- **Backwards into it** (Convolver): Swells before it stops. -1.1 LU, changes 4.3 dB, width +9.9 dB, rings 1.38 s; nothing is close to a limit.
+- **Cathedral, last pew** (Convolver): Hardly any direct sound. +3.4 LU, changes 8.2 dB, width +14.9 dB, rings 3.97 s; nothing is close to a limit.
+- **Well shaft** (Convolver): A deep, round hole. +0.3 LU, changes 5.4 dB, width +10.1 dB, rings 4.83 s; nothing is close to a limit.
+- **Forest edge** (Convolver): Trees answer one by one. -3.2 LU, changes 3.2 dB, width +4.0 dB, rings 0.97 s; nothing is close to a limit.
+- **Stretched to a drone** (Convolver): A hall at a quarter of its speed. +4.9 LU, changes 7.2 dB, width +14.6 dB, rings 5.55 s; nothing is close to a limit.
+- **Hall with a door** (Convolver): Large, and then suddenly over. +3.0 LU, changes 7.2 dB, width +13.7 dB, rings 0.74 s; nothing is close to a limit.
+- **Steps aside** (Delay+): Waits until the singer stops. -4.9 LU, changes 4.4 dB, width +0.9 dB, rings 1.75 s; nothing is close to a limit.
+- **Looking back** (Delay+): Every answer runs backwards. -3.5 LU, changes 4.3 dB, width +0.8 dB, rings 3.49 s; nothing is close to a limit.
+- **Warped record** (Delay+): The repeats cannot hold their pitch. -2.9 LU, changes 4.5 dB, width +8.7 dB, rings 2.00 s; nothing is close to a limit.
+- **Cloud behind a note** (Delay+): A soft round cloud after each note. -3.3 LU, changes 5.3 dB, width +11.0 dB, rings 2.74 s; nothing is close to a limit.
+- **Dub siren bait** (Delay+): Long, thin and ready to run away. -4.6 LU, changes 4.8 dB, width +1.9 dB, rings 9.37 s; nothing is close to a limit.
+- **Close walls** (Dual echo): Two short corridors of different length. -3.0 LU, changes 3.5 dB, width +6.6 dB, rings 0.23 s; nothing is close to a limit.
+- **Long and short** (Dual echo): A slap on one side and a memory on the other. -2.9 LU, changes 3.7 dB, width +4.2 dB, rings 7.00 s; nothing is close to a limit.
+- **Haze on both sides** (Dual echo): Two soft clouds that never meet. -2.6 LU, changes 5.4 dB, width +13.1 dB, rings 4.22 s; nothing is close to a limit.
+- **Table tennis at night** (Ping-pong): Slow, dull and far apart. -3.5 LU, changes 3.8 dB, width +3.6 dB, rings 3.50 s; nothing is close to a limit.
+- **Scattered light** (Ping-pong): Every bounce breaks up. -5.4 LU, changes 4.9 dB, width +5.2 dB, rings 1.71 s; nothing is close to a limit.
+- **Five against four** (Four-tap): An uneven figure that keeps its step. -1.9 LU, changes 4.6 dB, width +1.8 dB, rings 3.16 s; nothing is close to a limit.
+- **Open strings** (Resonator): A piano with the pedal down stands beside it. -0.2 LU, changes 3.9 dB, width +7.6 dB, rings 0.54 s; nothing is close to a limit.
+- **Ground glass** (Folder): Folded until nothing is round. +3.1 LU, changes 10.5 dB, width +9.6 dB, rings 0.00 s; nothing is close to a limit.
+- **Guitar through the wrong box** (Rotary): A shallow, wet shimmer. -2.0 LU, changes 2.9 dB, width +5.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Standing still** (Rotary): The brake is on and only the wood is heard. -1.1 LU, changes 4.6 dB, width -3.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Machine announcer** (Vocoder): One low note says everything. -4.1 LU, changes 12.9 dB, width -44.3 dB, rings 0.24 s; nothing is close to a limit.
+- **Hollow pulse** (Vocoder): Narrow and nasal. +5.6 LU, changes 10.2 dB, width -44.3 dB, rings 0.25 s; nothing is close to a limit.
+- **Breath alone** (Vocoder): The words without the voice. -9.8 LU, changes 12.6 dB, width -44.3 dB, rings 0.15 s; nothing is close to a limit.
+- **Giant** (Vocoder): The same words from a larger chest. -5.4 LU, changes 12.1 dB, width -44.3 dB, rings 0.26 s; nothing is close to a limit.
+- **Mist on the lake** (Freeze): Edges go and colours stay. -8.2 LU, changes 7.8 dB, width +15.6 dB, rings 9.99 s; nothing is close to a limit.
+- **Long shadow** (Freeze): Every note drags its shape behind it. -6.0 LU, changes 5.2 dB, width +9.4 dB, rings 1.89 s; nothing is close to a limit.
+- **Scrambled** (Freeze): Same notes, no order. -4.9 LU, changes 7.6 dB, width +16.1 dB, rings 9.99 s; nothing is close to a limit.
+- **Sides away, lows in the middle** (Tool): For a bass that wanders. -0.2 LU, changes 0.5 dB, width -9.0 dB, rings 0.00 s; nothing is close to a limit.
+- **As wide as it goes** (Tool): Twice the difference between the sides. -1.4 LU, changes 1.3 dB, width +6.0 dB, rings 0.00 s; nothing is close to a limit.
+- **Bass killed** (Isolator): For the eight bars before it comes back. -5.2 LU, changes 7.9 dB, width +6.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Only the floor** (Isolator): What the neighbours hear. -2.1 LU, changes 12.3 dB, width -5.1 dB, rings 0.00 s; nothing is close to a limit.
+- **No middle** (Isolator): Floor and air. -1.3 LU, changes 7.7 dB, width -4.0 dB, rings 0.00 s; nothing is close to a limit.
+- **Hats out** (Isolator): The top is gone, the beat is not. -0.2 LU, changes 3.6 dB, width -0.1 dB, rings 0.00 s; nothing is close to a limit.
+- **Towards the dark** (Tilt EQ): One move for a sharp one. +4.5 LU, changes 3.8 dB, width -2.0 dB, rings 0.00 s; nothing is close to a limit.
+- **Nose out** (Emphasis): A narrow cut where it gets nasal. -0.5 LU, changes 1.5 dB, width -1.0 dB, rings 0.00 s; nothing is close to a limit.
+- **Click of the beater** (Emphasis): Finds the kick on small speakers. -0.0 LU, changes 1.5 dB, width +0.6 dB, rings 0.00 s; nothing is close to a limit.
+- **Sky** (Emphasis): Very wide and very high. +1.1 LU, changes 1.7 dB, width -0.0 dB, rings 0.00 s; nothing is close to a limit.
+- **Two peaks apart** (Twin filt): A mouth without a word. -9.9 LU, changes 14.6 dB, width +7.8 dB, rings 0.01 s; nothing is close to a limit.
+- **Thin and sharp** (Twin filt): A window with a bright frame. -2.1 LU, changes 12.2 dB, width +7.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Comb over a closed door** (Twin filt): Hollow, thin and a little sad. -4.2 LU, changes 8.6 dB, width +6.6 dB, rings 0.06 s; nothing is close to a limit.
+- **Thick and shut** (Ladder): For a sound that should only be felt. -0.3 LU, changes 11.4 dB, width -4.4 dB, rings 0.00 s; nothing is close to a limit.
+- **Two bars there and back** (Ladder): A long sweep with the song. -4.0 LU, changes 6.3 dB, width +0.8 dB, rings 0.00 s; nothing is close to a limit.
+- **Rhythm in eighths** (Ladder): Opens twice on every beat. -3.9 LU, changes 8.4 dB, width +0.5 dB, rings 0.00 s; nothing is close to a limit.
+- **Top only** (Ladder): Four poles away from the low end. -4.2 LU, changes 14.3 dB, width +3.2 dB, rings 0.00 s; nothing is close to a limit.
+- **Sings by itself** (Ladder): So close to a whistle that you hear its note. +5.9 LU, changes 12.4 dB, width +5.9 dB, rings 0.03 s; nothing is close to a limit.
+- **Plucked from the air** (Comb): Strokes turn into a string. +1.9 LU, changes 5.5 dB, width +8.1 dB, rings 0.51 s; nothing is close to a limit.
+- **Drainpipe** (Comb): Somebody speaks at the other end. -2.0 LU, changes 4.6 dB, width -0.5 dB, rings 0.10 s; nothing is close to a limit.
+- **Only three windows** (Contour): Most of it is missing, and it still speaks. +0.5 LU, changes 5.1 dB, width +2.4 dB, rings 0.01 s; nothing is close to a limit.
+- **Out of focus** (Blur): No stroke survives. -0.3 LU, changes 7.9 dB, width +15.4 dB, rings 0.89 s; nothing is close to a limit.
+- **Dark wool** (Blur): Wrapped up on all sides. -1.7 LU, changes 5.5 dB, width +15.2 dB, rings 0.54 s; nothing is close to a limit.
+- **Square low end** (Clipper): The bass is flat on top and stays loud. +4.8 LU, changes 6.5 dB, width +2.4 dB, rings 0.00 s; nothing is close to a limit.
+- **Brown** (Broad EQ): The top rolls off as on an old desk. +1.8 LU, changes 3.0 dB, width -1.3 dB, rings 0.00 s; nothing is close to a limit.
+- **Guitar that cuts** (Mid EQ): Bites at two thousand and is silent at seven hundred. -1.9 LU, changes 2.7 dB, width -0.1 dB, rings 0.00 s; nothing is close to a limit.
+- **Steps back** (Mid EQ): Leaves the place where words are. -0.6 LU, changes 3.0 dB, width -1.1 dB, rings 0.00 s; nothing is close to a limit.
+- **Echo that gives way** (Patch among the effects): The repeats wait until you have finished. +0.2 LU, changes 2.3 dB, width +4.7 dB, rings 2.62 s; nothing is close to a limit.
+- **Gate that plays along** (Patch among the effects): The sound opens its own gate, and the song closes it. -1.2 LU, changes 8.7 dB, width -0.6 dB, rings 0.00 s; nothing is close to a limit.
+- **Left hears right** (Patch among the effects): Each side is played a moment later by the other. +0.4 LU, changes 1.5 dB, width +8.6 dB, rings 0.02 s; nothing is close to a limit.
+- **Room behind the door** (Patch among the effects): The reverb opens as the sound gets quieter. +1.0 LU, changes 5.1 dB, width +11.6 dB, rings 2.59 s; nothing is close to a limit.
+- **Duck for the kick** (Patch among the effects): The low end makes room for itself. -4.1 LU, changes 8.1 dB, width -3.5 dB, rings 0.00 s; nothing is close to a limit.
+- **Resonance for a chord** (Patch among the effects): Four strings that answer whatever you play near them. +0.6 LU, changes 2.7 dB, width +0.8 dB, rings 1.20 s; nothing is close to a limit.
+- **Backwards by halves** (Patch among the effects): Each half beat is played from its end to its start. -2.3 LU, changes 6.4 dB, width +1.2 dB, rings 0.99 s; nothing is close to a limit.
+- **Slow down the walls** (Patch among the effects): The echo time walks up in steps, and the repeats bend after it. +0.4 LU, changes 3.2 dB, width -0.1 dB, rings 2.09 s; nothing is close to a limit.
+- **Spoken word** (Chain of devices): Pauses without a room, sentences without jumps. -4.4 LU, changes 4.2 dB, width +2.1 dB, rings 0.01 s; nothing is close to a limit.
+- **Thrown into the hall** (Chain of devices): Every last word flies to the back wall. -8.1 LU, changes 6.0 dB, width +5.1 dB, rings 2.50 s; nothing is close to a limit.
+- **Breathy and near** (Chain of devices): For a voice that hardly sounds at all. -5.4 LU, changes 6.7 dB, width +2.7 dB, rings 0.00 s; nothing is close to a limit.
+- **Room that was not there** (Chain of devices): A wooden room around dry drums, squeezed. +0.6 LU, changes 3.6 dB, width +10.6 dB, rings 0.45 s; nothing is close to a limit.
+- **Tight and short** (Chain of devices): For fast songs with too much going on. +2.4 LU, changes 2.5 dB, width -2.2 dB, rings 0.00 s; nothing is close to a limit.
+- **Snare, from thin to thick** (Chain of devices): Body, crack and a short plate. +1.5 LU, changes 2.4 dB, width -0.9 dB, rings 0.78 s; nothing is close to a limit.
+- **Cymbals behind glass** (Chain of devices): No sharpness, and a little further to both sides. +3.0 LU, changes 3.0 dB, width +3.7 dB, rings 0.00 s; nothing is close to a limit.
+- **Percussion in a tin** (Chain of devices): Small, high and metallic. -7.4 LU, changes 9.5 dB, width +5.8 dB, rings 0.41 s; nothing is close to a limit.
+- **One octave lower** (Chain of devices): A sine below everything, held level. -0.7 LU, changes 4.9 dB, width -4.6 dB, rings 0.00 s; nothing is close to a limit.
+- **Wide above, narrow below** (Chain of devices): A chorus that leaves the lowest octave alone. -5.9 LU, changes 5.1 dB, width -1.7 dB, rings 0.01 s; nothing is close to a limit.
+- **Upright, in the corner** (Chain of devices): Wood, a small room and no sharp fingers. -3.5 LU, changes 5.8 dB, width +8.5 dB, rings 0.39 s; nothing is close to a limit.
+- **Clean with a pool** (Chain of devices): Shimmer, a spring and a clear front. -7.9 LU, changes 7.1 dB, width +5.3 dB, rings 1.34 s; nothing is close to a limit.
+- **Surf** (Chain of devices): Spring and tremble, and the sea is not far. -3.7 LU, changes 4.6 dB, width +8.1 dB, rings 1.46 s; nothing is close to a limit.
+- **Acoustic, one microphone** (Chain of devices): A box without its boom and strings without their sting. -2.2 LU, changes 3.2 dB, width +2.3 dB, rings 0.01 s; nothing is close to a limit.
+- **Music steps back for the voice** (Chain of devices): Makes the place where words live. -0.3 LU, changes 1.8 dB, width +1.5 dB, rings 0.00 s; nothing is close to a limit.
+- **Strings and pads, tidied** (Chain of devices): Out of the bass's way and off the middle. -5.6 LU, changes 6.3 dB, width +9.2 dB, rings 0.00 s; nothing is close to a limit.
+- **Choir loft** (Chain of devices): Many voices under a high roof. -4.7 LU, changes 6.9 dB, width +13.5 dB, rings 2.81 s; nothing is close to a limit.
+- **Everything to the sides** (Chain of devices): Opens a flat group without touching its middle. -0.1 LU, changes 2.4 dB, width +19.5 dB, rings 0.90 s; nothing is close to a limit.
+- **Warm finish** (Chain of devices): Tape, a low lift and a soft top. +2.8 LU, changes 3.5 dB, width -0.3 dB, rings 0.00 s; nothing is close to a limit.
+- **For a record player** (Chain of devices): The bass in the middle and no sharp top. +0.8 LU, changes 1.1 dB, width -3.1 dB, rings 0.01 s; nothing is close to a limit.
+- **Just a ceiling** (Chain of devices): Nothing but safety. -0.8 LU, changes 1.6 dB, width +1.8 dB, rings 0.00 s; nothing is close to a limit.
+- **Small, then large** (Chain of devices): A room that opens into a hall. -2.9 LU, changes 4.6 dB, width +11.4 dB, rings 2.28 s; nothing is close to a limit.
+- **Echo that turns to fog** (Chain of devices): The repeats lose their shape in the distance. -5.0 LU, changes 6.1 dB, width +13.3 dB, rings 3.92 s; nothing is close to a limit.
+- **Backwards room** (Chain of devices): Swells in front of every stroke. -2.9 LU, changes 4.2 dB, width +9.6 dB, rings 1.19 s; nothing is close to a limit.
+- **Dark cistern** (Chain of devices): A long way down. -1.7 LU, changes 8.0 dB, width +12.5 dB, rings 4.13 s; nothing is close to a limit.
+- **Room that squeezes** (Chain of devices): A reverb pushed down by what it answers. -7.3 LU, changes 6.6 dB, width +12.5 dB, rings 1.39 s; nothing is close to a limit.
+- **Gate on the hall** (Chain of devices): A large space, cut off before it has faded. -1.4 LU, changes 5.6 dB, width +12.3 dB, rings 0.97 s; nothing is close to a limit.
+- **Around the head** (Chain of devices): Turns slowly and never stands in front of you. -6.2 LU, changes 5.6 dB, width +7.5 dB, rings 1.50 s; nothing is close to a limit.
+- **Frozen lake** (Chain of devices): Everything that was ever played, far away. -8.3 LU, changes 6.8 dB, width +12.5 dB, rings 9.99 s; nothing is close to a limit.
+- **Valley with an answer** (Chain of devices): One clear echo from each side, and then the hills. -4.1 LU, changes 4.6 dB, width +10.2 dB, rings 3.76 s; nothing is close to a limit.
+- **Under water** (Chain of devices): Closed, swaying and a little short of breath. -8.3 LU, changes 11.8 dB, width +9.1 dB, rings 1.58 s; nothing is close to a limit.
+- **Chopped to pieces** (Chain of devices): Gaps on sixteenths that jump from side to side. -5.0 LU, changes 6.5 dB, width +2.9 dB, rings 0.75 s; nothing is close to a limit.
+- **Spiral** (Chain of devices): Echoes that climb until they are gone. -2.8 LU, changes 5.0 dB, width +4.5 dB, rings 2.24 s; nothing is close to a limit.
+- **Giant in the cellar** (Chain of devices): Five steps down and behind a door. +3.1 LU, changes 8.5 dB, width +0.2 dB, rings 0.01 s; nothing is close to a limit.
+- **Talking wires** (Chain of devices): Two mouths opening in turns. -9.9 LU, changes 15.4 dB, width +9.5 dB, rings 0.01 s; nothing is close to a limit.
+- **Warp drive** (Chain of devices): Takes off for as long as you let it. -4.4 LU, changes 6.8 dB, width +13.5 dB, rings 0.07 s; nothing is close to a limit.
+- **Slow motion** (Chain of devices): No beginnings, only what follows from them. -3.3 LU, changes 7.5 dB, width +15.1 dB, rings 4.17 s; nothing is close to a limit.
+- **Breathing with the beat** (Chain of devices): One swell on every beat, with a dark filter in front. -3.7 LU, changes 10.3 dB, width -1.9 dB, rings 0.00 s; nothing is close to a limit.
+- **Crowded telephone box** (Chain of devices): Several small voices that talk about you. -5.5 LU, changes 7.1 dB, width +5.4 dB, rings 0.05 s; nothing is close to a limit.
+- **Two hands apart** (Chain of note effects): Low notes on the beat and high ones between them. 37 notes of 15, 0.13 beats long, velocity 88; nothing is close to a limit.
+- **Sleepy climb** (Chain of note effects): One note a beat, each leaning into the next. 14 notes of 15, 0.74 beats long, velocity 63; nothing is close to a limit.
+- **Rain gauge** (Chain of note effects): Quick drops that fall faster and slower. 71 notes of 15, 0.03 beats long, velocity 70; nothing is close to a limit.
+- **Ends before the middle** (Chain of note effects): From both ends of the chord to its middle. 37 notes of 15, 0.19 beats long, velocity 87; nothing is close to a limit.
+- **Trance gate for ten fingers** (Chain of note effects): The whole chord on every sixteenth but one. 85 notes of 15, 0.11 beats long, velocity 86; nothing is close to a limit.
+- **Long ladder** (Chain of note effects): Four octaves up and straight back to the floor. 55 notes of 15, 0.10 beats long, velocity 88; nothing is close to a limit.
+- **Lazy triplets** (Chain of note effects): Three to a beat and a little behind. 29 notes of 15, 0.27 beats long, velocity 89; nothing is close to a limit.
+- **Pairs of shoes** (Chain of note effects): Goes two up and one back. 37 notes of 15, 0.16 beats long, velocity 87; nothing is close to a limit.
+- **Hold me** (Chain of note effects): Keeps playing after the hands are gone. 27 notes of 15, 0.44 beats long, velocity 87; nothing is close to a limit.
+- **Typewriter** (Chain of note effects): Even, tight and a little nervous. 71 notes of 15, 0.02 beats long, velocity 88; nothing is close to a limit.
+- **Drunk spider** (Chain of note effects): Wanders over three octaves and never falls off. 37 notes of 15, 0.18 beats long, velocity 90; nothing is close to a limit.
+- **Bass and bells** (Chain of note effects): The chord climbs and a copy answers far above. 42 notes of 15, 0.28 beats long, velocity 71; nothing is close to a limit.
+- **Seven over four** (Chain of note effects): The pattern takes seven steps and never meets the bar. 26 notes of 15, 0.19 beats long, velocity 83; nothing is close to a limit.
+- **Second wind** (Chain of note effects): Arrives an octave higher each time round. 17 notes of 15, 0.53 beats long, velocity 86; nothing is close to a limit.
+- **Octaves of the left hand** (Chain of note effects): Root and octave, root and octave. 21 notes of 15, 0.28 beats long, velocity 84; nothing is close to a limit.
+- **Sequence with a hole** (Chain of note effects): Sixteen steps with four of them missing. 30 notes of 15, 0.12 beats long, velocity 79; nothing is close to a limit.
+- **Three hands on one harp** (Chain of note effects): Runs up through the strings and starts again before it has ended. 71 notes of 15, 0.14 beats long, velocity 65; nothing is close to a limit.
+- **One finger minor** (Chain of note effects): A minor chord under every key. 43 notes of 15, 1.23 beats long, velocity 86; nothing is close to a limit.
+- **Stacked fourths** (Chain of note effects): Modern and undecided. 60 notes of 15, 1.34 beats long, velocity 83; nothing is close to a limit.
+- **Wide ninth** (Chain of note effects): Root at the bottom, colour at the top. 72 notes of 15, 1.24 beats long, velocity 79; nothing is close to a limit.
+- **Rave stab** (Chain of note effects): Minor, in three octaves, and over at once. 84 notes of 15, 0.25 beats long, velocity 78; nothing is close to a limit.
+- **Slow guitar** (Chain of note effects): Six strings and a tired thumb. 90 notes of 15, 1.34 beats long, velocity 79; nothing is close to a limit.
+- **Up and down the strings** (Chain of note effects): The hand goes the other way each time. 60 notes of 15, 1.34 beats long, velocity 84; nothing is close to a limit.
+- **Just fifths** (Chain of note effects): Two notes, as loud as one. 29 notes of 15, 1.26 beats long, velocity 86; nothing is close to a limit.
+- **Choir of doubles** (Chain of note effects): Every note with its octaves above and below. 43 notes of 15, 1.23 beats long, velocity 71; nothing is close to a limit.
+- **In the key, in threes** (Chain of note effects): Triads that stay among the notes of the project's key. 44 notes of 15, 1.29 beats long, velocity 86; nothing is close to a limit.
+- **Sometimes a seventh** (Chain of note effects): The added notes come and go by chance. 53 notes of 15, 1.21 beats long, velocity 80; nothing is close to a limit.
+- **Dropped in from above** (Chain of note effects): The chord falls into place from the top. 72 notes of 15, 1.39 beats long, velocity 77; nothing is close to a limit.
+- **Diminished corridor** (Chain of note effects): The same step again and again. 57 notes of 15, 1.21 beats long, velocity 83; nothing is close to a limit.
+- **Knock three times** (Chain of note effects): Each note comes as three. 65 notes of 15, 0.10 beats long, velocity 87; nothing is close to a limit.
+- **On horseback** (Chain of note effects): One long and two short, for as long as the key is down. 59 notes of 15, 0.12 beats long, velocity 69; nothing is close to a limit.
+- **Answer a fifth lower** (Chain of note effects): One echo, lower and softer. 29 notes of 15, 1.38 beats long, velocity 71; nothing is close to a limit.
+- **Down the well** (Chain of note effects): Every repeat falls further. 81 notes of 15, 1.46 beats long, velocity 49; nothing is close to a limit.
+- **Up to the gallery** (Chain of note effects): Echoes that climb in octaves. 58 notes of 15, 1.38 beats long, velocity 47; nothing is close to a limit.
+- **Closer and closer** (Chain of note effects): The gaps between the repeats get smaller. 119 notes of 15, 1.49 beats long, velocity 50; nothing is close to a limit.
+- **Dropped coin** (Chain of note effects): Spins, rattles and lies still. 64 notes of 15, 0.14 beats long, velocity 47; nothing is close to a limit.
+- **Heavy ball** (Chain of note effects): Three or four thuds. 31 notes of 15, 0.46 beats long, velocity 52; nothing is close to a limit.
+- **Five in eight** (Chain of note effects): Five strokes laid over eight steps. 56 notes of 15, 0.12 beats long, velocity 86; nothing is close to a limit.
+- **Machine with an accent** (Chain of note effects): Straight sixteenths with a push on every third. 87 notes of 15, 0.12 beats long, velocity 84; nothing is close to a limit.
+- **Half the time** (Chain of note effects): A copy of everything, half a bar behind. 29 notes of 15, 1.38 beats long, velocity 86; nothing is close to a limit.
+- **Room with four walls** (Chain of note effects): The note flies about and knocks where it hits. 66 notes of 15, 0.19 beats long, velocity 59; nothing is close to a limit.
+- **Morse** (Chain of note effects): Short and long in an order of its own. 41 notes of 15, 0.14 beats long, velocity 85; nothing is close to a limit.
+- **Fading roll** (Chain of note effects): Begins loud and runs out. 107 notes of 15, 0.06 beats long, velocity 87; nothing is close to a limit.
+- **Swelling roll** (Chain of note effects): Comes up out of nothing. 167 notes of 15, 0.06 beats long, velocity 9; nothing is close to a limit.
+- **Coin toss** (Chain of note effects): Half of the repeats do not happen. 43 notes of 15, 0.15 beats long, velocity 87; nothing is close to a limit.
+- **Soft hands** (Chain of note effects): A heavy player on a light keyboard. 15 notes of 15, 1.34 beats long, velocity 48; nothing is close to a limit.
+- **Short of breath** (Chain of note effects): Every note is a sixteenth, however long the key is down. 15 notes of 15, 0.25 beats long, velocity 86; nothing is close to a limit.
+- **Nothing ends** (Chain of note effects): Each note holds until the next one comes. 15 notes of 15, 1.61 beats long, velocity 64; nothing is close to a limit.
+- **Only as the key comes up** (Chain of note effects): Silence while you hold, sound when you let go. 15 notes of 15, 0.50 beats long, velocity 86; nothing is close to a limit.
+- **Third time lucky** (Chain of note effects): Some notes stay away. 14 notes of 15, 1.39 beats long, velocity 90; nothing is close to a limit.
+- **Breathing velocities** (Chain of note effects): The touch wanders and the time does not. 15 notes of 15, 1.34 beats long, velocity 81; nothing is close to a limit.
+- **Left hand only** (Chain of note effects): Takes what lies below the middle and leaves the rest. 11 notes of 15, 1.34 beats long, velocity 86; nothing is close to a limit.
+- **Right hand only** (Chain of note effects): Takes what lies above the middle and leaves the rest. 5 notes of 15, 1.22 beats long, velocity 84; nothing is close to a limit.
+- **All white** (Chain of note effects): Nothing but the white keys comes out. 15 notes of 15, 1.34 beats long, velocity 86; nothing is close to a limit.
+- **Without a floor** (Chain of note effects): Whole steps only, so that nothing ever arrives. 15 notes of 15, 1.34 beats long, velocity 86; nothing is close to a limit.
+- **Up an octave, in the key** (Chain of note effects): The same again, an octave up, without wrong notes. 15 notes of 15, 1.34 beats long, velocity 86; nothing is close to a limit.
+- **Third voice** (Chain of note effects): A parallel line two notes of the key above. 30 notes of 15, 1.34 beats long, velocity 75; nothing is close to a limit.
+- **Sunk by a quarter** (Chain of note effects): All notes half a half step too low. 15 notes of 15, 1.34 beats long, velocity 86; nothing is close to a limit.
+- **Falls off the chair** (Chain of note effects): Begins far too high and finds its seat. 15 notes of 15, 1.34 beats long, velocity 86; nothing is close to a limit.
+- **Wandering melody** (Chain of note effects): The notes lose their way, but never the key. 15 notes of 15, 1.34 beats long, velocity 86; nothing is close to a limit.
+- **Constellation** (Chain of note effects): Random notes high above, each with a small trail. 44 notes of 15, 1.37 beats long, velocity 54; nothing is close to a limit.
+- **Player piano** (Chain of note effects): A chord, run up and down, with more hands than anyone has. 71 notes of 15, 0.06 beats long, velocity 86; nothing is close to a limit.
+- **Music box out of order** (Chain of note effects): Plays the right notes at the wrong time. 29 notes of 15, 0.15 beats long, velocity 88; nothing is close to a limit.
+- **Cloud of fifths** (Chain of note effects): One key becomes a slow rising cloud. 69 notes of 15, 2.15 beats long, velocity 76; nothing is close to a limit.
+- **Shadow one bar later** (Chain of note effects): Somebody repeats what you said, an octave lower. 25 notes of 15, 1.56 beats long, velocity 72; nothing is close to a limit.
+- **Ghost left hand** (Chain of note effects): A quiet octave below, half a beat behind. 30 notes of 15, 1.34 beats long, velocity 62; nothing is close to a limit.
+- **Broken toy** (Chain of note effects): Stutters, jumps and repeats itself. 94 notes of 15, 0.07 beats long, velocity 72; nothing is close to a limit.
+- **Lowest and highest in turns** (Patch among the note effects): Jumps between the two ends of what you hold. 41 notes of 15, 0.13 beats long, velocity 95; nothing is close to a limit.
+- **Staircase in the key** (Patch among the note effects): Counts up through the scale from the key that you hold. 21 notes of 15, 0.31 beats long, velocity 89; nothing is close to a limit.
+- **Spread over the bar** (Patch among the note effects): Seven strokes in sixteen steps, on the keys that are down. 40 notes of 15, 0.11 beats long, velocity 86; nothing is close to a limit.
+- **Sleepwalker** (Patch among the note effects): A random walk over the keys that are held. 41 notes of 15, 0.11 beats long, velocity 86; nothing is close to a limit.
+- **Fifth that comes late** (Patch among the note effects): A second voice that waits for an eighth note. 30 notes of 15, 1.34 beats long, velocity 73; nothing is close to a limit.
+- **Hard hands bring octaves** (Patch among the note effects): Strike harder and the octave below joins in. 25 notes of 15, 1.25 beats long, velocity 88; nothing is close to a limit.
+- **Mirror in the middle** (Patch among the note effects): Every note has a twin on the other side of middle C. 29 notes of 15, 1.26 beats long, velocity 77; nothing is close to a limit.
+- **Every third one is louder** (Patch among the note effects): Repeats with an accent that counts to three. 87 notes of 15, 0.12 beats long, velocity 69; nothing is close to a limit.
+- **Faster as you press** (Patch among the note effects): The repeats speed up within each note. 146 notes of 15, 0.08 beats long, velocity 86; nothing is close to a limit.
+- **Notes that answer the bar** (Patch among the note effects): Only what is played on the beat gets through. 11 notes of 15, 1.69 beats long, velocity 85; nothing is close to a limit.
+- **Two speeds of one key** (Patch among the note effects): Triplets below and sixteenths above. 151 notes of 15, 0.12 beats long, velocity 72; nothing is close to a limit.
+- **Softer and softer** (Patch among the note effects): Repeated playing tires the hand. 12 notes of 15, 0.71 beats long, velocity 75; nothing is close to a limit.
+- **Echo that climbs the scale** (Patch among the note effects): Three answers, each two steps of the scale higher. 44 notes of 15, 1.37 beats long, velocity 63; nothing is close to a limit.
+- **Second opinion** (Patch among the note effects): Half of the notes are doubted and played again elsewhere. 15 notes of 15, 1.34 beats long, velocity 75; nothing is close to a limit.
+- **Melody from one finger** (Patch among the note effects): A single key is enough for a tune of eight notes. 35 notes of 15, 0.32 beats long, velocity 88; nothing is close to a limit.
+- **Trill on demand** (Patch among the note effects): Hard notes shake between two keys, soft ones stand still. 46 notes of 15, 0.40 beats long, velocity 93; nothing is close to a limit.
+- **Slow tide** (Modulator, LFO): Once up and down in four bars. moves 59 dB, 0.3 turns a second; nothing is close to a limit.
+- **Half a breath** (Modulator, LFO): One wave for each bar. moves 59 dB, 1.2 turns a second; nothing is close to a limit.
+- **Singer's shake** (Modulator, LFO): Comes in after the note has settled. moves 59 dB, 11.1 turns a second; nothing is close to a limit.
+- **Eighth switch** (Modulator, LFO): On and off with the beat. moves 29 dB, 7.9 turns a second; nothing is close to a limit.
+- **Quarter ramp** (Modulator, LFO): Falls once on every beat, as if something had struck it. moves 29 dB, 3.9 turns a second; nothing is close to a limit.
+- **Climb for a bar** (Modulator, LFO): Rises for a bar and drops back. moves 29 dB, 0.9 turns a second; nothing is close to a limit.
+- **Triplet wobble** (Modulator, LFO): Three waves to every half note. moves 59 dB, 6.1 turns a second; nothing is close to a limit.
+- **Narrow pulse** (Modulator, LFO): A short push on each beat and silence after it. moves 29 dB, 3.9 turns a second; nothing is close to a limit.
+- **Uneven ground** (Modulator, LFO): Wanders slowly and never repeats. moves 47 dB, 0.2 turns a second; nothing is close to a limit.
+- **Loose dice** (Modulator, LFO): Eight throws in a second. moves 58 dB, 3.9 turns a second; nothing is close to a limit.
+- **Short snap** (Modulator, ADSR): Up at once and gone. moves 25 dB, 2.5 turns a second; nothing is close to a limit.
+- **Long swell** (Modulator, ADSR): Takes two seconds to arrive. moves 29 dB, 1.8 turns a second; nothing is close to a limit.
+- **Strike and hold** (Modulator, ADSR): A bright front on a level body. moves 19 dB, 2.5 turns a second; nothing is close to a limit.
+- **Late arrival** (Modulator, ADSR): Nothing for half a second, and then it opens. moves 29 dB, 0.1 turns a second; nothing is close to a limit.
+- **Plateau** (Modulator, AHDSR): Stays up for a third of a second before it falls. moves 29 dB, 2.5 turns a second; nothing is close to a limit.
+- **Two-step fall** (Modulator, AHDSR): High, held, and then slowly to half. moves 15 dB, 2.7 turns a second; nothing is close to a limit.
+- **Three knocks** (Modulator, Stages): Up three times, each time lower. moves 28 dB, 7.8 turns a second; nothing is close to a limit.
+- **Round while you hold** (Modulator, Stages): A loop of three uneven stages. moves 28 dB, 5.2 turns a second; nothing is close to a limit.
+- **Two against three** (Modulator, Steps): High, high, low, over and over. moves 59 dB, 2.6 turns a second; nothing is close to a limit.
+- **Stairs up** (Modulator, Steps): Eight even steps in a bar. moves 59 dB, 0.9 turns a second; nothing is close to a limit.
+- **Off beats only** (Modulator, Steps): Silent on the beat and open between. moves 29 dB, 4.0 turns a second; nothing is close to a limit.
+- **Acid pattern** (Modulator, Steps): Sixteen steps with a few sharp peaks. moves 26 dB, 6.0 turns a second; nothing is close to a limit.
+- **Sliding stones** (Modulator, Steps): The same idea with soft ways between the steps. moves 53 dB, 1.7 turns a second; nothing is close to a limit.
+- **Seven to the bar** (Modulator, Steps): Seven steps that drift across the bar line. moves 59 dB, 6.8 turns a second; nothing is close to a limit.
+- **Weather** (Modulator, Random): New each bar, and never sudden. moves 52 dB, 0.5 turns a second; nothing is close to a limit.
+- **Sparks** (Modulator, Random): A new value on every thirty-second. moves 58 dB, 8.2 turns a second; nothing is close to a limit.
+- **Another colour each time** (Modulator, Random): One throw for each half note. moves 45 dB, 0.7 turns a second; nothing is close to a limit.
+- **Two beats and a rest** (Modulator, Drawn LFO): Two beats close together and a pause. moves 28 dB, 4.0 turns a second; nothing is close to a limit.
+- **Shark fin** (Modulator, Drawn LFO): Slowly up and quickly down, once in a bar. moves 29 dB, 1.0 turns a second; nothing is close to a limit.
+- **Dip on the beat** (Modulator, Drawn LFO): Down when the kick comes and back up before the next. moves 28 dB, 3.9 turns a second; nothing is close to a limit.
+- **Once and stay** (Modulator, Drawn LFO): Runs through its curve a single time. moves 29 dB, 2.5 turns a second; nothing is close to a limit.
+- **Ball that comes to rest** (Modulator, Path): Each hop lower and shorter. moves 29 dB, 5.2 turns a second; nothing is close to a limit.
+- **Long way home** (Modulator, Path): Five segments in four seconds. moves 29 dB, 2.5 turns a second; nothing is close to a limit.
+- **Folding wave** (Modulator, Shape scan): A sine that bends back on itself. moves 58 dB, 10.1 turns a second; nothing is close to a limit.
+- **Bouncing shape** (Modulator, Shape scan): A ball on a table, twice in a bar. moves 26 dB, 6.0 turns a second; nothing is close to a limit.
+- **Staircase wave** (Modulator, Shape scan): Goes up and down in few steps. moves 59 dB, 0.9 turns a second; nothing is close to a limit.
+- **Leaning saw** (Modulator, Shape scan): Between a saw and a triangle. moves 58 dB, 8.0 turns a second; nothing is close to a limit.
+- **Violin hand** (Modulator, Vibrato): Waits, and then shakes gently. moves 29 dB, 11.1 turns a second; nothing is close to a limit.
+- **Old amplifier tremble** (Modulator, Vibrato): A tremble from the first moment. moves 28 dB, 10.1 turns a second; nothing is close to a limit.
+- **Goat** (Modulator, Vibrato): Much too fast, and at once. moves 35 dB, 21.9 turns a second; nothing is close to a limit.
+- **Swung eighths** (Modulator, Swing LFO): The second half of each beat comes late. moves 29 dB, 7.9 turns a second; nothing is close to a limit.
+- **Shuffled square** (Modulator, Swing LFO): Four switches to the beat with a limp. moves 59 dB, 15.9 turns a second; nothing is close to a limit.
+- **Last word** (Modulator, Key-up envelope): A short peak when the key comes up. moves 29 dB, 2.5 turns a second; nothing is close to a limit.
+- **Slow goodbye** (Modulator, Key-up envelope): Opens as the hand leaves. moves 29 dB, 0.2 turns a second; nothing is close to a limit.
+- **Rise over four bars** (Modulator, Ramp): For the way to a new part. moves 29 dB, 0.2 turns a second; nothing is close to a limit.
+- **Fall within a beat** (Modulator, Ramp): From the top to the bottom as a note begins. moves 28 dB, 2.5 turns a second; nothing is close to a limit.
+- **Again each two bars** (Modulator, Ramp): Climbs for two bars and begins again. moves 29 dB, 0.5 turns a second; nothing is close to a limit.
+- **Even the soft ones** (Modulator, Velocity): Close to full after the first touch. moves 29 dB, 0.3 turns a second; nothing is close to a limit.
+- **Middle of the touch** (Modulator, Velocity): Strongest for a key that is struck neither softly nor hard. moves 27 dB, 0.5 turns a second; nothing is close to a limit.
+- **Low to high** (Modulator, Keys): Nothing at the bottom and everything at the top. moves 39 dB, 0.5 turns a second; nothing is close to a limit.
+- **Only the top octave** (Modulator, Keys): Turns up above the middle of the keys. moves 59 dB, 0.5 turns a second; nothing is close to a limit.
+- **Every fourth note** (Modulator, Note count): Three notes plain and one that is not. moves 29 dB, 0.5 turns a second; nothing is close to a limit.
+- **Eight notes up** (Modulator, Note count): One step higher with every note, and back after eight. moves 29 dB, 0.2 turns a second; nothing is close to a limit.
+- **There and back in five** (Modulator, Note count): Counts up and then down again. moves 29 dB, 0.3 turns a second; nothing is close to a limit.
+- **Every other note** (Modulator, Toggle): On for one and off for the next. moves 29 dB, 1.2 turns a second; nothing is close to a limit.
+- **Two on, two off** (Modulator, Toggle): Changes with every second note, without a click. moves 29 dB, 0.7 turns a second; nothing is close to a limit.
+- **Fan** (Modulator, Voice number): Four places from one end to the other, note after note. moves 59 dB, 0.5 turns a second; nothing is close to a limit.
+- **Alternate** (Modulator, Voice number): One note this way and the next one that way. moves 15 dB, 1.2 turns a second; nothing is close to a limit.

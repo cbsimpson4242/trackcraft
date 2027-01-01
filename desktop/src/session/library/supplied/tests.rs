@@ -97,7 +97,7 @@ fn measured(s: &Sound, aim: &Aim) -> Result<Found> {
     let all = HELD + REST;
     let note = keys(&[middle], HARD, HELD);
     let (pcm, took) = hear(&stage(&rack, &note, all)?, HELD, all)?;
-    f.cost = took.as_secs_f64() / (pcm.len() as f64 / 96_000.);
+    f.cost = took.as_secs_f64() / (pcm.len() as f64 / (RATE * 2) as f64);
     f.rest = rest(&pcm)? - HELD;
     let env = envelope(&pcm);
     let (held, most) = (
@@ -115,7 +115,7 @@ fn measured(s: &Sound, aim: &Aim) -> Result<Found> {
     };
     let last = last(&env);
     f.end = (last + 1).saturating_sub(held) as f64 * 10.;
-    let pics = pictures(&pcm[..(HELD * 96_000.) as usize]);
+    let pics = pictures(&pcm[..(HELD * (RATE * 2) as f64) as usize]);
     f.weight = weight(&mean(&pics));
     f.motion = motion(&pics[12..]);
     (f.wide, f.lost) = width(&pcm);

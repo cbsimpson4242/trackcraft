@@ -92,7 +92,9 @@ One line for each sound: what it is meant to be, what was measured, and what is
 least certain about it. Those that come closest to a limit, those that are most
 like another one, and those that are named after something that is blown, bowed,
 sung or struck stand first. The number behind \"next to\" is the distance, where 1
-is the least that is allowed. `write_the_list_for_ears` in
+is the least that is allowed. \"Touched\" is what the wheel, pressure and the slide
+of a finger change, in dB, and a word in brackets is a control and what a quarter
+turn of it changes. `write_the_list_for_ears` in
 `desktop/src/session/library/supplied/tests/ears.rs` writes this file again.
 
 ";

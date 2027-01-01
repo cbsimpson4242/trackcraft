@@ -66,7 +66,7 @@ pub fn piece(thing: Thing) -> Result<Vec<f32>> {
     }
     if effect {
         let song = song();
-        let part = &song[..(PIECE * 96_000.) as usize];
+        let part = &song[..(PIECE * (RATE * 2) as f64) as usize];
         return Ok(treated(rack, part, PIECE + 0.1)?.0);
     }
     let low = |k: u8| keys(&[k], 100, PIECE * 0.6)[0];
@@ -106,18 +106,14 @@ pub fn all_pieces() -> impl Iterator<Item = (String, Box<dyn FnOnce() -> Vec<f32
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn the_sounds_of_the_library_keep_their_bits() {
-    let begun = crate::audio::pace::worked();
+    let begun = std::time::Instant::now();
     let things = things();
     let found = each(things.len(), |i| sum(&piece(things[i]).unwrap()));
     let lines = things.iter().zip(&found);
     let text: String = lines
         .map(|(t, x)| format!("{x:016x} {}\n", t.id()))
         .collect();
-    println!(
-        "{} sounds, {:.1?} here",
-        things.len(),
-        crate::audio::pace::worked() - begun
-    );
+    println!("{} sounds, {:.1?} here", things.len(), begun.elapsed());
     if let Some(path) = std::env::var_os("SUMS") {
         return std::fs::write(path, text).unwrap();
     }
