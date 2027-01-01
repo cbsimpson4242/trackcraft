@@ -315,7 +315,10 @@ impl Studio {
         self.playing.mute = false;
         if self.playing.on {
             let track = self.now.session.tracks.get(self.now.track);
-            let plays = track.is_some_and(|t| t.lane.sequence.is_some() && !t.lane.mute_keys());
+            let plays = track.is_some_and(|t| {
+                let has = t.takes_notes() || t.lane.rigged().is_some_and(|r| r.plays());
+                has && !t.lane.mute_keys()
+            });
             self.status = match plays {
                 true => "Letters play notes   •   Z X octave, C V velocity, Esc ends".into(),
                 false => "Letters play a plain tone, as this track has no instrument".into(),
