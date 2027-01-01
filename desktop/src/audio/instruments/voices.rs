@@ -631,7 +631,7 @@ impl Allocator {
             alone: false,
             // Bends stay where the note left them.
             curves: k.curves.map(|c| Curve::flat(c.to)),
-            carry: k.carry.past(e.at - k.at.min(e.at), p.tempo()),
+            carry: k.carry.past(p.rate.back(e.at - k.at.min(e.at)), p.tempo()),
             wheels: self.wheels[e.channel as usize % CHANNELS],
             left: 0,
             place: [0, rules.stack as u8],

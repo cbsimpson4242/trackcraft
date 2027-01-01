@@ -969,6 +969,7 @@ mod tests {
                 song: Default::default(),
                 pass: 0,
                 spot: Default::default(),
+                grid: Default::default(),
             });
             let mut written = vec![];
             pass.advance(150_000, |c| written.push(c));

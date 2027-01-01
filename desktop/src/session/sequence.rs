@@ -1032,6 +1032,7 @@ fn strikes(
             song: Default::default(),
             pass: 0,
             spot: Default::default(),
+            grid: rate.into(),
         })
         .advance(total, |cue| {
             if cue.on {
@@ -1223,6 +1224,7 @@ fn events(seq: &Sequence, swing: u8, rate: Rate) -> Vec<instruments::Event> {
             song: Default::default(),
             pass: 0,
             spot: Default::default(),
+            grid: rate.into(),
         })
         .advance(total, |cue| {
             out.push(instruments::Event::of(&cue, 0, cue.frame))

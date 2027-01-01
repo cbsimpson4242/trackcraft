@@ -223,6 +223,10 @@ pub struct Cue {
     /// that clip and only stands here for whoever plays it.
     #[serde(skip)]
     pub end: Ending,
+    /// Frames of the loop in the project, for the engine at another rate: they
+    /// say whether it is a whole number of sixteenths. Else zero.
+    #[serde(skip)]
+    pub round: u64,
 }
 impl Cue {
     const PLAIN: Self = Self {
@@ -243,6 +247,7 @@ impl Cue {
         chance: 100,
         grid: false,
         end: Ending::Lane,
+        round: 0,
     };
     fn valid(&self) -> bool {
         self.name.chars().count() <= MAX_NAME
@@ -399,13 +404,26 @@ impl Motion {
         let (bpm, sixteenth) = (bpm / by, sixteenth / by);
         let cycle = (b - a) * bpm;
         let whole = (cycle + sixteenth / 2) / sixteenth * sixteenth;
+        if let (true, Some(count)) = (cue.round > 0, sixteenths(cue.round, bpm * by)) {
+            // The engine's frames are no measure: they were rounded twice.
+            let whole = count * sixteenth;
+            return Self {
+                looped: cue.looped,
+                len: c.len,
+                entry,
+                a,
+                b: (a + whole.div_ceil(bpm)).min(c.len),
+                lock: Some((whole, bpm)),
+            };
+        }
         Self {
             looped: cue.looped,
             len: c.len,
             entry,
             a,
             b,
-            lock: (whole > 0 && cycle.abs_diff(whole) < bpm).then_some((whole, bpm)),
+            lock: (cue.round == 0 && whole > 0 && cycle.abs_diff(whole) < bpm)
+                .then_some((whole, bpm)),
         }
     }
     /// Where a launch starts to play.
@@ -449,7 +467,7 @@ impl Motion {
             // The one frame a longer cycle adds repeats the last one.
             return Some(Step {
                 held: true,
-                ..step(self.b - 1, end - t, bounds)
+                ..step(self.b - 1, (end - t).min(1), bounds)
             });
         }
         Some(Step {
@@ -616,6 +634,14 @@ impl Clip {
     }
 }
 
+/// How many sixteenths a loop of so many frames of a project lasts, if it is a
+/// whole number of them.
+fn sixteenths(frames: u64, bpm: u64) -> Option<u64> {
+    let one = sixteenth(Rate::FILE) * 1_000_000;
+    let all = frames * bpm;
+    let count = (all + one / 2) / one;
+    (count > 0 && all.abs_diff(count * one) < bpm).then_some(count)
+}
 fn gcd(a: u64, b: u64) -> u64 {
     match b {
         0 => a,
@@ -1378,7 +1404,7 @@ impl Score {
 fn mark(clips: &mut [Clip], heard: &[Option<Place>]) {
     // One mark changes how the clips after it count.
     for round in 0..5 {
-        let (parts, places) = Plan::places(clips, Rate::FILE);
+        let (parts, places) = Plan::places(clips);
         let mut done = true;
         for (i, (place, part)) in heard.iter().zip(places).enumerate() {
             let Some(place) = place else { continue };
@@ -1532,7 +1558,7 @@ impl Session {
             let mut score = Score::new(self, i, (laps > 1).then_some(lap))?;
             // Which play of its notes each clip of the arrangement is.
             let places: Vec<Option<Place>> = if score.is_some() {
-                let (parts, places) = Plan::places(&own, self.rate);
+                let (parts, places) = Plan::places(&own);
                 let place = |p: Option<usize>| p.map(|p| Place::of(&parts[p]));
                 places.into_iter().map(place).collect()
             } else {

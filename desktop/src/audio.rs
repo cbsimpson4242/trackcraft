@@ -1724,7 +1724,9 @@ impl Playback {
         // Gear cannot be asked to play sooner once it plays, so a plug-in that
         // gets later under it needs time that is there already.
         let shifts = desk.bound() && !s.awake().seats().is_empty();
+        // The engine still runs at the rate of files, whatever a project says.
         let own = s.rate;
+        let s = &*s.at_rate(own);
         let spare = if shifts { io::bay::SPARE * own.fold() } else { 0 };
         let mut graph = Graph::open_at(s, start, cycle, (0, spare), carried.is_some())?;
         let haste = session::stretch::Haste::default();
@@ -2049,7 +2051,8 @@ impl Playback {
         }
         let on_stage = plugins::live::Stage::enter(self.tenant);
         let bay = self.desk.enter();
-        let mut next = Graph::leading(s, 0, cycle, (self.lead.get(), 0))?;
+        let own = s.at_rate(s.rate);
+        let mut next = Graph::leading(&own, 0, cycle, (self.lead.get(), 0))?;
         next.play_live(&self.haste)?;
         self.prepare_graph(&mut next)?;
         drop((on_stage, bay));

@@ -140,7 +140,7 @@ impl Track {
         if alike {
             clip = clip.shifted(by * BAR as i64, seq.bpm, now);
         } else {
-            let axis = Axis::of(old.bpm, clip.flow.as_ref());
+            let axis = Axis::on(old.bpm, &clip);
             let there = Axis::of(seq.bpm, None);
             let place = |x: u64| {
                 let tick = straightened(axis.whole(x, was), was) + shift;

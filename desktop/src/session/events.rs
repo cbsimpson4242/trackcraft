@@ -141,6 +141,24 @@ impl List {
     pub fn end(&self) -> u64 {
         self.0.reach.last().copied().unwrap_or(0)
     }
+    /// What tells it from every other list, as long as it is there.
+    pub(super) fn id(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+    /// The same events with other frames, in the same order.
+    pub(super) fn each(&self, f: impl FnMut(&Clip) -> Clip) -> Self {
+        let events: Vec<Clip> = self.0.events.iter().map(f).collect();
+        let ends = events.iter().scan(0, |end, e| {
+            *end = e.end().max(*end);
+            Some(*end)
+        });
+        Self(Arc::new(Inner {
+            reach: ends.collect(),
+            acting: self.0.acting,
+            carrying: self.0.carrying,
+            events,
+        }))
+    }
     pub fn is(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
