@@ -105,6 +105,42 @@ fn what_cannot_be_heard_is_passed_over() -> Result<()> {
     assert!(!a.parading(), "{}", a.status);
     Ok(())
 }
+/// A setting of the sampler has no sample yet. It is heard with a tone, which
+/// does not come along into the project.
+#[test]
+fn every_sound_of_the_sampler_is_heard_without_a_sample() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    a.browser_panel()?;
+    let sampler = crate::audio::instruments::Kind::Sampler;
+    a.browser.filter.toggle(Facet::Device, sampler.name());
+    a.browser.filter.toggle(Facet::Kind, "Instrument");
+    a.browser_moved();
+    a.browser_ask();
+    settle(&mut a)?;
+    let all = a.browser.count();
+    assert!(all > 40, "{all}");
+    key(&mut a, "Alt+H")?;
+    let mut seen = 0;
+    while a.parading() {
+        seen += 1;
+        let show = a.browser.hear.made.take().context("nothing is heard")??;
+        let sound = crate::audio::tests::render(&show.session)?;
+        let most = sound.iter().fold(0f32, |m, x| m.max(x.abs()));
+        let name = &a.browser.item().context("nothing is chosen")?.about.name;
+        assert!((0.01..1.).contains(&most), "{name}: {most}");
+        over(&mut a)?;
+    }
+    assert_eq!(seen, all);
+    search(&mut a, "Any floor")?;
+    key(&mut a, "Enter")?;
+    settle(&mut a)?;
+    let sequence = a.now.session.tracks.iter().filter_map(|t| t.sequence().ok());
+    let mut patches = sequence.filter_map(|s| s.patch);
+    let used = patches.find(|p| p.kind == sampler).context("it is used")?;
+    assert!(used.zones.is_empty(), "the tone is only for hearing it");
+    Ok(())
+}
 /// A modulator makes no sound of its own. It is heard on the cutoff of a filter.
 #[test]
 fn every_modulator_that_comes_with_the_program_is_heard() -> Result<()> {

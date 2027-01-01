@@ -14,6 +14,7 @@ use crate::audio::{
 };
 use session::{
     folders, launcher,
+    library::supplied,
     preset::{
         content::{base, ClipSound, Content, Spot, TrackSound},
         rack::{Put, Rack, Voice, Which},
@@ -248,6 +249,7 @@ impl Stage {
     }
     /// Devices as they would sound on the chosen track, or with a few notes.
     fn devices(&self, kind: Kind, rack: &Rack, how: Phrase) -> Result<Show> {
+        let rack = &supplied::sounding(rack.clone())?;
         let plays = rack.voice.is_some()
             || rack.rigged().is_some()
             || rack.plugin.as_ref().is_some_and(|p| p.0.instrument());

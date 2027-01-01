@@ -158,10 +158,6 @@ pub fn all() -> &'static [Sound] {
         each.collect()
     })
 }
-/// The places of those of one sort.
-pub fn of(sort: Sort) -> impl Iterator<Item = (usize, &'static Sound)> {
-    all().iter().enumerate().filter(move |(_, s)| s.sort == sort)
-}
 impl Sound {
     /// What it is for the library.
     pub fn kind(&self) -> preset::Kind {
@@ -249,7 +245,7 @@ fn modulator(
     let found = found.clone().find(|k| k.name() == kind || format!("{k:?}") == kind);
     let mut m = modulation::Modulator::new(found.with_context(|| format!("no {kind}"))?, home);
     for one in listed(parts.next().unwrap_or_default()) {
-        let (i, value) = setting(&m.kind.specs(), one)?;
+        let (i, value) = setting(m.kind.specs(), one)?;
         *m.params.get_mut(i).context("no such setting")? = value;
     }
     for (i, one) in listed(parts.next().unwrap_or_default()).enumerate() {

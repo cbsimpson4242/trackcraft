@@ -8,7 +8,7 @@ use super::{
         rack::{Rack, Voice},
         Kind,
     },
-    supplied::{Role, Sort},
+    supplied::Sort,
     *,
 };
 use crate::audio::{
@@ -197,7 +197,7 @@ impl Thing {
     /// The part of a rack that it is, for a list of devices.
     #[cfg(test)]
     pub fn which(self) -> super::preset::rack::Which {
-        use super::preset::rack::Which;
+        use super::{preset::rack::Which, supplied::Role};
         match self {
             Self::Module(..) | Self::Row(_) | Self::NoteRow(_) => Which::All,
             Self::Instrument(..) => Which::Voice,

@@ -209,6 +209,11 @@ impl Kind {
                 "Space",
                 "Creative",
                 "Container",
+                "Arpeggio",
+                "Chord",
+                "Rhythm",
+                "Feel",
+                "Scale",
             ],
             Self::Clip => &[
                 "Drums",

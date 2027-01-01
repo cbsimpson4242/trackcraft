@@ -109,7 +109,7 @@ pub fn treated(rack: &Rack, sound: &[f32], most: f64) -> Result<(Vec<f32>, f64)>
     let mut devices = sound::Rack::at(&rack.sound, 120, Rate::FILE)?;
     let mut patch = modular::Engine::new(&rack.modular, 120)?;
     let begun = pace::worked();
-    let late = rack.sound.latency_at(Rate::FILE) as usize * 2;
+    let late = rack.sound.latency_at(Rate::FILE) * 2;
     let (mut out, mut still) = (vec![], 0);
     let most = (most * HZ) as usize * 2 + late;
     while out.len() < most && (out.len() < sound.len() + late || still < RATE as usize * 2) {
@@ -135,7 +135,6 @@ pub fn treated(rack: &Rack, sound: &[f32], most: f64) -> Result<(Vec<f32>, f64)>
 /// What was found of an effect, against the sound without it.
 #[derive(Clone, Debug, Default)]
 pub struct Worth {
-    pub loud: f64,
     pub more: f64,
     pub peak: f64,
     /// Of everything that is heard, in dB.
@@ -171,7 +170,6 @@ pub struct Worth {
     /// first answer to a click.
     pub lasts: f64,
     pub first: f64,
-    pub rest: f64,
     pub cost: f64,
     /// For the distance between two.
     pub shape: Vec<f64>,
@@ -314,7 +312,7 @@ pub fn worth(p: &Rack) -> Result<Worth> {
     let (wet, cost) = treated(p, &plain, PLAYS + QUIET + LATER)?;
     let mut dry = plain;
     dry.resize(wet.len().max(dry.len()), 0.);
-    let rest = rest(&wet)? - PLAYS - QUIET;
+    rest(&wet)?;
     let (a, b) = (look(dry), look(wet));
     let after = (PLAYS * 100.) as usize;
     let hiss = |l: &Look| {
@@ -337,7 +335,6 @@ pub fn worth(p: &Rack) -> Result<Worth> {
     let comb = differs.iter().map(|x| (x - even).powi(2)).sum::<f64>() / differs.len() as f64;
     let part = |pcm: &[f32]| sides(&pcm[..(PLAYS * HZ) as usize * 2]);
     let mut w = Worth {
-        loud: b.loud.0,
         more: gap,
         peak: b.loud.1,
         change: change(&a.pictures, &b.pictures),
@@ -360,7 +357,6 @@ pub fn worth(p: &Rack) -> Result<Worth> {
         parted: (begins(&struck, 1) - begins(&struck, 0)) * 1000.,
         lasts: lasts(&b.env[after..]),
         first: first(&struck),
-        rest,
         cost,
         shape: vec![],
     };
