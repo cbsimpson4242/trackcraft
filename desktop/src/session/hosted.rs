@@ -23,6 +23,13 @@ pub struct Player {
     #[serde(default, skip_serializing_if = "sequence::is_false")]
     pub off: bool,
 }
+impl super::Lane {
+    /// Plug-ins change its notes. What they make of them is only known while
+    /// they play.
+    pub fn changed_by_plugins(&self) -> bool {
+        self.players.iter().any(|p| p.on && !p.off)
+    }
+}
 /// A track that carries a further output of another track's instrument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

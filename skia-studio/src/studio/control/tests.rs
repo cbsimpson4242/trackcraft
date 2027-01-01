@@ -1119,6 +1119,46 @@ fn learned_controls_move_devices_and_patches_while_they_play() -> Result<()> {
     Ok(())
 }
 
+/// A row of the inspector has the focus while its page below keeps the place
+/// where it was. What is learned and automated is the row.
+#[test]
+fn a_row_of_the_inspector_lends_its_focus_and_not_the_page_below() -> Result<()> {
+    use crate::studio::inspector::Field;
+    let a = racked(audio::sound::Kind::EqPlus)?;
+    let mut r = Rig::new(a, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.notes = true;
+    r.tick()?;
+    r.a.refresh_tools(740.);
+    r.tick()?;
+    let track = Owner::Track(r.now.track);
+    for (k, (field, owner, param)) in [
+        (Field::Volume, track, Param::Volume),
+        (Field::Pan, track, Param::Balance),
+        (Field::Desk(0), Owner::PROJECT, Param::Crossfade),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        r.a.inspect_enter()?;
+        let at = r.inspector.rows.iter().position(|w| w.field == field);
+        r.a.inspector.at = at.with_context(|| format!("no row {field:?}"))?;
+        assert_eq!(r.focused_parameter(), Some((owner, param.clone())));
+        assert_eq!(r.strand_aim(), Some((owner, param.clone())));
+        let learn = commands::registry().find("control.learn");
+        r.perform(learn.context("no such action")?)?;
+        r.send_from("keys", &[0xb0, 20 + k as u8, 0, 0xb0, 20 + k as u8, 90])?;
+        let last = r.now.session.mappings.last().context("nothing learned")?;
+        let told = format!("{:?}", last.to);
+        assert!(told.contains(&format!("{param:?}")), "{told}");
+    }
+    // A row that is no setting has nothing to learn, whatever is below.
+    r.a.inspect_enter()?;
+    let at = r.inspector.rows.iter().position(|w| w.field == Field::Name);
+    r.a.inspector.at = at.context("no name")?;
+    assert_eq!(r.focused_parameter(), None);
+    Ok(())
+}
+
 /// The focus of the newer pages is on a parameter, too: a point in the graph
 /// of a device, and a knob on the canvas of a patch.
 #[test]
