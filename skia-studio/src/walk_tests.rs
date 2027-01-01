@@ -3,9 +3,13 @@
 //! in an empty home, with keys alone and a sound card that is not there.
 use super::tests::PROGRAM;
 use crate::{
-    audio::io::card_tests::card,
+    audio::{
+        automation::{self as auto, Layer, Owner, Param},
+        io::card_tests::card,
+    },
     display::outgoing::desk_tests::{Run, Sway, Xvfb},
-    session::{Session, RATE},
+    session::{create, Session, RATE},
+    studio::shell_tests::render,
 };
 use std::{
     path::{Path, PathBuf},
@@ -15,10 +19,11 @@ use std::{
 
 const MOST: Duration = Duration::from_secs(60);
 
-/// The program in this home, with nothing to open.
-fn program(home: &Path) -> Command {
+/// The program in this home, with this project or with nothing to open.
+fn program(home: &Path, open: Option<&Path>) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
+        .args(open)
         .args(["--exact", "--nocapture", "carry::tests::the_program_itself"])
         .env(PROGRAM, "1")
         .env("HOME", home)
@@ -96,6 +101,72 @@ fn a_first_song(home: &Path, start: impl Fn() -> Run, mut press: impl FnMut(&[&s
         assert!((loudest - 0.25).abs() < 0.01, "{loudest}");
     }
 }
+/// One track becomes a folder, the folder is pasted beside itself, and a curve
+/// of the copy is made relative. What was saved then sounds like the export.
+fn a_first_mix(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    press(&["grave"]);
+    app.until("STATUS Keys go to the arrangement");
+    press(&["ctrl+g"]);
+    app.until("STEPS 1");
+    press(&["ctrl+c", "ctrl+v"]);
+    app.until("STATUS Paste 1 track");
+    press(&["Up", "alt+2"]);
+    app.until("STATUS Type to find a setting");
+    press(&["v", "o", "l", "u", "m", "e", "Return", "n"]);
+    app.until("STATUS Volume   •   Point 1 of 1");
+    press(&["Down", "Down", "Down", "shift+f"]);
+    app.until("STATUS Volume: a flat curve");
+    // One undo takes all of it back.
+    press(&["ctrl+z"]);
+    app.until("STATUS Undo   •   Make relative");
+    press(&["ctrl+shift+z"]);
+    app.until("STATUS Redo   •   Make relative");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let folders: Vec<_> = s.folders.iter().map(|f| f.name.clone()).collect();
+    let buses: Vec<_> = s.routing.buses.iter().map(|b| b.name.clone()).collect();
+    assert_eq!(folders, names(&["Folder 1", "Folder 2"]));
+    assert_eq!(buses, folders);
+    let bus = Owner::Bus(s.folders[1].bus);
+    let curve = |layer| auto::points(&s, bus, &Param::Volume.kind(layer)).unwrap_or_default();
+    assert_eq!((curve(None).len(), curve(Some(Layer::Add)).len()), (1, 1));
+    let heard = render(&s).unwrap();
+    let all = std::fs::read_dir(home.join("Music/TrackCraft/Skia")).unwrap();
+    let wav = |p: &PathBuf| p.extension().is_some_and(|e| e == "wav");
+    let file = all.flatten().map(|f| f.path()).find(wav).expect("an export");
+    let file = hound::WavReader::open(file).unwrap();
+    let most = 2f32.powi(file.spec().bits_per_sample as i32 - 1);
+    let file = file.into_samples::<i32>().step_by(2);
+    let file: Vec<f32> = file.map(|x| x.unwrap() as f32 / most).collect();
+    assert_eq!(file.len(), heard.len());
+    let off = file.iter().zip(&heard).map(|(a, b)| (a - b).abs());
+    // Apart from the noise of 24 bits.
+    assert!(off.fold(0., f32::max) < 1e-6);
+    // Two of them, one a little lower.
+    let loudest = heard.iter().fold(0f32, |m, x| m.max(x.abs()));
+    assert!((0.1..0.25).contains(&loudest), "{loudest}");
+}
+/// A project with one second of a tone on one track.
+fn tone(home: &Path) -> PathBuf {
+    let track = create("Tone".into(), |w| {
+        let one = |i: u32| (i as f32 * std::f32::consts::TAU / 100.).sin() / 8.;
+        (0..2 * RATE).try_for_each(|i| Ok(w.write_sample(one(i / 2))?))
+    });
+    let s = Session {
+        tracks: vec![track.unwrap()],
+        ..Session::default()
+    };
+    let path = home.join("mix.tcs");
+    s.save(&path, false).unwrap();
+    path
+}
 fn home() -> Option<(tempfile::TempDir, PathBuf)> {
     let home = tempfile::tempdir().unwrap();
     let dir = card(home.path())?;
@@ -103,68 +174,98 @@ fn home() -> Option<(tempfile::TempDir, PathBuf)> {
     Some((home, dir))
 }
 
+/// Press keys in the window of the program, by the names of the X11 tool.
+fn by_x(x: &Xvfb, keys: &[&str]) {
+    for key in keys {
+        x.tool(&format!("key {key} sleep 0.2"));
+    }
+}
+/// The same on Wayland, by the numbers that a keyboard sends.
+fn by_hand(hand: &mut Run, keys: &[&str]) {
+    const ROWS: [(u32, &str); 3] = [(16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm")];
+    const HELD: [(&str, u32, u32); 3] = [("ctrl", 29, 4), ("alt", 56, 8), ("shift", 42, 1)];
+    for key in keys {
+        let (held, key) = key.rsplit_once('+').unwrap_or(("", key));
+        let code = match key {
+            "grave" => 41,
+            "Return" => 28,
+            "Up" => 103,
+            "Down" => 108,
+            "2" => 3,
+            _ => {
+                let row = ROWS.iter().find_map(|(at, row)| Some(at + row.find(key)? as u32));
+                row.unwrap_or_else(|| panic!("no key {key}"))
+            }
+        };
+        let held = HELD.iter().filter(|h| held.split('+').any(|k| k == h.0));
+        let mut mods = 0;
+        for (_, code, bit) in held.clone() {
+            hand.says(&format!("press {code}"));
+            mods |= bit;
+        }
+        hand.says(&format!("mods {mods}"));
+        hand.says(&format!("key {code}"));
+        for (_, code, _) in held {
+            hand.says(&format!("release {code}"));
+        }
+        hand.says("mods 0");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+fn on_x(x: &Xvfb, home: &Path, open: Option<&Path>) -> Run {
+    let mut command = program(home, open);
+    command
+        .env("DISPLAY", &x.name)
+        .env("TRACKCRAFT_DISPLAY", "x11");
+    let app = Run::start(&mut command).unwrap();
+    x.tool("search --sync --onlyvisible --name TrackCraft windowfocus");
+    app
+}
+fn on_wayland(w: &Sway, home: &Path, open: Option<&Path>) -> Run {
+    let mut command = program(home, open);
+    command
+        .env("TRACKCRAFT_DISPLAY", "wayland")
+        .env_remove("DISPLAY");
+    w.run(&mut command)
+}
+fn hand(w: &mut Sway) -> Run {
+    let other = Run::start(&mut Command::new("true")).unwrap();
+    std::mem::replace(&mut w.hand, other)
+}
+
 #[test]
 fn a_first_song_is_recorded_saved_and_recovered_on_x11() {
     let (Some(x), Some((home, _))) = (Xvfb::open("1500x950x24"), home()) else {
         return;
     };
-    let start = || {
-        let mut command = program(home.path());
-        command
-            .env("DISPLAY", &x.name)
-            .env("TRACKCRAFT_DISPLAY", "x11");
-        let app = Run::start(&mut command).unwrap();
-        x.tool("search --sync --onlyvisible --name TrackCraft windowfocus");
-        app
-    };
-    a_first_song(home.path(), start, |keys| {
-        for key in keys {
-            x.tool(&format!("key {key} sleep 0.2"));
-        }
-    });
+    let home = home.path();
+    a_first_song(home, || on_x(&x, home, None), |keys| by_x(&x, keys));
 }
 #[test]
 fn a_first_song_is_recorded_saved_and_recovered_on_wayland() {
     let (Some(mut w), Some((home, _))) = (Sway::sized(1500, 950), home()) else {
         return;
     };
-    let mut hand = std::mem::replace(
-        &mut w.hand,
-        Run::start(&mut Command::new("true")).unwrap(),
-    );
-    let start = || {
-        let mut command = program(home.path());
-        command
-            .env("TRACKCRAFT_DISPLAY", "wayland")
-            .env_remove("DISPLAY");
-        w.run(&mut command)
+    let (home, mut hand) = (home.path(), hand(&mut w));
+    let press = |keys: &[&str]| by_hand(&mut hand, keys);
+    a_first_song(home, || on_wayland(&w, home, None), press);
+}
+#[test]
+fn a_folder_is_copied_and_automated_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
     };
-    a_first_song(home.path(), start, |keys| {
-        for key in keys {
-            let (ctrl, key) = match key.strip_prefix("ctrl+") {
-                Some(key) => (true, key),
-                None => (false, *key),
-            };
-            let code = match key {
-                "Escape" => 1,
-                "Return" => 28,
-                "r" => 19,
-                "s" => 31,
-                "o" => 24,
-                "n" => 49,
-                "g" => 34,
-                _ => unreachable!("{key}"),
-            };
-            if ctrl {
-                hand.says("press 29");
-                hand.says("mods 4");
-            }
-            hand.says(&format!("key {code}"));
-            if ctrl {
-                hand.says("release 29");
-                hand.says("mods 0");
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    });
+    let home = tempfile::tempdir().unwrap();
+    let app = on_x(&x, home.path(), Some(&tone(home.path())));
+    a_first_mix(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_folder_is_copied_and_automated_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&tone(home.path())));
+    a_first_mix(home.path(), app, |keys| by_hand(&mut hand, keys));
 }
