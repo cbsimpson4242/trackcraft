@@ -55,17 +55,29 @@
 //! put aside beforehand (`memory`), files are read by others (`pages`), and
 //! only plug-ins in programs of their own are waited for.
 //!
+//! **Inputs.** An input that is listened to (`inputs`) comes into its track
+//! where a clip of audio would, and goes the same way from there on. The
+//! callback that plays takes it out of a queue that the input fills.
+//!
 //! **Stretched clips.** Their sound may not be written yet. What makes it then
 //! belongs to the scout that goes ahead of each live track on the thread of the
 //! rest (`change`). It works the sound out there and hands over the frames, so
 //! that the callback never stretches and hears the bits that an export has.
 //!
-//! **Limits.** With hardware on a project (inputs and outputs of devices and
-//! patches), which runs in step with the mix far ahead, nothing is played live
-//! in this way.
+//! **Hardware** (inputs and outputs of devices and patches) runs in step with
+//! the graph that it belongs to. Each part has a `Bay` of its own: that of the
+//! rest is as far ahead as the mix, that of the live part no further than a
+//! callback needs, so a hardware effect on a live track is late by its stated
+//! delay and two blocks of the device. What the rest sends out goes along in
+//! the parcels, to leave with the frames that it belongs to.
+//!
+//! **Limits.** Hardware on a track that gets live while the song plays is
+//! silent until what is sent from there on is back. Two songs with hardware
+//! are not blended into each other.
 use super::{
     automation::Owner,
     hosted,
+    io::{bay, wiring::Feed},
     plugins::Tap,
     routing::{
         self,
@@ -87,6 +99,7 @@ pub(super) mod carry;
 pub(super) mod change;
 pub(super) mod front;
 pub(super) mod hands;
+pub mod inputs;
 mod lean;
 pub(super) mod news;
 pub(super) mod memory;
@@ -105,13 +118,15 @@ mod hand_tests;
 #[cfg(test)]
 mod reach_tests;
 #[cfg(test)]
+mod input_tests;
+#[cfg(test)]
 mod split_tests;
 #[cfg(test)]
 mod through_tests;
 #[cfg(test)]
-mod stretch_tests;
-#[cfg(test)]
 mod crowd_tests;
+#[cfg(test)]
+mod stretch_tests;
 
 /// Which nodes, tracks first and then buses, belong to the live part.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -321,6 +336,8 @@ pub(super) struct Part {
     pub late: Vec<Late>,
     /// The ways of the whole project.
     pub links: routing::Net,
+    /// What the rest sends to hardware.
+    pub gear: Vec<Feed>,
     /// How late these buses are at least.
     pub floor: Vec<(u16, usize)>,
 }
@@ -342,8 +359,15 @@ impl Part {
             heard: split.heard(s),
             late: split.late(s, side),
             links: links.clone(),
+            gear: vec![],
             floor: hold.buses[side as usize].clone(),
         }))
+    }
+    /// What each part of a project has in it.
+    pub fn sides(s: &Session, played: &[usize], hold: &Hold) -> Result<[Session; 2]> {
+        let s = s.awake();
+        let [rest, _] = Self::both(&s, played, hold)?;
+        Ok([Side::Rest, Side::Live].map(|side| rest.split.part(&s, side)))
     }
     /// Whether notes come to this track from a hand, here.
     pub fn plays(&self, track: usize) -> bool {
@@ -376,6 +400,9 @@ pub(super) struct Joint {
     /// How far ahead of the mix anything in either part is, so that both begin
     /// a clip at the same frame.
     pub delay: u64,
+    /// Where this part is with what it takes to the device next. In a count-in
+    /// that is ahead of its first frame.
+    pub leaves: i64,
     /// Where the song would end for what is in this part.
     end: u64,
     /// What was still there of the rest before this performance began, and how
@@ -453,6 +480,23 @@ impl Joint {
         self.ghost = Some((ghost, was as i64 - now as i64));
         self.window.rises = Some(now);
     }
+    /// Add what the rest sends to hardware with the frames that leave now.
+    pub fn send(&self, feed: Feed, out: &mut [Frame]) {
+        if self.side == Side::Rest {
+            return;
+        }
+        self.seam.send(feed, &self.window, self.leaves, out);
+        if let Some((ghost, ahead)) = &self.ghost {
+            let at = self.leaves + ahead;
+            if at >= 0 && !ghost.silent(at as u64) {
+                self.seam.send(feed, ghost, at, out);
+            }
+        }
+    }
+    /// The rest sends something to hardware.
+    pub fn wired(&self) -> bool {
+        self.seam.gear().next().is_some()
+    }
     pub fn strands(&self) -> usize {
         self.seam.len()
     }
@@ -471,10 +515,17 @@ impl Graph {
         hold: &Hold,
     ) -> Result<[Self; 2]> {
         hosted::neighbours(s);
-        let parts = Part::both(&s.awake(), played, hold)?;
+        let mut parts = Part::both(&s.awake(), played, hold)?;
+        if let Some(bay) = bay::current() {
+            parts.iter_mut().for_each(|p| p.gear = bay.feeds());
+        }
         let [mut rest, mut live] = {
-            let cut = |k: usize| Self::cut(s, start, cycle, (hold.lead[k], 0), hold.past, Some(&parts[k]));
-            [cut(0)?, cut(1)?]
+            let cut = |k: usize, spare: usize| {
+                Self::cut(s, start, cycle, (hold.lead[k], spare), hold.past, Some(&parts[k]))
+            };
+            let rest = cut(0, hold.spare)?;
+            let _live = bay::Live::enter();
+            [rest, cut(1, 0)?]
         };
         let seam = {
             let (Some(a), Some(b)) = (&rest.router, &mut live.router) else {

@@ -6,7 +6,11 @@
 //! Both routers know all nodes, with the same ways between them, so that a bus
 //! adds up its inputs in the same order whoever they come from.
 use super::{shared::Ways, Router, BLOCK};
-use crate::audio::live::{parcel::Window, Part, Side};
+use crate::audio::{
+    io::wiring::Feed,
+    live::{parcel::Window, Part, Side},
+    Frame,
+};
 use std::sync::Arc;
 
 /// What one strand has in it.
@@ -27,6 +31,8 @@ enum What {
     /// its own.
     Stems(Vec<usize>),
     Cue,
+    /// What goes out to hardware.
+    Gear(Feed),
 }
 #[derive(Clone, Debug, PartialEq)]
 struct Strand {
@@ -94,7 +100,34 @@ impl Seam {
         });
         let what = What::Cue;
         strands.push(Strand { what, skip });
+        // It leaves as early as it does in a mix that is made in one.
+        let gear = part.gear.iter().map(|f| What::Gear(*f));
+        strands.extend(gear.map(|what| Strand { what, skip }));
         Self { strands }
+    }
+    /// The strands that go out to hardware, by their place.
+    pub fn gear(&self) -> impl Iterator<Item = (usize, Feed)> + '_ {
+        let all = self.strands.iter().enumerate();
+        all.filter_map(|(k, s)| match s.what {
+            What::Gear(feed) => Some((k, feed)),
+            _ => None,
+        })
+    }
+    /// Add what the rest sends to hardware while the live part is at `at`. It
+    /// does not come in softly, since it leaves before the song is heard.
+    pub fn send(&self, feed: Feed, from: &Window, at: i64, out: &mut [Frame]) {
+        let what = What::Gear(feed);
+        let Some(s) = self.strands.iter().find(|s| s.what == what) else {
+            return;
+        };
+        let mut own = [0.; WIDE];
+        let own = &mut own[..out.len() * 2];
+        let place = |of: &Arc<Self>| of.strands.iter().position(|s| s.what == what);
+        from.read(place, at + s.skip, own);
+        for (i, (y, x)) in out.iter_mut().zip(own.chunks_exact(2)).enumerate() {
+            let level = from.fades((at + i as i64).max(0) as u64);
+            *y = [y[0] + x[0] * level, y[1] + x[1] * level];
+        }
     }
     pub fn len(&self) -> usize {
         self.strands.len()
@@ -162,6 +195,8 @@ impl Router {
                     all.iter().for_each(|i| add(to, self.stem(*i), 1.));
                 }
                 What::Cue => to.copy_from_slice(cue),
+                // Its crane knows it.
+                What::Gear(_) => to.fill(0.),
             }
         }
     }
@@ -177,6 +212,9 @@ impl Router {
     ) {
         let len = cue.len();
         for (k, strand) in seam.strands.iter().enumerate() {
+            if matches!(strand.what, What::Gear(_)) {
+                continue;
+            }
             let now = at as i64;
             let at = now + strand.skip;
             let to = self.taker(strand, ways, beat, &mut *cue);
@@ -235,7 +273,7 @@ impl Router {
                 &mut own[..len]
             }
             What::Stems(all) => &mut self.nodes[all[0]].ghost[..len],
-            What::Cue => cue,
+            What::Cue | What::Gear(_) => cue,
         }
     }
     /// Add what another performance still has, from its frame `at` on.
@@ -248,6 +286,9 @@ impl Router {
         cue: &mut [f32],
     ) {
         for (k, strand) in seam.strands.iter().enumerate() {
+            if matches!(strand.what, What::Gear(_)) {
+                continue;
+            }
             let mut before = [0.; WIDE];
             let before = &mut before[..cue.len()];
             from.read(|of| seam.place(k, of), at as i64 + strand.skip, before);

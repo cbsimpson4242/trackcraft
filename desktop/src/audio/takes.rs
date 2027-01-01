@@ -18,7 +18,6 @@ use std::time::Instant;
 mod file;
 pub mod journal;
 pub mod mix;
-pub mod thru;
 pub use file::Depth;
 use file::Original;
 
@@ -595,6 +594,16 @@ impl Line {
     /// The device frame at which the first one was heard here.
     pub(super) fn zero(&self) -> Option<i64> {
         self.stats.zero()
+    }
+    /// Take some channels out for those who listen to them while they play.
+    pub(super) fn listen(&mut self, picks: Vec<usize>) -> Result<Drain> {
+        let (pipe, drain) = Pipe::new(picks, self.rate as usize / 4);
+        self.swap(THRU, Some(pipe))?;
+        Ok(drain)
+    }
+    /// The rate of the timeline that it is heard at.
+    pub(super) fn own(&self) -> Rate {
+        self.own
     }
     /// Take some channels out for something else than a recording.
     pub(super) fn overhear(&mut self, picks: Vec<usize>, frames: usize) -> Result<Drain> {

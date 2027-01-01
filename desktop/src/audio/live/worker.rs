@@ -5,8 +5,9 @@
 //! parts, and what the callback says comes back this way, since neither the
 //! window nor the locks that it takes are for the callback.
 use super::{
-    front::{Bond, Due, Ends, Front, Key, News, Next, Spent, Word},
+    front::{Bond, Door, Due, Ends, Front, News, Next, Spent, Word},
     hands::Hand,
+    inputs::Outside,
     memory,
     pages::Sheet,
     news::To,
@@ -68,20 +69,20 @@ const VOICES: usize = 10 << 20;
 const LOUD: usize = BLOCK * 128;
 
 /// Everything that lies between a live part and the rest: what the thread of
-/// the rest has of it, and the live part for the callback. Notes by hand come
-/// out of `keys`, and `open` launches what begins with the song.
+/// the rest has of it, and the live part for the callback. What is done by
+/// hand comes out of `door`, and `open` launches what begins with the song.
 #[allow(clippy::too_many_arguments)] // All of it is made by whoever opens the song.
 pub(in crate::audio) fn join(
     mut live: Graph,
     (media, played): (Arc<Session>, &[usize]),
     mut tail: Tail,
-    (rate, counting): (u32, u64),
-    keys: Consumer<Key>,
+    (rate, counting): (u32, [u64; 2]),
+    door: Door,
     turned: Option<Turning>,
     fed: bool,
     open: impl FnOnce(&mut Graph, &Report),
 ) -> (Apart, Front) {
-    let held = furnish(&mut live);
+    let held = furnish(&mut live, &media);
     let strands = live.joint.as_ref().map_or(0, |j| j.strands());
     // As far ahead as the queue of a whole mix reaches.
     let queue = bay::QUEUE * live.rate.fold() / BLOCK;
@@ -96,6 +97,8 @@ pub(in crate::audio) fn join(
     let (launched, launches) = RingBuffer::new(WORDS);
     let (loud, sounds) = RingBuffer::new(LOUD);
     let bond = Arc::new(Bond::default());
+    let ahead = live.joint.as_ref().map_or(0, |j| j.reach().1);
+    bond.at.store(live.lead() as i64 - counting[0] as i64 + ahead, Relaxed);
     bond.parcels.store(count, Relaxed);
     let back = Back {
         full,
@@ -117,7 +120,7 @@ pub(in crate::audio) fn join(
         sheets,
         words,
         used,
-        keys,
+        door,
         bond,
     };
     let report = Report::live(launched);
@@ -158,11 +161,19 @@ pub(in crate::audio) fn join(
 }
 /// Give a live part room for what it needs of the rest at a time, and return
 /// how many parcels that are.
-fn furnish(live: &mut Graph) -> usize {
+fn furnish(live: &mut Graph, s: &Session) -> usize {
+    for (t, source) in s.tracks.iter().zip(&mut live.sources) {
+        source.outside = (!source.away).then(|| Outside::new(t.takes_notes()));
+    }
     memory::prepare(OWN + VOICES * live.instruments());
+    let late = live.lead();
     let Some(j) = &mut live.joint else { return 0 };
     let (back, ahead) = j.reach();
-    let held = (ahead - back) as usize / BLOCK + 4;
+    let mut held = (ahead - back) as usize / BLOCK + 4;
+    if j.wired() {
+        // What goes out to hardware is read from before the song begins on.
+        held += (ahead as usize + late) / BLOCK + 1;
+    }
     j.window = super::parcel::Window::new(held);
     held
 }
@@ -240,8 +251,8 @@ pub(in crate::audio) struct Parts {
     pub media: Arc<Session>,
     /// Tracks that are played by hand.
     pub played: Vec<usize>,
-    /// Where notes by hand come out, if nothing was live before.
-    pub keys: Option<Consumer<Key>>,
+    /// Where everything by hand comes out, if nothing was live before.
+    pub door: Option<Door>,
 }
 impl Parts {
     /// The next block is the last one of a whole mix. Where the parts differ
@@ -309,6 +320,13 @@ impl Rest {
                 self.apart.back.free.push(p);
             }
             if !self.apart.back.free.is_empty() {
+                if self.waits() {
+                    if let Some(r) = self.ready.take() {
+                        let _ = r.send(());
+                    }
+                    thread::sleep(Duration::from_micros(500));
+                    continue;
+                }
                 self.heed(&report)?;
             }
             let Some(mut parcel) = self.apart.back.free.pop() else {
@@ -349,6 +367,13 @@ impl Rest {
         // What the callback still says is heard.
         self.attend()
     }
+    /// What hardware gives back for the next block is still on its way, and
+    /// there is time to wait for it.
+    fn waits(&mut self) -> bool {
+        let low = (bay::LOW * self.graph.rate.fold()) as i64;
+        let near = self.graph.now as i64 - self.apart.back.bond.at.load(Relaxed) < low;
+        !near && self.graph.wanting()
+    }
     fn attend(&mut self) -> Result<()> {
         let Apart { measure, back, .. } = &mut self.apart;
         back.attend(&self.board, &self.tell, measure)
@@ -384,7 +409,7 @@ impl Rest {
         let turning = parts.rest.marks.against(&self.graph.marks);
         self.graph.finish(&mut parts.rest);
         self.graph.finish(&mut parts.live);
-        let held = furnish(&mut parts.live);
+        let held = furnish(&mut parts.live, &parts.media);
         let strands = parts.live.joint.as_ref().map_or(0, |j| j.strands());
         let back = &mut self.apart.back;
         let more = held.saturating_sub(back.held);

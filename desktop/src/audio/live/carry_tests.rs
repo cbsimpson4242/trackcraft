@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Start and stop while keys are down.
-use super::{split_tests::far, *};
+use super::{
+    inputs::{Listening, Voice},
+    split_tests::far,
+    *,
+};
 use crate::{
     audio::{
         notes::curve_tests::{session, track},
         tests::wait,
         plugins::{guest_tests, studio_tests as hosted},
-        takes::Roll,
-        simulated::Output,
+        takes::{self, Roll},
+        simulated::{Mouth, Output},
         Frame, Playback, BLOCK,
     },
     session::{LiveMidi, Note, STEP},
@@ -46,6 +50,21 @@ pub(super) enum Act {
     Joined,
     /// The project is another one from here on.
     Edit(fn(&mut Session)),
+    /// Whether the inputs are heard.
+    Gate(bool),
+    /// What comes in is late, and there with the next callback.
+    Deaf,
+}
+/// Somebody at the inputs, whose two channels are this and its opposite at half
+/// the level, by the frame of the input.
+pub(super) struct Voices {
+    pub line: takes::Line,
+    pub mouth: Mouth,
+    pub listening: Listening,
+    song: fn(usize) -> f32,
+    rate: u32,
+    sung: usize,
+    deaf: bool,
 }
 pub(super) struct Player {
     s: Session,
@@ -57,6 +76,7 @@ pub(super) struct Player {
     sat: usize,
     stands: bool,
     roll: fn(bool) -> Roll,
+    pub voices: Option<Voices>,
     pub heard: Vec<Frame>,
 }
 impl Player {
@@ -77,8 +97,34 @@ impl Player {
             sat: 0,
             stands: true,
             roll,
+            voices: None,
             heard: vec![],
         })
+    }
+    /// These tracks listen to an input from now on.
+    pub fn sing(&mut self, tracks: &[usize], song: fn(usize) -> f32) -> Result<()> {
+        self.sing_at(self.s.rate.hz(), tracks, song)
+    }
+    /// The same with an input at another rate.
+    pub fn sing_at(&mut self, rate: u32, tracks: &[usize], song: fn(usize) -> f32) -> Result<()> {
+        let (mut line, mouth) = takes::Line::simulated_at(rate, 2, self.s.rate);
+        let voice = |i: &usize| Voice {
+            track: board::number(&self.s, *i),
+            picks: vec![0, 1],
+        };
+        let voices = tracks.iter().map(voice).collect();
+        let listening = Listening::open(&mut line, self.p.keys(), voices)?;
+        (0..tracks.len()).for_each(|k| listening.gate(k, true));
+        self.voices = Some(Voices {
+            line,
+            mouth,
+            listening,
+            song,
+            rate,
+            sung: 0,
+            deaf: false,
+        });
+        Ok(())
     }
     fn strike(&self, track: usize, message: LiveMidi) {
         let id = super::board::number(&self.s, track);
@@ -119,6 +165,11 @@ impl Player {
                 self.act(Act::Join(&[0]))?;
             }
             Act::Joined => wait("nobody joins", || self.out.front().unwrap().joined(2)),
+            Act::Gate(on) => {
+                let v = self.voices.as_ref().context("nobody sings")?;
+                v.listening.gate(0, on);
+            }
+            Act::Deaf => self.voices.as_mut().context("nobody sings")?.deaf = true,
             Act::Start(at) => self.go(at, false)?,
             Act::Stop => {
                 self.p.rest()?;
@@ -136,6 +187,15 @@ impl Player {
         for k in 0..calls {
             for (_, act) in acts.iter().filter(|a| a.0 == k) {
                 self.act(*act)?;
+            }
+            if let Some(v) = self.voices.as_mut().and_then(|v| (!std::mem::take(&mut v.deaf)).then_some(v)) {
+                let own = self.s.rate.u64() as usize;
+                let until = (self.sat + self.block) * v.rate as usize / own;
+                let sides = |i| [(v.song)(i), (v.song)(i) / -2.];
+                let data: Vec<f32> = (v.sung..until).flat_map(sides).collect();
+                v.mouth.hear(&data, 2, 0, Instant::now());
+                v.sung = until;
+                assert!(v.listening.serves(&self.p.keys()), "nobody listens any more");
             }
             self.out.waits(self.block);
             let at = self.sat as f64 / self.s.rate.f64();

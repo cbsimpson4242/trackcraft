@@ -15,7 +15,7 @@
 //!
 //! Every key goes over one board (`audio/live/board.rs`), which remembers who
 //! got it. A track that nothing plays is heard as the plain tone of the MIDI
-//! cue, as is everything while hardware hangs on the project.
+//! cue.
 use super::*;
 use crate::{
     audio::{takes::Roll, Board, Ear},
@@ -48,8 +48,6 @@ pub(super) struct HandPlay {
     other: bool,
     /// Nothing can stand for this state of the project.
     trouble: Option<u64>,
-    /// Whether hardware hangs on the project, and on which state of it.
-    wired: std::cell::Cell<Option<(u64, bool)>>,
     /// The track that is chosen, and since when.
     chosen: Option<(usize, Instant)>,
     /// Keys that are held as others on tracks that play instruments outside.
@@ -114,13 +112,6 @@ impl Studio {
     /// Whether a track has something that plays notes here. What goes to an
     /// instrument outside is sent there at once, and comes back as sound.
     fn hand_can(&self, i: usize) -> bool {
-        // Hardware is in step with a mix that runs far ahead.
-        let known = self.handplay.wired.get().filter(|w| w.0 == self.now.id);
-        let wired = known.map_or_else(|| audio::io::desk::wired(&self.now.session), |w| w.1);
-        self.handplay.wired.set(Some((self.now.id, wired)));
-        if wired {
-            return false;
-        }
         self.now.session.tracks.get(i).is_some_and(|t| {
             let l = &t.lane;
             let plays = t.takes_notes() || l.rigged().is_some_and(|r| r.plays());
@@ -139,9 +130,11 @@ impl Studio {
             let held = |i: &usize| held.contains(&audio::track_number(s, *i));
             all.extend((0..s.tracks.len()).filter(held));
         }
+        all.retain(|i| self.hand_can(*i));
+        // What comes in from the device goes through its track like a clip.
+        all.extend(self.listened());
         all.sort_unstable();
         all.dedup();
-        all.retain(|i| self.hand_can(*i));
         all
     }
     fn hand_ears(&self) -> Vec<Ear> {
@@ -269,6 +262,7 @@ impl Studio {
             let s = &self.now.session;
             let down = |i: &usize| {
                 let meant = *i != self.now.track || self.live.armed(*i);
+                let meant = meant || self.listened().contains(i);
                 meant || held.contains(&audio::track_number(s, *i))
             };
             let tracks: Vec<usize> = match passing {
@@ -301,7 +295,7 @@ impl Studio {
     fn hand_join(&mut self, tracks: &[usize]) -> Result<()> {
         let Some(p) = &self.play else { return Ok(()) };
         let mut live = p.played(&self.now.session);
-        if tracks.iter().all(|t| live.contains(t)) || p.done() || p.bound() {
+        if tracks.iter().all(|t| live.contains(t)) || p.done() {
             return Ok(());
         }
         live.extend(tracks);

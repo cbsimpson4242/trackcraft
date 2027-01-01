@@ -167,7 +167,7 @@ pub struct Control {
     /// A port for notes that vanished since this was last looked at.
     pub lost: Option<String>,
     /// The input of an outside instrument, heard beside the mix.
-    pub listen: Option<(audio::takes::Line, audio::takes::thru::Thru)>,
+    pub listen: Option<control::pages::Return>,
 }
 impl Default for Control {
     fn default() -> Self {

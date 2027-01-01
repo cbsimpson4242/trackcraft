@@ -273,6 +273,24 @@ pub struct Volts {
     hubs: Vec<Arc<Hub>>,
 }
 impl Volts {
+    /// As `new`, and what is the same as in an old one stays as it is.
+    pub fn after(s: &Session, now: &Arc<AtomicU64>, old: Option<&Self>) -> Self {
+        let mut all = Self::new(s, now);
+        let Some(old) = old else { return all };
+        let mine = |v: &Self, h: &Hub| {
+            let own = v.leads.iter().zip(kept(&v.leads));
+            let own = own.filter(|(l, _)| h.seat() == (l.owner, l.way, l.seat, l.module));
+            own.map(|(l, kept)| (l.clone(), kept)).collect::<Vec<_>>()
+        };
+        for i in 0..all.hubs.len() {
+            let own = mine(&all, &all.hubs[i]);
+            let same = |h: &&Arc<Hub>| mine(old, h) == own;
+            if let Some(hub) = old.hubs.iter().find(same) {
+                all.hubs[i] = hub.clone();
+            }
+        }
+        all
+    }
     pub fn new(s: &Session, now: &Arc<AtomicU64>) -> Self {
         let leads = leads(s);
         let mut hubs: Vec<Hub> = vec![];

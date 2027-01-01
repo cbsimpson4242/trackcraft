@@ -73,7 +73,11 @@ impl Playback {
 pub struct Mouth(takes::Ear);
 impl takes::Line {
     pub fn simulated(rate: u32, channels: usize) -> (Self, Mouth) {
-        let (line, ear) = Self::new(rate, channels, Rate::FILE);
+        Self::simulated_at(rate, channels, Rate::FILE)
+    }
+    /// The same for a timeline at the rate `own`.
+    pub fn simulated_at(rate: u32, channels: usize, own: Rate) -> (Self, Mouth) {
+        let (line, ear) = Self::new(rate, channels, own);
         (line, Mouth(ear))
     }
 }
@@ -110,9 +114,6 @@ impl Output {
     /// What the device tells about its delay, in its own frames.
     pub fn delay(&self, late: u32) {
         self.speaker().stats.late.store(late, Relaxed);
-    }
-    pub(super) fn of(speaker: Speaker) -> Self {
-        Self(Way::Plain(Box::new(speaker)))
     }
     /// Wait for so many frames.
     pub fn waits(&self, frames: usize) {

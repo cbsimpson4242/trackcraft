@@ -219,7 +219,7 @@ fn changed(s: &Session, seed: u64, at: usize, played: Option<&[usize]>) -> Resul
         live: Box::new(live),
         media: Arc::new(s.clone()),
         played: played.to_vec(),
-        keys: None,
+        door: None,
     };
     let turning = parts.close(&mut whole);
     let n = whole.block(&mut buf)?;

@@ -1292,9 +1292,11 @@ impl Source {
             at = to;
         }
         self.deck.look_ahead(end + shift, &self.clips, &mut self.reel)?;
-        if let Some(outside) = &self.outside {
-            let all = dst.iter_mut().zip(outside.as_flattened());
-            all.for_each(|(y, x)| *y += x);
+        if let Some(outside) = self.outside.as_mut().filter(|o| o.on) {
+            match self.aside.as_mut().filter(|_| outside.behind) {
+                Some(aside) => outside.add(aside.beside.part(0..dst.len())),
+                None => outside.add(dst),
+            }
         }
         if let Some(feed) = &mut self.feed {
             feed.run(dst);

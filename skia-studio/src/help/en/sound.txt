@@ -433,6 +433,8 @@ What you play on a keyboard, with the letters or on the piano panel goes through
 - An effect that looks ahead makes its track later by its latency, and one on a bus or on the master does so for all that goes through it. Ways that meet again wait for each other. With “Late effects” on the [page.cue|cue page] set to “Left out”, such effects are left out behind every track that you play.
 - Other tracks are never waited for. They come as they are, in time with the song.
 - What you hold sounds on when you start the song, stop it, or choose another track.
+- An input that you listen to goes the same way: through the devices of its track, the fader, the sends, the buses and the master. Whether it is heard is up to “Heard” on the [page.takes|takes page]. On a track with an instrument it comes in behind that.
+- A [device.HardwareFx|hardware effect] behind what you play makes it later by its delay and by about two blocks of the audio device.
 - The keys follow the tempo and the key of the song at the playhead, and automation curves stand where they are there.
-A track that has nothing to play notes with answers with a plain tone. One that plays an instrument outside the computer sends it the notes at once. As long as hardware is connected to a project by devices or patches, keys on all of its tracks are heard with the instrument alone, and plug-ins and patches answer only while the song plays.
+A track that has nothing to play notes with answers with a plain tone. One that plays an instrument outside the computer sends it the notes at once.
 All that is held comes up with <midi.panic>.

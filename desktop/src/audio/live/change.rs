@@ -14,7 +14,7 @@
 use super::{
     pages::{Reading, Sheet, Trail},
     report::Report,
-    Split,
+    Part, Split,
 };
 use crate::{
     audio::{
@@ -26,7 +26,6 @@ use crate::{
     session::{rig::Way, Session},
 };
 use anyhow::{Context, Result};
-use rtrb::RingBuffer;
 use std::sync::Arc;
 
 /// What the next graphs of a playback have to keep of those before.
@@ -40,6 +39,8 @@ pub(in crate::audio) struct Hold {
     /// have what it gives to a live bus at another moment than that one takes
     /// it, and sticks to that.
     pub buses: [Vec<(u16, usize)>; 2],
+    /// How much further behind than it has to be the rest begins.
+    pub spare: usize,
     /// What is live already: tracks by their place, and buses.
     pub live: (Vec<usize>, Vec<u16>),
     /// It may begin behind the end of the song, where launched clips go on.
@@ -90,18 +91,37 @@ impl Playback {
         s: &Session,
         cycle: bool,
         played: &[usize],
-    ) -> Result<(Graph, Graph)> {
+    ) -> Result<Option<(Graph, Graph)>> {
         let lean = match self.lean {
             true => s.without_late(played, &self.hold.borrow())?,
             false => std::borrow::Cow::Borrowed(s),
         };
         let s = &*lean;
-        let [rest, live] = Graph::parted(s, 0, cycle, played, &self.hold.borrow())?;
+        let wires = match self.desk.bound() {
+            true => self.desk.rewire(&Part::sides(s, played, &self.hold.borrow())?)?,
+            false => None,
+        };
+        if wires.is_none() && self.desk.bound() {
+            // Hardware that is in step with the mix cannot come along.
+            return Ok(None);
+        }
+        let stage = wires.as_ref().map(|w| self.desk.stage(w));
+        let [mut rest, mut live] = Graph::parted(s, 0, cycle, played, &self.hold.borrow())?;
+        drop(stage);
+        if self.desk.ahead() && rest.lead() != self.hold.borrow().lead[0] {
+            // It is that far ahead already.
+            return Ok(None);
+        }
+        if let Some(mut wires) = wires {
+            let [a, b] = std::mem::take(&mut wires.cranes);
+            (rest.crane, live.crane) = (a, b);
+            self.desk.take(wires);
+        }
         *self.hold.borrow_mut() = Hold {
             live: live.held(s),
             ..Hold::of(&rest, &live)
         };
-        Ok((rest, live))
+        Ok(Some((rest, live)))
     }
     /// What tells the thread behind about them.
     pub(in crate::audio) fn parted(
@@ -111,10 +131,10 @@ impl Playback {
         played: &[usize],
     ) -> Update {
         let first = !self.keys.open();
-        let struck = first.then(|| {
-            let (to, from) = RingBuffer::new(super::front::KEYS);
-            self.keys.set(super::front::Keys(to));
-            from
+        let door = first.then(|| {
+            let (keys, door) = super::front::Keys::new();
+            self.keys.set(keys);
+            door
         });
         *self.live.borrow_mut() = super::board::numbers(s, played);
         Update::Parts(Box::new(super::worker::Parts {
@@ -122,7 +142,7 @@ impl Playback {
             live: Box::new(live),
             media: Arc::new(s.clone()),
             played: played.to_vec(),
-            keys: struck,
+            door,
         }))
     }
 }
@@ -146,6 +166,9 @@ impl Graph {
         let on = self.adopt(old);
         if !within && !on {
             return Ok(false);
+        }
+        if let Some((new, old)) = self.crane.as_mut().zip(old.crane.as_mut()) {
+            new.take_over(old);
         }
         self.cursor
             .seek(frame)
