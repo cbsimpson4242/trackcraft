@@ -45,6 +45,82 @@ pub(super) fn types(d: &mut Dice, s: &mut Session) -> Result<()> {
     Ok(())
 }
 
+/// How many settings of a device came in the last round. Songs that turn those
+/// of every round leave them to dice of their own.
+pub(super) fn newest(k: sound::Kind) -> usize {
+    use sound::{rounds, Kind::*};
+    match k {
+        Chorus | Flanger => 3,
+        Phaser | Tremolo => 1,
+        k => usize::from(rounds::loops(k)),
+    }
+}
+/// Sweeps that go by the song, by its bars or by themselves, wherever there is
+/// one, and in one more device that comes last on some track.
+pub(super) fn sweeps(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use sound::{rounds, Kind, Module};
+    let sweeps = |k: Kind| newest(k) > 0 && !rounds::loops(k);
+    let kinds: Vec<_> = Kind::ALL.into_iter().filter(|k| sweeps(*k)).collect();
+    let i = d.of(s.tracks.len());
+    let own = &mut s.tracks[i].lane.sound;
+    own.enabled = true;
+    own.insert(own.len().checked_sub(1), Module::new(d.pick(&kinds)))?;
+    let tracks = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
+    let buses = s.routing.buses.iter_mut().map(|b| &mut b.effects);
+    for m in tracks.chain(buses).flat_map(|p| &mut p.modules) {
+        let count = m.kind.specs().len() - newest(m.kind);
+        if sweeps(m.kind) {
+            for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).skip(count) {
+                *v = spec.land(d.real());
+            }
+            let sync = m.kind.specs().iter().position(|s| s.name == "Sync");
+            m.params[sync.context("no Sync")?] = f32::from(!d.one(3));
+        }
+    }
+    Ok(())
+}
+
+/// One more track: a kit with sounds behind its first 64 pads, some of which
+/// choke each other or have chains.
+pub(super) fn pads(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use instruments::{percussion::NAMES, KNOWN, PADS};
+    use session::{notefx, rig};
+    let mut kit = instruments::factory(instruments::Kind::Drums).swap_remove(d.of(2));
+    kit.set("kit.base", d.of(65) as f32);
+    let some = (0..8).map(|i| match i {
+        0..5 => KNOWN + d.of(PADS - KNOWN),
+        _ => d.of(16),
+    });
+    let some: Vec<usize> = some.collect();
+    for pad in &some {
+        kit.dress(*pad, 1 + d.of(NAMES.len() - 1));
+        kit.put(instruments::pad_place(*pad, 2), 30. + d.real() * 400.);
+        kit.put(instruments::pad_place(*pad, instruments::CHOKING), d.of(3) as f32);
+    }
+    let mut seq = Sequence::new(120, 1);
+    seq.notes = (0..24)
+        .map(|i| super::union::hit(i, kit.key_of(d.pick(&some))))
+        .collect();
+    seq.tidy();
+    // A note effect has the notes played while mixing, not ahead of it.
+    let fx = notefx::Device::new(notefx::Kind::Humanize);
+    seq.fx = notefx::Chain(vec![fx]);
+    seq.play_with(kit);
+    let mut t = session::sequence::instrument_track("All pads".into(), seq, 0, vec![])?;
+    t.lane.volume = 0.3;
+    if d.one(2) {
+        let mut r = rig::Rig::new(rig::Kind::Pads);
+        for pad in [some[0], some[7]] {
+            r.add(session::Lane::cell("Chain".into()));
+            r.cells.last_mut().context("no chain")?.pad = Some(pad as u8);
+        }
+        ensure!(r.valid(), "a container that cannot be");
+        t.lane.rig = Some(Box::new(r));
+    }
+    s.tracks.push(t);
+    Ok(())
+}
+
 /// Devices in the loops of all delays of a song, and of one that comes last on
 /// some track, in case there is none.
 pub(super) fn loops(d: &mut Dice, s: &mut Session) -> Result<()> {

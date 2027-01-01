@@ -786,6 +786,8 @@ impl Studio {
                 let own = if on { "Add device" } else { "Own sound" };
                 out.push(tool("Instrument", "Effects", own, false));
                 let name = format!("Pad {}", s.pad + 1);
+                let bank = format!("{} of {}", s.pad / BANK + 1, PADS / BANK);
+                out.push(tool("Instrument", "Bank", bank, false));
                 out.push(tool("Pad strip", "Strip", name, false));
                 for (i, name) in STRIP {
                     out.push(tool("Pad strip", name, show(i), changed(i)));
@@ -805,12 +807,17 @@ impl Studio {
                 0 => self.pad_chain(d),
                 1 => self.pad_effects(),
                 2 => {
+                    self.midi.inst.pad = cycle(pad / BANK, PADS / BANK, d) * BANK + pad % BANK;
+                    self.inst_hear();
+                    Ok(())
+                }
+                3 => {
                     self.midi.inst.pad = cycle(pad, PADS, d);
                     self.inst_hear();
                     Ok(())
                 }
                 _ => {
-                    let k = STRIP.get(i - 3).context("Control changed")?.0;
+                    let k = STRIP.get(i - 4).context("Control changed")?.0;
                     let at = crate::audio::instruments::pad_place(pad, k);
                     self.inst_param(i + 2, at, d, fine)
                 }

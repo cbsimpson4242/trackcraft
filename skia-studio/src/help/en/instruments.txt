@@ -319,7 +319,7 @@ Drop files on the page or load a folder; note names in the file names place them
 # instrument.Drums
 share: stack
 see: page.pads, page.sampler, drum.sample, instrument.Drum
-Sixty-four pads in four banks, played by keys from the first key upwards. Each pad has a drum voice, one of the older drum sounds or a sample of yours.
+128 pads in eight banks, one for every note. They are played by keys from the first key upwards, and the last pads by the keys below it. Each pad has a drum voice, one of the older drum sounds or a sample of yours. A pad without a sound costs nothing.
 Select a pad to see its settings. The six knobs change their names with the sound that is chosen.
 = [Kit] First key: Key that plays the first pad.
 = [Kit] Soft clip: Rounds the peaks of the whole kit.

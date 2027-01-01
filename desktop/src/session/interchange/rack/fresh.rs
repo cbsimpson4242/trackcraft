@@ -4,7 +4,7 @@
 //! wrote. The next round needs a list of its own behind these.
 use super::*;
 use crate::{
-    audio::{modular, modulation},
+    audio::{instruments, modular, modulation},
     session::notefx,
 };
 
@@ -60,7 +60,8 @@ pub(super) fn fresh(p: &Param) -> bool {
     };
     from.0 >= from.1
 }
-/// The round after that: how sweeps go by the song, and loops in time.
+/// The round after that: how sweeps go by the song, loops in time, and the pads
+/// of a kit behind the first ones.
 pub(super) fn newer(p: &Param) -> bool {
     match p.inmost() {
         Param::Module { kind, param, .. } => {
@@ -75,6 +76,10 @@ pub(super) fn newer(p: &Param) -> bool {
                 _ => return false,
             };
             *param as usize >= kind.specs().len() - count
+        }
+        Param::Patch { kind, id } => {
+            let at = kind.layout().find(id).and_then(|i| instruments::pad_at(*kind, i));
+            at.is_some_and(|(pad, _)| pad >= instruments::KNOWN)
         }
         _ => false,
     }

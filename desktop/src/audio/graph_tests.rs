@@ -761,7 +761,10 @@ pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
             *turn += 1;
             let mut m = sound::Module::new(kinds[*turn % kinds.len()]);
             let first = m.kind.first();
-            for (n, (v, spec)) in m.params.iter_mut().zip(m.kind.specs()).enumerate() {
+            // The newest ones come from dice of their own, below.
+            let count = m.kind.specs().len() - marks::newest(m.kind);
+            let known = m.params.iter_mut().zip(m.kind.specs()).take(count);
+            for (n, (v, spec)) in known.enumerate() {
                 if d.one(if n < first { 4 } else { 2 }) {
                     *v = spec.land(d.real());
                 }
@@ -779,11 +782,13 @@ pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
             }
         }
     }
+    marks::sweeps(&mut Dice::new(seed + 22_000), &mut s)?;
+    marks::pads(&mut Dice::new(seed + 23_000), &mut s)?;
     Ok(s)
 }
-/// Whether a kind got settings after its first build.
+/// Whether a kind got settings after its first build and before the last round.
 fn later(k: sound::Kind) -> bool {
-    k.specs().len() > k.first()
+    k.specs().len() - marks::newest(k) > k.first()
 }
 /// Which kinds of modulator a project has, and whether one of its followers
 /// listens to another track.

@@ -50,12 +50,12 @@ In the layout for fingers these keys are in the row above the pages, so the stri
 title: Keys page
 see: guide.fingers, panel.piano, page.expression, page.key, page.recording
 Keys and pads for ten fingers. Every finger plays a note of its own on the selected track, and can bend it and change its timbre while it sounds.
-<keys.layout> goes through the layouts: piano keys, pads that have only the notes of the project’s [page.key|key], pads in fourths where every chord has the same shape everywhere, and pads for drums. The buttons at the top choose the lowest octave and how many there are.
+<keys.layout> goes through the layouts: piano keys, pads that have only the notes of the project’s [page.key|key], pads in fourths where every chord has the same shape everywhere, and pads for drums. The buttons at the top choose the lowest octave and how many there are. For drums they go to the bank of pads before or after, as <keys.bank-next> does.
 - With slides on, a finger that moves along the keys bends its note, and one that moves up or down changes the timbre. With slides off, it plays every key that it comes to. <keys.slides> switches.
 - The velocity comes from the place on a key, louder towards its lower end, from pressure on screens that report it, or is always the same. <keys.strike> chooses.
 - “Latch” holds notes until they are played again.
 What you play is recorded like notes from any other keyboard, with the bends and the timbre as [page.expression|expression]. The timbre does nothing until the instrument or a modulator uses it. The mouse can play one key at a time here, and the letters play as well while they are a piano.
-! go.keys keys.layout keys.slides keys.strike
+! go.keys keys.layout keys.slides keys.strike keys.bank-*
 
 # page.touch
 title: Touch and pen settings

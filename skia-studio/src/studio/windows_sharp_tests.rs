@@ -110,7 +110,7 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 50] = [
+pub const SHOWN: [(&str, Way); 52] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -188,6 +188,15 @@ pub const SHOWN: [(&str, Way); 50] = [
         run(a, "clips.pattern")
     }),
     ("keys", |a| run(a, "go.keys")),
+    ("pads for fingers", |a| {
+        kit(a)?;
+        a.prefs.set.board = settings::Board::Kit;
+        run(a, "go.keys")
+    }),
+    ("last bank of pads", |a| {
+        kit(a)?;
+        a.open_instrument()
+    }),
     ("touch and pen", |a| run(a, "go.touch")),
     ("ring", |a| run(a, "touch.ring")),
     ("lanes", |a| {
@@ -308,6 +317,20 @@ fn steps(a: &mut Studio, kind: session::notefx::Kind) -> Result<()> {
     a.now.track = 0;
     a.midi_effects_for_test([kind])?;
     run(a, "rows.open")
+}
+/// A drum machine with a sound on every pad, and its last bank chosen.
+fn kit(a: &mut Studio) -> Result<()> {
+    use crate::audio::instruments::{self, PADS};
+    let mut p = instruments::Patch::new(instruments::Kind::Drums);
+    (0..PADS).for_each(|i| p.dress(i, 1 + i % 20));
+    let mut seq = session::Sequence::new(120, 2);
+    seq.play_with(p);
+    a.now.session.tracks[0] =
+        session::sequence::instrument_track("Kit".into(), seq, 0, vec![])?;
+    a.now.track = 0;
+    a.midi.inst.pad = PADS - 1;
+    a.tidy();
+    Ok(())
 }
 /// So many commands on the bar.
 fn pinned(a: &mut Studio, count: usize) -> Result<()> {

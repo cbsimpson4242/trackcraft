@@ -215,7 +215,8 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         }
         if let Some(p) = l.sequence.as_mut().and_then(|q| q.patch.as_mut()) {
             if p.kind == instruments::Kind::Drums {
-                (0..instruments::PADS)
+                // The others came later, see `marks::pads`.
+                (0..instruments::KNOWN)
                     .filter(|_| d.one(9))
                     .for_each(|i| p.rest_pad(i, true));
             }

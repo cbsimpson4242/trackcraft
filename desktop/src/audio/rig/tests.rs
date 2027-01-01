@@ -22,6 +22,8 @@ mod across;
 mod asleep;
 #[path = "tests/beside.rs"]
 mod beside;
+#[path = "tests/many.rs"]
+pub(crate) mod many;
 #[path = "tests/meters.rs"]
 mod meters;
 #[path = "tests/moves.rs"]

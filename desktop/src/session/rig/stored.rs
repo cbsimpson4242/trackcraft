@@ -24,6 +24,10 @@ struct Written<'a> {
     last: u16,
     #[serde(skip_serializing_if = "Book::is_empty")]
     remotes: &'a Book,
+    /// Some chain stands for a pad that earlier builds did not have. They
+    /// would leave it silent, and refuse this word instead.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    every_note: bool,
 }
 impl Serialize for Rig {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
@@ -43,6 +47,7 @@ impl Serialize for Rig {
             cells: &self.cells,
             last: self.last,
             remotes: &self.remotes,
+            every_note: (self.cells.iter().filter_map(|c| c.pad)).any(|p| usize::from(p) >= KNOWN),
         }
         .serialize(s)
     }
@@ -64,6 +69,8 @@ pub(super) struct Read {
     last: u16,
     #[serde(default)]
     remotes: Book,
+    #[serde(default, rename = "every_note")]
+    _every_note: bool,
 }
 impl From<Read> for Rig {
     fn from(r: Read) -> Self {

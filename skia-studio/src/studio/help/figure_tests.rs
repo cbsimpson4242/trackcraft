@@ -38,7 +38,7 @@ use crate::{
     },
     session::{
         control::SLOTS,
-        library::Facet,
+        library::Facet, rig,
         sequence::PPQ,
         stems, stretch,
         takes::{rounds, MAX_TAKES},
@@ -211,7 +211,8 @@ fn counted() -> Vec<Counted> {
             vec![facts("instrument.Organ").iter().filter(|f| f.name.ends_with('\'')).count()],
         ),
         ("instrument.Sampler", "five ways", vec![Way::ALL.len()]),
-        ("instrument.Drums", "Sixty-four pads in four banks", vec![PADS, PADS / 16]),
+        ("instrument.Drums", "128 pads in eight banks", vec![PADS, PADS / 16]),
+        ("container.Pads", "Each of the 128 pads", vec![*rig::Kind::Pads.room().end()]),
         ("instrument.Drums", "The six knobs", vec![percussion::knobs(1).len()]),
         ("instrument.Drum", "the six knobs", vec![percussion::knobs(1).len()]),
         ("modulator.Path", "120 beats", vec![120]),

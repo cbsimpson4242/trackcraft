@@ -211,6 +211,7 @@ const LINES: &[(&str, Is)] = &[
     ("controllers.reload", At(Sheet::Controllers, "Script", "Reload")),
     ("network.toggle", At(Sheet::Network, "Network control", "Listen")),
     ("keys.record", Text("The round button for recording, with a track for notes armed")),
+    ("keys.bank-*", At(Sheet::Touch, "Keys page", "Pads")),
     ("keys.strike", At(Sheet::Touch, "Keys page", "Velocity")),
     ("keys.latch", Text("“Latch” above the piano")),
     ("keys.octave-*", At(Sheet::Settings, "Playing notes", "Octave")),

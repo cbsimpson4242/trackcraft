@@ -271,7 +271,7 @@ fn every_setting_there_is_has_a_lane_that_is_kept() -> Result<()> {
 #[test]
 fn every_later_setting_has_a_lane_that_is_kept() -> Result<()> {
     use crate::audio::{
-        instruments::{self as kits, LATER, PADS},
+        instruments::{self as kits, KNOWN, LATER, PADS},
         modular::{self, Kind as Node},
         modulation::{Home, Kind as Mover, Modulator},
     };
@@ -292,8 +292,12 @@ fn every_later_setting_has_a_lane_that_is_kept() -> Result<()> {
     }
     for kind in [kits::Kind::Drum, kits::Kind::Drums] {
         let mut seq = session::Sequence::new(120, 1);
-        let sound = kits::factory(kind).pop().context("no sound")?;
+        let mut sound = kits::factory(kind).pop().context("no sound")?;
         assert!(sound.kind == kind);
+        // The sets leave the later pads empty, and those have no lanes.
+        for pad in (KNOWN..PADS).filter(|_| kind == kits::Kind::Drums) {
+            sound.dress(pad, 1 + pad % 20);
+        }
         seq.play_with(sound);
         s.tracks.push(session::sequence::instrument_track("Hits".into(), seq, 0, vec![])?);
     }

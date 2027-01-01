@@ -431,7 +431,7 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
         };
         let label = fit(d, name.as_deref().unwrap_or("Empty"), 11., bw - 12.);
         d.text(px + 7., py + bh / 2. - 5., 11., &label, ink);
-        let key = key_name((s.patch.base() as usize + pad).min(127) as u8);
+        let key = key_name(s.patch.key_of(pad));
         d.text(
             px + 7.,
             py + bh / 2. + 9.,
@@ -565,7 +565,7 @@ pub(super) fn describe(v: &View<'_>, i: usize) -> String {
     };
     match s.page {
         Page::Pads | Page::Mixer => {
-            let key = key_name((s.patch.base() as usize + i).min(127) as u8);
+            let key = key_name(s.patch.key_of(i));
             let name = s.patch.pad_name(i).unwrap_or("Empty".into());
             format!(
                 "Pad {} on {key}: {name}. Click to hear, drop a sample to use it",

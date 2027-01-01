@@ -236,6 +236,7 @@ Files in the SFZ and SF2 formats bring all their zones along. A sampler can have
 title: Pads and pad mixer
 see: page.instruments, instrument.Drums, page.piano, page.sampler
 The pads of the drum machine in banks of sixteen, and a mixer with a strip for each of them. Every pad plays a drum voice or a sample.
+Pads on the [page.keys|Keys page] and pads of controllers with a [page.stations|script] go to the bank that is shown here. Notes that a keyboard sends always play the pad of their key.
 Click a pad to hear and choose it. Drop a sample on a pad to use it there. “Sound” chooses the drum voice, and the knobs under Character shape it; each voice has knobs of its own.
 A pad can hold several samples. Set “Files together” to “In turn” or “At random” and drop the files on it at once: each hit then plays the next one, or any. “Apart” puts them on one pad after the other instead. “Add variant” adds a single file, a right click there takes the last one away, and “Chosen” changes how a hit picks its sample.
 Pads with the same choke group cut each other off, as an open and a closed hi-hat do. The pad mixer sets level, pan, mute and solo of the pads without touching the notes. “Effects” there puts devices behind the sound of one pad. In the piano roll, the drum view shows a row for each pad.

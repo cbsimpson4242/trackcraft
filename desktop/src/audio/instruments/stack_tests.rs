@@ -81,11 +81,12 @@ fn exact(kind: Kind) -> Patch {
 fn every_instrument_has_the_setting_and_one_voice_unless_told() {
     for kind in Kind::ALL {
         let layout = kind.layout();
-        assert_eq!(
-            layout.find("stack.voices"),
-            Some(layout.len() - 1),
-            "{kind:?}"
-        );
+        // A kit got more pads behind it.
+        let last = match kind {
+            Kind::Drums => layout.find("pad65.engine").unwrap() - 1,
+            _ => layout.len() - 1,
+        };
+        assert_eq!(layout.find("stack.voices"), Some(last), "{kind:?}");
         let p = patch(kind, &[]);
         assert_eq!(p.get("stack.voices"), Some(1.));
         assert_eq!(room(&p).1, 1);

@@ -27,7 +27,8 @@ impl Score {
         next.sort_by_key(|s| s.at);
         let mut next = next.into_iter().peekable();
         let mut now = vec![];
-        let mut sums = vec![vec![[0f32; 2]; STEP as usize]; PADS];
+        // Room only for those that play.
+        let mut sums: Vec<Vec<[f32; 2]>> = vec![vec![]; PADS];
         for bin in 0..bins {
             if stop.load(Relaxed) {
                 return None;
@@ -42,7 +43,8 @@ impl Score {
                     continue;
                 };
                 if !std::mem::replace(&mut used[pad], true) {
-                    sums[pad].fill([0.; 2]);
+                    sums[pad].clear();
+                    sums[pad].resize(STEP as usize, [0.; 2]);
                 }
                 x.run(p, from, to.min(*end));
                 for (y, x) in sums[pad].iter_mut().skip(x.first).zip(&x.out) {
