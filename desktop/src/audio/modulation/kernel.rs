@@ -4,7 +4,7 @@
 //! A `State` is moved on by any number of frames at once and then read. How
 //! the way is divided makes no difference while the settings stand still, so
 //! the size of a block never changes the outcome.
-use super::{kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
+use super::{fine, kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
 use crate::audio::exact::Exact;
 use crate::{
     audio::{automation::ease, modular::dsp::Table},
@@ -360,10 +360,10 @@ impl State {
         match kind {
             Kind::Lfo => {
                 let beats = p[1] >= 0.5;
-                let rate = if beats {
-                    1. / Lengths::beats(p[3])
-                } else {
-                    p[2] as f64
+                let rate = match beats {
+                    true if p[fine::OWN] >= 1. / 64. => 1. / p[fine::OWN] as f64,
+                    true => 1. / Lengths::beats(p[3]),
+                    false => p[2] as f64,
                 };
                 self.turn(now, dt, p[7] >= 0.5, beats, rate);
             }
@@ -509,6 +509,23 @@ impl State {
             }
         }
     }
+    /// How far an LFO that fades in has come.
+    pub(super) fn faded(&self, ms: f32) -> f32 {
+        match self.frames(ms) {
+            n if n > 0. => (self.age as f32 / n).min(1.),
+            _ => 1.,
+        }
+    }
+    /// The wave of an LFO that goes with the song, on any frame near its last
+    /// tick. Its sine is worked out in full.
+    pub(super) fn trace(&self, p: &[f32], now: &Moment, own: u32) -> f32 {
+        let cycles = self.cycles(now, false) + p[4] as f64;
+        let x = match p[0] as usize {
+            0 => (cycles * std::f64::consts::TAU).xsin() as f32,
+            kind => shape(kind, cycles, p[5], own),
+        };
+        ranged(x, p[6])
+    }
     /// What it gives now. A pad gives two values, and the first two of others
     /// that have more are here.
     pub fn read(&self, kind: Kind, p: &[f32], now: &Moment, own: u32) -> [f32; 2] {
@@ -520,11 +537,7 @@ impl State {
                 let noted = p[7] >= 0.5;
                 let cycles = self.cycles(now, noted) + p[4] as f64;
                 let x = shape(p[0] as usize, cycles, p[5], seed(noted));
-                let fade = match self.frames(p[8]) {
-                    n if n > 0. => (self.age as f32 / n).min(1.),
-                    _ => 1.,
-                };
-                one(ranged(x, p[6]) * fade)
+                one(ranged(x, p[6]) * self.faded(p[8]))
             }
             Kind::Adsr | Kind::Ahdsr => one(Hill::new(kind, p, self.own).level(self)),
             Kind::Stages => one(Path(p, self.own).level(self)),

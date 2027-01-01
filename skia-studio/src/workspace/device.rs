@@ -1376,7 +1376,7 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: 
         let (title, body) = match v.studio.way().path().is_empty() {
             true => (
                 "No devices on this track",
-                "Press F7 to design its sound, or F6 for inserts.",
+                "Press F7 to design its sound, or F6 for the mixer.",
             ),
             false => (
                 "No sound devices in this layer",

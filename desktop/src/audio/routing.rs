@@ -109,6 +109,9 @@ pub enum Mode {
     Compress,
     /// Turn down while the key is below the threshold.
     Gate,
+    /// Turn down by a share that grows with the level of the key, from silence
+    /// on. The ratio says how much, and there is no threshold.
+    Duck,
 }
 
 /// Gain control driven by another channel. Does nothing without a key.
@@ -158,8 +161,18 @@ impl Dynamics {
         match self.mode {
             Mode::Compress => over.max(0.) * (1. - 1. / self.ratio),
             Mode::Gate => (-over).max(0.) * (self.ratio - 1.),
+            // See `duck`.
+            Mode::Duck => 0.,
         }
         .min(self.range_db)
+    }
+    /// What is left of the sound while the level of the key is followed as `e`.
+    fn duck(&self, e: f32) -> f32 {
+        let least = match self.range_db < 60. {
+            true => 10f32.xpowf(-self.range_db / 20.),
+            false => 0.,
+        };
+        (1. / (1. + self.ratio * e)).max(least)
     }
 }
 
@@ -758,6 +771,8 @@ struct Node {
     dynamics: Dynamics,
     /// Current gain reduction in dB.
     reduction: f32,
+    /// The level of the key, as one that ducks follows it.
+    follows: f32,
     open: bool,
     open_sends: Vec<bool>,
     /// Never silenced by the solo of another.
@@ -1069,10 +1084,13 @@ impl Node {
         let mut worst = 0f32;
         let rate = self.rate.f32();
         let pole = |ms: f32| 1. - (-1000. / (ms * rate)).xexp();
+        // Worked out in full, as the least difference in a slow one adds up.
+        let fine = |ms: f32| -(-1000. / (ms as f64 * rate as f64)).xexp_m1() as f32;
         // Attack is the reaction to a key, so it opens a gate.
         let poles = |d: &Dynamics| match d.mode {
             Mode::Compress => (pole(d.attack_ms), pole(d.release_ms)),
             Mode::Gate => (pole(d.release_ms), pole(d.attack_ms)),
+            Mode::Duck => (fine(d.attack_ms), fine(d.release_ms)),
         };
         let (mut up, mut down) = poles(&d);
         let mut first = true;
@@ -1094,6 +1112,17 @@ impl Node {
                     }
                     (up, down) = poles(&d);
                 }
+            }
+            if d.mode == Mode::Duck {
+                let peak = f[0].abs().max(f[1].abs());
+                let e = &mut self.follows;
+                *e += if peak > *e { up } else { down } * (peak - *e);
+                if *e < 1e-9 {
+                    *e = 0.;
+                }
+                *g = d.duck(*e);
+                worst = worst.max(-20. * g.xlog10());
+                continue;
             }
             let peak = f[0].abs().max(f[1].abs()).max(1e-6);
             let target = d.target(20. * peak.xlog10());
@@ -1365,6 +1394,7 @@ impl Router {
                 rack,
                 dynamics: dynamics[i],
                 reduction: 0.,
+                follows: 0.,
                 pre: vec![0.; BLOCK * 2],
                 post: vec![0.; BLOCK * 2],
                 raw: vec![0.; if raw[i] { BLOCK * 2 } else { 0 }],
@@ -1496,6 +1526,7 @@ impl Router {
             }
             if new.links.key.is_some() && old.links.key.is_some() {
                 new.reduction = old.reduction;
+                new.follows = old.follows;
             }
             new.gain = old.gain;
             new.hush = old.hush;

@@ -174,10 +174,6 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         pre: true,
         first: false,
     });
-    // A group that nobody has touched is written as the 1 that it stands for.
-    let groups = s.tracks.iter().map(|t| usize::from(t.lane.group)).max();
-    let groups = groups.unwrap_or(0).max(s.extra_groups.len());
-    s.extra_groups.resize(groups, 1.);
     // Curves and modulators on all of it, with values of patches among them.
     let keys = [guide];
     for k in 0..=MORE {
@@ -293,7 +289,10 @@ pub(super) fn mover(
             continue;
         }
         let by = (d.real() - 0.5) * 0.5;
-        let _ = modulation::assign(s, owner, id, (n % outs) as u8, &d.pick(list), by);
+        let to = d.pick(list);
+        if !session::older::is_old(&to) {
+            let _ = modulation::assign(s, owner, id, (n % outs) as u8, &to, by);
+        }
     }
     Ok(())
 }
