@@ -1932,6 +1932,11 @@ impl Roll {
                 let whose = if every { "of all notes " } else { "" };
                 return Ok(Some(self.edit(all, &format!("{what} {whose}quantized"))));
             }
+            // Out of the hand of another tool it gives back the one of the two
+            // that was there before.
+            Key::Tool if self.tools.tool != tools::Tool::Plain => {
+                self.tools.tool = tools::Tool::Plain;
+            }
             Key::Tool => self.select = !self.select,
             Key::Help => self.help = !self.help,
             Key::Zoom(d) => {

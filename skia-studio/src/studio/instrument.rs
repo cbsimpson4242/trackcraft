@@ -420,6 +420,25 @@ fn shifted(value: u8, d: i32, low: u8, high: u8) -> u8 {
 }
 
 impl Studio {
+    /// The built-in synth and drums play this track. They have no pages of
+    /// their own, so the way there leads to where another one is chosen.
+    fn plainly_played(&self) -> bool {
+        let own = self.own_sequence();
+        let boxed = self.lane().is_none_or(|l| l.rigged().is_some());
+        !boxed && own.is_ok_and(|s| s.0.patch.is_none())
+    }
+    /// Why `go.instrument` has nowhere to go.
+    pub fn instrument_refusal(&self) -> Option<&'static str> {
+        self.unplayed().filter(|_| !self.plainly_played())
+    }
+    pub fn go_instrument(&mut self) -> Result<()> {
+        if self.midi_recording() || !self.plainly_played() {
+            return self.open_instrument();
+        }
+        self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
+        self.status = "This instrument has no pages of its own   •   Enter takes the next one, Shift+Enter the one before".into();
+        Ok(())
+    }
     pub fn open_instrument(&mut self) -> Result<()> {
         ensure!(!self.midi_recording(), "Stop MIDI recording first");
         let seq = self.own_sequence().map(|s| s.0);

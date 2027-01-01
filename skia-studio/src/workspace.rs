@@ -1937,7 +1937,13 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 116.) {
         let mut label = t.lane.name.clone();
         if let Some(range) = device::range(v, w).filter(|_| v.tab == Tab::Devices) {
-            label = format!("{range}, {label}");
+            // The name gives way, and then the word that the tab says as well.
+            let room = (w - end - 76.).min(320.);
+            let whole = format!("{range}, {label}");
+            let short = range.trim_start_matches("Devices ").to_string();
+            let all = [whole, range, short];
+            let fits = |l: &&String| d.measure(l, 11.) <= room;
+            label = all.iter().find(fits).unwrap_or(&all[2]).clone();
         }
         let name = fit(d, &label, 11., (w - end - 76.).min(320.));
         let x = w - 42. - d.measure(&name, 11.);

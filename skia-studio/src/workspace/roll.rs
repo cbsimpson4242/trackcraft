@@ -6,7 +6,9 @@ use crate::{
     session::{expression::Lane, key::note_name, PPQ},
     studio::{
         clips::Title,
-        roll::{deck::LANES, level, plural, tools::Act, Area, Frame, Key, Part, Roll, Way, Zone},
+        roll::{deck::LANES, level, plural,
+            tools::{Act, Tool as Pick},
+            Area, Frame, Key, Part, Roll, Way, Zone},
     },
 };
 
@@ -1273,8 +1275,16 @@ fn pane(
         d.center(x + half / 2., y + kh / 2., 11., &label, ink);
         d.hit(a, x, y, half, kh);
     };
-    let tool = if roll.select { "Select" } else { "Draw" };
-    control(Key::Tool, x, 0., &format!("Tool {tool}"), roll.select);
+    // With another tool in hand, which the button below names, this one goes
+    // back to what it says.
+    let plain = roll.tools.tool == Pick::Plain;
+    let tool = match (plain, roll.select) {
+        (true, true) => "Tool Select",
+        (true, false) => "Tool Draw",
+        (false, true) => "To select",
+        (false, false) => "To draw",
+    };
+    control(Key::Tool, x, 0., tool, plain && roll.select);
     let step = crate::session::ranges::Step::Beats(roll.grid as f64 / PPQ as f64);
     let grid = match roll.grid {
         BAR => "Bar".into(),
@@ -1409,6 +1419,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         }
         Part::Grid => match (roll.focus(), roll.point) {
             (Some(n), _) => format!("{}: drag, or right-click to delete", tell(n)),
+            // The line above the notes says what another tool does.
+            (_, Some((tick, key))) if roll.tools.tool != Pick::Plain && !roll.mods.ctrl => {
+                format!("{} at {}", name(key, tick), roll.meters.place(tick))
+            }
             (_, Some((tick, key))) => {
                 let verb = if roll.select { "select" } else { "draw" };
                 format!(

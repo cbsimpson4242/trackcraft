@@ -96,6 +96,13 @@ struct Focus {
     route: Option<usize>,
 }
 impl Editor {
+    /// It begins where devices are added and chosen.
+    pub(super) fn first() -> Self {
+        Self {
+            page: DEVICE,
+            ..Self::default()
+        }
+    }
     fn focus(&self, p: &Patch) -> Focus {
         let module = p.len().checked_sub(1).map(|n| self.module.min(n));
         let m = module.and_then(|i| p.module(i));
