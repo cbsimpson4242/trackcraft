@@ -68,6 +68,33 @@ fn events_return_exactly_and_the_format_alone_has_them() -> Result<()> {
     Ok(())
 }
 
+/// The format has no place for them, which its report says.
+#[test]
+fn curves_of_stretch_settings_return_and_are_reported() -> Result<()> {
+    use crate::{
+        audio::automation::{Point, Shape},
+        session::stretch::Curved,
+    };
+    let dir = tempfile::tempdir()?;
+    let mut s = busy()?;
+    let said = |s: &Session, name: &str| -> Result<bool> {
+        let mut report = Report::default();
+        let path = dir.path().join(name);
+        write(s, "A", &path, &Progress::default(), &mut report)?;
+        Ok(report.to_string().contains("Settings of the stretching that move"))
+    };
+    assert!(!said(&s, "before.dawproject")?);
+    let line = vec![
+        Point::new(0, 0.2, Shape::Linear),
+        Point::new(20_000, 0.9, Shape::Linear),
+    ];
+    let op = Op::Warp(vec![Edit::Curve(Curved::Sense, line)]);
+    s.edit_events(0, Place::Clip(0), &[6], &op, &Progress::default())?;
+    assert!(said(&s, "after.dawproject")?);
+    same(&s, &round(&s, dir.path(), |_| {})?.session);
+    Ok(())
+}
+
 #[test]
 fn clips_inside_clips_that_others_wrote_are_events() -> Result<()> {
     let tone = Session::demo()?;

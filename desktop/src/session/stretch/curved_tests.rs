@@ -104,7 +104,14 @@ fn a_curve_that_jumps_is_two_clips_with_a_setting_each() -> Result<()> {
             // Its rounds begin elsewhere, so it is the hum that is compared.
             continue;
         }
-        assert!(late < 1000., "{mode:?} {what:?}: {late} ms too late");
+        // And to the end of what is made in one go there, which is long in
+        // these two.
+        let most = match (mode, what) {
+            (Mode::Mix, Curved::Sense) => 2500.,
+            (Mode::Voice, Curved::Sense) => 1500.,
+            _ => 1000.,
+        };
+        assert!(late < most, "{mode:?} {what:?}: {late} ms too late");
     }
     Ok(())
 }
