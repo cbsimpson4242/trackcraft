@@ -377,7 +377,7 @@ Turns what is played live into audio: clips, a marked time, whole tracks, folder
 - “To files” writes audio files and leaves the project as it is.
 - “Join selected” makes one clip out of several. Notes stay notes.
 - “Split into stems” takes a recording apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
-“Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. In place, a tail that goes on past the end of the song makes the song longer. If a modulator follows the whole song, as [modulator.Song|Song] can, it would then move otherwise, so the program refuses and says so: choose no tail there.
+“Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. A tail that goes on past the end of the song makes the song longer. A modulator that follows the whole song, as [modulator.Song|Song] can, still moves as before: for it, the song ends where it ended, and the tail does not count. The program says so after the bounce. If you move, cut or stretch the new clip, its tail stays a tail. Without a tail, and as files, nothing of this matters.
 With “Folder sends” on, a folder or bus is taken together with the reverbs and echoes that it sends to.
 ## Hardware and outputs
 What goes through a [device.HardwareFx|hardware effect] or a [device.HardwareSynth|hardware instrument] cannot be bounced faster than it plays. The program asks whether to play the song once from start to end, and bounces after that. If the song has just been played for an export, the bounce takes what was heard then. A slot of the launcher has no place in the song, so it cannot be bounced through hardware.

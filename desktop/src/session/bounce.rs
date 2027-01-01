@@ -26,6 +26,8 @@ use std::borrow::Cow;
 
 #[path = "bounce/alone.rs"]
 mod alone;
+#[path = "bounce/length.rs"]
+mod length;
 
 /// What follows the end of the chosen material.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -345,7 +347,7 @@ impl Session {
                     let i = own[0].0;
                     self.bounceable(Spot::Track(i))?;
                     let own: Vec<usize> = own.iter().map(|c| c.1).collect();
-                    let mut s = self.clone();
+                    let mut s = self.copied();
                     s.tracks[i].cut_covered((0, MAX_FRAMES));
                     let lane = &mut s.tracks[i].lane;
                     // Slots that go along with the arrangement stay as they are.
@@ -431,7 +433,7 @@ impl Session {
                         plain.push((tap, vec![]));
                         continue;
                     }
-                    let mut s = self.clone();
+                    let mut s = self.copied();
                     if ends {
                         for i in tracks {
                             let clips = &mut s.tracks[i].lane.clips;
@@ -1058,6 +1060,7 @@ impl Session {
             self.tracks.len() + spots.len() <= MAX_TRACKS,
             "Track limit reached"
         );
+        let end = self.course();
         // From the last one on, so that the places of others stay the same.
         let place = |s: &Self, spot| match spot {
             Spot::Track(i) => i + 1,
@@ -1078,6 +1081,7 @@ impl Session {
             made.push(at);
         }
         made.reverse();
+        self.keep_course(end)?;
         self.settle_folders();
         self.check_whole()?;
         Ok(made)
@@ -1269,6 +1273,8 @@ impl Session {
         let mute = |l: &mut Lane| (l.mute, l.solo) = (true, false);
         match spot {
             Spot::Track(i) => {
+                let parts = |t: &&Take| t.range.is_some() || !t.clips.is_empty();
+                self.keep_hidden(own.iter().any(parts).then_some(i));
                 let feeds = self.outs_of(i) > 0 || self.followed(i);
                 let t = &mut self.tracks[i];
                 for take in own.iter().filter(|t| t.slot.is_none()) {
@@ -1317,6 +1323,7 @@ impl Session {
                     all.filter(|i| self.in_folder(*i, id)).collect()
                 };
                 if let Some((from, to)) = range {
+                    self.keep_hidden(inside.iter().copied());
                     for i in inside {
                         self.tracks[i].cut_covered((from, to));
                         let clips = &mut self.tracks[i].lane.clips;
@@ -1364,7 +1371,9 @@ impl Session {
             }
         }
         ensure!(!tracks.is_empty(), "Nothing was bounced");
-        let end = self.end();
+        let end = self.course();
+        let song = |i: &&usize| takes.iter().any(|t| t.slot.is_none() && t.spot == Spot::Track(**i));
+        self.keep_hidden(tracks.iter().filter(song).copied());
         for i in tracks {
             let own: Vec<&Take> = takes.iter().filter(|t| t.spot == Spot::Track(i)).collect();
             match own[0].alone {
@@ -1375,13 +1384,7 @@ impl Session {
                 false => self.replace(i, &own)?,
             }
         }
-        // What rings on past the end is part of the song from here on.
-        if let Some(name) = (self.end() > end).then(|| modulation::spans(self)).flatten() {
-            bail!(
-                "A modulator of {name} follows the whole song, which the tail makes longer. \
-                 Bounce it without a tail, or to a file"
-            );
-        }
+        self.keep_course(end)?;
         Ok(made)
     }
     fn replace(&mut self, i: usize, own: &[&Take]) -> Result<()> {

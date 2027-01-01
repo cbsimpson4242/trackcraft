@@ -8,6 +8,9 @@ use crate::session::{
 };
 use std::{fs, time::Duration};
 
+#[path = "length_tests.rs"]
+mod length_tests;
+
 fn tone() -> Result<Track> {
     let mut t = create("Lead".into(), |w| {
         for i in 0..96_000 {

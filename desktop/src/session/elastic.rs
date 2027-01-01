@@ -1454,6 +1454,8 @@ impl Session {
             let (a, b) = (moved(a), moved(b));
             (a.min(b), a.max(b).max(a.min(b) + 1))
         });
+        // What rang on comes first backwards.
+        let tail = c.tail.filter(|_| !turned).map(moved);
         // So does the clip's automation. Backwards, the frame that ended where
         // a point stands begins there.
         let curves = if turned {
@@ -1504,6 +1506,7 @@ impl Session {
             curves,
             audio: c.audio,
             past: c.past,
+            tail,
             elastic: (!plain).then(|| new.clone()),
             level,
             brace,

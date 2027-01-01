@@ -28,6 +28,8 @@ mod master;
 
 pub const INTRO: &str = "Bounce clips, time, tracks or slots to audio   •   F3 returns to Clip";
 const CHANGED: &str = "The project changed meanwhile. Bounce again";
+/// What a song with a modulator that goes by its length is told.
+const TAIL: &str = "   •   Its tail does not count for modulators that follow the song";
 
 /// What the page is about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -760,6 +762,7 @@ impl Studio {
             self.finish_write();
             ensure!(w.id == self.now.id, CHANGED);
         }
+        let tails = self.now.session.tails();
         match done {
             Made::Tracks(takes, source) => {
                 let new =
@@ -838,6 +841,9 @@ impl Studio {
                     n => format!("Consolidated on {n} tracks   •   Ctrl+Z to undo"),
                 };
             }
+        }
+        if self.now.session.tails() > tails {
+            self.status += TAIL;
         }
         if short {
             self.status += "   •   Its hardware was heard to the end of the pass only";
