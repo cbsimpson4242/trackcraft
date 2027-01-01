@@ -127,12 +127,10 @@ impl Pulls {
             let at = |n: usize| [0.5, 0.25, 0.75, 0.1, 0.9][n];
             let mut all = (0..25).map(|n| (h.x + h.w * at(n % 5), h.y + h.h * at(n / 5)));
             let Some((x, y)) = all.find(free) else {
-                println!("covered: {kind}, {what}");
                 *tried -= 1;
                 continue;
             };
-            if let Err(e) = a.press(x, y) {
-                println!("refused: {kind}, {what} {e}");
+            if a.press(x, y).is_err() {
                 let _ = a.release();
                 continue;
             }
@@ -140,7 +138,6 @@ impl Pulls {
             let before = look(a);
             if look(a) != before {
                 // It moves by itself.
-                println!("moves by itself: {kind}, {what}");
                 let _ = a.release();
                 continue;
             }
@@ -150,9 +147,6 @@ impl Pulls {
                 moved |= look(a) != before;
             }
             let _ = a.release();
-            if !moved {
-                println!("still: {kind}, {what} at {x} {y} {}", a.status);
-            }
             if moved {
                 self.drags.insert(kind, what.into());
             }
@@ -178,12 +172,28 @@ fn whatever_is_dragged_has_a_command() -> Result<()> {
         false => Ok(()),
     })?;
     every_panel(PROFILES[0], &mut |a, what| all.go(a, what))?;
-    println!("tried {:?}", all.tried.keys().collect::<Vec<_>>());
     let gone: Vec<_> = DRAGS.iter().map(|d| d.0).filter(|k| !all.tried.contains_key(*k)).collect();
     anyhow::ensure!(gone.is_empty(), "nowhere shown: {gone:?}");
     let known: BTreeMap<_, _> = DRAGS.iter().copied().collect();
     let missing: Vec<_> = all.drags.iter().filter(|(k, _)| !known.contains_key(k.as_str())).collect();
     let text: Vec<_> = missing.iter().map(|(k, v)| format!("{k}: {v}")).collect();
     anyhow::ensure!(text.is_empty(), "{} are dragged and have no command here\n{}", text.len(), text.join("\n"));
+    Ok(())
+}
+/// The line between two panes of a window lies around them, so that the walk
+/// above does not come to it.
+#[test]
+fn the_line_between_two_panes_moves_by_keys() -> Result<()> {
+    let mut a = sharp::made(PROFILES[5], crate::theme::Theme::Dark)?;
+    let (w, _) = a.windows.here();
+    let line = |h: &Hit| matches!(h.action, Action::Window(Part::Divider(_)));
+    anyhow::ensure!(a.windows.list[w].over.iter().any(line), "no line");
+    let high = |a: &Studio| a.windows.list[w].panes.iter().map(|p| p.rect.h).collect::<Vec<_>>();
+    let before = high(&a);
+    a.perform(commands::index("view.dock-taller"))?;
+    look(&mut a);
+    let after = high(&a);
+    assert_ne!(before, after);
+    assert_eq!(before.iter().sum::<f32>(), after.iter().sum::<f32>());
     Ok(())
 }

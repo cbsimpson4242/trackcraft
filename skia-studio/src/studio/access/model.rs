@@ -457,7 +457,8 @@ impl Sheet {
             n.state |= State::CHECKABLE;
             n.state.put(State::CHECKED | State::PRESSED, on);
         }
-        if matches!(c.role, Role::ListItem | Role::TreeItem | Role::Tab | Role::Cell | Role::ColumnHead | Role::RowHead) {
+        let head = matches!(c.role, Role::Cell | Role::ColumnHead | Role::RowHead);
+        if head || matches!(c.role, Role::ListItem | Role::TreeItem | Role::Tab) {
             n.state |= State::SELECTABLE;
             n.state.put(State::SELECTED, c.chosen);
         }

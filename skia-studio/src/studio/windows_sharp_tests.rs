@@ -131,7 +131,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 78] = [
+pub const SHOWN: [(&str, Way); 80] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -328,6 +328,15 @@ pub const SHOWN: [(&str, Way); 78] = [
         wavetable(a, tables::Face::Wave)?;
         run(a, "bench.formula")
     }),
+    ("first steps above a tall panel", |a| {
+        a.now.session.tracks.clear();
+        a.tidy();
+        run(a, "view.edit")
+    }),
+    ("hits by their names", |a| {
+        kit(a)?;
+        run(a, "go.notes")
+    }),
     ("step rows", |a| steps(a, session::notefx::Kind::Rows)),
     ("strokes", |a| steps(a, session::notefx::Kind::Strum)),
     ("histograms", |a| {
@@ -426,7 +435,10 @@ fn stretched(a: &mut Studio, zone: bool) -> Result<()> {
 /// part of a picture.
 fn zones(a: &mut Studio, part: fn(sampler::Part) -> bool) -> Result<()> {
     use crate::audio::instruments::{Kind, Patch, Zone};
-    let kind = if part(sampler::Part::Strip(0, sampler::Fader::Level)) { Kind::Drums } else { Kind::Sampler };
+    let kind = match part(sampler::Part::Strip(0, sampler::Fader::Level)) {
+        true => Kind::Drums,
+        false => Kind::Sampler,
+    };
     let mut patch = Patch::new(kind);
     if kind == Kind::Sampler {
         for (i, (low, high)) in [(36, 47), (48, 72)].into_iter().enumerate() {

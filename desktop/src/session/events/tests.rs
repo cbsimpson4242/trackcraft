@@ -426,6 +426,61 @@ fn clicks_are_found_moved_and_cut_at() -> Result<()> {
     Ok(())
 }
 
+/// A recording that begins with its first attack is not cut right behind its
+/// beginning. A marker set there by hand is another matter.
+#[test]
+fn an_attack_at_the_edge_leaves_no_splinter() -> Result<()> {
+    const HITS: [u64; 3] = [15, 24_000, 48_000];
+    let hit = |i: u64| {
+        let since = HITS.iter().rev().find(|h| **h <= i).map(|h| i - h);
+        let x = since.map_or(0., |n| (-(n as f32) / 400.).exp() * 0.8);
+        let x = if i.is_multiple_of(2) { x } else { -x };
+        [x, x]
+    };
+    let mut t = track(96_000, hit);
+    let c = &mut t.lane.clips[0];
+    (c.start, c.offset, c.len) = (0, 0, 96_000);
+    let mut s = session(t);
+    let before = render(&s)?;
+    go(&mut s, &[0], Op::Open)?;
+    let found = onsets_of(&s.tracks[0], &events(&s)[0], &Progress::default())?;
+    assert!(found.len() == 3 && found[0].at < 100, "{}", found[0].at);
+    let mut own = s.clone();
+    go(&mut s, &[0], Op::Slice(Cut::Onsets, None))?;
+    assert_eq!(starts(&s), [0, found[1].at, found[2].at]);
+    near(&render(&s)?, &before, 0.);
+    go(&mut own, &[0], Op::Onsets(Mark::Add(LEAD + 300)))?;
+    go(&mut own, &[0], Op::Slice(Cut::Onsets, None))?;
+    assert_eq!(starts(&own), [0, 300, found[1].at, found[2].at]);
+    Ok(())
+}
+
+/// Pieces of a clip that is stretched in several parts, as one that follows a
+/// tempo curve is, can fade into each other like those of any other.
+#[test]
+fn pieces_of_a_bent_clip_keep_audio_to_fade_over() -> Result<()> {
+    let mut s = session(track(96_000, tone(220.)));
+    go(&mut s, &[0], Op::Open)?;
+    let len = events(&s)[0].len;
+    let from = events(&s)[0].start;
+    // Warp markers count from the start of the song, where the clip begins.
+    let warp = vec![Edit::Mode(Mode::Raw), Edit::Add(len / 4), Edit::Add(len / 2)];
+    go(&mut s, &[0], Op::Warp(warp))?;
+    go(&mut s, &[0], Op::Warp(vec![Edit::Move(0, len / 4 + 3_000)]))?;
+    let before = render(&s)?;
+    let cut = vec![from + len / 2 + 5_000];
+    let all = go(&mut s, &[0], Op::Split(cut, None))?;
+    near(&render(&s)?, &before, 0.);
+    let cross = Cross { len: 2_000, shape: Fade::Linear };
+    go(&mut s, &all, Op::Cross(cross))?;
+    let (a, b) = (events(&s)[0].clone(), events(&s)[1].clone());
+    assert_eq!(a.end() - b.start, 2_000);
+    // The same audio on both sides, so the fade is not heard.
+    near(&render(&s)?, &before, 1e-4);
+    near(&render(&reopen(&s))?, &before, 1e-4);
+    Ok(())
+}
+
 #[test]
 fn crossfades_add_up() -> Result<()> {
     // The same audio on both sides: gains add up to one.

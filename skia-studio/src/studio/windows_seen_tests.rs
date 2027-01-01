@@ -11,7 +11,8 @@
 //!   least 2 to 1. In the high contrast theme, and in the others with “Strong”
 //!   for the contrast, it has at least 3 to 1. Its text does not count for that.
 //! - A control that is nothing but text has no edge, and its text is measured.
-//! - The mark of the focus has at least 4.5 to 1 and is never a colour alone.
+//! - Where the focus comes to, at least twelve points in and around the control
+//!   change by 3 to 1 or more, and it is never a colour alone.
 use super::{small::*, *};
 use crate::{
     paint::audit,
@@ -125,9 +126,7 @@ impl Found {
         let _ = a.tick();
         // What lights up below the pointer is no edge that anybody finds.
         a.hover = None;
-        let dir = std::env::var("SEEN_DIR").ok();
         for (w, id) in a.window_ids().into_iter().enumerate() {
-            let whole = shot(a, id);
             audit::begin();
             shot(a, id);
             let spots = texts(&marked(a, id, 1.));
@@ -136,11 +135,6 @@ impl Found {
                 let need = if color == FAINT { BACK } else { least(theme) };
                 if r < need {
                     let plain: String = text.chars().filter(|c| !c.is_ascii_digit()).collect();
-                    let t = spots.iter().find(|t| t.text == text).map(|t| t.at);
-                    if let (Some(d), Some(t)) = (&dir, t) {
-                        let data = whole.as_image().encode(None, skia_safe::EncodedImageFormat::PNG, None).unwrap();
-                        std::fs::write(format!("{d}/T{text}-{}-{}-{}-{}.png", t.left, t.top, t.width(), t.height()).replace(' ', ""), data.as_bytes()).unwrap();
-                    }
                     self.keep(format!("text {plain:?} {color:x}"), r, what);
                 }
             }
@@ -163,12 +157,6 @@ impl Found {
                 }
                 if r < edge(theme, contrast) {
                     let at = format!("{role}, at {:.0} {:.0}, {what}", h.x, h.y);
-                    if let (Some(d), false) = (&dir, self.poor.contains_key(&format!("control {name}"))) {
-                        let i = bare.as_image();
-                        let data = i.encode(None, skia_safe::EncodedImageFormat::PNG, None).unwrap();
-                        let f: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
-                        std::fs::write(format!("{d}/{f}-{}-{}-{}-{}.png", h.x, h.y, h.w, h.h), data.as_bytes()).unwrap();
-                    }
                     self.keep(format!("control {name}"), r, &at);
                 }
             }
@@ -247,13 +235,6 @@ impl Walk {
                     self.moves += 1;
                     let n = differs(&old.0, &new.0, [x, y, w, h], scale);
                     if n < 12 {
-                        if let Ok(d) = std::env::var("SEEN_DIR") {
-                            for (k, i) in [("a", &old.0), ("b", &new.0)] {
-                                let png = i.as_image().encode(None, skia_safe::EncodedImageFormat::PNG, None).unwrap();
-                                std::fs::write(format!("{d}/f{}-{k}.png", self.moves), png.as_bytes())?;
-                            }
-                            println!("f{}: {}, {x} {y} {w} {h} at {scale}", self.moves, p.1);
-                        }
                         let at = format!("{n} points, {x} {y} {w} {h} at {scale}, {k}, {what}");
                         self.poor.entry(p.1.clone()).or_insert(at);
                     }

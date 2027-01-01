@@ -202,7 +202,8 @@ impl Studio {
             }
             Action::Help(help::Part::Edge) => {
                 let rooms = vec![room("help", Role::Panel, "Help")];
-                let mut c = sized("Width of the help", rooms, format!("{:.0} points", f64::from(self.prefs.set.help_width)));
+                let width = format!("{:.0} points", f64::from(self.prefs.set.help_width));
+                let mut c = sized("Width of the help", rooms, width);
                 c.about = "How much of the window the help takes".into();
                 c
             }
