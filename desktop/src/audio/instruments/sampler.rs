@@ -686,8 +686,7 @@ impl Set {
         let uses = |way: Way| self.zones.iter().any(|z| z.way == way);
         let kits: Vec<_> = self.kits.iter().flatten().flatten().cloned().collect();
         if !kits.is_empty() {
-            // As many again fade out while others begin.
-            self.clips = Some(Pool::of_clips(2 * stretched::VOICES, kits.into()));
+            self.clips = Some(Pool::of_clips(stretched::players(&kits), kits.into()));
         }
         if self.zones.iter().all(|z| matches!(z.way, Way::Repitch | Way::Stretched)) {
             return;

@@ -11,7 +11,10 @@ use super::*;
 use crate::audio::automation::{self, Point};
 use std::{
     f64::consts::{PI, TAU},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        OnceLock,
+    },
 };
 
 pub(super) mod cells;
@@ -462,13 +465,25 @@ impl Sinc {
 /// Radix-2 transform on separate real and imaginary parts.
 pub(crate) struct Fft {
     n: usize,
+    own: &'static Twiddles,
+}
+/// What a transform of one size goes by. Each is worked out once and then kept,
+/// as a sampler alone makes dozens of transforms of the same few sizes.
+struct Twiddles {
     swap: Vec<(u32, u32)>,
     cos: Vec<f32>,
     sin: Vec<f32>,
 }
 impl Fft {
     pub fn new(n: usize) -> Self {
+        static ALL: [OnceLock<Twiddles>; 32] = [const { OnceLock::new() }; 32];
         assert!(n.is_power_of_two() && n >= 4);
+        let own = ALL[n.trailing_zeros() as usize].get_or_init(|| Twiddles::new(n));
+        Self { n, own }
+    }
+}
+impl Twiddles {
+    fn new(n: usize) -> Self {
         let bits = n.trailing_zeros();
         let swap = (0..n as u32)
             .map(|i| (i, i.reverse_bits() >> (32 - bits)))
@@ -485,8 +500,10 @@ impl Fft {
             }
             half *= 2;
         }
-        Self { n, swap, cos, sin }
+        Self { swap, cos, sin }
     }
+}
+impl Fft {
     /// Forward and unscaled. Swap the parts for the inverse.
     ///
     /// Two stages are gone through at once, several numbers side by side. Every
@@ -510,7 +527,7 @@ impl Fft {
     #[inline(always)]
     fn stages<const L: usize>(&self, re: &mut [f32], im: &mut [f32]) {
         let (re, im) = (&mut re[..self.n], &mut im[..self.n]);
-        for &(i, j) in &self.swap {
+        for &(i, j) in &self.own.swap {
             re.swap(i as usize, j as usize);
             im.swap(i as usize, j as usize);
         }
@@ -540,7 +557,7 @@ impl Fft {
     #[inline(always)]
     fn turns(&self, half: usize) -> Turns<'_> {
         let own = half - 1..2 * half - 1;
-        (&self.cos[own.clone()], &self.sin[own])
+        (&self.own.cos[own.clone()], &self.own.sin[own])
     }
 }
 type Turns<'a> = (&'a [f32], &'a [f32]);
@@ -640,7 +657,7 @@ struct Vocoder {
     rate: Rate,
     n: usize,
     fft: Fft,
-    window: Vec<f32>,
+    window: &'static [f32],
     re: Vec<f32>,
     im: Vec<f32>,
     power: Vec<f32>,
@@ -667,15 +684,23 @@ fn unit([a, b]: [f32; 2]) -> [f32; 2] {
 fn times(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 }
+/// The window of a look with so many frames, which all of that size share.
+fn window(n: usize) -> &'static [f32] {
+    static ALL: [OnceLock<Vec<f32>>; 32] = [const { OnceLock::new() }; 32];
+    assert!(n.is_power_of_two());
+    ALL[n.trailing_zeros() as usize].get_or_init(|| {
+        (0..n)
+            .map(|i| (0.5 - 0.5 * (TAU * i as f64 / n as f64).xcos()) as f32)
+            .collect()
+    })
+}
 impl Vocoder {
     fn new(n: usize, rate: Rate) -> Self {
         Self {
             rate,
             n,
             fft: Fft::new(n),
-            window: (0..n)
-                .map(|i| (0.5 - 0.5 * (TAU * i as f64 / n as f64).xcos()) as f32)
-                .collect(),
+            window: window(n),
             re: vec![0.; n],
             im: vec![0.; n],
             power: vec![0.; n / 2 + 1],
@@ -700,7 +725,7 @@ impl Vocoder {
             .re
             .iter_mut()
             .zip(&mut self.im)
-            .zip(&self.window)
+            .zip(self.window)
             .zip(data.chunks_exact(2))
         {
             (*re, *im) = (x[0] * w, x[1] * w);

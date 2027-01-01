@@ -72,6 +72,49 @@ enum Stage {
     Last(i64),
     Over,
 }
+/// The most that parts ask for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Needs {
+    /// Frames of each window that is used, and the rate.
+    windows: [Option<(usize, Rate)>; SLOTS],
+    n: i64,
+    mid: i64,
+    /// Bins of each look that is kept.
+    late: Vec<usize>,
+    /// Frames of the source for either end, and for its resonances.
+    ends: i64,
+    still: i64,
+}
+impl Needs {
+    pub fn add(&mut self, s: &Score, i: usize) {
+        ready(kernel(s.aids[i].clock.fastest()));
+        let p = Plan::of(s, i);
+        self.windows[p.slot].get_or_insert((p.n as usize, s.recipe.rate));
+        self.n = self.n.max(p.n);
+        self.mid = self.mid.max(p.mid());
+        self.looks(p.meet.max(0) as usize, |_| p.n as usize / 2 + 1);
+        self.ends = self.ends.max(p.room);
+        if p.formants {
+            self.still = self.still.max(p.room + p.n * 3);
+        }
+    }
+    fn looks(&mut self, count: usize, bins: impl Fn(usize) -> usize) {
+        self.late.resize(self.late.len().max(count), 0);
+        for (i, b) in self.late[..count].iter_mut().enumerate() {
+            *b = (*b).max(bins(i));
+        }
+    }
+    pub fn join(&mut self, o: &Self) {
+        for (a, b) in self.windows.iter_mut().zip(o.windows) {
+            *a = a.or(b);
+        }
+        self.n = self.n.max(o.n);
+        self.mid = self.mid.max(o.mid);
+        self.looks(o.late.len(), |i| o.late[i]);
+        self.ends = self.ends.max(o.ends);
+        self.still = self.still.max(o.still);
+    }
+}
 pub struct Weave {
     vocoders: [Option<Box<Vocoder>>; SLOTS],
     sinc: &'static Sinc,
@@ -194,24 +237,15 @@ fn resonance(s: &Score, i: usize, u: f64) -> f64 {
 }
 
 impl Weave {
-    pub fn new<'a>(all: impl Iterator<Item = (&'a Score, usize)> + Clone) -> Self {
-        let plans = || all.clone().map(|(s, i)| (s, Plan::of(s, i)));
-        all.clone()
-            .for_each(|(s, i)| ready(kernel(s.aids[i].clock.fastest())));
-        let mut vocoders = std::array::from_fn(|_| None);
-        for (s, p) in plans() {
-            vocoders[p.slot]
-                .get_or_insert_with(|| Box::new(Vocoder::new(p.n as usize, s.recipe.rate)));
-        }
-        let most = |f: &dyn Fn(&Plan) -> i64| plans().map(|(_, p)| f(&p)).max().unwrap_or(0);
-        let n = most(&|p| p.n) as usize;
+    pub fn new(needs: &Needs) -> Self {
+        let vocoder = |w: (usize, Rate)| Box::new(Vocoder::new(w.0, w.1));
+        let vocoders = needs.windows.map(|w| w.map(vocoder));
+        let n = needs.n as usize;
         let bins = n / 2 + 1;
-        let room = most(&|p| p.mid());
+        let room = needs.mid;
         // A long window and many looks need not come together.
-        let late = most(&|p| p.meet) as usize;
-        let sizes = (0..late).map(|i| most(&|p| if p.meet > i as i64 { p.n / 2 + 1 } else { 0 }));
-        let ends = most(&|p| p.room) as usize + 200;
-        let still = most(&|p| if p.formants { p.room + p.n * 3 } else { 0 }) as usize;
+        let late = needs.late.iter().map(|b| Late::new(*b));
+        let (ends, still) = (needs.ends as usize + 200, needs.still as usize);
         Self {
             vocoders,
             sinc: kernel(1.),
@@ -227,7 +261,7 @@ impl Weave {
             end: Bins::new(bins),
             owner: Vec::with_capacity(bins),
             turn: Vec::with_capacity(bins),
-            late: sizes.map(|b| Late::new(b as usize)).collect(),
+            late: late.collect(),
             apart: Vec::with_capacity(bins),
             next: Vec::with_capacity(bins),
             mid: vec![0.; room as usize * 2],

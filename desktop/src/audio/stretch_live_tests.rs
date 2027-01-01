@@ -3,7 +3,7 @@
 use super::*;
 use crate::session::{
     elastic::Edit,
-    stretch::{strained, Haste, Hold, Mode, Progress},
+    stretch::{Haste, Hold, Mode, Progress},
     tempo::{parts, Point},
 };
 use std::time::Instant;
@@ -432,7 +432,7 @@ fn sixty_four_stretched_clips_play_while_they_are_written() -> Result<()> {
             g.pool = pool::Pool::offline(threads);
             g.play_live(&haste)?;
             let mut out = [[0.; 2]; BLOCK];
-            let (before, mut slowest, mut frames) = (strained(), Duration::ZERO, 0);
+            let (mut slowest, mut frames) = (Duration::ZERO, 0);
             let (start, work) = (Instant::now(), pace::worked());
             loop {
                 let one = Instant::now();
@@ -453,7 +453,7 @@ fn sixty_four_stretched_clips_play_while_they_are_written() -> Result<()> {
             Ok((
                 long / start.elapsed().as_secs_f64(),
                 slowest.as_secs_f64() * 1e3,
-                (strained() - before) as f64 / (frames * 64) as f64,
+                haste.strained() as f64 / (frames * 64) as f64,
                 (pace::worked() - work).as_secs_f64() / long,
             ))
         };

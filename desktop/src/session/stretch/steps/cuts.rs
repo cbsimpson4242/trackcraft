@@ -90,8 +90,10 @@ fn speed(part: &Part) -> f64 {
     part.span() as f64 / part.len() as f64
 }
 impl Raw {
-    pub fn new<'a>(all: impl Iterator<Item = (&'a Score, usize)>) -> Self {
-        all.for_each(|(s, i)| ready(kernel(speed(&s.parts[i]))));
+    pub fn needs(s: &Score, i: usize) {
+        ready(kernel(speed(&s.parts[i])));
+    }
+    pub fn new() -> Self {
         Self {
             way: Way::default(),
             speed: 1.,
@@ -138,8 +140,7 @@ struct Close {
     lead: Vec<f32>,
 }
 impl Close {
-    fn new(ahead: impl Iterator<Item = i64>) -> Self {
-        let most = ahead.max().unwrap_or(0);
+    fn new(most: i64) -> Self {
         Self {
             from: 0.,
             to: 0.,
@@ -188,9 +189,12 @@ pub struct Slice {
 }
 type Spot = (f64, Option<(f64, f32)>);
 impl Slice {
-    pub fn new<'a>(all: impl Iterator<Item = (&'a Score, usize)> + Clone) -> Self {
-        all.clone()
-            .for_each(|(s, i)| ready(kernel(s.aids[i].clock.fastest())));
+    /// Frames that it looks ahead.
+    pub fn needs(s: &Score, i: usize) -> i64 {
+        ready(kernel(s.aids[i].clock.fastest()));
+        ahead(s.recipe.rate)
+    }
+    pub fn new(ahead: i64) -> Self {
         Self {
             way: Way::default(),
             part: 0,
@@ -199,7 +203,7 @@ impl Slice {
             set: Style::default(),
             span: 0.,
             cross: 0.,
-            close: Close::new(all.map(|(s, _)| ahead(s.recipe.rate))),
+            close: Close::new(ahead),
             spots: Vec::with_capacity(CHUNK),
             from: [0; 2],
             slides: [zero(), zero()],
@@ -332,12 +336,14 @@ pub struct Hits {
     heard: usize,
 }
 impl Hits {
-    pub fn new<'a>(all: impl Iterator<Item = (&'a Score, usize)> + Clone) -> Self {
-        all.clone()
-            .for_each(|(s, i)| ready(kernel(s.aids[i].clock.fastest())));
-        let hz = |s: &Score| s.recipe.rate.hz();
-        let most = all.clone().map(|(s, _)| hits::sizes(hz(s)).grain as usize);
-        let most = most.max().unwrap_or(0).max(LAY);
+    /// Frames of a grain, and those that it looks ahead.
+    pub fn needs(s: &Score, i: usize) -> (usize, i64) {
+        ready(kernel(s.aids[i].clock.fastest()));
+        let sizes = hits::sizes(s.recipe.rate.hz());
+        (sizes.grain as usize, sizes.lead)
+    }
+    pub fn new((grain, lead): (usize, i64)) -> Self {
+        let most = grain.max(LAY);
         Self {
             way: Way::default(),
             part: 0,
@@ -345,7 +351,7 @@ impl Hits {
             after: After::Fade,
             fills: false,
             tail: hits::Tail::default(),
-            close: Close::new(all.map(|(s, _)| hits::sizes(hz(s)).lead)),
+            close: Close::new(lead),
             end: 0,
             from: 0,
             main: zero(),

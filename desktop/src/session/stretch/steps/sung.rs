@@ -89,17 +89,13 @@ fn most(s: &Score, i: usize) -> usize {
     runs.max().unwrap_or(0)
 }
 impl Sung {
-    pub fn new<'a>(all: impl Iterator<Item = (&'a Score, usize)> + Clone) -> Self {
-        for (s, i) in all.clone() {
-            kernel(periods::fastest(&s.recipe, &s.parts[i]));
-        }
-        let hz = all
-            .clone()
-            .map(|(s, _)| s.recipe.rate.hz())
-            .max()
-            .unwrap_or(0);
+    /// Copies that are planned at once, and the rate.
+    pub fn needs(s: &Score, i: usize) -> (usize, u32) {
+        ready(kernel(periods::fastest(&s.recipe, &s.parts[i])));
+        (most(s, i), s.recipe.rate.hz())
+    }
+    pub fn new((room, hz): (usize, u32)) -> Self {
         let near = similar::sizes(hz).widest().max(hz as usize / 20);
-        let room = all.map(|(s, i)| most(s, i)).max().unwrap_or(0);
         Self {
             part: 0,
             sinc: kernel(1.),

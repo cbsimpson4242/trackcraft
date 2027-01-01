@@ -16,10 +16,12 @@ use super::*;
 mod cuts;
 mod grain;
 mod laid;
+mod room;
 mod slide;
 mod sung;
 mod weave;
 pub(super) use grain::Course;
+pub(super) use room::Room;
 pub(super) use slide::{kernel, Out, Slide};
 
 /// Frames laid down in one step.
@@ -249,24 +251,17 @@ impl Kind {
     }
 }
 impl Machine {
-    /// Room for any part of these scores.
-    pub fn new<'a>(scores: impl Iterator<Item = &'a Score> + Clone) -> Self {
-        let parts = || {
-            let all = scores.clone();
-            all.flat_map(|s| (0..s.parts.len()).map(move |i| (s, i)))
-        };
-        let of = |kind| parts().filter(move |(s, i)| Kind::of(s, *i) == kind);
-        let any = |kind| of(kind).next().is_some();
+    pub fn new(room: &Room) -> Self {
         Self {
             now: Kind::Idle,
-            plain: any(Kind::Plain).then(Box::default),
-            raw: any(Kind::Raw).then(|| Box::new(cuts::Raw::new(of(Kind::Raw)))),
-            slice: any(Kind::Slice).then(|| Box::new(cuts::Slice::new(of(Kind::Slice)))),
-            hits: any(Kind::Hits).then(|| Box::new(cuts::Hits::new(of(Kind::Hits)))),
-            laid: any(Kind::Laid).then(|| Box::new(laid::Laid::new(of(Kind::Laid)))),
-            sung: any(Kind::Sung).then(|| Box::new(sung::Sung::new(of(Kind::Sung)))),
-            weave: any(Kind::Weave).then(|| Box::new(weave::Weave::new(of(Kind::Weave)))),
-            grain: any(Kind::Grain).then(|| Box::new(grain::Grain::new(of(Kind::Grain)))),
+            plain: room.plain.then(Box::default),
+            raw: room.raw.then(|| Box::new(cuts::Raw::new())),
+            slice: room.slice.map(|n| Box::new(cuts::Slice::new(n))),
+            hits: room.hits.map(|n| Box::new(cuts::Hits::new(n))),
+            laid: room.laid.map(|n| Box::new(laid::Laid::new(n))),
+            sung: room.sung.map(|n| Box::new(sung::Sung::new(n))),
+            weave: room.weave.as_ref().map(|n| Box::new(weave::Weave::new(n))),
+            grain: room.grain.map(|n| Box::new(grain::Grain::new(n))),
         }
     }
     fn work(&mut self) -> Option<&mut dyn Work> {
@@ -311,7 +306,7 @@ pub(super) struct Press {
 impl Press {
     pub fn new(score: &Score) -> Self {
         Self {
-            machine: Machine::new(std::iter::once(score)),
+            machine: Machine::new(&Room::of(std::iter::once(score))),
             out: Out::new(CHUNK),
         }
     }

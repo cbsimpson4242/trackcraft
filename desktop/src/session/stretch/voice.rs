@@ -15,7 +15,7 @@
 use super::{
     super::onsets::{self, Analysis},
     live::hands,
-    steps::{Done, Machine, Out},
+    steps::{Done, Machine, Out, Room},
     *,
 };
 use std::sync::{Mutex, Weak};
@@ -171,6 +171,8 @@ pub(crate) struct Kit {
     tunes: Vec<Tune>,
     /// What each of them begins with, where a note could not wait for it.
     heads: Vec<Vec<f32>>,
+    /// What a machine needs that plays them.
+    room: Room,
 }
 /// The kits that there are. Those that were asked for last stay a while after
 /// nothing plays them any more: a song that is stopped and played again, or
@@ -296,13 +298,16 @@ impl Kit {
         })
         .context("Stretch worker stopped")?;
         tunes.sort_by_key(|t| t.0);
-        let tunes = tunes.into_iter().map(|t| t.1).collect();
+        let tunes: Vec<Tune> = tunes.into_iter().map(|t| t.1).collect();
+        let legs = tunes.iter().flatten().flatten();
+        let room = Room::of(legs.map(|l| &l.score));
         Ok(Self {
             ground,
             spec,
             region: (a, if round.is_some() { u64::MAX / 4 } else { b }),
             tunes,
             heads: vec![],
+            room,
         })
     }
     /// Make what the tunes begin with. In Stretch a machine works out most of a
@@ -315,7 +320,7 @@ impl Kit {
         }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let work = || -> Result<Vec<(usize, Vec<f32>)>> {
-            let (mut own, mut machine) = (vec![], Machine::new(self.scores()));
+            let (mut own, mut machine) = (vec![], Machine::new(&self.room));
             let mut raw = Out::new(CHUNK);
             loop {
                 let i = next.fetch_add(1, Relaxed);
@@ -358,7 +363,7 @@ impl Kit {
     pub fn weight(&self) -> u8 {
         self.spec.style.weight()
     }
-    fn scores(&self) -> impl Iterator<Item = &Score> + Clone {
+    fn scores(&self) -> impl Iterator<Item = &Score> {
         self.tunes.iter().flatten().flatten().map(|l| &l.score)
     }
     /// The pitch that is nearest to one in cents.
@@ -442,8 +447,9 @@ pub(crate) struct Player {
 }
 impl Clone for Player {
     fn clone(&self) -> Self {
-        let scores = self.kit.iter().flat_map(|k| k.scores());
-        let mut new = Self::with(Machine::new(scores));
+        let none = Room::default();
+        let room = self.kit.as_ref().map_or(&none, |k| &k.room);
+        let mut new = Self::with(Machine::new(room));
         new.clone_from(self);
         new
     }
@@ -462,7 +468,8 @@ impl Clone for Player {
 impl Player {
     /// For any of these kits.
     pub fn new(kits: &[Arc<Kit>]) -> Self {
-        Self::with(Machine::new(kits.iter().flat_map(|k| k.scores())))
+        let all = kits.iter().fold(Room::default(), |r, k| r.join(&k.room));
+        Self::with(Machine::new(&all))
     }
     fn with(machine: Machine) -> Self {
         Self {

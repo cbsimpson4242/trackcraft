@@ -30,6 +30,12 @@ use std::sync::Arc;
 /// oldest. One takes about 1 % of a core, and 2.4 % in Stretch, which
 /// `what_a_voice_costs` measures.
 pub const VOICES: usize = 16;
+/// Players for the voices of these. As many as can sound may fade out while
+/// others begin.
+pub fn players(kits: &[Arc<Kit>]) -> usize {
+    let least = kits.iter().map(|k| k.weight()).min().unwrap_or(1);
+    2 * VOICES / least as usize
+}
 /// Tempos that a project with ramps is made ready for.
 pub const TEMPOS: usize = 65;
 /// How far they are apart, where that is enough of them.

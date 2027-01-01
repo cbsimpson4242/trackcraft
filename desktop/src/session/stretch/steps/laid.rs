@@ -48,11 +48,14 @@ fn widest(s: &Score, i: usize) -> usize {
     }
 }
 impl Laid {
-    pub fn new<'a>(all: impl Iterator<Item = (&'a Score, usize)> + Clone) -> Self {
-        let clocks = all.clone().filter_map(|(s, i)| s.aids[i].chart.as_ref());
-        clocks.for_each(|c| ready(kernel(c.clock.fastest())));
-        let most = all.clone().map(|(s, i)| widest(s, i)).max().unwrap_or(0);
-        let hz = all.map(|(s, _)| s.recipe.rate.hz()).max().unwrap_or(0);
+    /// Frames of the longest search, and the rate.
+    pub fn needs(s: &Score, i: usize) -> (usize, u32) {
+        if let Some(c) = &s.aids[i].chart {
+            ready(kernel(c.clock.fastest()));
+        }
+        (widest(s, i), s.recipe.rate.hz())
+    }
+    pub fn new((most, hz): (usize, u32)) -> Self {
         Self {
             part: 0,
             sinc: kernel(1.),

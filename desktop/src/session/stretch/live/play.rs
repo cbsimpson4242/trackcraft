@@ -13,14 +13,20 @@
 //! From one to the other the step between two samples is taken out and given
 //! back over five milliseconds. What is made as it should be is never touched.
 use super::{
-    super::steps::{Done, Machine, Out},
+    super::steps::{Done, Machine, Out, Room},
     rough::Rough,
     *,
 };
 
 /// How much time there is for the sound. The engine says so before each block.
 #[derive(Clone, Default)]
-pub struct Haste(Arc<AtomicU8>);
+pub struct Haste(Arc<Pressed>);
+#[derive(Default)]
+struct Pressed {
+    how: AtomicU8,
+    /// Frames that something else stood in for under it.
+    strained: AtomicU64,
+}
 impl Haste {
     /// Nobody waits: everything is made as it should be. It begins like that.
     const CALM: u8 = 0;
@@ -29,14 +35,23 @@ impl Haste {
     const LATE: u8 = 2;
     #[cfg(test)]
     pub fn calm(&self) {
-        self.0.store(Self::CALM, Relaxed);
+        self.0.how.store(Self::CALM, Relaxed);
     }
     pub fn live(&self, late: bool) {
-        self.0
-            .store(if late { Self::LATE } else { Self::LIVE }, Relaxed);
+        let how = if late { Self::LATE } else { Self::LIVE };
+        self.0.how.store(how, Relaxed);
+    }
+    /// Like `strained`, without what other playbacks did.
+    #[cfg(test)]
+    pub fn strained(&self) -> u64 {
+        self.0.strained.load(Relaxed)
+    }
+    fn strain(&self, frames: u64) {
+        self.0.strained.fetch_add(frames, Relaxed);
+        STRAINED.fetch_add(frames, Relaxed);
     }
     fn get(&self) -> u8 {
-        self.0.load(Relaxed)
+        self.0.how.load(Relaxed)
     }
 }
 static STRAINED: AtomicU64 = AtomicU64::new(0);
@@ -124,8 +139,9 @@ impl Live {
             .into_iter()
             .map(|f| Ok((f.clone(), f.feed()?)))
             .collect::<Result<Vec<_>>>()?;
+        let room = Room::of(own.iter().map(|o| o.0.tune()));
         let seats = (0..SEATS).map(|_| Seat {
-            machine: Machine::new(own.iter().map(|o| o.0.tune())),
+            machine: Machine::new(&room),
             out: Out::new(CALL.max(CHUNK)),
             what: None,
             at: 0,
@@ -299,7 +315,7 @@ impl Live {
         let gone = (t + n - s.at).min(s.out.len() as u64);
         s.out.take(gone as usize);
         s.at += gone;
-        STRAINED.fetch_add(n, Relaxed);
+        self.haste.strain(n);
         if self.rough.1 != Some(o) {
             self.rough.0.clear();
             self.rough.1 = Some(o);

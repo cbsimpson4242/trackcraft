@@ -264,7 +264,7 @@ impl Set {
         }
         let kits: Vec<_> = all.iter().flatten().cloned().collect();
         if !kits.is_empty() {
-            self.pool = Some(Pool::of_clips(2 * stretched::VOICES, kits.into()));
+            self.pool = Some(Pool::of_clips(stretched::players(&kits), kits.into()));
         }
         self.kits = all.into();
         Ok(())

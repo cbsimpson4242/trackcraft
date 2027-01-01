@@ -98,21 +98,18 @@ fn course(score: &Score) -> Result<&Course> {
 /// last bit of a place was another.
 const WHOLE: i64 = 1 << 14;
 impl Grain {
-    pub fn new<'a>(all: impl Iterator<Item = (&'a Score, usize)> + Clone) -> Self {
-        let fold = all
-            .clone()
-            .map(|(s, _)| s.recipe.rate.fold())
-            .max()
-            .unwrap_or(1);
+    /// How much finer the source is than at the first rates, and the frames that
+    /// one step reads.
+    pub fn needs(s: &Score) -> (usize, usize) {
+        let taps = |c: &Course| {
+            (LAY as f64 * c.pitch) as usize + c.sinc.as_ref().map_or(0, |s| s.taps)
+        };
+        (s.recipe.rate.fold(), s.course.as_ref().map_or(0, taps))
+    }
+    pub fn new((fold, taps): (usize, usize)) -> Self {
         let hop = HOP as usize * fold;
         let near = (HOP + 2 * SEARCH) as usize * fold + 4 * fold;
-        let taps = |s: &Score| {
-            let c = s.course.as_ref();
-            c.map_or(0, |c| {
-                (LAY as f64 * c.pitch) as usize + c.sinc.as_ref().map_or(0, |s| s.taps)
-            })
-        };
-        let room = (all.map(|(s, _)| taps(s)).max().unwrap_or(0) + hop) * 2 + CHUNK;
+        let room = (taps + hop) * 2 + CHUNK;
         Self {
             hop: 0,
             search: 0,
