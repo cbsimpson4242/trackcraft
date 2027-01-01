@@ -391,8 +391,8 @@ impl Live {
         Ok(())
     }
     /// Have a machine at frame `at` of the place of `f`, for whoever goes on from
-    /// about there.
-    pub fn prepare(&mut self, f: &Arc<Fresh>, at: u64) -> Result<()> {
+    /// about there, and one for a part that begins within `beyond` frames.
+    pub fn prepare(&mut self, f: &Arc<Fresh>, at: u64, beyond: u64) -> Result<()> {
         if f.ready(at) > 0 {
             return Ok(());
         }
@@ -401,7 +401,7 @@ impl Live {
             return Ok(());
         };
         self.clock += 1;
-        let (part, from, _) = f.spot(at);
+        let (part, from, to) = f.spot(at);
         let (t, what) = (at - from, (o, part));
         let i = match self.find(what, t) {
             Some(i) => i,
@@ -416,7 +416,10 @@ impl Live {
             _ => t,
         };
         self.work(i, until.max(t + CALL as u64), u64::MAX)?;
-        Ok(())
+        match to < at + beyond && to < f.at[f.at.len() - 1] {
+            true => self.prepare(f, to, 0),
+            false => Ok(()),
+        }
     }
     /// Frame `at` of the place of `f` is heard in so many frames.
     pub fn expect(&mut self, f: &Arc<Fresh>, at: u64, far: u64) -> Result<()> {

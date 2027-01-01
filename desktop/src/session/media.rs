@@ -8,6 +8,7 @@ use super::{
     stretch::live::{Fresh, Haste, Live, Sort},
     *,
 };
+use crate::audio::pages;
 use std::{
     os::unix::fs::FileExt,
     sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed},
@@ -38,10 +39,9 @@ impl Scratch {
         Ok(Self::keep(NamedTempFile::new()?))
     }
     fn keep(file: NamedTempFile) -> Arc<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let (file, path) = file.into_parts();
         Arc::new(Self {
-            id: NEXT.fetch_add(1, Relaxed),
+            id: crate::audio::pages::number(),
             file,
             len: AtomicU64::new(0),
             _path: path,
@@ -347,7 +347,9 @@ impl Frames for Reader {
 }
 /// Reads frames from anywhere. Reading on from the last frame is cheapest.
 pub struct Reader {
-    file: File,
+    file: Arc<File>,
+    /// Never used twice, except by its copies.
+    id: u64,
     /// Byte position of frame zero.
     data: u64,
     frames: u64,
@@ -366,7 +368,8 @@ impl Reader {
     /// A file as it is.
     pub(super) fn plain(found: wave::Opened) -> Self {
         Self {
-            file: found.file,
+            file: Arc::new(found.file),
+            id: crate::audio::pages::number(),
             data: found.data,
             frames: found.frames,
             pieces: vec![],
@@ -416,10 +419,14 @@ impl Reader {
         if let Some(turn) = &mut self.turn {
             return turn.prepare(at);
         }
+        self.prepare_for(at, 0)
+    }
+    /// The same, with what begins within `beyond` frames from there.
+    fn prepare_for(&mut self, at: u64, beyond: u64) -> Result<()> {
         let i = self.pieces.partition_point(|p| p.at <= at);
         let fresh = i.checked_sub(1).and_then(|i| self.pieces[i].pending(at));
         match (fresh, &mut self.live) {
-            (Some((fresh, at)), Some(live)) => live.prepare(fresh, at),
+            (Some((fresh, at)), Some(live)) => live.prepare(fresh, at, beyond),
             _ => Ok(()),
         }
     }
@@ -473,16 +480,17 @@ impl Reader {
         }
         Ok(())
     }
-    /// The file that holds a frame, its byte, and how many frames follow it.
-    fn place(&self, at: u64) -> (&File, u64, u64) {
+    /// The file that holds a frame with its number, its byte, and how many
+    /// frames follow it.
+    fn place(&self, at: u64) -> ((&File, u64), u64, u64) {
         let i = self.pieces.partition_point(|p| p.at <= at);
         let Some(p) = i.checked_sub(1).map(|i| &self.pieces[i]) else {
-            return (&self.file, self.data + at * 8, self.frames - at);
+            return ((&self.file, self.id), self.data + at * 8, self.frames - at);
         };
         let (from, left) = ((p.from + at - p.at) * 8, p.at + p.len - at);
         match &p.file {
-            Some(s) => (&s.file, from, left),
-            None => (&self.file, self.data + from, left),
+            Some(s) => ((&s.file, s.id), from, left),
+            None => ((&self.file, self.id), self.data + from, left),
         }
     }
     fn fetch(&self, mut at: u64, mut out: &mut [f32]) -> Result<()> {
@@ -491,10 +499,11 @@ impl Reader {
         }
         let mut bytes = [0u8; 1 << 13];
         while !out.is_empty() {
-            let (file, byte, left) = self.place(at);
+            let ((file, id), byte, left) = self.place(at);
             let n = (out.len() as u64 / 2).min(left).min(bytes.len() as u64 / 8);
             let bytes = &mut bytes[..n as usize * 8];
-            file.read_exact_at(bytes, byte).context("Truncated audio")?;
+            let id = if self.fresh { pages::made(id) } else { id };
+            pages::read_exact_at(file, id, bytes, byte).context("Truncated audio")?;
             let (part, rest) = out.split_at_mut(n as usize * 2);
             for (x, b) in part.iter_mut().zip(bytes.as_chunks::<4>().0) {
                 *x = f32::from_le_bytes(*b);
@@ -503,6 +512,40 @@ impl Reader {
         }
         Ok(())
     }
+    /// Hand over what was read from `at` on, some of which was made for that.
+    fn tell(&self, mut at: u64, mut all: &[f32]) {
+        while !all.is_empty() {
+            let ((_, id), byte, left) = self.place(at);
+            let n = (all.len() as u64 / 2).min(left);
+            let (part, rest) = all.split_at(n as usize * 2);
+            pages::tell(pages::made(id), byte, part);
+            (all, at) = (rest, at + n);
+        }
+    }
+    /// One that goes along with this one and makes for it what is not written
+    /// yet. This one cannot do that any more.
+    pub fn scout(&mut self) -> Self {
+        Self {
+            live: self.live.take(),
+            turn: self.turn.as_mut().map(|t| Box::new(t.scout())),
+            ..self.copy()
+        }
+    }
+    /// One that waits for what is not written yet.
+    pub fn copy(&self) -> Self {
+        Self {
+            file: self.file.clone(),
+            id: self.id,
+            data: self.data,
+            frames: self.frames,
+            pieces: self.pieces.clone(),
+            fresh: self.fresh,
+            live: None,
+            at: 0,
+            ahead: Vec::with_capacity(AHEAD * 2),
+            turn: self.turn.as_ref().map(|t| Box::new(t.copy())),
+        }
+    }
     /// Fill `out` with interleaved frames from `at` on.
     pub fn read(&mut self, at: u64, out: &mut [f32]) -> Result<()> {
         ensure!(
@@ -510,17 +553,43 @@ impl Reader {
                 .is_some_and(|end| end <= self.frames),
             "Read past the end of the audio"
         );
-        // Another rate goes its own way for as long as some of it is made here.
-        if self.turn.as_ref().is_some_and(|t| t.waits()) {
-            return match &mut self.turn {
-                Some(turn) => turn.read_live(at, out),
-                None => Ok(()),
-            };
+        if self.turn.is_some() {
+            return self.read_turned(at, out);
+        }
+        if self.fresh && pages::scouts() {
+            // Whoever plays it has neither the time nor the files to make it.
+            pages::openly(|| self.read_fresh(at, out))?;
+            self.tell(at, out);
+            return Ok(());
+        }
+        if pages::aside() {
+            return self.fetch(at, out);
         }
         match self.fresh {
             true => self.read_fresh(at, out),
             false => self.read_ahead(at, out, self.frames - at),
         }
+    }
+    /// The same at another rate. What is converted is never converted in the
+    /// callback of a device: a scout does it, and hands over the frames.
+    fn read_turned(&mut self, at: u64, out: &mut [f32]) -> Result<()> {
+        let Some(turn) = &mut self.turn else {
+            return Ok(());
+        };
+        let scouts = pages::scouts();
+        if pages::aside() && !scouts {
+            return turn.read_told(&self.file, at, out);
+        }
+        // It goes its own way for as long as some of it is made here.
+        let done = match turn.waits() {
+            true => pages::openly(|| turn.read_live(at, out)),
+            false => pages::openly(|| self.read_ahead(at, out, self.frames - at)),
+        };
+        done?;
+        if let Some(turn) = self.turn.as_ref().filter(|_| scouts) {
+            turn.tell(at, out);
+        }
+        Ok(())
     }
     /// The same where `left` frames from there on are written.
     fn read_ahead(&mut self, mut at: u64, mut out: &mut [f32], left: u64) -> Result<()> {

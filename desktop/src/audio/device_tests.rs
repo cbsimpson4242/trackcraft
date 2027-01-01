@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The device side without a device: these drive the same state that the
 //! output and input callbacks own, at every rate a device may run at.
-use super::*;
+use super::{live::memory::Stock, *};
 use std::{alloc::*, cell::Cell, fs, time::Instant};
 use tempfile::tempdir;
 
@@ -15,21 +15,21 @@ fn count() {
 fn weigh(size: usize) {
     let _ = LARGEST.try_with(|n| n.set(n.get().max(size)));
 }
-// SAFETY: every call goes to the system allocator unchanged.
+// SAFETY: every call goes to the program's own allocator unchanged.
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count();
         weigh(layout.size());
-        System.alloc(layout)
+        Stock.alloc(layout)
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         count();
-        System.dealloc(p, layout)
+        Stock.dealloc(p, layout)
     }
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         count();
         weigh(size);
-        System.realloc(p, layout, size)
+        Stock.realloc(p, layout, size)
     }
 }
 #[global_allocator]

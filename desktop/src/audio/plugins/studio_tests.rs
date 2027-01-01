@@ -68,7 +68,7 @@ pub(super) fn song(tracks: usize, frames: u64) -> Result<Session> {
 pub(super) fn track(i: usize) -> Owner {
     Owner::Track(i)
 }
-pub(super) fn put(s: &mut Session, to: Owner, plugin: &Plugin) -> Result<Seat> {
+pub(crate) fn put(s: &mut Session, to: Owner, plugin: &Plugin) -> Result<Seat> {
     let seat = hosted::insert(s, to, plugin.clone(), None)?;
     s.settle_plugins();
     Ok(seat)

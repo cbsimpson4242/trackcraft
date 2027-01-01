@@ -35,7 +35,7 @@ fn long(key: u8, expression: Expression) -> Sequence {
     seq
 }
 /// Every built-in instrument with a steady sound at 220 Hz on its key.
-fn all() -> Vec<(String, u8)> {
+pub(in crate::audio) fn all() -> Vec<(String, u8)> {
     let kinds = Kind::ALL.iter().map(|k| k.name().to_string());
     let older = ["Synth", "Kit", "One sample"].map(String::from);
     let key = |n: &String| match n.as_str() {
@@ -45,7 +45,7 @@ fn all() -> Vec<(String, u8)> {
     };
     kinds.chain(older).map(|n| (n.clone(), key(&n))).collect()
 }
-fn track(name: &str, expression: Expression) -> Result<session::Track> {
+pub(in crate::audio) fn track(name: &str, expression: Expression) -> Result<session::Track> {
     let key = all().iter().find(|x| x.0 == name).unwrap().1;
     let mut seq = long(key, expression);
     if let Some(kind) = Kind::ALL.into_iter().find(|k| k.name() == name) {
@@ -113,7 +113,7 @@ fn track(name: &str, expression: Expression) -> Result<session::Track> {
     }
     sequence_track(name.into(), seq, session::Voice::Sine, 0, data)
 }
-fn session(t: session::Track) -> Session {
+pub(in crate::audio) fn session(t: session::Track) -> Session {
     Session {
         tracks: vec![t],
         ..Default::default()
