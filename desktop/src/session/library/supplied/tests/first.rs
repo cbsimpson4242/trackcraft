@@ -101,9 +101,9 @@ fn the_first_patches_say_how_they_work() {
         let rack = content.rack().unwrap();
         let notes = rack.notes.0.first().and_then(|d| d.patch.as_ref());
         let mut p = notes.map_or(&rack.modular, |n| n.patch()).clone();
-        assert_eq!(p.remarks.len(), 2, "{name}");
         assert_eq!(p.remarks[0].text, *name);
-        assert!(p.remarks[1].text.len() > 60, "{name}");
+        let said: usize = p.remarks[1..].iter().map(|r| r.text.len()).sum();
+        assert!(said > 60, "{name}");
         p.check().unwrap();
         p.remarks.clear();
         let was = modular::Patch::preset(i);

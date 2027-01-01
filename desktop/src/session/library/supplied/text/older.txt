@@ -38,10 +38,10 @@ Church | even film mellow still | Pipes in rank and file, without a speaker
 == instrument:Sampler
 Plain | clean plain any mellow moving | Your sample as it is
 Soft keys | soft round any dark moving | Takes the edge off the front of a sample
-Slow swell | soft slow any mellow moving | The sample fades in and out
+Slow swell | soft slow any dark moving | The sample fades in and out
 Muted | any dark short | A short piece of the sample, under a hand
 == instrument:Parts
-Plain saw | plain any bright still | One saw, to begin a sound of your own with
+Plain saw | plain any mellow still | One saw, to begin a sound of your own with
 Rubber bass | deep round club dark still | Low and springy
 Wide strings | wide warm film mellow moving | Several saws that are spread from side to side
 Plucked glass | glassy clean arpeggio mellow fading | Something thin that is struck and rings

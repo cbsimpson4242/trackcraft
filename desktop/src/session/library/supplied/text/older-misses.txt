@@ -145,7 +145,7 @@ factory:instrument:Organ:Jazz three | controls, loud, peak, velocity
 factory:instrument:Organ:Gospel | controls, loud, peak, velocity
 factory:instrument:Organ:Flutes | controls, loud, peak, velocity
 factory:instrument:Organ:Church | controls, loud, peak, velocity
-factory:instrument:Sampler:Plain | controls, end, loud, peak, touched
+factory:instrument:Sampler:Plain | controls, loud, peak, touched
 factory:instrument:Sampler:Soft keys | controls, loud, peak
 factory:instrument:Sampler:Slow swell | controls, loud, peak, touched
 factory:instrument:Sampler:Muted | controls, loud, peak, touched
@@ -187,11 +187,11 @@ factory:instrument:Drum:Glass hats | controls, loud, peak, touched
 factory:instrument:Drum:Dark crash | controls, loud, peak
 factory:instrument:Drum:Beating cymbal | controls, loud, peak, touched
 factory:instrument:Drum:Falling wall | controls, loud, peak, touched
-factory:instrument:Parts:Plain saw | controls, end, loud, peak
+factory:instrument:Parts:Plain saw | controls, loud, peak
 factory:instrument:Parts:Rubber bass | controls, loud
 factory:instrument:Parts:Wide strings | controls, fall, loud
 factory:instrument:Parts:Plucked glass | controls, loud, peak
-factory:instrument:Parts:Moving table | controls, loud, peak
+factory:instrument:Parts:Moving table | controls, loud, peak, rise
 factory:instrument:Parts:Hollow wind | controls, loud, peak
 factory:patch:Poly saw | controls, loud, peak, touched
 factory:patch:FM keys | controls, loud, peak, touched
@@ -206,7 +206,7 @@ factory:patch:Crack snare | controls, loud, peak, touched
 factory:patch:Closed hat | peak, touched, weight
 factory:patch:Step bass | cents, end, loud, touched, velocity
 factory:patch:Swarm lead | loud, peak, touched, velocity
-factory:patch:Drawbar organ | end, loud, touched, velocity
+factory:patch:Drawbar organ | loud, touched, velocity
 factory:patch:Vowel choir | controls, fall, loud, peak, touched, velocity
 factory:patch:Phase bass | loud, touched, velocity
 factory:patch:Glass keys | controls, loud, peak, rise, touched

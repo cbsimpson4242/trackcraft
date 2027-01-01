@@ -32,8 +32,18 @@ const KNOWN: &[(&str, Kind)] = &[
     ("play", Kind::NoteOut),
     ("held", Kind::KeysHeld),
 ];
-/// Letters in a line of the text on the canvas, and grid units of a line.
-const WIDE: usize = 72;
+/// Lines that one column of the text on the canvas has if its sentences allow
+/// it, and the grid units between two columns.
+const DEEP: usize = 4;
+const COLUMN: i16 = 31;
+/// Grid units that so many lines take, and lines of a large text, with the space
+/// around them.
+const fn high(lines: usize) -> i16 {
+    lines as i16 * 2 + 2
+}
+const fn high_large(lines: usize) -> i16 {
+    lines as i16 * 4 + 3
+}
 
 pub(super) fn sound(s: &Sound) -> Result<Content> {
     let rack = Rack {
@@ -58,31 +68,31 @@ fn told(s: &modular::Spec) -> Told {
     (s.name, (s.min, s.max), names)
 }
 
-/// A name in large letters and what is said about it, above the modules.
+/// A name in large letters and below it what is said about it, in columns of
+/// whole sentences, above the modules.
 pub(super) fn canvas(name: &str, text: &str) -> Vec<modular::Remark> {
-    let mut lines = vec![String::new()];
-    for word in text.split(' ') {
-        let last = lines.last_mut().unwrap();
-        if !last.is_empty() && last.chars().count() + word.chars().count() >= WIDE {
-            lines.push(word.into());
-        } else {
-            last.extend((!last.is_empty()).then_some(' '));
-            last.push_str(word);
+    let deep = |text: &str| modular::lines(text, false).len();
+    let mut columns: Vec<String> = vec![];
+    for sentence in text.split_inclusive(". ").map(str::trim) {
+        let more = columns.last().map(|c| format!("{c} {sentence}"));
+        match more.filter(|m| deep(m) <= DEEP) {
+            Some(more) => *columns.last_mut().unwrap() = more,
+            None => columns.push(sentence.into()),
         }
     }
-    let high = lines.len() as i16 * 2 + 2;
-    vec![
-        modular::Remark {
-            at: [0, -high - 5],
-            text: name.into(),
-            large: true,
-        },
-        modular::Remark {
-            at: [0, -high],
-            text: lines.join("\n"),
-            large: false,
-        },
-    ]
+    let top = -high(columns.iter().map(|c| deep(c)).max().unwrap_or(0));
+    let over = top - high_large(modular::lines(name, true).len());
+    let mut out = vec![modular::Remark {
+        at: [0, over],
+        text: name.into(),
+        large: true,
+    }];
+    out.extend(columns.into_iter().zip(0..).map(|(text, k)| modular::Remark {
+        at: [k * COLUMN, top],
+        text,
+        large: false,
+    }));
+    out
 }
 
 struct Build {

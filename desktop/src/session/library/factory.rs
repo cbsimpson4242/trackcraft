@@ -77,6 +77,11 @@ const TELLING: &[(&str, &str)] = &[
     ("wind", "Texture"),
     ("sweep", "Texture"),
     ("riser", "Effect"),
+    ("drawbar", "Organ"),
+    ("moving table", "Pad"),
+    ("slow swell", "Pad"),
+    ("plain saw", "Lead"),
+    ("plain", "Keys"),
 ];
 fn told(name: &str) -> &'static str {
     let name = name.to_lowercase();

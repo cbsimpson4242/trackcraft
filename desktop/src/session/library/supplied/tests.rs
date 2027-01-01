@@ -885,6 +885,9 @@ fn what_was_there_before_is_described_too() {
         if i.about.tags.is_empty() || i.about.comment.is_empty() {
             wrong.push(format!("{} has no tags or no line", i.id));
         }
+        if i.about.category.is_empty() {
+            wrong.push(format!("{} has no category", i.id));
+        }
     }
     wrong.extend(said.iter().map(|x| format!("{x} is not in the library")));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
