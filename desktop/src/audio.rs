@@ -2113,6 +2113,7 @@ impl Playback {
                                 replacement.crew_from(&mut graph);
                                 replacement.show(&shown);
                                 replacement.follow_strips(&graph);
+                                replacement.lead_inserts(&mut graph);
                                 if startup.is_none() {
                                     replacement.veil(&turning, [0., 1.]);
                                 }

@@ -511,6 +511,15 @@ impl Graph {
     pub(in crate::audio) fn follow_strips(&mut self, old: &Self) {
         (0..self.mixer.len()).for_each(|i| self.follow_strip(i, old));
     }
+    /// Settings of inserts that were changed go over from those of another graph.
+    pub(in crate::audio) fn lead_inserts(&mut self, old: &mut Self) {
+        for (i, (new, was)) in self.sources.iter_mut().zip(&mut old.sources).enumerate() {
+            self.mixer.lead_sound(i, &mut old.mixer);
+            if let Some((new, was)) = new.inserts.as_mut().zip(was.inserts.as_mut()) {
+                new.lead(was);
+            }
+        }
+    }
     /// Frames of the mix that are under way behind the cursor.
     pub(in crate::audio) fn lead(&self) -> usize {
         self.ahead.blocks.len() * BLOCK

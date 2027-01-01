@@ -4,6 +4,7 @@
 //! a 4x oversampled true-peak estimate.
 
 use crate::exact::Exact;
+use crate::glide::Glide;
 use crate::media::FrameSource;
 use crate::util::Result;
 use std::f64::consts::PI;
@@ -160,9 +161,9 @@ fn rest(x: f64, least: f64) -> f64 {
 
 #[derive(Clone)]
 pub enum Effect {
-    Filter { enabled: bool, b: [f64; 3], a: [f64; 2], z: Vec<[f64; 2]> },
-    Drive { enabled: bool, pre: f64, post: f64 },
-    Delay { enabled: bool, mix: f64, feedback: f64, delay: f64, buf: Vec<Vec<f32>>, pos: usize },
+    Filter { enabled: bool, b: [f64; 3], a: [f64; 2], z: Vec<[f64; 2]>, way: Glide<5> },
+    Drive { enabled: bool, pre: f64, post: f64, way: Glide<2> },
+    Delay { enabled: bool, mix: f64, feedback: f64, delay: f64, buf: Vec<Vec<f32>>, pos: usize, way: Glide<2> },
 }
 
 fn param(d: &crate::project::Device, key: &str, min: f64, max: f64, default: f64) -> f64 {
@@ -205,13 +206,14 @@ pub fn lowpass(cutoff: f64, q: f64, fs: f64) -> ([f64; 3], [f64; 2]) {
 impl Effect {
     pub fn new(d: &crate::project::Device, rate: u32, bpm: f64, channels: usize) -> Effect {
         let fs = rate as f64;
+        let moment = crate::mixer::moment(rate);
         match d.kind.as_str() {
             "filter" => {
                 // Web Audio lowpass: Q is a resonance in dB.
                 let f0 = param(d, "cutoff", 30.0, 20000.0, 2400.0);
                 let q = param(d, "resonance", -6.0, 16.0, 1.0);
                 let (b, a) = lowpass(f0, q, fs);
-                Effect::Filter { enabled: d.enabled, b, a, z: vec![[0.0; 2]; channels] }
+                Effect::Filter { enabled: d.enabled, b, a, z: vec![[0.0; 2]; channels], way: Glide::new(moment) }
             }
             "drive" => {
                 curve();
@@ -219,6 +221,7 @@ impl Effect {
                     enabled: d.enabled,
                     pre: crate::util::db_to_gain(param(d, "drive", 0.0, 24.0, 5.0)),
                     post: crate::util::db_to_gain(param(d, "output", -24.0, 3.0, -4.0)),
+                    way: Glide::new(moment),
                 }
             }
             _ => {
@@ -232,6 +235,7 @@ impl Effect {
                     delay,
                     buf: vec![vec![0.0; len]; channels],
                     pos: 0,
+                    way: Glide::new(moment),
                 }
             }
         }
@@ -240,10 +244,13 @@ impl Effect {
     /// What another one of the same kind still holds sounds on in this one.
     pub fn follow(&mut self, old: &mut Self) {
         match (self, old) {
-            (Effect::Filter { z, .. }, Effect::Filter { z: was, .. }) if z.len() == was.len() => {
+            (Effect::Filter { z, way, .. }, Effect::Filter { z: was, way: old, .. }) if z.len() == was.len() => {
                 std::mem::swap(z, was);
+                way.follow(old);
             }
-            (Effect::Delay { buf, pos, .. }, Effect::Delay { buf: was, pos: at, .. }) => {
+            (Effect::Drive { way, .. }, Effect::Drive { way: old, .. }) => way.follow(old),
+            (Effect::Delay { buf, pos, way, .. }, Effect::Delay { buf: was, pos: at, way: old, .. }) => {
+                way.follow(old);
                 if buf.len() == was.len() && buf[0].len() == was[0].len() {
                     std::mem::swap(buf, was);
                     *pos = *at;
@@ -253,14 +260,45 @@ impl Effect {
         }
     }
 
+    /// Settings that were changed go over from those of another one of the same
+    /// kind, which has played the same until now.
+    pub fn lead(&mut self, old: &mut Self) {
+        match (self, old) {
+            (Effect::Filter { b, a, z, way, .. }, Effect::Filter { b: d, a: c, z: was, way: old, .. }) => {
+                // What a filter holds goes with its settings.
+                if z.len() == was.len() && ((*b, *a) != (*d, *c) || old.moving()) {
+                    std::mem::swap(z, was);
+                    way.follow(old);
+                }
+            }
+            (Effect::Drive { way, .. }, Effect::Drive { way: old, .. }) => way.follow(old),
+            (Effect::Delay { way, .. }, Effect::Delay { way: old, .. }) => way.follow(old),
+            _ => {}
+        }
+    }
+    /// The same for somebody who moves the settings from frame to frame.
+    pub fn step(&mut self, x: &mut [f32], ch: usize) {
+        match self {
+            Effect::Filter { way, .. } => way.forget(),
+            Effect::Drive { way, .. } | Effect::Delay { way, .. } => way.forget(),
+        }
+        self.process(x, ch);
+    }
     /// Process interleaved audio in place.
     pub fn process(&mut self, x: &mut [f32], ch: usize) {
         match self {
-            Effect::Filter { enabled, b, a, z } => {
+            Effect::Filter { enabled, b, a, z, way } => {
                 if !*enabled {
                     return;
                 }
+                let [b0, b1, b2] = *b;
+                way.aim([b0, b1, b2, a[0], a[1]]);
+                let (mut b, mut a) = (*b, *a);
                 for f in 0..x.len() / ch {
+                    if way.moving() {
+                        let [b0, b1, b2, a0, a1] = way.next();
+                        (b, a) = ([b0, b1, b2], [a0, a1]);
+                    }
                     for c in 0..ch {
                         let s = &mut z[c];
                         let i = x[f * ch + c] as f64;
@@ -272,28 +310,40 @@ impl Effect {
                     }
                 }
             }
-            Effect::Drive { enabled, pre, post } => {
+            Effect::Drive { enabled, pre, post, way } => {
                 if !*enabled {
                     return;
                 }
                 let curve = curve();
-                for v in x.iter_mut() {
-                    *v = (shaper(curve, *v as f64 * *pre) * *post) as f32;
+                way.aim([*pre, *post]);
+                let (mut pre, mut post) = (*pre, *post);
+                for frame in x.chunks_mut(ch) {
+                    if way.moving() {
+                        [pre, post] = way.next();
+                    }
+                    for v in frame {
+                        *v = (shaper(curve, *v as f64 * pre) * post) as f32;
+                    }
                 }
             }
-            Effect::Delay { enabled, mix, feedback, delay, buf, pos } => {
+            Effect::Delay { enabled, mix, feedback, delay, buf, pos, way } => {
                 let len = buf[0].len();
-                let wet = if *enabled { *mix } else { 0.0 };
+                let mut wet = if *enabled { *mix } else { 0.0 };
+                let mut feedback = *feedback;
+                way.aim([wet, feedback]);
                 let d_int = delay.floor() as usize;
                 let frac = *delay - d_int as f64;
                 for f in 0..x.len() / ch {
+                    if way.moving() {
+                        [wet, feedback] = way.next();
+                    }
                     for c in 0..ch {
                         let line = &mut buf[c];
                         let r0 = (*pos + len - d_int) % len;
                         let r1 = (*pos + len - d_int - 1) % len;
                         let y = line[r0] as f64 * (1.0 - frac) + line[r1] as f64 * frac;
                         let i = x[f * ch + c] as f64;
-                        line[*pos] = rest(i + *feedback * y, 1e-20) as f32;
+                        line[*pos] = rest(i + feedback * y, 1e-20) as f32;
                         x[f * ch + c] = ((1.0 - wet) * i + wet * y) as f32;
                     }
                     *pos = (*pos + 1) % len;

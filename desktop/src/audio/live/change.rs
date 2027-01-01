@@ -153,6 +153,8 @@ impl Graph {
                 self.follow_strip(i, old);
                 if std::mem::take(&mut self.sources[i].handed) {
                     self.mixer.follow_sound(i, &mut old.mixer);
+                } else {
+                    self.mixer.lead_sound(i, &mut old.mixer);
                 }
             }
         }

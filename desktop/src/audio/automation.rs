@@ -4208,7 +4208,7 @@ impl Insert {
                     }
                 }
             }
-            self.effect.process(pair, 2);
+            self.effect.step(pair, 2);
             self.next = Some(frame + 1);
         }
     }
@@ -4277,6 +4277,14 @@ impl Inserts {
     pub fn follow(&mut self, old: &mut Self) {
         for (new, old) in self.0.iter_mut().zip(&mut old.0) {
             new.effect.follow(&mut old.effect);
+        }
+    }
+    /// Settings that were changed go over from those of others.
+    pub fn lead(&mut self, old: &mut Self) {
+        if self.0.len() == old.0.len() {
+            for (new, old) in self.0.iter_mut().zip(&mut old.0) {
+                new.effect.lead(&mut old.effect);
+            }
         }
     }
     pub fn visit(&mut self, f: Visit) {

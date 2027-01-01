@@ -414,6 +414,15 @@ impl BlockMixer {
         let pairs = new.effects.iter_mut().zip(&mut old.effects);
         pairs.for_each(|(new, old)| new.follow(old));
     }
+    /// Inserts whose settings were changed go over from those of another mixer.
+    pub fn lead_sound(&mut self, track: usize, old: &mut Self) {
+        let strips = self.strips.get_mut(track).zip(old.strips.get_mut(track));
+        let Some((new, old)) = strips else { return };
+        if new.effects.len() == old.effects.len() {
+            let pairs = new.effects.iter_mut().zip(&mut old.effects);
+            pairs.for_each(|(new, old)| new.lead(old));
+        }
+    }
     /// Take the next block of a track from one gain to another.
     pub fn veil(&mut self, track: usize, from: f32, to: f32) {
         if let Some(strip) = self.strips.get_mut(track) {

@@ -505,8 +505,8 @@ impl Session {
     }
 }
 
-/// What is deactivated on every track and bus, in short, and where each of them
-/// goes. Where that differs between two states of a project, the engine fades
+/// What is deactivated on every track and bus, in short, where each of them goes
+/// and which inserts play on a track. Where that differs between two states of a project, the engine fades
 /// from one to the other.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
@@ -514,6 +514,16 @@ pub struct Marks {
     pub buses: Vec<(u16, u64)>,
     /// Of the tracks, then of the buses.
     ways: Vec<Goes>,
+    inserts: Vec<Vec<(usize, Fx, u64)>>,
+}
+/// The inserts of a track that are on, in their order, and how late each echo
+/// comes. They begin with nothing in them.
+fn inserts(l: &Lane) -> Vec<(usize, Fx, u64)> {
+    let quick = (usize::MAX, l.fx, 0);
+    let time = |d: &Device| if d.fx == Fx::Delay { d.amount.to_bits() } else { 0 };
+    let all = l.chain.iter().enumerate().filter(|(_, d)| d.enabled && !d.off);
+    let all = all.map(|(i, d)| (i, d.fx, time(d)));
+    [quick].into_iter().chain(all).filter(|d| d.1 != Fx::Dry).collect()
 }
 /// Where a track or bus goes: its output, and its sends with their taps.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -587,6 +597,7 @@ impl Marks {
         let buses = buses.map(|b| Goes::of(b.output, &b.sends));
         Self {
             ways: tracks.chain(buses).collect(),
+            inserts: s.tracks.iter().map(|t| inserts(&t.lane)).collect(),
             tracks: s.tracks.iter().map(track).collect(),
             buses: s.routing.buses.iter().map(bus).collect(),
         }
@@ -619,6 +630,7 @@ impl Marks {
             (Some(new), Some(old)) => new.lost(old),
             _ => false,
         };
+        let other = |i: usize| self.inserts.get(i) != old.inserts.get(i);
         let pairs = self.tracks.iter().zip(&old.tracks).enumerate();
         let places: HashMap<u16, usize> = old.buses.iter().map(|b| b.0).zip(0..).collect();
         let (here, there) = (self.tracks.len(), old.tracks.len());
@@ -627,7 +639,7 @@ impl Marks {
             j.is_some_and(|&j| old.buses[j].1 != b.1 || lost(here + i, there + j))
         };
         Turning {
-            tracks: pairs.filter(|(i, (a, b))| a != b || lost(*i, *i)).map(|x| x.0).collect(),
+            tracks: pairs.filter(|(i, (a, b))| a != b || lost(*i, *i) || other(*i)).map(|x| x.0).collect(),
             buses: self.buses.iter().enumerate().filter(known).map(|b| b.1 .0).collect(),
         }
     }

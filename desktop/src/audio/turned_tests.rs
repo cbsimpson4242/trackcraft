@@ -54,6 +54,7 @@ fn hand_over(graph: &mut Graph, mut next: Graph, out: &mut Vec<f32>) -> Result<G
     found.map_err(|_| anyhow!("Lost the place"))?;
     next.adopt_router(graph);
     next.follow_strips(graph);
+    next.lead_inserts(graph);
     next.veil(&turning, [0., 1.]);
     Ok(next)
 }
@@ -89,11 +90,18 @@ fn without_a_click(s: &Session, changes: &[Change], live: bool) -> Result<()> {
                 blocks(&mut graph, PARTS, &mut out)?;
                 let step = steepest(&out[seam - 64..]);
                 assert!(step < own * 1.6, "{name}: {} times as steep", step / own);
-                // It is the other song from there on.
-                let from = 70_003 + out.len() as u64 / 2 - 4 * BLOCK as u64;
-                let whole = tests::excerpt(to, from, 4 * BLOCK)?;
-                let last = &out[out.len() - 8 * BLOCK..];
-                assert!(*last == whole[..last.len()], "{name}, {threads} threads");
+                // It is the other song from there on. A filter takes along what
+                // it holds, which dies away.
+                let filters = |s: &Session| !s.tracks[0].lane.chain.is_empty();
+                let (early, near) = match filters(s) {
+                    true => (PARTS, 1e-6),
+                    false => (4, 0.),
+                };
+                let from = 70_003 + out.len() as u64 / 2 - (early * BLOCK) as u64;
+                let whole = tests::excerpt(to, from, early * BLOCK)?;
+                let last = out[..].iter().rev().zip(whole.iter().rev()).take(8 * BLOCK);
+                let off = last.map(|(a, b)| (a - b).abs()).fold(0., f32::max);
+                assert!(off <= near, "{name}, {threads} threads: {off} off");
             }
             heard.push(out);
         }
@@ -142,6 +150,31 @@ const WAYS: [Change; 12] = [
     }),
 ];
 
+/// Of a track that has a filter which is on, and a drive and an echo that are
+/// not.
+const INSERTS: [Change; 7] = [
+    ("filter off", |s| s.tracks[0].lane.chain[0].enabled = false),
+    ("filter opened", |s| s.tracks[0].lane.chain[0].amount = 5_000.),
+    ("drive on", |s| s.tracks[0].lane.chain[1].enabled = true),
+    ("echo on", |s| s.tracks[0].lane.chain[2].enabled = true),
+    ("the other way round", |s| {
+        s.tracks[0].lane.chain[1].enabled = true;
+        s.tracks[0].lane.chain.swap(0, 1);
+    }),
+    ("all of them gone", |s| s.tracks[0].lane.chain.clear()),
+    ("the quick one", |s| s.tracks[0].lane.fx = Fx::Drive),
+];
+
+#[test]
+fn inserts_come_and_go_without_a_click() -> Result<()> {
+    let mut s = plain()?;
+    s.tracks[0].lane.chain = [Fx::Filter, Fx::Drive, Fx::Delay].map(session::Device::new).into();
+    for (d, on) in s.tracks[0].lane.chain.iter_mut().zip([true, false, false]) {
+        d.enabled = on;
+    }
+    s.tracks[0].lane.chain[0].amount = 300.;
+    without_a_click(&s, &INSERTS, false)
+}
 #[test]
 fn strips_are_turned_without_a_click() -> Result<()> {
     assert!(SONG > 100_000);
