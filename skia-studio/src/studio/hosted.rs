@@ -311,7 +311,7 @@ impl Studio {
         let p = p.context("This plug-in is gone")?;
         ensure!(
             p.approved(),
-            "Approve {} on the Mix page first",
+            "Approve {} on the Inserts page first",
             p.path().display()
         );
         let wanted = Wanted {
@@ -451,7 +451,7 @@ impl Studio {
         let Some((_, _, p)) = self.hosted_seat() else {
             return Some(NONE);
         };
-        (!p.approved()).then_some("Approve its file on the Mix page first")
+        (!p.approved()).then_some("Approve its file on the Inserts page first")
     }
     pub(super) fn outputs_refusal(&self) -> Option<&'static str> {
         let i = self.now.track;
@@ -1408,7 +1408,7 @@ impl Studio {
     pub(super) fn plugin_offer(&mut self, path: PathBuf, owner: Owner) -> Result<()> {
         ensure!(!self.live.running, commands::LIVE);
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
-        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
+        self.show_control(controls::Sheet::Inserts, "Files", "File")?;
         self.hosted.adding = Some((owner, None));
         self.hosted.within = None;
         self.mix_choose(path)
@@ -1492,6 +1492,10 @@ impl Studio {
     /// The parameter that was last turned in a plug-in's own window.
     pub(super) fn hosted_touched(&self) -> Option<(Owner, Param)> {
         let (uid, id) = self.hosted.last?;
+        self.hosted_setting(uid, id)
+    }
+    /// A setting of a plug-in by the plug-in's lasting number.
+    pub(super) fn hosted_setting(&self, uid: u64, id: u32) -> Option<(Owner, Param)> {
         let seat = self.now.session.seat_of(uid)?;
         let p = self.now.session.plugin(seat)?;
         Some((seat.owner, address(seat, p, id)))
@@ -1550,7 +1554,7 @@ impl Studio {
 
     // --------------------------------------------------------------- new ones
 
-    /// Choose a file on the Mix page for the channel on show here.
+    /// Choose a file on the Inserts page for the channel on show here.
     pub(super) fn add_plugin(&mut self) -> Result<()> {
         ensure!(!self.live.running, commands::LIVE);
         ensure!(!self.capturing(), commands::TAKING);
@@ -1558,7 +1562,7 @@ impl Studio {
         let here = self.plugin_here();
         let within = self.plugin_chain(here);
         let name = self.sound_channel();
-        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
+        self.show_control(controls::Sheet::Inserts, "Files", "File")?;
         self.hosted.adding = Some(here);
         self.hosted.within = within;
         if !self.mix_has_files() {

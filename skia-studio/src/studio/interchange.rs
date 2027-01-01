@@ -1107,7 +1107,8 @@ impl Studio {
                 "Projects",
                 "Results",
                 x.last.as_ref().map_or("None yet".into(), |l| {
-                    let rough = l.1.count(Fate::Approximated) + l.1.count(Fate::Dropped);
+                    let noted = [Fate::Approximated, Fate::Dropped, Fate::Stayed];
+                    let rough: usize = noted.iter().map(|f| l.1.count(*f)).sum();
                     match rough {
                         0 => "All kept".into(),
                         n => arrange::count(n, "note"),

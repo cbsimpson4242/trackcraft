@@ -425,6 +425,32 @@ fn fades_survive_splits_and_comp_preserves_other_regions() -> Result<()> {
     Ok(())
 }
 
+/// A clip that was moved onto the one before it is the one that is chosen then.
+#[test]
+fn a_crossfade_goes_to_every_clip_that_the_chosen_one_overlaps() -> Result<()> {
+    let mut s = Session::default();
+    s.tracks.push(session::create("Three".into(), |w| {
+        (0..20_000).try_for_each(|_| Ok(w.write_sample(0.5f32)?))
+    })?);
+    let clip = |start, len| session::Clip { start, len, ..Default::default() };
+    s.tracks[0].lane.clips = vec![clip(0, 4_000), clip(3_000, 4_000), clip(6_500, 3_000)];
+    let fades = |s: &Session| -> Vec<_> {
+        s.tracks[0].lane.clips.iter().map(|c| (c.fade_in, c.fade_out)).collect()
+    };
+    let (ab, bc) = ((Some((0, 1_000)), Some((3_000, 4_000))), (Some((0, 500)), Some((3_500, 4_000))));
+    let mut last = s.clone();
+    last.edit(0, 2, "Crossfade", 0)?;
+    assert_eq!(fades(&last), [(None, None), (None, bc.1), (bc.0, None)]);
+    let mut first = s.clone();
+    first.edit(0, 0, "Crossfade", 0)?;
+    assert_eq!(fades(&first), [(None, ab.1), (ab.0, None), (None, None)]);
+    s.edit(0, 1, "Crossfade", 0)?;
+    assert_eq!(fades(&s), [(None, ab.1), (ab.0, bc.1), (bc.0, None)]);
+    s.tracks[0].lane.clips.remove(1);
+    assert!(s.edit(0, 1, "Crossfade", 0).is_err());
+    Ok(())
+}
+
 #[test]
 fn routing_and_automation_change_the_render() -> Result<()> {
     let tmp = tempdir()?;

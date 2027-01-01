@@ -45,6 +45,10 @@ pub(super) const FADE: usize = 6;
 pub(super) const BEND: usize = LATER + 3;
 /// More spaces, one of which takes the place of the impulse.
 pub const SPACE: usize = LATER + 5;
+/// Whether the reverb takes the place of a part of the sound, or is added to
+/// all of it. Then Mix says how much goes into it, as the send to a bus does.
+const DRY: &[&str] = &["Blended", "Kept"];
+pub const KEEP: usize = LATER + 6;
 
 pub(super) const SPECS: &[Spec] = &[
     lin("Mix", 0., 1., 0.3, Percent),
@@ -65,6 +69,7 @@ pub(super) const SPECS: &[Spec] = &[
     lin("Fade bend", -1., 1., 0., Percent).fixed().later(),
     lin("Fade out", 0., 1., 0., Percent).fixed().later(),
     pick("Space", SPACES, 0).fixed().later(),
+    pick("Dry sound", DRY, 0).later(),
 ];
 
 /// A recording of a space: interleaved stereo at the rate of files.
@@ -255,6 +260,9 @@ pub fn shape(m: &Module) -> Vec<f32> {
 }
 /// The same with the ways that change sides, if they are in use.
 pub fn shapes(m: &Module) -> (Vec<f32>, Option<Vec<f32>>) {
+    if choice(m.params[SPACE]) == spaces::FIRST {
+        return first(m, Rate::FILE);
+    }
     let which = choice(m.params[1]);
     let paths = choice(m.params[LATER]);
     let space = choice(m.params[SPACE]);
@@ -285,6 +293,15 @@ pub fn shapes(m: &Module) -> (Vec<f32>, Option<Vec<f32>>) {
     let all = own.iter_mut().chain(cross.iter_mut().flatten());
     all.for_each(|x| *x *= gain);
     (own, cross)
+}
+/// Whether this is the room that every track of older projects could send to.
+pub fn is_first(m: &Module) -> bool {
+    m.kind == Kind::Convolver && choice(m.params[SPACE]) == spaces::FIRST
+}
+/// The room of older projects, which keeps its own level.
+fn first(m: &Module, rate: Rate) -> (Vec<f32>, Option<Vec<f32>>) {
+    let make = |pair| form(&spaces::first(rate, pair), m);
+    (make(0), (choice(m.params[LATER]) == 2).then(|| make(1)))
 }
 fn form(source: &[f32], m: &Module) -> Vec<f32> {
     let p = &m.params;
@@ -573,9 +590,14 @@ fn kernel(m: &Module, rate: Rate) -> Arc<Kernels> {
     if let Some(found) = known.iter().find(same).and_then(|k| k.2.upgrade()) {
         return found;
     }
-    let (own, cross) = shapes(m);
-    let own = suit::suited(own, rate);
-    let cross = cross.map(|h| suit::suited(h, rate));
+    let (own, cross) = match choice(m.params[SPACE]) == spaces::FIRST {
+        true => first(m, rate),
+        false => {
+            let (own, cross) = shapes(m);
+            let cross = cross.map(|h| suit::suited(h, rate));
+            (suit::suited(own, rate), cross)
+        }
+    };
     let made = Arc::new(Kernels {
         own: Arc::new(Kernel::new(&own)),
         cross: cross.map(|h| Arc::new(Kernel::new(&h))),
@@ -629,9 +651,13 @@ impl Device for Hall {
         let own = p.rate.f32();
         let slow = pole(p.rate, 80.);
         let (low, high) = (p.to[9] > 20.5, p.to[10] < 19_990.);
+        let keeps = on(p.to[KEEP]);
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             self.delay = flush(self.delay + (p.to[7] - self.delay) * slow);
             let mut x = [f[0], f[1]];
+            if keeps {
+                x = x.map(|x| x * p.get(0, i));
+            }
             for ch in 0..2 {
                 let mut v = x[ch] as f64;
                 if low {

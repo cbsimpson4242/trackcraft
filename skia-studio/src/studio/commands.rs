@@ -656,6 +656,8 @@ fn files(r: &mut Rows) {
         .when(Studio::types_refusal);
     r.add("file.export-dawproject", &[], "Export DAWproject", "Write the project in the format that many other DAWs open", Call(Studio::export_dawproject))
         .when(writable);
+    r.add("file.renew", &[], "Bring project up to date", "Turn what older projects had, such as groups with numbers and the room, into what does the same now", Call(Studio::renew_project))
+        .when(Studio::renew_refusal);
     r.add("file.export-folder", &[], "Export project folder", "Unpack the project into audio files and a readable description", Call(Studio::export_folder))
         .when(writable);
     r.add("file.export-midi", &[], "Export all MIDI", "Write every track of notes with tempo and meter to one MIDI file", Call(Studio::export_midi))
@@ -664,7 +666,7 @@ fn files(r: &mut Rows) {
         .when(writable);
     r.add("file.export-parts", &[], "Export stems and MIDI", "Write stems of every track and a MIDI file to a new folder", Call(Studio::export_parts))
         .when(writable);
-    r.add("file.results", &[], "Import and export results", "See what the last import or export kept, changed and left out", Call(Studio::open_results))
+    r.add("file.results", &[], "Import and export results", "See what the last import or export kept, changed and left out, or what became of older parts", Call(Studio::open_results))
         .when(|a| recording_or_live(a).or_else(|| a.exchange.last.is_none().then_some("Nothing was imported or exported yet")));
     r.add("file.cancel-exchange", &[], "Cancel import or export", "Stop the import or export that is running. Nothing changes", Call(Studio::exchange_cancel))
         .when(|a| (!a.exchange_pending()).then_some("No import or export is running"));
@@ -1148,7 +1150,7 @@ fn pages(r: &mut Rows) {
     let tools = |n| Do(Tab(Page::Tools(n)));
     r.section("Go to", Context::Global, SHIFT_ALT);
     r.add("go.devices", &["1"], "Go to Devices", "Effects of the selected track", Do(Tab(Page::Devices)));
-    r.add("go.mixer", &["2"], "Go to Mixer", "Faders, pan and meters of every track", Do(Tab(Page::Mixer)));
+    r.add("go.mixer", &["2", "F6"], "Go to Mixer", "Faders, pan and meters of every track", Do(Tab(Page::Mixer)));
     r.add("go.notes", &["3"], "Go to Notes", "Piano roll of the selected track, or the editor of its audio clip", Do(Tab(Page::Notes)));
     r.add("go.session", &["F1"], "Go to Session page", "Files, audio devices, tempo and export", tools(0));
     r.add("go.settings", &["Ctrl+F12"], "Go to Settings", "Appearance, scale, autosave, playhead, mouse and new notes", Call(Studio::open_settings));
@@ -1169,7 +1171,7 @@ fn pages(r: &mut Rows) {
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.track-midi", &["Ctrl+F3"], "Go to track MIDI", "Where the notes of this track come from, and an instrument outside that plays them", Call(|a| a.open_control(control::pages::Kind::Track)))
         .when(|a| a.midi_recording().then_some(TAKING));
-    r.add("go.mix", &["F6"], "Go to Mix page", "Groups, room send, automation, inserts and plug-ins", tools(5));
+    r.add("go.inserts", &[], "Go to Inserts page", "Plug-in files, and the small effects of the selected track", tools(5));
     r.add("go.routing", &["Ctrl+F6"], "Go to buses and sends", "Buses, sends, sidechains, bus effects and meters", Call(Studio::open_routing));
     r.add("go.sound", &["F7"], "Go to Sound page", "Sound modules, modulation, LFOs and presets", tools(6));
     r.add("go.device", &[], "Go to Device page", "Graph and every setting of the chosen device of this track", Call(|a| {
@@ -2165,6 +2167,7 @@ fn modulators(r: &mut Rows) {
     key!("modulator.power", ["Alt+U"], "Modulator on or off", "Stop the chosen modulator, or let it move again", Sway::Power);
     key!("modulator.output", ["Alt+Shift+P"], "Next value of modulator", "Assign the next value of a modulator that gives several", Sway::Output);
     r.add("modulator.around", &[], "Route comes round or stops", "Let the chosen route of a modulator go on around the ends of a phase or a root, or stop there", Call(Studio::sway_around)).when(Studio::sway_around_refusal);
+    r.add("modulator.down", &[], "Route only turns down, or both ways", "Let the chosen route of an LFO take a level down from where it stands, or move it up and down", Call(Studio::sway_down)).when(Studio::sway_down_refusal);
     r.add("modulator.keys-line", &[], "Key curve: straight line", "Let the modulator Keys rise evenly from the lowest key to the highest", Call(|a| a.sway_layout(Some(0), 1))).when(Studio::sway_layout_refusal);
     r.add("modulator.keys-split", &[], "Key curve: split at centre", "Let the modulator Keys jump from its lowest value to its highest at the key Centre", Call(|a| a.sway_layout(Some(1), 1))).when(Studio::sway_layout_refusal);
     r.add("modulator.keys-octaves", &[], "Key curve: octave steps", "Let the modulator Keys go up one step with every octave", Call(|a| a.sway_layout(Some(2), 1))).when(Studio::sway_layout_refusal);
@@ -2307,7 +2310,8 @@ fn page_controls(r: &mut Rows) {
                 1 => "Takes page",
                 2 => "Clip page",
                 3 => "MIDI page",
-                5 => "Mix page",
+                5 if s == Sheet::Buses => "Bus pages",
+                5 => "Inserts page",
                 6 if s == Sheet::Hosted => "Plug-in pages",
                 6 => "Sound page",
                 8 => "Time page",
@@ -2566,7 +2570,7 @@ impl Studio {
                 _ => Sheet::Midi,
             },
             5 if self.routes => Sheet::Buses,
-            5 => Sheet::Mix,
+            5 => Sheet::Inserts,
             6 if self.hosted_open() => Sheet::Hosted,
             6 => Sheet::Sound,
             8 => Sheet::Time,

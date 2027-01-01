@@ -641,6 +641,7 @@ pub fn under(rack: &Rack) -> Result<[Rack; 2]> {
         output: 0,
         label: String::new(),
         around: false,
+        down: false,
     }];
     let mut with = tone.clone();
     hold(&mut with, vec![one]);

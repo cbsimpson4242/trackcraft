@@ -701,8 +701,9 @@ impl Studio {
             _ => None,
         };
         if let Some(mine) = mine {
-            let r = room("shortcut question", Role::Dialog, say::line(&e.note));
-            let at = s.room(at, &r);
+            let (asks, about) = e.question(map).unwrap_or_default();
+            let at = s.room(at, &room("shortcut question", Role::Dialog, asks));
+            s.tree.nodes[at].about = about;
             for (n, name) in choices.iter().enumerate() {
                 let b = s.node(&format!("choice {n}"), Role::Button, *name);
                 s.put(at, b, Way::Choice(n));
@@ -736,13 +737,9 @@ impl Studio {
         }
         if !e.typing() {
             // It waits for a key.
-            let text = say::line(&e.note);
-            let text = if text.is_empty() {
-                "Press a key".into()
-            } else {
-                text
-            };
-            let n = s.node("shortcut wait", Role::Panel, text);
+            let (asks, about) = e.question(map).unwrap_or_default();
+            let mut n = s.node("shortcut wait", Role::Panel, asks);
+            n.about = about;
             s.put(at, n, Way::None);
             return Some(Focus::Key("shortcut wait".into()));
         }

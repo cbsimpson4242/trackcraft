@@ -1201,12 +1201,20 @@ impl Axis {
     }
 }
 
-/// First steps for an empty session, over the lanes.
-fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
-    let (w, h) = (392., 164.);
-    let (x, y) = (cx - w / 2., cy - h / 2.);
+/// First steps for an empty session, over the lanes. Under a tall panel its
+/// lines move closer together, and then the title goes.
+fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, (top, bottom): (f32, f32)) {
+    let room = (bottom - top - 4.).min(164.);
+    let titled = room >= 102.;
+    let head = if titled { (room * 0.27).round() } else { 2. };
+    let line = ((room - head) / 3.).floor().min(36.);
+    let tall = (line - 4.).min(32.);
+    let (w, h) = (392., head + line * 3. + if room < 164. { 2. } else { 12. });
+    let (x, y) = (cx - w / 2., d.py((top + bottom - h) / 2.));
     d.bezel(x, y, w, h, 6., EDGE, PANEL);
-    d.bold(x + 18., y + 24., 14., "Add your first track", TEXT);
+    if titled {
+        d.bold(x + 18., y + head * 0.55, 14., "Add your first track", TEXT);
+    }
     let midi = Action::Tab(Tab::Tools(MIDI));
     let notes = match key_of(v, Action::Tab(Tab::Notes)) {
         k if k.is_empty() => "Open MIDI tools, then Notes".into(),
@@ -1229,17 +1237,19 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
     .enumerate()
     {
         let keys = key_of(v, a);
-        let ry = y + 44. + n as f32 * 36.;
+        let ry = y + head + n as f32 * line;
+        let mid = ry + tall / 2.;
         if let Some(a) = action {
             let hot = heat(v, a);
-            d.rect(x + 10., ry, w - 20., 32., 4., mix(RAISED, FAINT, hot * 0.6));
-            icon(d, Action::Next, x + w - 24., ry + 16., MID);
-            d.hit(a, x + 10., ry, w - 20., 32.);
+            d.rect(x + 10., ry, w - 20., tall, 4., mix(RAISED, FAINT, hot * 0.6));
+            icon(d, Action::Next, x + w - 24., mid, MID);
+            d.hit(a, x + 10., ry, w - 20., tall);
         }
-        d.bezel(x + 18., ry + 6., 52., 20., 3., FAINT, WELL);
+        let cap = (tall - 2.).min(20.);
+        d.bezel(x + 18., mid - cap / 2., 52., cap, 3., FAINT, WELL);
         let keys = fit(d, &keys, 11., 48.);
-        d.center(x + 44., ry + 16., 11., &keys, TEXT);
-        d.text(x + 84., ry + 16., 12., &label, TEXT);
+        d.center(x + 44., mid, 11., &keys, TEXT);
+        d.text(x + 84., mid, 12., &label, TEXT);
     }
 }
 
@@ -2272,12 +2282,14 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.measure(&t.label, size) + if used > 0. { used + gap } else { 0. }
     };
     let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
+    let least = SIZES[SIZES.len() - 1];
+    // A choice in words is shown whole or not at all.
+    let choice = t.value.starts_with(char::is_alphabetic) && d.measure(&t.value, least) <= inner;
     if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
         d.text(left, cy, size, &t.label, TEXT);
         d.right(left + inner, cy, size, &t.value, ink);
     } else if !key && h >= 20. {
         // One below the other, and a long one in two lines where they fit.
-        let least = SIZES[SIZES.len() - 1];
         let mut lines = vec![];
         for (text, ink) in [(&*t.label, TEXT), (&*t.value, ink)] {
             let long = d.measure(text, least) > inner;
@@ -2297,17 +2309,20 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
             at += step;
         }
     } else if !key
-        && t.value.starts_with(char::is_alphabetic)
-        && d.measure(&t.value, SIZES[SIZES.len() - 1]) <= inner
+        && choice
+        && (t.value.contains(' ') || d.measure(&t.label, least) > inner + 6.)
     {
-        // Too low for both. A choice in words says by itself what it is of.
+        // Too low for both. A choice in some words says by itself what it is of.
+        // One word, such as On or Open, could be anybody's.
         let (value, size) = snug(d, &t.value, 11., inner);
         d.text(left, cy, size, &value, ink);
     } else {
-        let (label, size) = snug(d, &t.label, 11., inner);
+        // A name that needs it goes closer to the edge.
+        let near = d.measure(&t.label, least) > inner;
+        let (label, size) = snug(d, &t.label, 11., inner + if near { 6. } else { 0. });
         d.text(left, cy, size, &label, TEXT);
         let spare = inner - d.measure(&label, size) - gap;
-        if !key && spare > 24. {
+        if !key && !choice && spare > 24. {
             let value = fit(d, &t.value, size, spare);
             d.right(left + inner, cy, size, &value, ink);
         }

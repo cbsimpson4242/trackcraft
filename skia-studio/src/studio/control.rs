@@ -512,7 +512,10 @@ impl Studio {
             if !learning {
                 self.sway_midi(h.message, &id, h.at.elapsed());
             }
-            let used = (roles.surface || learning) && self.control_message(&h, &id);
+            // A knob that its script gives away is learned as what it is there.
+            let free = learning && scripted && self.station_frees(&h, &id);
+            let used =
+                (roles.surface || learning) && !free && self.control_message(&h, &id);
             // A mapping goes before a script, and a script before the notes.
             let used = used || (scripted && self.station_message(&h, &id));
             let played = self.stations_notes().into_iter();
@@ -672,6 +675,9 @@ impl Studio {
     /// Where a parameter is, whatever moves it: a setting that waits to be
     /// rendered, its curve while that plays, or the control itself.
     pub(super) fn param_now(&self, owner: Owner, param: &Param) -> Option<f32> {
+        if let Some(m) = self.now.session.successor(owner, param) {
+            return Some(m.back(self.param_now(owner, &m.to)?));
+        }
         if let Some(v) = self.midi.pending(owner, param) {
             return Some(v);
         }

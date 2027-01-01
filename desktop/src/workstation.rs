@@ -259,6 +259,8 @@ fn run(path: Option<PathBuf>) -> Result<()> {
                 text_input.stop()
             }
         }
+        // A field that opens from here on gets no text for the keys at hand.
+        let deaf = !app.typing();
         redraw |= screens.follow(&mut app)?;
         let mut events = Vec::new();
         if !redraw && !app.animating() {
@@ -368,7 +370,15 @@ fn run(path: Option<PathBuf>) -> Result<()> {
                     shortcut = m.intersects(Mod::LALTMOD | Mod::LCTRLMOD);
                     match keycode {
                         _ if app.piano_key(scancode, true, repeat, m.intersects(held)) => Ok(()),
-                        Some(key) => app.window_key(Chord::of(key, m), repeat),
+                        Some(key) => {
+                            let early = display::input::early(key, m);
+                            let early = early.filter(|_| deaf && app.typing());
+                            let r = app.window_key(Chord::of(key, m), repeat);
+                            match early.filter(|_| r.is_ok() && app.typing()) {
+                                Some(text) => app.type_text(&text),
+                                None => r,
+                            }
+                        }
                         None => Ok(()),
                     }
                 }

@@ -22,7 +22,7 @@ use crate::{
         notefx::{self, nest, rows, Operators},
         range::Info,
         stretch::Style,
-        MAX_FRAMES, MAX_GROUPS, MAX_TRACKS, RATE,
+        MAX_FRAMES, MAX_TRACKS, RATE,
     },
     studio::{browser, history, keymap, pins, projects, tools::spray, windows},
 };
@@ -80,7 +80,6 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("panel.shortcuts", "up to # sets", keymap::sets::MOST_SETS),
         ("panel.shortcuts", "up to # letters", keymap::sets::LONGEST),
         ("panel.pins", "with up to # buttons", pins::MOST),
-        ("page.mix", "The numbers go up to #", MAX_GROUPS),
         ("page.buses", "up to # buses", MAX_BUSES),
         ("page.buses", "up to # sends", MAX_SENDS),
         ("page.sound", "up to # chains", sound::MAX_CHAINS),
@@ -185,9 +184,10 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
 /// A number in figures or as a word.
 pub(super) fn number(word: &str) -> Option<usize> {
     let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-    const WORDS: [&str; 17] = [
+    const WORDS: [&str; 18] = [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+        "seventeen",
     ];
     let known = WORDS.iter().position(|w| *w == word);
     known.or_else(|| word.replace(',', "").parse().ok())

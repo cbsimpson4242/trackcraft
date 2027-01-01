@@ -140,7 +140,7 @@ Anything that is only a try-out, such as a second instrument or an old idea, can
 
 # guide.older-pages
 title: Where the older pages went
-see: page.launcher, page.sync, page.mappings, panel.shortcuts
+see: page.launcher, page.mixer, page.buses, page.sync, page.mappings, panel.shortcuts
 Some pages did the same as a newer one and are gone. Your projects have lost nothing by it. Keys that you chose for a command of theirs, buttons on the [panel.pins|bar of pinned commands], controllers and scripts work as before and reach what stands here.
 ## The Launch page
 <go.launcher> opens the [page.launcher|clip launcher], with the same scenes and slots as a grid.
@@ -154,6 +154,17 @@ Some pages did the same as a newer one and are gone. Your projects have lost not
 - “Clock in”: “Clock” there. A right click sends the clock, as it did on “MIDI pads”.
 - “Follow”: “Track then” there.
 - “Slot in place” and “Slot to track”: <bounce.in-place> and <bounce.new-track>.
+## The Mix page
+<go.mixer> opens the [page.mixer|mixer]. The plug-in files and small effects of the second sheet are on the [page.inserts|Inserts page].
+- “Group”, “Route” and “Group gain”: a [page.buses|bus] that several tracks go to, or a [page.folders|folder].
+- “Duck”: the key and the mode “Duck” on the [page.buses|routing page].
+- “Room send”: a send to a bus with the [device.Convolver|convolver] and its space “First room”. Where the fader of the track moved, or something took the track ahead of it, the convolver is the last device of the track instead, with “Dry sound” at “Kept”.
+- “Tremolo”, “Auto pan” and “Period”: an [modulator.Lfo|LFO] of the track, with “Level goes” at “Only down” for a tremolo.
+- “Automation” and “Edit”: the lanes of gain and pan on the [page.automation|automation page].
+## Projects from before
+An older project opens, sounds and is saved as it was. As soon as you change one of these parts, all of them are turned into what stands here, in the same step, so that undo brings them back. <file.renew> does it at once. Curves, automation clips, controllers and pages of remote controls go along. A part that would sound different stays as it is. <file.results> lists what became of each, with the reason.
+The sound is the same. Where several tracks met in one sum and now meet in two, the last bit is rounded in another order, which is far below hearing.
+! file.renew
 
 # guide.mixed-tracks
 title: Notes and audio on one track
