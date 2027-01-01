@@ -4,13 +4,14 @@
 //! which may be negative for audio hidden before it. Drawing is in
 //! `workspace/clip.rs` and shares `Frame` with this module, so what is drawn is
 //! exactly what can be grabbed.
-use super::{roll::Area, *};
+use super::{bounce::After, roll::Area, *};
 use crate::session::{
     edits::Cut,
     elastic::{Edit, Warp, MAX_CENTS},
     join::Pieces,
     level::{MAX_GAIN, MAX_POINT, MAX_POINTS},
     onsets::{analyze, Analysis, Tempo},
+    bounce::Tail,
     stretch::{Mode, Progress},
     Clip as Audio, Media,
 };
@@ -854,9 +855,12 @@ impl Studio {
                 }
             }
         }
+        self.first_open(true);
         self.commit(base);
+        self.first_open(false);
         self.rebuild()?;
         self.status = r.done;
+        self.first_say();
         self.wave_next()
     }
     /// Drop work that has not been committed yet. True if there was any.
@@ -910,7 +914,7 @@ impl Studio {
         }
         if edit != Edit::Reset {
             let (edit, done) = (edit.clone(), done.clone());
-            if self.print_first(move |a| a.wave_warp(edit, doing, done))? {
+            if self.print_first(After::Stays, Tail::None, move |a| a.wave_warp(edit, doing, done))? {
                 return Ok(());
             }
         }
@@ -1698,7 +1702,7 @@ impl Studio {
     }
     pub(super) fn wave_slice(&mut self, how: Slices) -> Result<()> {
         self.any_clip()?;
-        if how == Slices::Onsets && self.print_first(move |a| a.wave_slice(how))? {
+        if how == Slices::Onsets && self.print_first(After::Stays, Tail::Silent, move |a| a.wave_slice(how))? {
             return Ok(());
         }
         let (track, clip, cut) = (self.now.track, self.now.clip, self.wave_cut(how));
@@ -1729,7 +1733,7 @@ impl Studio {
     /// The same, cut wherever is said.
     pub(super) fn wave_kit_of(&mut self, cut: Cut, sampler: bool) -> Result<()> {
         self.any_clip()?;
-        if self.print_first(move |a| a.wave_kit_of(cut, sampler))? {
+        if self.print_first(After::Gone, Tail::Silent, move |a| a.wave_kit_of(cut, sampler))? {
             return Ok(());
         }
         ensure!(
@@ -1811,7 +1815,7 @@ impl Studio {
     }
     pub(super) fn wave_normalize(&mut self, loudness: bool) -> Result<()> {
         self.any_clip()?;
-        if self.print_first(move |a| a.wave_normalize(loudness))? {
+        if self.print_first(After::Stays, Tail::Silent, move |a| a.wave_normalize(loudness))? {
             return Ok(());
         }
         let (track, clip) = (self.now.track, self.now.clip);
@@ -1846,10 +1850,22 @@ impl Studio {
     }
     pub(super) fn wave_consolidate(&mut self) -> Result<()> {
         let (track, range) = (self.now.track, self.wave_range()?);
+        if self.wave.extent.is_some_and(|e| e.0 == track) {
+            let clips = self.now.session.tracks[track].lane.clips.iter().enumerate();
+            let inside = clips.filter(|(_, c)| c.start < range.1 && c.end() > range.0);
+            let inside: Vec<usize> = inside.map(|c| c.0).collect();
+            if self.now.session.blends(track, &inside) {
+                self.bounce_ready()?;
+                let inside: Vec<_> = inside.into_iter().map(|j| (track, j)).collect();
+                self.join_blends(&inside)?;
+                self.wave.extent = None;
+                return Ok(());
+            }
+        }
         // Notes are joined as notes, however they are played.
         let s = &self.now.session;
         let notes = s.tracks[track].takes_notes() && s.joinable(track).is_ok();
-        if !notes && self.print_first(Self::wave_consolidate)? {
+        if !notes && self.print_first(After::Stays, Tail::Silent, Self::wave_consolidate)? {
             return Ok(());
         }
         self.wave.extent = None;
@@ -1903,7 +1919,7 @@ impl Studio {
     /// moves to another. The outer ends stay.
     pub(super) fn wave_cut_and_warp(&mut self, from: u64, to: u64) -> Result<()> {
         self.any_clip()?;
-        if self.print_first(move |a| a.wave_cut_and_warp(from, to))? {
+        if self.print_first(After::Stays, Tail::None, move |a| a.wave_cut_and_warp(from, to))? {
             return Ok(());
         }
         let (track, clip) = (self.now.track, self.now.clip);
@@ -1941,7 +1957,10 @@ impl Studio {
             }
         }
         if self.wave_clip().is_none() {
-            return Some("Select an audio clip first");
+            return Some(match self.notes_here() {
+                true => "This clip has notes. Give keys to events bounces them first",
+                false => "Select an audio clip first",
+            });
         }
         if k == Key::Escape {
             return None;

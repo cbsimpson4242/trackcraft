@@ -5,7 +5,7 @@
 //! their own, while everything else goes on. Each goes into the project in one
 //! step, wherever its clips are by then. A project that is saved meanwhile
 //! notes what is still to be done, and whoever opens it begins that again.
-use super::{arrange::On, *};
+use super::{arrange::On, bounce::Print, *};
 use crate::bridge::Tool;
 use session::{
     stems::{
@@ -29,6 +29,8 @@ pub struct Settings {
     pub program: Option<PathBuf>,
 }
 
+/// A split that waits, with what hardware has played for its notes.
+type Waiting = (Arc<Plan>, Print);
 /// A split on its way.
 struct Running {
     plan: Arc<Plan>,
@@ -46,7 +48,7 @@ impl Drop for Running {
 #[derive(Default)]
 pub(super) struct Splits {
     running: Option<Running>,
-    queue: VecDeque<Arc<Plan>>,
+    queue: VecDeque<Waiting>,
 }
 
 impl Studio {
@@ -57,19 +59,23 @@ impl Studio {
         change(&mut self.shelf.settings.stems);
         self.keep_settings();
     }
+    #[cfg(test)]
+    pub(super) fn splitter_set_fast(&mut self) {
+        self.splitter_set(|s| (s.ways, s.quality) = (Ways::Two, Quality::Fast));
+    }
     pub(super) fn splitting(&self) -> bool {
         self.splits.running.is_some() || !self.splits.queue.is_empty()
     }
     /// How far a clip is on its way to stems, or that it waits for that.
     pub fn split_of(&self, t: &Track, c: &Clip) -> Option<Option<u64>> {
-        if !self.splitting() || t.keys(c) {
+        if !self.splitting() {
             return None;
         }
         let now = self.splits.running.as_ref();
         if let Some(r) = now.filter(|r| r.plan.about(t, c)) {
             return Some(Some(r.progress.percent().min(100)));
         }
-        let waits = self.splits.queue.iter().any(|p| p.about(t, c));
+        let waits = self.splits.queue.iter().any(|p| p.0.about(t, c));
         waits.then_some(None)
     }
     /// What was selected last: marked time on audio tracks, or clips.
@@ -86,7 +92,7 @@ impl Studio {
         let clips = self.picked();
         ensure!(
             !clips.is_empty(),
-            "Select a clip of audio, or mark some time"
+            "Select a clip, or mark some time"
         );
         Ok(What::Clips(clips))
     }
@@ -94,9 +100,10 @@ impl Studio {
     /// The command itself names the track.
     pub(super) fn stems_refusal(&self) -> Option<&'static str> {
         self.stems_held().or_else(|| {
-            let none =
-                "Select clips of audio, or mark time on tracks with audio. Notes are bounced first";
-            self.split_order().is_err().then_some(none)
+            let none = "Select clips that are heard, or mark time with some in it";
+            let order = self.split_order();
+            let any = order.and_then(|o| self.now.session.splits(&o));
+            any.is_err().then_some(none)
         })
     }
     /// What has to end before anything is split.
@@ -114,14 +121,13 @@ impl Studio {
             .then_some(commands::NO_TRACKS)
     }
     /// What is selected, as the settings of the page have it split.
-    fn split_order(&self) -> Result<Plan> {
+    fn split_order(&self) -> Result<Order> {
         let set = self.splitter();
-        let order = Order {
+        Ok(Order {
             what: self.split_what()?,
             ways: set.ways,
             quality: set.quality,
-        };
-        self.now.session.split_plan(&order)
+        })
     }
     /// Take what is selected apart, with the settings of the page.
     pub(super) fn split_go(&mut self) -> Result<()> {
@@ -133,10 +139,24 @@ impl Studio {
         if let Some(p) = &self.splitter().program {
             hook::check(p)?;
         }
-        let plan = Arc::new(self.split_order()?);
+        let order = self.split_order()?;
+        self.split_add(order)
+    }
+    /// Put a split at the end of the line. Notes with hardware are heard first.
+    fn split_add(&mut self, order: Order) -> Result<()> {
+        let plan = Arc::new(self.now.session.split_plan(&order)?);
+        let mut print = None;
+        if let Some((from, sound)) = plan.prints() {
+            let names = from.bounce_needs(sound, true)?;
+            let again = move |a: &mut Self| a.split_add(order);
+            let Some(heard) = self.sound_heard(names, sound.clone(), plan.name(), again)? else {
+                return Ok(());
+            };
+            print = heard.1;
+        }
         let waits = self.splitting();
         let name = plan.name();
-        self.splits.queue.push_back(plan);
+        self.splits.queue.push_back((plan, print));
         self.split_next()?;
         if waits {
             let n = self.splits.queue.len();
@@ -148,7 +168,7 @@ impl Studio {
         if self.splits.running.is_some() {
             return Ok(());
         }
-        let Some(plan) = self.splits.queue.pop_front() else {
+        let Some((plan, print)) = self.splits.queue.pop_front() else {
             return Ok(());
         };
         // Where the audio of bounces and takes is.
@@ -158,7 +178,10 @@ impl Studio {
         let (own, shared) = (plan.clone(), progress.clone());
         let handle = std::thread::Builder::new()
             .name("split into stems".into())
-            .spawn(move || own.run(hook.as_ref(), &dir, &shared))?;
+            .spawn(move || {
+                let run = || own.run(hook.as_ref(), &dir, &shared);
+                crate::audio::io::bay::printed(print, run)
+            })?;
         let status = format!("Splitting {}", plan.name());
         self.status.clone_from(&status);
         self.splits.running = Some(Running {
@@ -224,6 +247,7 @@ impl Studio {
         (self.now.track, self.now.clip) = (first.unwrap_or(0), 0);
         self.reveal_row(session::folders::Row::Track(self.now.track));
         self.status = match split.mono {
+            0 if r.plan.prints().is_some() => "Split into stems   •   The notes were bounced for it and are silenced   •   Ctrl+Z to undo",
             0 => "Split into stems   •   The original is silenced   •   Ctrl+Z to undo",
             _ => "Split into stems   •   This sound is mono, so the voice is told from the rest by its overtones alone, which is weak",
         }
@@ -238,7 +262,7 @@ impl Studio {
             let cancelled = |r: &Running| r.progress.cancelled();
             !self.splits.running.as_ref().is_some_and(cancelled)
         });
-        let all = all.chain(&self.splits.queue);
+        let all = all.chain(self.splits.queue.iter().map(|p| &p.0));
         s.stems.waiting = all.filter_map(|p| s.split_again(p).ok()).collect();
         s
     }
@@ -246,8 +270,14 @@ impl Studio {
     pub(super) fn split_resume(&mut self) {
         let waiting = std::mem::take(&mut self.now.session.stems.waiting);
         for order in waiting {
-            if let Ok(plan) = self.now.session.split_plan(&order) {
-                self.splits.queue.push_back(Arc::new(plan));
+            let Ok(plan) = self.now.session.split_plan(&order) else {
+                continue;
+            };
+            // What hardware is to play for it is nobody's choice while a
+            // project opens.
+            let needs = |(from, order): (&Session, &_)| from.bounce_needs(order, true).is_ok_and(|n| n.is_empty());
+            if plan.prints().is_none_or(needs) {
+                self.splits.queue.push_back((Arc::new(plan), None));
             }
         }
     }

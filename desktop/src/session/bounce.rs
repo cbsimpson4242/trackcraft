@@ -27,6 +27,9 @@ use crate::audio::{
 mod alone;
 #[path = "bounce/length.rs"]
 mod length;
+#[path = "bounce/sounded.rs"]
+mod sounded;
+pub use sounded::Sounded;
 
 /// What follows the end of the chosen material.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

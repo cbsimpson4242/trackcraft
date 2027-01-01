@@ -320,13 +320,9 @@ fn marked_time_takes_only_what_is_in_it() -> Result<()> {
     assert!(old
         .split_plan(&order(What::Range(vec![0], (50_000, 60_000))))
         .is_err());
-    let notes = crate::session::pattern(120., vec![(0, 60, 100)])?;
-    let s = song(vec![notes]);
-    let e = s
-        .split_plan(&order(What::Clips(vec![(0, 0)])))
-        .err()
-        .unwrap();
-    assert!(e.to_string().contains("Bounce it first"), "{e}");
+    let mut silent = old.clone();
+    silent.tracks[0].lane.clips[0].silent = true;
+    assert!(silent.split_plan(&order(What::Clips(vec![(0, 0)]))).is_err());
     Ok(())
 }
 #[test]
@@ -501,9 +497,6 @@ fn audio_beside_notes_is_split_and_the_notes_stay() -> Result<()> {
         t.lane.clips[audio].past = past;
         old.tracks[0] = t;
         let first = &old.tracks[0];
-        let played = find(first, true).unwrap();
-        let why = old.split_plan(&order(What::Clips(vec![(0, played)])));
-        assert!(why.err().unwrap().to_string().contains("Bounce it first"));
         // The same for the clip and for the time that it lies in.
         let c = &first.lane.clips[audio];
         let time = What::Range(vec![0], (c.start, c.end()));

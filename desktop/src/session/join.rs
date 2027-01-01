@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Several clips of a track as one: audio is printed as it sounds ahead of the
-//! devices, and notes stay notes.
-use super::{mixed::Kind, stretch::Progress, *};
+//! devices, and notes stay notes. Clips of both kinds that were chosen together
+//! become one of audio, for which the notes are printed.
+use super::{bounce::Sounded, mixed::Kind, stretch::Progress, *};
 use crate::audio::automation;
 use std::borrow::Cow;
 
@@ -11,6 +12,8 @@ pub struct Joined {
     base: Track,
     new: Track,
     pub clip: usize,
+    /// Notes among them were printed for it.
+    pub printed: bool,
     /// All of the new clips: notes and audio become one each.
     #[cfg(test)]
     pub clips: Vec<usize>,
@@ -129,6 +132,7 @@ impl Session {
             base,
             new,
             clip,
+            printed: false,
             #[cfg(test)]
             clips: vec![clip],
         })
@@ -182,13 +186,37 @@ impl Session {
             track,
             base,
             clip: *clips.first().context("Missing clip")?,
+            printed: false,
             #[cfg(test)]
             clips,
             new,
         })
     }
+    /// Whether these clips of a track are of both kinds, as far as they are
+    /// heard. Only sound can be one clip of that.
+    pub fn blends(&self, track: usize, clips: &[usize]) -> bool {
+        let Some(t) = self.tracks.get(track) else {
+            return false;
+        };
+        let all = clips.iter().filter_map(|j| t.lane.clips.get(*j));
+        let mut all = all.filter(|c| c.heard() && !c.is_blank()).map(|c| t.keys(c));
+        all.next().is_some_and(|first| all.any(|k| k != first))
+    }
+    /// Join the clips of a track of which the notes were printed. `self` is the
+    /// project that those were printed from.
+    pub fn join_sounded(&self, track: usize, by: &Sounded, progress: &Progress) -> Result<Joined> {
+        let own = by.clips.iter().filter(|c| c.0 == track).map(|c| c.1);
+        let j = by.session.join(track, &Pieces::Clips(own.collect()), progress)?;
+        let base = self.tracks.get(track).context("Select a track")?.clone();
+        Ok(Joined {
+            base,
+            printed: true,
+            ..j
+        })
+    }
     /// Put the joined clip in. The track has to be as it was.
     pub fn place_joined(&mut self, j: Joined) -> Result<()> {
+        let end = self.course();
         let t = self.tracks.get_mut(j.track);
         let t = t
             .filter(|t| {
@@ -202,6 +230,10 @@ impl Session {
         t.lane.sequence = j.new.lane.sequence;
         t.lane.notes = j.new.lane.notes;
         t.lane.has_appended_audio = j.new.lane.has_appended_audio;
+        if j.printed || j.base.lane.clips.iter().any(|c| c.tail.is_some()) {
+            // What rings on behind the song still does not count.
+            self.keep_course(end)?;
+        }
         Ok(())
     }
     /// The same as `join_notes` where the tempo changes. The track of this copy

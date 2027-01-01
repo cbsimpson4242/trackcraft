@@ -7,7 +7,8 @@
 //! An edit runs away from the window like those of the audio editor, on the
 //! same queue. While a key is held or the pointer drags, the project shows
 //! what comes out, and one undo step is made in the end.
-use super::*;
+use super::{bounce::After, *};
+use crate::session::bounce::Tail;
 use crate::{
     audio::automation::{self, Param, Point, Shape},
     session::{
@@ -481,6 +482,9 @@ impl Studio {
         self.inspector.focus = false;
         self.events.slot = None;
         self.events.focus = true;
+        if self.notes_here() {
+            return self.print_for(After::Stays, Tail::Silent, Self::events_enter);
+        }
         self.events_tidy();
         if self.events_clip().is_some_and(|c| c.reel.is_none()) {
             // It gets its first event, which changes nothing that is heard.
@@ -502,8 +506,11 @@ impl Studio {
         }
         let t = self.now.session.tracks.get(self.now.track);
         let c = t.and_then(|t| Some((t, t.lane.clips.get(self.now.clip)?)));
-        let sound = c.is_some_and(|(t, c)| !t.keys(c) && !c.is_blank());
-        (!sound).then_some("Select a clip of sound first")
+        match c {
+            Some((t, c)) if t.keys(c) => self.notes_refusal(),
+            Some((_, c)) if !c.is_blank() => None,
+            _ => Some("Select a clip that plays something first"),
+        }
     }
     /// Ask for a name for the chosen events.
     pub(super) fn events_name(&mut self) -> Result<()> {
@@ -973,7 +980,10 @@ impl Studio {
             }
         }
         let Ok(s) = self.events_scene() else {
-            return Some("Select an audio clip first");
+            return Some(match self.notes_here() {
+                true => "This clip has notes. Give keys to events bounces them first",
+                false => "Select an audio clip first",
+            });
         };
         let own = &self.events;
         let n = own.picks.len();

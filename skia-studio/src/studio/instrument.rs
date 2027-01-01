@@ -1657,7 +1657,7 @@ impl Studio {
     }
     /// The selected clip as a new sampler track, whatever its length.
     pub(super) fn inst_from_clip(&mut self) -> Result<()> {
-        if self.print_first(Self::inst_from_clip)? {
+        if self.print_first(bounce::After::Gone, session::bounce::Tail::Silent, Self::inst_from_clip)? {
             return Ok(());
         }
         let s = &self.now.session;

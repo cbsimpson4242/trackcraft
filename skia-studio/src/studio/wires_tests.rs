@@ -821,6 +821,7 @@ fn a_bounce_with_hardware_plays_the_song_first_and_goes_on() -> Result<()> {
                 assert!(a.app.printed()?.is_none());
                 alike(&a.mix()?, &want);
             }
+            To::Sound => unreachable!("an edit that prints by itself"),
             To::Tracks => {
                 let t = &a.now.session.tracks;
                 assert!(t.len() == 3 && t[1].lane.mute && !t[2].lane.mute);
@@ -837,6 +838,99 @@ fn a_bounce_with_hardware_plays_the_song_first_and_goes_on() -> Result<()> {
                 a.through()?;
             }
         }
+    }
+    Ok(())
+}
+
+/// Edits that bounce notes by themselves ask as well if hardware has to play
+/// them, and are one step all the same.
+#[test]
+fn notes_with_hardware_are_joined_and_split_after_a_pass() -> Result<()> {
+    use session::sequence_track;
+    let mut seq = session::Sequence::new(120, 1);
+    seq.notes = [(0, 48), (480, 55)]
+        .map(|(tick, key)| session::Note {
+            tick,
+            key,
+            len: 400,
+            velocity: 90,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .to_vec();
+    let mut keys = sequence_track("Keys".into(), seq, Voice::Saw, 0, &[])?;
+    let mut beside = track("Beside", 20_000, |n| noise(n) / 4.);
+    // It went through the devices once, so the notes have to do so as well.
+    beside.lane.clips[0].past = true;
+    beside.lane.clips[0].start = keys.lane.clips[0].end() + 4_000;
+    keys.join_kinds(beside, session::Session::default().bpm)?;
+    let plain = keys.clone();
+    for split in [false, true] {
+        // What is split goes by the sound ahead of the devices, so it takes
+        // hardware that plays the notes.
+        let mut d = looped();
+        keys.lane.sound = effect(Jack::Pair(2), Jack::Pair(2), 400.);
+        if split {
+            d = Double::new(6, 4);
+            d.bench().air = Some(Box::new(|at, c| if c > 1 { (at as f32 * 0.05).sin() / 4. } else { 0. }));
+            let m = &mut keys.lane.sound.modules[0];
+            let mut synth = Module::new(Fx::HardwareSynth);
+            synth.id = m.id;
+            let at = synth.kind.specs().iter().position(|s| s.name == "Return");
+            synth.params[at.unwrap()] = Jack::code(Some(Jack::Pair(2)));
+            synth.port = Some("some port".into());
+            *m = synth;
+        }
+        let mut a = desk(d, vec![keys.clone()])?;
+        a.app.now.session.use_phrases_everywhere()?;
+        a.app.now.session.tidy_phrases()?;
+        a.app.splitter_set_fast();
+        a.app.show_track(0)?;
+        let t = &a.now.session.tracks[0];
+        let all = (0..t.lane.clips.len()).filter(|j| !split || !t.sound_at(*j));
+        let all = all.map(|j| (0, j)).collect();
+        a.app.pick_clips(all);
+        let bytes = |a: &Desk| {
+            let path = a.dir.path().join("now.tcs");
+            a.now.session.save(&path, true)?;
+            anyhow::Ok(std::fs::read(path)?)
+        };
+        let before = bytes(&a)?;
+        let go = |a: &mut Desk| match split {
+            false => a.app.consolidate(),
+            true => a.app.split_go(),
+        };
+        go(&mut a)?;
+        let q = a.app.desk.ask.as_ref().context("not asked")?;
+        assert_eq!(q.title, "Play the song for Keys?");
+        crate::studio::shell_tests::key(&mut a.app, "Esc")?;
+        assert!(a.app.bounce.is_none() && !a.app.splitting() && a.play.is_none());
+        assert!(a.undo.is_empty() && bytes(&a)? == before);
+        go(&mut a)?;
+        crate::studio::shell_tests::key(&mut a.app, "Enter")?;
+        assert!(a.passing(), "{}", a.status);
+        let until = Instant::now() + Duration::from_secs(120);
+        while a.undo.is_empty() {
+            assert!(Instant::now() < until, "{}", a.status);
+            a.through()?;
+        }
+        assert!(a.status.contains("The notes were bounced for it"), "{}", a.status);
+        if split {
+            // Nobody has to play again for what the stems hold.
+            assert_eq!(a.now.session.tracks.len(), 3);
+            let now = a.now.session.clone();
+            a.app.now.session.tracks.remove(0);
+            assert!(a.mix()?.iter().any(|x| x.abs() > 0.05));
+            a.app.now.session = now;
+        } else {
+            let t = &a.now.session.tracks[0];
+            assert!(t.lane.clips.len() == 1 && t.sound_at(0) && t.lane.clips[0].past);
+            let want = desk(looped(), vec![plain.clone()])?.mix()?;
+            alike(&a.mix()?, &want);
+        }
+        assert_eq!(a.undo.len(), 1);
+        a.app.action(Undo)?;
+        assert!(bytes(&a)? == before);
     }
     Ok(())
 }

@@ -375,8 +375,8 @@ Turns what is played live into audio: clips, a marked time, whole tracks, folder
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
 - “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. With clips selected, only those are turned into audio, [guide.mixed-tracks|beside all others], and the devices stay on for the rest: what was taken behind them comes in behind them. “Old clip” removes what they were made of, or keeps it there, switched off. In the launcher the old clip goes to the next free slot below. Folders and buses have no clips of their own and go to a new track.
 - “To files” writes audio files and leaves the project as it is.
-- “Join selected” makes one clip out of several. Notes stay notes.
-- “Split into stems” takes a recording apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
+- “Join selected” makes one clip out of several. Notes stay notes, unless there is audio among them: then [guide.mixed-tracks|all of it becomes audio].
+- “Split into stems” takes a recording, or what the notes of a clip play, apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
 “Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. A tail that goes on past the end of the song makes the song longer. A modulator that follows the whole song, as [modulator.Song|Song] can, still moves as before: for it, the song ends where it ended, and the tail does not count. The program says so after the bounce. If you move, cut or stretch the new clip, its tail stays a tail. Without a tail, and as files, nothing of this matters.
 With “Folder sends” on, a folder or bus is taken together with the reverbs and echoes that it sends to.
 ## Hardware and outputs

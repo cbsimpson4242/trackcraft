@@ -253,8 +253,10 @@ fn the_page_has_every_setting_and_keeps_it() -> Result<()> {
 fn what_cannot_be_split_says_why() -> Result<()> {
     let notes = crate::session::pattern(120., vec![(0, 60, 100)])?;
     let mut a = Rig::new(vec![notes, loops("One", 0.3)?])?;
+    // Notes are bounced for it, if something plays them.
+    a.a.now.session.tracks[0].lane.rest.instrument = true;
     let e = a.split_go().unwrap_err().to_string();
-    assert!(e.contains("Bounce it first"), "{e}");
+    assert!(e.contains("Reactivate it"), "{e}");
     a.arrange.range = Some((100, 3_000));
     (a.arrange.on, a.arrange.lanes) = (On::Time, Some(vec![0, 1]));
     a.split_go()?;

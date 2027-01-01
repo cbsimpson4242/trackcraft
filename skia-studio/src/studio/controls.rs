@@ -787,6 +787,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Bounce", "To new track", "=", "@bounce.new-track"),
             ("Bounce", "In place", "=", "@bounce.in-place"),
             ("Bounce", "Join selected", "=", "@bounce.join"),
+            ("Bounce", "Edit events", "=", "@clips.events"),
         ],
     ),
     (

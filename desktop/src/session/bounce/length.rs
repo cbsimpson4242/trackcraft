@@ -43,7 +43,7 @@ impl Session {
     }
     /// Keep what is hidden of the clips that this project ends with, silenced,
     /// before something is done to them or to what lies on them.
-    pub(super) fn keep_hidden(&mut self, tracks: impl IntoIterator<Item = usize>) {
+    pub(in crate::session) fn keep_hidden(&mut self, tracks: impl IntoIterator<Item = usize>) {
         if !modulation::spans(self) {
             return;
         }
@@ -73,7 +73,7 @@ impl Session {
     }
     /// The song is as long as before for whoever follows it: what goes on
     /// behind `end` in new clips is their tail. True if there is any.
-    pub(super) fn keep_course(&mut self, end: u64) -> Result<bool> {
+    pub(in crate::session) fn keep_course(&mut self, end: u64) -> Result<bool> {
         if !modulation::spans(self) || self.course() == end {
             return Ok(false);
         }
