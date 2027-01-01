@@ -573,8 +573,12 @@ pub fn hardware(song: &Session, s: &Session, taps: &[Tap]) -> Result<Vec<String>
                         let l = &s.tracks[k].lane;
                         (l.mute, l.volume == 0.)
                     };
-                    let clips = song.tracks[k].lane.clips == render.tracks[k].lane.clips;
-                    (clips, of(&song) == of(&render))
+                    // Its own devices never hear what comes in behind them.
+                    let all = |s: &Session| {
+                        let all = s.tracks[k].lane.clips.iter();
+                        all.filter(|c| k != i || !c.past).cloned().collect::<Vec<_>>()
+                    };
+                    (all(&song) == all(&render), of(&song) == of(&render))
                 }
                 Some(b) => {
                     let mute = |s: &Session| s.routing.buses[b].mute;

@@ -102,9 +102,11 @@ impl Studio {
     /// A bounce in place that takes as little as possible away from the clips.
     fn first_order(&self, i: usize, tail: Tail) -> Result<Order> {
         let mut last = None;
-        for point in Point::ALL {
+        let clips = self.first_clips(i);
+        let gear = self.now.session.gear_among(&clips);
+        for point in Point::ALL.into_iter().filter(|p| *p != Point::Raw || !gear) {
             let order = Order {
-                what: What::Clips(self.first_clips(i)),
+                what: What::Clips(clips.clone()),
                 point,
                 tail,
                 returns: false,

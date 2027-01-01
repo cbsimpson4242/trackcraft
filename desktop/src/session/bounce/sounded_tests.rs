@@ -135,6 +135,36 @@ fn notes_that_nothing_plays_say_so() -> Result<()> {
     assert!(why.to_string().contains("Reactivate it"), "{why}");
     Ok(())
 }
+#[test]
+fn notes_that_hardware_plays_are_not_taken_ahead_of_it() -> Result<()> {
+    let mut s = both()?;
+    let (notes, audio) = places(&s);
+    let notes: Vec<_> = notes.into_iter().map(|j| (0, j)).collect();
+    let order = s.sound_order(&notes)?;
+    assert!(order.point == Point::Raw && s.bounce_needs(&order, true)?.is_empty());
+    s.flat(0)?;
+    let mut synth = Module::new(Device::HardwareSynth);
+    let at = synth.kind.specs().iter().position(|s| s.name == "Return");
+    synth.params[at.unwrap()] = crate::audio::io::Jack::code(Some(crate::audio::io::Jack::Pair(2)));
+    s.tracks[0].lane.sound.insert(None, synth)?;
+    // Ahead of it there is silence.
+    let why = s.flat(0).unwrap_err().to_string();
+    assert!(why.contains("Hardware plays its notes"), "{why}");
+    // It gave back what it heard of the whole track. Audio that comes in behind
+    // it is no part of that, and audio that goes through it is.
+    audio.iter().for_each(|j| s.tracks[0].lane.clips[*j].past = true);
+    let order = s.sound_order(&notes)?;
+    assert_eq!(order.point, Point::Devices);
+    assert_eq!(s.bounce_needs(&order, true)?, [s.tracks[0].lane.name.clone()]);
+    audio.iter().for_each(|j| s.tracks[0].lane.clips[*j].past = false);
+    let why = s.sound_order(&notes).unwrap_err().to_string();
+    assert!(why.contains("not single clips of it"), "{why}");
+    // Switched off, the instrument here plays again.
+    s.tracks[0].lane.sound.modules.iter_mut().for_each(|m| m.on &= m.kind != Device::HardwareSynth);
+    s.flat(0)?;
+    assert_eq!(s.sound_order(&notes)?.point, Point::Raw);
+    Ok(())
+}
 
 // --------------------------------------------------------------------- stems
 

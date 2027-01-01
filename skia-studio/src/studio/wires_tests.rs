@@ -865,9 +865,14 @@ fn notes_with_hardware_are_joined_and_split_after_a_pass() -> Result<()> {
     beside.lane.clips[0].start = keys.lane.clips[0].end() + 4_000;
     keys.join_kinds(beside, session::Session::default().bpm)?;
     let plain = keys.clone();
+    // The sound is there without the hardware, which still stands in the chain.
+    let bare = |a: &mut Desk| {
+        let all = a.app.now.session.tracks.iter_mut();
+        all.for_each(|t| t.lane.sound.modules.clear());
+    };
     for split in [false, true] {
-        // What is split goes by the sound ahead of the devices, so it takes
-        // hardware that plays the notes.
+        // What is split is taken ahead of the devices where it can be, and so
+        // behind them only if one of them plays the notes.
         let mut d = looped();
         keys.lane.sound = effect(Jack::Pair(2), Jack::Pair(2), 400.);
         if split {
@@ -913,6 +918,9 @@ fn notes_with_hardware_are_joined_and_split_after_a_pass() -> Result<()> {
         while a.undo.is_empty() {
             assert!(Instant::now() < until, "{}", a.status);
             a.through()?;
+            // A split goes on beside the program.
+            std::thread::sleep(Duration::from_millis(2));
+            a.app.tick()?;
         }
         assert!(a.status.contains("The notes were bounced for it"), "{}", a.status);
         if split {
@@ -920,13 +928,17 @@ fn notes_with_hardware_are_joined_and_split_after_a_pass() -> Result<()> {
             assert_eq!(a.now.session.tracks.len(), 3);
             let now = a.now.session.clone();
             a.app.now.session.tracks.remove(0);
+            bare(&mut a);
             assert!(a.mix()?.iter().any(|x| x.abs() > 0.05));
             a.app.now.session = now;
         } else {
             let t = &a.now.session.tracks[0];
             assert!(t.lane.clips.len() == 1 && t.sound_at(0) && t.lane.clips[0].past);
+            let now = a.now.session.clone();
             let want = desk(looped(), vec![plain.clone()])?.mix()?;
+            bare(&mut a);
             alike(&a.mix()?, &want);
+            a.app.now.session = now;
         }
         assert_eq!(a.undo.len(), 1);
         a.app.action(Undo)?;

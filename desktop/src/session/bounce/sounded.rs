@@ -22,6 +22,12 @@ impl Session {
         };
         clips.iter().filter(notes).copied().collect()
     }
+    /// Whether hardware plays notes of these tracks, so that there is nothing to
+    /// take ahead of it.
+    pub fn gear_among(&self, clips: &[(usize, usize)]) -> bool {
+        let mut all = clips.iter().filter_map(|c| self.tracks.get(c.0));
+        all.any(|t| t.gear_plays(self.rate))
+    }
     /// How to print the notes among these clips, taking as little as possible
     /// away from them, and up to where they have rung out. All of the clips go
     /// the same way through their channel then, so that they can become one. If
@@ -31,11 +37,12 @@ impl Session {
         let audio = clips.iter().filter(|c| !notes.contains(c));
         let past = |c: &&(usize, usize)| self.tracks[c.0].lane.clips.get(c.1).is_some_and(|c| c.past);
         let (past, early): (Vec<_>, Vec<_>) = audio.partition(past);
+        let gear = self.gear_among(clips);
         let mut why = None;
         for point in [Point::Raw, Point::Devices] {
             let mut all = notes.clone();
             match point {
-                Point::Raw if !past.is_empty() => continue,
+                Point::Raw if !past.is_empty() || gear => continue,
                 Point::Raw => {}
                 _ => all.extend(&early),
             }

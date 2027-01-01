@@ -797,6 +797,11 @@ impl Session {
             "Devices of {} follow its notes. Bounce it before the fader instead",
             l.name
         );
+        ensure!(
+            point != Point::Raw || t.sequence().is_err() || !t.gear_plays(self.rate),
+            "Hardware plays the notes of {}. Bounce it before the fader instead",
+            l.name
+        );
         self.layers_on(track)?;
         self.sends_on(Spot::Track(track), point)?;
         self.moves_on(track, point)?;

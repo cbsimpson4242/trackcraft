@@ -2423,6 +2423,8 @@ impl Session {
             Some("Its instrument automation plays live")
         } else if l.sound.follows() && notes {
             Some("Its devices follow its notes")
+        } else if t.gear_plays(self.rate) {
+            Some("Hardware plays its notes")
         } else {
             None
         }
