@@ -203,3 +203,6 @@ impl Screens {
 #[cfg(test)]
 #[path = "carry_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "walk_tests.rs"]
+mod walks;

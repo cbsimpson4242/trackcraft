@@ -814,6 +814,39 @@ fn the_patch_canvas_tells_modules_and_knobs() {
     assert_eq!(steps(&s.a), n + 3);
 }
 
+/// Texts and frames of the canvas are a list beside the modules, each in full.
+#[test]
+fn the_patch_canvas_tells_what_is_written_on_it() {
+    let mut s = stage();
+    s.run("go.patch");
+    s.press("A");
+    s.types("saw");
+    s.press("Enter");
+    s.run("patch.frame");
+    s.run("patch.name");
+    s.types("Source");
+    s.press("Enter");
+    s.run("patch.text");
+    s.types("Open the filter slowly, and only in the second half of the song");
+    s.press("Enter");
+    let all = s.find("list", "Texts and frames");
+    assert_eq!(all.children, 2);
+    let said = s.run("patch.next-mark");
+    assert_eq!(said, ["Frame: Source, 1 module, Saw, 2 of 2"]);
+    let said = s.run("patch.next-mark");
+    let text = "Text: Open the filter slowly, and only in the second half of the song";
+    assert_eq!(said, [format!("{text}, 1 of 2")]);
+    // A reader goes there by itself, and opens it.
+    let frame = s.find("list item", "Frame: Source");
+    s.does(&frame, "activate");
+    let c = &s.a.patch;
+    assert!(c.mark == Some(patch::Mark::Frame(0)) && c.popup.is_some());
+    s.press("Esc");
+    // Back at a module the list of modules has the focus.
+    let said = s.press("Right");
+    assert!(said[0].starts_with("Saw, "), "{said:?}");
+}
+
 #[test]
 fn the_list_of_devices_tells_what_is_chosen() {
     let mut s = stage();

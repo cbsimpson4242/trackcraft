@@ -59,7 +59,7 @@ This is one way from an empty project to a file. The order is up to you, and eve
 - Open the MIDI page with <go.midi> and choose “New sequence”. This adds a track with an empty sequence and an instrument.
 - Press <go.notes> for the [page.piano|piano roll]. Drag on the grid to draw notes. <transport.play> plays and pauses.
 - Choose another instrument or sound with <go.instrument>.
-- Add an effect with <go.sound> and “Add or remove” under Chain.
+- Add an effect with <go.sound> and “Add or remove”.
 - Balance the tracks in the mixer with <view.mix>, then go back with <view.arrange>.
 - Save with <file.save>, and write an audio file with <file.export>.
 
@@ -136,9 +136,26 @@ Undo takes the bounce back. If that is long ago, bring the devices back with <re
 ## Free the computer without bouncing
 Anything that is only a try-out, such as a second instrument or an old idea, can be deactivated as it is. It stays in the project and uses nothing.
 
+# guide.older-pages
+title: Where the older pages went
+see: page.launcher, page.sync, page.mappings, panel.shortcuts
+Some pages did the same as a newer one and are gone. Your projects have lost nothing by it. Keys that you chose for a command of theirs, buttons on the [panel.pins|bar of pinned commands], controllers and scripts work as before and reach what stands here.
+## The Launch page
+<go.launcher> opens the [page.launcher|clip launcher], with the same scenes and slots as a grid.
+- “Scene” and the list of scenes: the columns of the grid. A click on the head of a column launches its scene.
+- “Pin clip”: <launcher.pin>.
+- “Clear slot”: <launcher.clear>.
+- “Launch clip”, “Launch scene”, “Return track” and “Return all”: a click on the slot or the scene, <launcher.return> and <launcher.return-all>.
+- “Length” and “MIDI pads”: the settings of the same names below the grid.
+- “Print on stop”: “Print” there.
+- “Grid”: “Default” there, for the whole project.
+- “Clock in”: “Clock” there. A right click sends the clock, as it did on “MIDI pads”.
+- “Follow”: “Track then” there.
+- “Slot in place” and “Slot to track”: <bounce.in-place> and <bounce.new-track>.
+
 # guide.mixed-tracks
 title: Notes and audio on one track
-see: page.arranger, page.clips, page.recording, page.bounce, page.devices, page.launch
+see: page.arranger, page.clips, page.recording, page.bounce, page.devices, page.launcher
 A clip holds notes or audio, and a track takes clips of both kinds, side by side in the arrangement and in the slots of the launcher. Nothing has to be converted: drag, paste, draw or record what you want where you want it.
 ## What plays what
 - The instrument of the track plays its clips of notes. Note effects and whatever moves single voices act on them alone.

@@ -265,6 +265,24 @@ fn turn(s: &mut Session, owner: Owner, p: &Param, v: f32) -> Result<()> {
     Ok(())
 }
 
+/// Whether the page of a device shows a setting as one that makes no difference.
+fn resting(s: &Session, owner: Owner, p: &Param) -> bool {
+    let (id, n) = match p {
+        Param::Module { module, param, .. } => (*module, *param as usize),
+        _ => return false,
+    };
+    let patch = match owner {
+        Owner::Track(i) => &s.tracks[i].lane.sound,
+        Owner::Bus(id) => match s.routing.buses.iter().find(|b| b.id == id) {
+            Some(b) => &b.effects,
+            None => return false,
+        },
+        _ => return false,
+    };
+    let m = patch.index_of(id).and_then(|i| patch.module(i));
+    m.is_some_and(|m| sound::picture::idle(m, n))
+}
+
 #[test]
 fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
     let mut base = rich()?;
@@ -328,6 +346,11 @@ fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
                 if kind.sequence() && param as usize > modular::STEP_HEAD);
             // Another tempo is another length.
             let same = a.len() == plain.len() && apart(&a, &plain) < 1e-6;
+            if resting(&base, owner, &param) {
+                // Its page says that it does nothing, and so it is.
+                assert!(same, "{what} is heard");
+                continue;
+            }
             if same && !idle && !later {
                 silent.push(what);
             }

@@ -182,7 +182,8 @@ impl Rack {
     }
     /// Notes starting and ending in the frames processed next, by offset.
     pub(in crate::audio) fn play(&mut self, events: &[(u16, u8, u8)]) {
-        if self.active {
+        // What is skipped has been heard with all its notes.
+        if self.active && self.skip == 0 {
             self.notes.play(events);
             if let Some(desk) = &mut self.hosted {
                 desk.play(self.past.pos, events);

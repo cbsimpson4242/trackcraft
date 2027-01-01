@@ -407,6 +407,7 @@ fn a_button_that_puts_a_setting_back_is_no_knob() -> Result<()> {
     let s = &mut a.now.session.tracks[0].lane.sound;
     s.enabled = true;
     s.insert(None, Module::new(Device_::Compressor))?;
+    a.sound.page = 0;
     a.action(Action::Tab(Tab::Tools(6)))?;
     fresh(&mut a);
     a.sway_add(Kind::Macro)?;

@@ -36,6 +36,14 @@ mod page;
 
 /// How long after the end the last input may still arrive.
 const TRAIL: Duration = Duration::from_millis(600);
+/// What the bottom line says while it counts in, and from then on.
+const COUNTING: &str = "Counting in   •   R or Space to finish";
+fn going(punch: bool) -> &'static str {
+    match punch {
+        true => "Recording between the punch points   •   R or Space to finish",
+        false => "Recording • R or Space to finish",
+    }
+}
 /// Shortest pass that is kept beside others, in frames.
 const LEAST: u64 = RATE as u64 / 20;
 /// Notes this early still mean the first beat: a thirty-second note.
@@ -604,9 +612,8 @@ impl Studio {
             lost: 0,
         });
         self.status = match (intro > 0, punch) {
-            (true, _) => "Counting in   •   R or Space to finish",
-            (_, Some(_)) => "Recording between the punch points   •   R or Space to finish",
-            _ => "Recording • R or Space to finish",
+            (true, _) => COUNTING,
+            (_, punch) => going(punch.is_some()),
         }
         .to_string()
             + without;
@@ -730,6 +737,7 @@ impl Studio {
             }
             if let Some(line) = self.tape.line.as_ref().filter(|_| pass.device) {
                 pass.watch.look(&pass.clock, line, now);
+                pass.watch.lag(line, pass.output);
             }
         }
         let lost: u64 = pass.reels.iter().map(|r| r.lost().0).sum();
@@ -768,6 +776,10 @@ impl Studio {
                 return Ok(());
             }
             return done;
+        }
+        if self.status.starts_with(COUNTING) && self.play.as_ref().is_some_and(|p| p.counting() == 0) {
+            let now = going(pass.punch.is_some());
+            self.status = self.status.replacen(COUNTING, now, 1);
         }
         self.tape_rounds()
     }

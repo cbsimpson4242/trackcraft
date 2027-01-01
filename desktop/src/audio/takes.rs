@@ -148,14 +148,27 @@ impl Pipe {
                 }));
             }
         } else {
-            if self.missing == 0 {
-                h.gaps.fetch_add(1, Relaxed);
-            }
-            self.missing += frames as u64;
-            h.lost.fetch_add(frames as u64, Relaxed);
+            self.lack(frames);
         }
         self.offered += frames as u64;
-        h.offered.store(self.offered, Release);
+        self.health.offered.store(self.offered, Release);
+    }
+    fn lack(&mut self, frames: usize) {
+        let h = &self.health;
+        if self.missing == 0 {
+            h.gaps.fetch_add(1, Relaxed);
+        }
+        self.missing += frames as u64;
+        h.lost.fetch_add(frames as u64, Relaxed);
+    }
+    /// The device did not tell what came for so long. Silence stands for it.
+    fn miss(&mut self, frames: usize) {
+        // What has not begun yet has missed nothing.
+        if self.offered > 0 && !self.tx.is_abandoned() {
+            self.lack(frames);
+            self.offered += frames as u64;
+            self.health.offered.store(self.offered, Release);
+        }
     }
 }
 use std::sync::atomic::Ordering::{Acquire, Release};
@@ -308,7 +321,8 @@ impl Reel {
     pub fn received(&self) -> u64 {
         elapsed(self.health.offered.load(Relaxed), self.rate, Rate::FILE.hz())
     }
-    /// Frames that were lost because the disk was too slow, and how often.
+    /// Frames that were lost because the disk was too slow or the device had
+    /// stopped for a moment, and how often.
     pub fn lost(&self) -> (u64, u64) {
         let h = &self.health;
         (h.lost.load(Relaxed), h.gaps.load(Relaxed))
@@ -581,6 +595,21 @@ impl Ear {
         self.stats.pulse.beat(self.stats.frames.load(Relaxed));
     }
 }
+impl Ear {
+    /// Nothing came for so many frames, because the stream had stopped. A tape
+    /// tells of it as it tells of what a slow disk has cost.
+    pub fn miss(&mut self, frames: usize) {
+        let at = self.stats.frames.load(Relaxed);
+        if let Some(tape) = &mut self.pipes[TAPE] {
+            tape.miss(frames);
+        }
+        if let Some(thru) = &mut self.pipes[THRU] {
+            thru.put(at, frames, |_, _| 0.);
+        }
+        self.stats.advance(frames, 0.);
+        self.stats.pulse.beat(self.stats.frames.load(Relaxed));
+    }
+}
 /// An open input device. What it hears can be recorded and monitored, both or
 /// neither, and changing that never interrupts it.
 pub struct Line {
@@ -710,8 +739,22 @@ impl Line {
 pub struct Watch {
     seen: Vec<f64>,
     exact: Option<f64>,
+    /// What both ways took, as the device told with one block and another.
+    late: Vec<f64>,
+}
+fn middle(all: &[f64]) -> Option<f64> {
+    let mut all = all.to_vec();
+    all.sort_by(f64::total_cmp);
+    all.get(all.len() / 2).copied()
 }
 impl Watch {
+    /// How late both ways are now. A card that was asked late for a block tells
+    /// a shorter way for it, so one answer alone is off by up to a block.
+    pub fn lag(&mut self, line: &Line, output: f64) {
+        if self.late.len() < 4096 {
+            self.late.push(line.latency() + output);
+        }
+    }
     /// Look at both clocks now, if both are running.
     pub fn look(&mut self, clock: &performance::Clock, line: &Line, now: Instant) {
         if self.exact.is_none() {
@@ -732,11 +775,10 @@ impl Watch {
     /// played. Both devices tell their delay, and `offset` is what they do not
     /// know of.
     pub fn place(&self, line: &Line, output: f64, offset: i64, began: u64) -> Option<i64> {
-        let mut all = self.seen.clone();
-        all.sort_by(f64::total_cmp);
-        let gap = self.exact.or_else(|| all.get(all.len() / 2).copied())?;
+        let gap = self.exact.or_else(|| middle(&self.seen))?;
+        let late = middle(&self.late).unwrap_or_else(|| line.latency() + output);
         let at = line.scaled(began as f64) + gap;
-        Some((at - line.latency() - output).round() as i64 - offset)
+        Some((at - late).round() as i64 - offset)
     }
 }
 

@@ -133,12 +133,10 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
         }
     };
     let turn = |t: f32| (std::f32::consts::TAU * t).sin();
-    let tempo = |sync: usize, hz: usize, beats: usize| {
-        if on(p[sync]) {
-            bpm as f32 / 60. / fx::division(p[beats])
-        } else {
-            p[hz]
-        }
+    // Cycles in a second of what sweeps.
+    let speed = || match fx::pace::length(m.kind, p) {
+        Some(beats) => bpm as f32 / 60. / beats,
+        None => p[1],
     };
     match m.kind {
         Kind::EqPlus => {
@@ -317,7 +315,7 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
             fx::crush::level(p, x, 0.) * amp(p[4])
         }),
         Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
-            let (taps, span) = repeats(m, bpm);
+            let (taps, span) = repeats(m, bpm, rate);
             Picture::Echoes { taps, span }
         }
         Kind::Echo => {
@@ -329,6 +327,7 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
             while ms > 4000. {
                 ms /= 2.;
             }
+            let ms = ms.max(m.least_round(rate).unwrap_or(0.) as f32);
             let taps = (1..=64)
                 .map(|k| {
                     let side = if p[7] > 0. {
@@ -388,9 +387,9 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
         {
             // Rate, depth and stereo of each.
             let (hz, depth, side) = match m.kind {
-                Kind::Chorus => (p[1], p[2], p[5] * 0.25),
-                Kind::Flanger => (p[1], p[2], p[5] * 0.5),
-                _ => (tempo(2, 1, 3), p[5], p[8] * 0.5),
+                Kind::Chorus => (speed(), p[2], p[5] * 0.25),
+                Kind::Flanger => (speed(), p[2], p[5] * 0.5),
+                _ => (speed(), p[5], p[8] * 0.5),
             };
             // Endless notches always go all the way.
             let endless = fx::swirl::endless(choice(p[m.kind.first() + 1]));
@@ -405,12 +404,12 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
                 seconds: 2. / hz.max(0.01),
             }
         }
-        Kind::Chorus => motion(p[1], &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.25)),
-        Kind::Flanger => motion(p[1], &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.5)),
-        Kind::Phaser => motion(tempo(2, 1, 3), &|t, s| {
+        Kind::Chorus => motion(speed(), &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.25)),
+        Kind::Flanger => motion(speed(), &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.5)),
+        Kind::Phaser => motion(speed(), &|t, s| {
             p[5] * turn(t + s as f32 * p[8] * 0.5)
         }),
-        Kind::Tremolo => motion(tempo(2, 1, 3), &|t, s| {
+        Kind::Tremolo => motion(speed(), &|t, s| {
             let bend = 0.01 + 12. * p[5] * p[5];
             let wave = (turn(t + 0.25 + s as f32 * p[6] * 0.5) * bend).tanh() / bend.tanh();
             1. - 2. * p[4] * (0.5 - 0.5 * wave)
@@ -648,9 +647,10 @@ fn decay(points: usize, late: f32, times: &[f32]) -> Picture {
 }
 
 /// Every repeat above a hundredth of the first, and a span that shows them.
-fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
+fn repeats(m: &Module, bpm: f64, rate: Rate) -> (Vec<(f32, f32, f32)>, f32) {
     let p = &m.params;
-    let times: Vec<f32> = echoes::times(m.kind, p, bpm)
+    let times: Vec<f32> = m
+        .rounds(bpm, rate)
         .into_iter()
         .map(|t| t as f32)
         .collect();
@@ -956,8 +956,20 @@ pub fn handles(m: &Module) -> Vec<Handle> {
 /// Parameters that make no difference as the others stand.
 pub fn idle(m: &Module, n: usize) -> bool {
     let p = &m.params;
-    if matches!(m.kind, Kind::Chorus | Kind::Flanger | Kind::Phaser) {
-        return idle_sweep(m, n);
+    if let Some([sync, beats, phase]) = fx::pace::places(m.kind) {
+        let synced = on(p[sync]);
+        // A sweep that stands still has no use for a speed.
+        let still = m.kind != Kind::Tremolo && choice(p[m.kind.first() + 1]) == fx::swirl::HELD;
+        if n == 1 && synced || (n == beats || n == phase) && !synced {
+            return true;
+        }
+        if still && [1, sync, beats, phase].contains(&n) {
+            return true;
+        }
+        return m.kind != Kind::Tremolo && idle_sweep(m, n);
+    }
+    if m.rests_in_time(n) {
+        return true;
     }
     if n >= m.kind.first() {
         return idle_later(m, n);
@@ -972,7 +984,6 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::Convolver => n == 1 && p[impulse::SPACE] != 0.,
         Kind::FourTap => (0..4).any(|t| either(1, 3 + t * 4, 4 + t * 4)),
         Kind::Echo => either(2, 1, 3),
-        Kind::Tremolo => either(2, 1, 3),
         Kind::EqPlus => eq_idle(p, n),
         Kind::Multiband => n == 5 && choice(p[1]) == 0 || n >= 27 && choice(p[1]) == 0,
         Kind::CompPlus => {
@@ -1031,17 +1042,11 @@ fn idle_sweep(m: &Module, n: usize) -> bool {
     let [character, sweep, position] = fx::swirl::places(m.kind);
     let (own, sweep) = (choice(p[character]) > 0, choice(p[sweep]));
     let endless = fx::swirl::endless(sweep);
-    // A sweep that stands still has no use for a speed.
-    let still = sweep == fx::swirl::HELD;
     match (m.kind, n) {
-        _ if n == position => !still,
-        (Kind::Phaser, 1) => still || on(p[2]),
-        (Kind::Phaser, 2) => still,
-        (Kind::Phaser, 3) => still || !on(p[2]),
+        _ if n == position => sweep != fx::swirl::HELD,
         (Kind::Phaser, 5) => endless,
         // How many stages or voices there are is up to the character.
         (Kind::Phaser, 6) => own || sweep == fx::swirl::VOWEL,
-        (_, 1) => still,
         (Kind::Chorus, 4) => own || endless,
         (Kind::Flanger, 2) => endless,
         _ => false,

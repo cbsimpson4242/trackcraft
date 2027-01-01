@@ -461,6 +461,13 @@ pub(super) fn begins(v: &View<'_>, end: f32) -> Option<f32> {
     let w = end + v.studio.browser_side();
     open.then(|| (end - width(v, w)).max(0.))
 }
+/// A finger gets a tab of a page that the panel leaves enough of, or none.
+fn whole_tabs(d: &mut Draw<'_>, from: f32, to: f32) {
+    d.hits.retain(|h| {
+        let rest = (from - h.x).max(h.x + h.w - to);
+        !matches!(h.action, Action::Tab(_)) || rest >= room::LEAST.min(h.w)
+    });
+}
 fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let g = &v.desk.help;
     let Some(p) = &g.panel else { return };
@@ -474,6 +481,9 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         false => (TOP, h - TOP - FOOT),
     };
     d.rect(x, y, wide, tall, 0., PANEL);
+    if room::on() {
+        whole_tabs(d, x, x + wide);
+    }
     put(d, Part::Panel, x, y, wide, tall);
     let edge = if p.right { x } else { x + wide - 1. };
     let hot = heat(v, Action::Help(Part::Edge));
