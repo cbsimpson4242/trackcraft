@@ -91,6 +91,8 @@ pub struct Room {
     done: usize,
     input: [Vec<f32>; 2],
     past: [Vec<Bin>; 2],
+    /// `past` is that of the block at hand.
+    summed: bool,
 }
 impl Room {
     pub fn new(impulse: Arc<Kernel>) -> Self {
@@ -108,10 +110,12 @@ impl Room {
             done: 0,
             input: std::array::from_fn(|_| vec![0.; block]),
             past: std::array::from_fn(|_| vec![[0.; 2]; size]),
+            summed: false,
         }
     }
-    /// Steps of any length up to a block do, as long as none reaches from one
-    /// block into the next. Whole blocks are the quickest way.
+    /// Steps of any length up to a block do. Whole blocks are the quickest way,
+    /// and the first step of a block gives the same bits as a whole one with
+    /// silence after it, which is how a song ends within a block.
     pub fn mix(&mut self, stereo: &mut [f32], send: f32) {
         let parts = self.ring[0].len();
         if self.done > 0 || stereo.len() / 2 < self.impulse.block {
@@ -148,7 +152,11 @@ impl Room {
         let parts = self.ring[0].len();
         let (from, block) = (self.done, self.impulse.block);
         let to = from + stereo.len() / 2;
-        debug_assert!(to <= block);
+        if to > block {
+            let (now, next) = stereo.split_at_mut((block - from) * 2);
+            self.mix_part(now, send);
+            return self.mix(next, send);
+        }
         for c in 0..2 {
             let (plane, past) = (&mut self.ring[c], &mut self.past[c]);
             let add = |sum: &mut [Bin], lag: usize, plane: &Spectra| {
@@ -162,6 +170,7 @@ impl Room {
             };
             if from == 0 {
                 self.input[c].fill(0.);
+            } else if !self.summed {
                 past.fill([0.; 2]);
                 (1..parts).for_each(|lag| add(past, lag, plane));
             }
@@ -174,8 +183,14 @@ impl Room {
                 b[0] = *y;
             }
             fft(x, false);
-            self.scratch.copy_from_slice(past);
-            add(&mut self.scratch, 0, plane);
+            if from == 0 {
+                // In the order of a whole block, for the sake of the last bit.
+                self.scratch.fill([0.; 2]);
+                (0..parts).for_each(|lag| add(&mut self.scratch, lag, plane));
+            } else {
+                self.scratch.copy_from_slice(past);
+                add(&mut self.scratch, 0, plane);
+            }
             fft(&mut self.scratch, true);
             for (i, frame) in stereo.chunks_exact_mut(2).enumerate() {
                 frame[c] += self.scratch[from + i][0] + self.carry[c][from + i];
@@ -185,6 +200,7 @@ impl Room {
                 self.carry[c].iter_mut().zip(late).for_each(|(y, x)| *y = x[0]);
             }
         }
+        self.summed = from > 0 && to < block;
         self.done = to % block;
         if self.done == 0 {
             self.head = (self.head + 1) % parts;
@@ -237,4 +253,20 @@ fn steps_shorter_than_a_block_give_the_same_room() {
         let far = whole.iter().zip(&parts).map(|(a, b)| (a - b).abs());
         assert!(far.fold(0., f32::max) < 1e-6, "{steps:?}");
     }
+}
+
+#[test]
+fn the_first_step_of_a_block_has_the_bits_of_a_whole_one() {
+    let sound = |last: usize| {
+        let mut room = Room::new(Kernel::new(8000, 256));
+        let mut stereo: Vec<f32> = (0..9 * 512).map(|i| ((i * 7919) % 1013) as f32 / 1013. - 0.5).collect();
+        stereo[8 * 512 + 192..].fill(0.);
+        let (blocks, rest) = stereo.split_at_mut(8 * 512);
+        blocks.chunks_mut(512).for_each(|b| room.mix(b, 0.7));
+        room.mix(&mut rest[..last * 2], 0.7);
+        stereo.truncate(8 * 512 + 192);
+        stereo
+    };
+    let bits = |all: Vec<f32>| all.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+    assert_eq!(bits(sound(96)), bits(sound(256)));
 }
