@@ -667,6 +667,15 @@ impl Studio {
             || self.peaks.iter().any(|v| *v > 0.001)
     }
     pub fn tick(&mut self) -> Result<()> {
+        let shown = |a: &Self| (a.now.id, a.now.track, a.now.clip, a.cursor, a.tab);
+        let (before, said) = (shown(self), self.status.clone());
+        let done = self.look_after();
+        if done.is_err() || before != shown(self) || said != self.status {
+            self.stirs();
+        }
+        done
+    }
+    fn look_after(&mut self) -> Result<()> {
         session::expression::restock();
         self.panel_tick()?;
         self.snap_tick();

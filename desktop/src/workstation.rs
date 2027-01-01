@@ -265,7 +265,11 @@ fn run(path: Option<PathBuf>) -> Result<()> {
         let mut events = Vec::new();
         if !redraw && !app.animating() {
             let often = app.busy() || app.in_session();
-            let most = if often { 50 } else { 350 };
+            let most = match app.listening() {
+                true => studio::control::stir::OFTEN,
+                false if often => 50,
+                false => 350,
+            };
             let script = script.as_ref().map(|s| s.rest(touch::feed::now()).as_millis() as u32);
             if let Some(e) = pump.wait_event_timeout(script.unwrap_or(most).clamp(1, most)) {
                 events.push(e)

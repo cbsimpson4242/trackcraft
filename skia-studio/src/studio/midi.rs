@@ -325,11 +325,12 @@ impl Studio {
     pub fn midi_recording(&self) -> bool {
         self.midi.take.is_some()
     }
-    /// Keep frames coming while hardware or a pending change needs attention.
+    /// Keep frames coming while something from outside or a pending change is to
+    /// be seen.
     pub(super) fn midi_active(&self) -> bool {
-        self.control.ports.active()
-            || self.control.stations.busy()
-            || self.control.net.busy()
+        self.stirred()
+            || self.listening_on_show()
+            || self.midi.take.is_some()
             || self.notice().is_some()
             || self.midi.rebuild_at.is_some()
             || self.tempo.turned.is_some()

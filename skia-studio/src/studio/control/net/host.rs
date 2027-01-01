@@ -773,6 +773,7 @@ impl Studio {
         done
     }
     fn net_message(&mut self, from: SocketAddr, m: Message, at: Instant) {
+        self.stirs();
         let i = self.net_client(from, at);
         let values: Vec<Value> = m.args.iter().map(Arg::value).collect();
         let line = format!("{from}   {}", shown(&m.address, &values));
