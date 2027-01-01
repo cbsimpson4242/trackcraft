@@ -249,6 +249,10 @@ impl Outlet {
     pub fn ready(&mut self, frames: usize) -> bool {
         self.news();
         let full = |p: &Player| {
+            // What is played live is only made in the callback.
+            if let Some(front) = &p.speaker.front {
+                return front.ready(frames);
+            }
             let rx = &p.speaker.rx;
             // Playing faster takes more, and the filter looks ahead.
             let more = match p.speaker.stats.steer.load(Relaxed) {

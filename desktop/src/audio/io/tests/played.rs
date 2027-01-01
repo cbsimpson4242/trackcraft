@@ -56,6 +56,11 @@ fn played(s: &Session, block: usize, stand: bool, frames: usize) -> Result<Vec<F
     d.run(frames);
     Ok(pair(&d, 2)[from..].to_vec())
 }
+/// Frames that the effect is late: the cable and what the callbacks need, in
+/// whole control ticks.
+fn round(block: usize) -> usize {
+    (CABLE + bay::near(block)).next_multiple_of(16)
+}
 fn first(all: &[Frame]) -> usize {
     all.iter().position(|f| f[0] != 0.).expect("nothing is heard")
 }
@@ -73,7 +78,7 @@ fn a_played_note_comes_back_from_hardware_at_once() -> Result<()> {
             let wet = played(&s, block, stand, 20_000)?;
             let (a, b) = (first(&dry), first(&wet));
             assert!(a <= block + 64, "{block} {stand}: {a}");
-            assert_eq!(b - a, CABLE + bay::near(block), "{block} {stand}");
+            assert_eq!(b - a, round(block), "{block} {stand}");
             let n = wet.len() - b;
             assert!(wet[b..] == dry[a..][..n], "{block} {stand}: another sound comes back");
         }
@@ -110,7 +115,7 @@ fn an_input_is_heard_through_hardware() -> Result<()> {
     }
     let (a, b) = (first(&all[0]), first(&all[1]));
     assert!(a <= block, "{a}");
-    assert_eq!(b - a, CABLE + bay::near(block));
+    assert_eq!(b - a, round(block));
     let n = all[1].len() - b;
     assert!(level(&all[1]) > 0.1 && all[1][b..] == all[0][a..][..n]);
     Ok(())
@@ -149,7 +154,7 @@ fn both_parts_of_a_song_have_their_own_hardware() -> Result<()> {
     assert!(played[..at] == whole[..at]);
     let alone: Vec<Frame> = (at..n).map(|i| [played[i][0] - whole[i][0]; 2]).collect();
     let here = alone.iter().position(|f| f[0].abs() > 1e-4).context("no note")?;
-    assert!(here <= 2 * block + CABLE + bay::near(block), "{here}");
+    assert!(here <= 2 * block + round(block), "{here}");
     assert!(level(&alone[alone.len() - 2_000..]) > 0.01);
     Ok(())
 }
