@@ -17,7 +17,7 @@ pub(super) fn uses(s: &Session, i: usize) -> bool {
 fn refusal(s: &Session, i: usize) -> Option<&'static str> {
     let l = &s.tracks[i].lane;
     let part = 0. ..=1.;
-    if !part.contains(&l.depth) || !part.contains(&l.pan_depth) || !(l.period > 0.) {
+    if !part.contains(&l.depth) || !part.contains(&l.pan_depth) || l.period.is_nan() || l.period <= 0. {
         return Some("its amount is out of the usual range");
     }
     let aside = l.pan_depth != 0. || named(s, i, &Param::AutoPan);
@@ -26,9 +26,8 @@ fn refusal(s: &Session, i: usize) -> Option<&'static str> {
         return Some("the track has as many modulators as fit");
     }
     let pans = |p: &Param| *p == Param::Pan;
-    if aside && list.iter().flat_map(|m| &m.routes).any(|r| pans(&r.to))
-        || aside && l.carried().iter().any(|p| pans(p.base()))
-    {
+    let moved = list.iter().flat_map(|m| &m.routes).any(|r| pans(&r.to));
+    if aside && (moved || l.carried().iter().any(|p| pans(p.base()))) {
         return Some("another modulator moves the pan of the track as well");
     }
     PARTS.iter().find_map(|p| stuck(s, i, p))

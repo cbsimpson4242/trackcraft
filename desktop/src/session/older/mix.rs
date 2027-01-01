@@ -201,7 +201,7 @@ fn behind(l: &Lane) -> Option<&'static str> {
         Some("a plug-in is behind the devices of the track")
     } else if l.clips.iter().chain(slots).any(|c| c.past) {
         Some("a clip comes in behind the devices of the track")
-    } else if !l.sound.enabled && l.sound.len() > 0 {
+    } else if !l.sound.enabled && !l.sound.is_empty() {
         Some("the devices of the track are switched off")
     } else {
         None
