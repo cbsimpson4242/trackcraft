@@ -878,7 +878,7 @@ impl Front {
         comes || self.hands.len() >= tracks
     }
     /// Something was passed on to it that it has not read.
-    pub fn told(&self) -> bool {
+    pub fn unread(&self) -> bool {
         self.ends.news.slots() > 0
     }
     /// Whether the thread behind has nothing to do.

@@ -173,7 +173,7 @@ impl Player {
                 hand(&mut self.s, &self.p);
                 self.settles = true;
                 if self.stands {
-                    wait("nobody hears of it", || self.out.front().unwrap().told());
+                    wait("nobody hears of it", || self.out.front().unwrap().unread());
                 }
             }
             Act::Joined => wait("nobody joins", || self.out.front().unwrap().joined(2)),
