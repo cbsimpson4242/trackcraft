@@ -830,6 +830,13 @@ thread_local! {
 pub(crate) fn use_config(dir: &Path) {
     CONFIG.with(|c| *c.borrow_mut() = Some(dir.into()));
 }
+/// The folder of every thread, where the whole program runs as a test.
+#[cfg(test)]
+static EVERYWHERE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+#[cfg(test)]
+pub(crate) fn use_config_everywhere(dir: PathBuf) {
+    EVERYWHERE.set(dir).unwrap();
+}
 /// Takes that folder along to a thread that the test starts.
 #[cfg(test)]
 pub(crate) fn same_config() -> impl FnOnce() + Send {
@@ -853,6 +860,7 @@ pub fn carried<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
 fn config() -> Result<PathBuf> {
     CONFIG
         .with(|c| c.borrow().clone())
+        .or_else(|| EVERYWHERE.get().cloned())
         .context("The test did not set an approval folder")
 }
 #[cfg(not(test))]

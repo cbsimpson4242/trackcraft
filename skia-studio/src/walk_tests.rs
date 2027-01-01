@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The shortest walks through the program as somebody uses it: the whole of it,
 //! in an empty home, with keys alone and a sound card that is not there.
-use super::tests::PROGRAM;
+use super::tests::{APPROVED, PROGRAM};
 use crate::{
     audio::{
         automation::{self as auto, Layer, Owner, Param},
         io::card_tests::card,
+        plugins::{census::Census, use_config},
         sound::Kind,
     },
     display::outgoing::desk_tests::{Run, Sway, Xvfb},
@@ -234,6 +235,44 @@ fn a_first_device(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     as_exported(home, &s);
 }
 
+/// Plug-ins are looked for, one that is late and one that crashes go on a
+/// track, and the second comes back. All of it is in the project and the file.
+fn a_first_plugin(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    let list = ["ctrl+k", "l", "i", "s", "t", "space", "o", "f", "space", "p", "l", "u", "g", "Return"];
+    let look = ["ctrl+k", "l", "o", "o", "k", "space", "f", "o", "r", "space", "p", "l", "u", "g", "Return"];
+    press(&look);
+    app.until("STATUS Each plug-in is run once");
+    press(&look);
+    app.until_end("plug-ins here");
+    press(&list);
+    press(&["l", "a", "t", "e", "Return"]);
+    app.until("STATUS Inserted Late");
+    press(&list);
+    press(&["b", "r", "e", "a", "k", "Return"]);
+    app.until("STATUS Inserted Break");
+    // The second page has its one setting.
+    press(&["ctrl+alt+x", "Tab", "Return", "Tab", "Tab", "Tab", "Tab", "Return"]);
+    app.until("STATUS Break stopped");
+    press(&["shift+Return", "ctrl+alt+shift+w"]);
+    app.until("STATUS Loading it again");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    use_config(&home.join(APPROVED));
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let names: Vec<_> = s.seats().iter().map(|x| x.2.name()).collect();
+    assert_eq!(names, ["Late", "Break"]);
+    // The delay is made up for: the tone begins at once.
+    let heard = as_exported(home, &s);
+    let loudest = heard.iter().fold(0f32, |m, x| m.max(x.abs()));
+    let first = heard.iter().position(|x| x.abs() > loudest / 2.);
+    assert!(loudest > 0.01 && first.unwrap() < 50, "{loudest} {first:?}");
+}
+
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
     let track = create("Tone".into(), |w| {
@@ -253,6 +292,22 @@ fn home() -> Option<(tempfile::TempDir, PathBuf)> {
     let dir = card(home.path())?;
     room(&dir);
     Some((home, dir))
+}
+
+/// A home with the synthetic plug-ins in the place where they are looked for.
+fn plugins() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".clap");
+    std::fs::create_dir(&dir).unwrap();
+    crate::audio::plugins::tests::compile_with(&dir, "studio_clap.c", "Studio.clap", "-DPLAIN");
+    // The program of a test looks nowhere else.
+    use_config(&home.path().join(APPROVED));
+    Census::change(|c| {
+        c.folders.push(dir);
+        Ok(())
+    })
+    .unwrap();
+    home
 }
 
 /// Press keys in the window of the program, by the names of the X11 tool.
@@ -393,4 +448,23 @@ fn a_device_is_kept_moved_and_replaced_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&tone(home.path())));
     a_first_device(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_plugin_crashes_and_comes_back_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = plugins();
+    let app = on_x(&x, home.path(), Some(&tone(home.path())));
+    a_first_plugin(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_plugin_crashes_and_comes_back_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = plugins();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&tone(home.path())));
+    a_first_plugin(home.path(), app, |keys| by_hand(&mut hand, keys));
 }

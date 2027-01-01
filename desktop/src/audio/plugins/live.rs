@@ -832,7 +832,11 @@ impl Drop for Instance {
         if let Some((process, who)) = locked(&self.home).as_ref().filter(|h| h.0.is_shared()) {
             process.leave(*who);
         }
-        if let Some(audio) = audio.take() {
+        if let Some(mut audio) = audio.take() {
+            // One that stopped by itself, and was told of, unloads nothing.
+            if let (Way::Line(link), Status::Failed(_)) = (&mut audio.way, self.status()) {
+                link.failed |= link.process.wait(Duration::ZERO).is_some();
+            }
             let close = move || drop(audio);
             // Tests notice a child that ends in the wrong way.
             if cfg!(test) {
