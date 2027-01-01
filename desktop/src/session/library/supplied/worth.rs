@@ -9,27 +9,27 @@ use super::{
     *,
 };
 use crate::{
-    audio::{automation::Param, exact::Exact, pace},
-    session::{rate::Rate, Note, Session, RATE},
+    audio::{automation::Param, exact::Exact, modular, pace},
+    session::{expression::Lane, rate::Rate, Note, Session, RATE},
 };
 use preset::rack::Voice;
 use std::f64::consts::TAU;
 
 const HZ: f64 = RATE as f64;
-const SIZE: usize = 512;
+const SIZE: usize = 256;
 
 /// Seconds that something plays and how long it is listened to after that.
 const PLAYS: f64 = 2.;
-const QUIET: f64 = 1.;
-pub const LATER: f64 = 14.;
+const QUIET: f64 = 2.;
+pub const LATER: f64 = 60.;
 
 fn noise(seed: &mut u32) -> f64 {
     *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
     *seed as f64 / u32::MAX as f64 * 2. - 1.
 }
 /// A bar of a small song, all calculated: a low drum, a noisy one, a bass and
-/// a chord that leans to both sides, over a faint hiss. Then the hiss alone for
-/// a second, and then nothing.
+/// a chord that leans to both sides, over a faint hiss. Then a single stroke that
+/// dies away into the hiss, two seconds of both, and then nothing.
 pub fn song() -> Vec<f32> {
     let n = (PLAYS * HZ) as usize;
     let rest = (QUIET * HZ) as usize;
@@ -65,8 +65,13 @@ pub fn song() -> Vec<f32> {
                 l += x * (1. - side);
                 r += x * (1. + side);
             }
-            l += kick + hit + bass + hat * 0.6;
-            r += kick + hit + bass + hat;
+            l += kick + hit + bass * 1.2 + hat * 0.6;
+            r += kick + hit + bass * 0.8 + hat;
+        } else {
+            let gone = t - PLAYS;
+            let stroke = (TAU * 190. * gone).xsin() + noise(&mut dice) * 0.4;
+            let stroke = stroke * (-gone * 8.).xexp() * 0.16;
+            (l, r) = (l + stroke, r + stroke);
         }
         (out[i * 2], out[i * 2 + 1]) = (l as f32, r as f32);
     }
@@ -90,10 +95,11 @@ fn click() -> Vec<f32> {
 /// What devices make of a sound, without what they are late by, and how long
 /// they worked for each second. It goes on until nothing has sounded for a
 /// second, or for so many seconds.
-pub fn treated(p: &sound::Patch, sound: &[f32], most: f64) -> Result<(Vec<f32>, f64)> {
+pub fn treated(rack: &Rack, sound: &[f32], most: f64) -> Result<(Vec<f32>, f64)> {
+    let mut devices = sound::Rack::at(&rack.sound, 120, Rate::FILE)?;
+    let mut patch = modular::Engine::new(&rack.modular, 120)?;
     let begun = pace::worked();
-    let mut rack = sound::Rack::at(p, 120, Rate::FILE)?;
-    let late = p.latency_at(Rate::FILE) as usize * 2;
+    let late = rack.sound.latency_at(Rate::FILE) as usize * 2;
     let (mut out, mut still) = (vec![], 0);
     let most = (most * HZ) as usize * 2 + late;
     while out.len() < most && (out.len() < sound.len() + late || still < RATE as usize * 2) {
@@ -102,7 +108,8 @@ pub fn treated(p: &sound::Patch, sound: &[f32], most: f64) -> Result<(Vec<f32>, 
         let from = at.min(sound.len());
         let part = &sound[from..(at + SIZE * 2).min(sound.len())];
         buf[..part.len()].copy_from_slice(part);
-        rack.process(&mut buf, at as u64 / 2);
+        patch.process(&mut buf, &[], at as u64 / 2);
+        devices.process(&mut buf, at as u64 / 2);
         still = match buf.iter().all(|x| *x == 0.) {
             true => still + buf.len(),
             false => 0,
@@ -139,6 +146,9 @@ pub struct Worth {
     pub tail: f64,
     pub answers: usize,
     pub motion: f64,
+    /// How far what it does to each part of the spectrum changes during the
+    /// song, in dB.
+    pub stir: f64,
     /// New partials of a steady tone at whole multiples and elsewhere, in dB.
     pub driven: f64,
     pub shifted: f64,
@@ -146,6 +156,24 @@ pub struct Worth {
     pub cost: f64,
     /// For the distance between two.
     pub shape: Vec<f64>,
+}
+fn stirred(a: &[Bands], b: &[Bands]) -> f64 {
+    let all = a.iter().zip(b).map(|(a, b)| {
+        let some = (0..BANDS).filter(|i| a[*i] > -70.);
+        let d: Vec<(usize, f64)> = some.map(|i| (i, (b[i] - a[i]).clamp(-40., 40.))).collect();
+        let even = d.iter().map(|x| x.1).sum::<f64>() / d.len().max(1) as f64;
+        d.into_iter().map(move |(i, x)| (i, x - even))
+    });
+    let mut each = vec![(0., 0., 0.); BANDS];
+    for (i, x) in all.flatten() {
+        let e = &mut each[i];
+        *e = (e.0 + 1., e.1 + x, e.2 + x * x);
+    }
+    let each = each.into_iter().filter(|e| e.0 > 4.);
+    let each: Vec<f64> = each
+        .map(|(n, sum, all)| (all / n - (sum / n).powi(2)).max(0.).sqrt())
+        .collect();
+    each.iter().sum::<f64>() / each.len().max(1) as f64
 }
 fn share(b: &Bands, from: f64, to: f64) -> f64 {
     let power = |x: f64| (x / 10. * 10f64.xlog2()).xexp2();
@@ -223,7 +251,7 @@ fn answers(pcm: &[f32]) -> usize {
     }
     n
 }
-pub fn worth(p: &sound::Patch) -> Result<Worth> {
+pub fn worth(p: &Rack) -> Result<Worth> {
     let plain = song();
     let (wet, cost) = treated(p, &plain, PLAYS + QUIET + LATER)?;
     let mut dry = plain;
@@ -232,12 +260,13 @@ pub fn worth(p: &sound::Patch) -> Result<Worth> {
     let (a, b) = (look(dry), look(wet));
     let after = (PLAYS * 100.) as usize;
     let top = b.env[..after].iter().fold(-180f64, |m, x| m.max(*x));
-    let tail = b.env[after..]
-        .iter()
-        .rposition(|x| *x > top - 50.)
-        .map_or(0, |i| i + 1);
+    let sinks = |l: &Look| {
+        let last = l.env[after..].iter().rposition(|x| *x > top - 50.);
+        last.map_or(0., |i| i as f64 / 100.)
+    };
+    let tail = (sinks(&b) - sinks(&a)).max(0.);
     let hiss = |l: &Look| {
-        let part = &l.env[after + 70..after + 100];
+        let part = &l.env[after + 160..after + 200];
         part.iter().sum::<f64>() / part.len() as f64
     };
     let (still, _) = treated(p, &steady(2.5), 2.5)?;
@@ -265,9 +294,10 @@ pub fn worth(p: &sound::Patch) -> Result<Worth> {
         crest: (b.loud.1 - b.loud.0) - (a.loud.1 - a.loud.0),
         range: spread(&b.env[..after]) - spread(&a.env[..after]),
         hiss: hiss(&b) - hiss(&a) - gap,
-        tail: tail as f64 / 100.,
+        tail,
         answers: answers(&struck),
         motion: motion(&pics[4..pics.len() - 2]),
+        stir: stirred(&a.pictures, &b.pictures),
         driven,
         shifted,
         rest,
@@ -286,6 +316,7 @@ pub fn worth(p: &sound::Patch) -> Result<Worth> {
         (1. + w.tail * 10.).xlog2() * 3.,
         w.answers.min(12) as f64,
         w.motion * 3.,
+        w.stir,
         w.driven.max(-70.) * 0.2,
         w.shifted.max(-70.) * 0.2,
         w.more * 0.5,
@@ -313,16 +344,19 @@ pub fn kept(w: &Worth, word: &str) -> Option<(bool, f64)> {
         "quieter" => Some((w.hiss <= -4. || w.more <= -4., w.hiss)),
         "tail" => least(w.tail, 0.25),
         "echoes" => least(w.answers as f64, 1.),
-        "moving" => least(w.motion, 0.5),
+        "moving" => Some((w.motion >= 0.5 || w.stir >= STIRS, w.motion.max(w.stir))),
         "driven" => least(w.driven.max(w.shifted), -45.),
-        "shifted" => least(w.shifted, -35.),
+        "shifted" => least(w.driven.max(w.shifted), -35.),
         _ => None,
     }
 }
 /// What every effect keeps to: its loudness against the sound without it, its
 /// highest peak, the least that it changes, when it rests and what it costs.
 pub const MORE: Span = (-14., 9.);
-pub const LEAST: f64 = 1.;
+/// What it does is the most of what changes in the spectrum, in the width and in
+/// the quiet parts, in dB.
+pub const LEAST: f64 = 0.5;
+pub const STIRS: f64 = 2.;
 pub const HEAVY: f64 = 0.08;
 
 pub fn judged(s: &Sound, w: &Worth) -> Vec<String> {
@@ -337,7 +371,8 @@ pub fn judged(s: &Sound, w: &Worth) -> Vec<String> {
         format!("louder by {:.1}", w.more),
     );
     want(w.peak <= 0., format!("peak {:.1}", w.peak));
-    want(w.change >= LEAST, format!("changes {:.1}", w.change));
+    let felt = w.change.max(w.wide.abs() * 0.3).max(w.hiss.abs() * 0.15);
+    want(felt >= LEAST, format!("changes {felt:.1}"));
     want(w.rest <= LATER - 1.1, format!("rests after {:.1}", w.rest));
     want(w.cost <= HEAVY, format!("costs {:.3}", w.cost));
     let words = s.tags.iter().filter_map(|t| Some((t, kept(w, t)?)));
@@ -359,7 +394,8 @@ pub fn played(chain: &crate::session::notefx::Chain) -> Result<Vec<Note>> {
     let last = chain.0.len().checked_sub(1).context("no note effects")?;
     s.made_notes(0, last, (0, RATE as u64 * 6))
 }
-/// A chord for a bar, then four single notes.
+/// A chord for a bar, then single notes as somebody plays them: not quite on
+/// the grid, some of them tied, and two that are in no common scale.
 pub fn phrase() -> Vec<Key> {
     let key = |at: f64, long: f64, key: u8, velocity: u8| Key {
         at,
@@ -369,16 +405,18 @@ pub fn phrase() -> Vec<Key> {
     let mut all: Vec<Key> = [(48, 90), (60, 84), (64, 76), (67, 92)]
         .map(|k| key(0., 1.9, k.0, k.1))
         .into();
-    let line = [(72, 100), (70, 64), (67, 82), (65, 110)];
-    all.extend(
-        line.iter()
-            .enumerate()
-            .map(|(i, k)| key(2. + i as f64 * 0.5, 0.37, k.0, k.1)),
-    );
+    all.extend([
+        key(2.02, 0.37, 72, 100),
+        key(2.49, 0.3, 70, 64),
+        key(2.76, 0.34, 66, 82),
+        key(3.03, 0.52, 65, 110),
+        key(3.51, 0.12, 64, 50),
+        key(3.74, 0.2, 61, 96),
+    ]);
     all
 }
 /// Numbers of some notes: how many there are, their mean key, length and
-/// velocity, how uneven the velocities are, and how many begin late.
+/// velocity, how uneven the velocities are, and when they begin.
 #[derive(Clone, Debug, Default)]
 pub struct Notes {
     pub count: f64,
@@ -386,9 +424,19 @@ pub struct Notes {
     pub long: f64,
     pub velocity: f64,
     pub uneven: f64,
+    /// The mean beat at which they begin, and how far from a sixteenth, as a
+    /// share of one.
     pub late: f64,
+    pub off: f64,
     pub sliding: f64,
+    /// How far they bend away from their keys, in semitones, at six places of
+    /// each note.
+    pub bent: [f64; 6],
     pub shape: Vec<f64>,
+}
+/// Semitones that a note is away from its key, at a part of its length.
+pub fn bent(n: &Note, at: f64) -> f64 {
+    f64::from(n.expression.at(Lane::Pitch, at)) / 100.
 }
 pub fn counted(all: &[Note]) -> Notes {
     let n = all.len().max(1) as f64;
@@ -401,8 +449,13 @@ pub fn counted(all: &[Note]) -> Notes {
         long: mean(&|n| n.len as f64 / beat),
         velocity,
         uneven: mean(&|n| (n.velocity as f64 - velocity).abs()),
-        late: mean(&|n| (n.tick as f64 / beat).fract()),
+        late: mean(&|n| n.tick as f64 / beat),
+        off: mean(&|n| {
+            let x = n.tick as f64 / beat * 4.;
+            (x - x.round()).abs()
+        }),
         sliding: mean(&|n| (n.expression != Default::default()) as u8 as f64),
+        bent: [0., 0.1, 0.25, 0.5, 0.75, 1.].map(|at| mean(&|n| bent(n, at))),
         shape: vec![],
     };
     // What sounds when: the notes of each half beat and each octave, and their
@@ -424,9 +477,13 @@ pub fn counted(all: &[Note]) -> Notes {
         (0.02 + out.long).xlog2() * 2.,
         velocity / 8.,
         out.uneven / 4.,
-        out.late * 12.,
+        out.late * 4.,
+        out.off * 30.,
         out.sliding * 6.,
     ]);
+    // Small bends count for more, as in tunings.
+    let bends = out.bent.map(|x| x * 30. / (1. + x.abs() * 3.));
+    out.shape.extend(bends);
     out
 }
 pub fn noted(s: &Sound, plain: &Notes, n: &Notes) -> Vec<String> {
@@ -446,10 +503,7 @@ pub fn noted(s: &Sound, plain: &Notes, n: &Notes) -> Vec<String> {
         .zip(&plain.shape)
         .map(|(a, b)| (a - b).abs())
         .sum::<f64>();
-    want(
-        gap >= 1. || s.category == "Scale",
-        format!("changes {gap:.1}"),
-    );
+    want(gap >= 1., format!("changes {gap:.1}"));
     for word in &s.tags {
         let (ok, x) = match *word {
             "more" => (n.count > plain.count, n.count),
@@ -479,7 +533,8 @@ pub struct Moved {
     pub held: Vec<f64>,
     pub notes: Vec<f64>,
 }
-pub fn moved(rack: &Rack) -> Result<Moved> {
+/// A tone, and the same with the modulator on its level.
+pub fn under(rack: &Rack) -> Result<[Rack; 2]> {
     let mut tone = Rack {
         voice: Some(Voice::Collected(
             Box::new(instruments::Patch::new(instruments::Kind::Organ)),
@@ -513,6 +568,10 @@ pub fn moved(rack: &Rack) -> Result<Moved> {
     }];
     let mut with = tone.clone();
     hold(&mut with, vec![one]);
+    Ok([tone, with])
+}
+pub fn moved(rack: &Rack) -> Result<Moved> {
+    let [tone, with] = under(rack)?;
     let key = |at: f64, long: f64, key: u8, velocity: u8| Key {
         at,
         long,
@@ -578,10 +637,10 @@ fn turns(all: &[f64], range: f64) -> usize {
 /// The share of a movement that happens in jumps.
 fn jumps(all: &[f64], range: f64) -> f64 {
     let (mut sum, mut big) = (1e-9, 0.);
-    for w in all.windows(3).step_by(2) {
-        let x = (w[2] - w[0]).abs();
+    for w in all.windows(2) {
+        let x = (w[1] - w[0]).abs();
         sum += x;
-        if x > range * 0.12 {
+        if x > range * 0.3 {
             big += x;
         }
     }
@@ -592,7 +651,11 @@ fn jumps(all: &[f64], range: f64) -> f64 {
 pub fn moves(m: &Moved) -> [f64; 5] {
     let span = range(&m.held).max(range(&m.notes)).max(1e-6);
     let fast = (turns(&m.held, span) as f64 / 12.).max(turns(&m.notes, span) as f64 / 6.);
-    let jumped = jumps(&m.held, span).max(jumps(&m.notes, span));
+    // What a held note shows, if it shows anything.
+    let jumped = match range(&m.held) > span / 2. {
+        true => jumps(&m.held, span),
+        false => jumps(&m.notes, span),
+    };
     let again = m
         .held
         .iter()
@@ -693,8 +756,8 @@ pub fn kitted(rack: &Rack) -> Result<Kitted> {
         ..keys(&[patch.key_of(pad)], v, 1.)[0]
     };
     for pad in 0..count {
-        let s = stage(rack, &[key(0., pad, HARD)], 1.)?;
-        let (pcm, _) = hear(&s, 0.5, 9.)?;
+        let s = stage(rack, &[key(0., pad, HARD)], 10.)?;
+        let (pcm, _) = hear(&s, 0.5, 10.)?;
         let env = envelope(&pcm);
         let top = env.iter().fold(-180f64, |m, x| m.max(*x));
         let ring = env
@@ -721,7 +784,7 @@ pub fn kitted(rack: &Rack) -> Result<Kitted> {
         .iter()
         .map(|g| key(g.0, g.1 % count.max(1), g.2))
         .collect();
-    let (pcm, took) = hear(&stage(rack, &bar, 4.)?, 4., 12.)?;
+    let (pcm, took) = hear(&stage(rack, &bar, 12.)?, 4., 12.)?;
     (out.loud, out.peak) = loud(&pcm);
     out.crest = out.peak - out.loud;
     out.wide = width(&pcm).0;

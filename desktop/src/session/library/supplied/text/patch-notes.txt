@@ -1,0 +1,143 @@
+# Patches that are note effects: notes go in and other notes come out.
+== Arpeggio
+Lowest and highest in turns | clean light more | Jumps between the two ends of what you hold
+  say Keys held knows the lowest and the highest key. A flip-flop that turns over with every sixteenth chooses between them, so the chord is played from its edges.
+  clk: Clock Length 0.25, Width 0.6
+  both: And
+  ff: FlipFlop
+  pick: Lerp
+  out1: NoteOut "Notes" Keys Fixed
+  velo: Constant Value 0.75
+  clk.Gate > both.A; held.Any > both.B; both > ff.Trigger; held.Lowest > pick.A; held.Highest > pick.B; ff.Gate > pick.At; both > out1.Gate; pick > out1.Pitch; velo > out1.Velocity
+Staircase in the key | bright round more higher | Counts up through the scale from the key that you hold
+  say The counter says which step it is, and Scale steps turns that into a pitch of the scale. The held key is where the stairs begin.
+  clk: Clock Length 0.5, Width 0.7
+  both: And
+  cnt: Counter Length 7
+  sc: ScaleSteps Scale Major, Reads Steps
+  add: PitchSum
+  out1: NoteOut "Notes" Keys Fixed
+  velo: Constant Value 0.7
+  clk.Gate > both.A; held.Any > both.B; both > cnt.Clock; cnt.Count > sc.In; held.Lowest > add.In 1; sc.Pitch > add.In 2; both > out1.Gate; add > out1.Pitch; velo > out1.Velocity
+Spread over the bar | dry odd more | Seven strokes in sixteen steps, on the keys that are down
+  say Spread hits lays seven strokes over sixteen steps as evenly as possible. Every note that is held is struck again with each of them.
+  time: SharedPhase Counts Bars
+  sp: Spread "Strokes" Hits 7
+  both: And
+  time.Phase > sp; sp.Gate > both.A; note.Gate > both.B; both > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity
+Sleepwalker | loose soft more uneven | A random walk over the keys that are held
+  say A slow drift moves up and down over two octaves, and the note picker lets only held keys out. Where the drift goes slowly, notes repeat, and where it turns, they run.
+  clk: Clock Length 0.25
+  both: And
+  walk: Drift Rate 0.8, Smooth 1
+  add: Add
+  np: NotePick Notes Held keys
+  loud: Dice Low 0.35, High 0.95
+  out1: NoteOut "Notes" Keys Fixed
+  clk.Gate > both.A; held.Any > both.B; held.Lowest > add.A; walk > add.B 1; add > np; both > loud.Trigger; both > out1.Gate; np.Pitch > out1.Pitch; loud > out1.Velocity
+== Chord
+Fifth that comes late | open warm more | A second voice that waits for an eighth note
+  say The note passes, and Gate delay gives it a companion a fifth above that starts later and ends later. Two note outs are two players.
+  wait: GateDelay "Later" Open after 250, Close after 250
+  up: Transpose Semitones 7
+  second: NoteOut "Second"
+  note.Gate > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity; note.Gate > wait > second.Gate; note.Pitch > up > second.Pitch; note.Velocity > second.Velocity 0.7
+Hard hands bring octaves | hard full more | Strike harder and the octave below joins in
+  say A comparison looks at the velocity. Above two thirds it lets the gate through to a second player, an octave lower. Soft playing stays single.
+  loud: Relation B 0.66
+  both: And
+  down: Transpose Semitones -12
+  low: NoteOut "Below"
+  note.Gate > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity; note.Velocity > loud.A; loud > both.A; note.Gate > both.B; both > low.Gate; note.Pitch > down > low.Pitch; note.Velocity > low.Velocity
+Mirror in the middle | strange clean more | Every note has a twin on the other side of middle C
+  say Pitch counts in octaves from middle C, so turning its sign over mirrors the keyboard. What goes up on one side goes down on the other.
+  neg: Negate
+  twin: NoteOut "Mirror" Keys Fixed
+  note.Gate > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity; note.Gate > twin.Gate; note.Pitch > neg > twin.Pitch; note.Velocity > twin.Velocity 0.8
+== Rhythm
+Every third one is louder | dry hard more uneven | Repeats with an accent that counts to three
+  say The gate repeats in sixteenths. Take turns sends each repeat to another exit, and the first of the three adds to the velocity.
+  rep: GateRepeat Clock Tempo, Length 0.25, Width 0.5
+  tn: Turns Outputs 3
+  sum: Merge
+  note.Gate > rep > play.Gate; rep.Gate > tn.Trigger; note.Velocity > sum.In 1 0.55; tn.Gate 1 > sum.In 2 0.4; sum > play.Velocity; note.Pitch > play.Pitch
+Faster as you press | wild light more | The repeats speed up within each note
+  say The rate of the repeats has an envelope of its own. It starts slowly with each key and is sixteen times as fast two seconds later.
+  rep: GateRepeat Rate 3, Width 0.5
+  rise: Ar "Hurry" Attack 1500, Release 10
+  note.Gate > rise; note.Gate > rep > play.Gate; rise > rep.Rate 3; note.Pitch > play.Pitch; note.Velocity > play.Velocity
+Notes that answer the bar | cold clean fewer | Only what is played on the beat gets through
+  say A narrow gate stands open around each beat. A note that begins outside of it is not heard, however long it is held.
+  bt: BeatPhase
+  shift: PhaseShift Shift 0.2
+  open: Relation Is Below, B 0.4
+  lat: Latch
+  both: And
+  nt: Not
+  note.Gate > both.A; bt.Phase > shift > open.A; open > both.B; both > lat.Set; note.Gate > nt > lat.Reset; lat > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity
+Two speeds of one key | odd clean more | Triplets below and sixteenths above
+  say One key is repeated by two clocks. The upper player is an octave higher and goes four to the beat, the lower one three.
+  r3: GateRepeat "Three" Clock Tempo, Length 0.3333, Width 0.5
+  r4: GateRepeat "Four" Clock Tempo, Length 0.25, Width 0.4
+  up: Transpose Semitones 12
+  high: NoteOut "Above"
+  note.Gate > r3 > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity; note.Gate > r4 > high.Gate; note.Pitch > up > high.Pitch; note.Velocity > high.Velocity 0.7
+== Feel
+Softer and softer | soft warm softer | Repeated playing tires the hand
+  say Every note adds to a level that sinks again slowly. The higher it stands, the softer the next note gets. Pause for a moment and the strength is back.
+  hit2: Trigger Length 20
+  tired: Slope Rise 200, Fall 3000
+  sub: MapRange From low 0, From high 0.4, To low 1, To high 0.45, Limit On
+  by: Multiply
+  note.Gate > hit2 > tired > sub > by.A; note.Velocity > by.B; by > play.Velocity; note.Gate > play.Gate; note.Pitch > play.Pitch
+Longer when low | warm round longer | Low notes ring on, high ones stop at once
+  say The key decides how long the gate stays open after you let go. Low keys hold for most of a second, as if a pedal were down for the left hand alone.
+  tail: GateDelay Open after 0.02, Close after 600
+  low: Relation Is Below, B 0
+  both: And
+  any: Or
+  note.Gate > tail > both.A; note.Pitch > low.A; low > both.B; both > any.A; note.Gate > any.B; any > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity
+Brightness by the beat | clean bright | Notes pass, and their timbre swings with the song
+  say The notes are left alone. A wave of two beats goes to the timbre of each, which instruments with expression turn into colour.
+  w: Lfo Clock Tempo, Length 2
+  note.Gate > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity; w > play.Timbre 0.9; w > play.Pressure 0.4
+== Creative
+Echo that climbs the scale | bright light more higher | Three answers, each two steps of the scale higher
+  say Each delay opens a player of its own. The pitches go through the scale after they have been moved, so that every answer fits.
+  d1: GateDelay Open after 375, Close after 375
+  d2: GateDelay Open after 750, Close after 750
+  s1: Scale Scale Minor
+  s2: Scale Scale Minor
+  p1: NoteOut "First answer" Keys Fixed
+  p2: NoteOut "Second answer" Keys Fixed
+  note.Gate > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity; note.Gate > d1 > p1.Gate; note.Gate > d2 > p2.Gate
+  note.Velocity > p1.Velocity 0.7; note.Velocity > p2.Velocity 0.5; note.Pitch > up > s1 > p1.Pitch; note.Pitch > upp > s2 > p2.Pitch
+  up: Transpose Semitones 3
+  upp: Transpose Semitones 7
+Second opinion | strange loose more uneven | Half of the notes are doubted and played again elsewhere
+  say Chance sends a note one way or the other. One way it is played as it is, the other way it is moved by a random step of the scale.
+  ch: Chance Chance 0.5
+  d: Dice Low -1, High 1, Sides 15
+  add: Add
+  sc: Scale Scale Minor penta
+  other: NoteOut "Other" Keys Fixed
+  note.Gate > ch.Gate > play.Gate; ch.Else > other.Gate; note.Gate > d.Trigger; note.Pitch > add.A; d > add.B; add > sc > other.Pitch; note.Velocity > other.Velocity 0.8; note.Pitch > play.Pitch; note.Velocity > play.Velocity
+Melody from one finger | bright round more | A single key is enough for a tune of eight notes
+  say Hold a key, and eight pitch steps are played from it in the time of the song, with a gate row of their own. Draw another tune into the steps.
+  time: SharedPhase Counts Bars
+  line: PitchSteps "Tune" Length 8, Step 0.5 ! 0 3 7 5 10 7 3 -2
+  row: GateSteps "Rhythm" Length 8, Step 0.5, Width 0.7 ! 1 1 0 1 1 1 0 1
+  both: And
+  add: PitchSum
+  time.Phase > line; time.Phase > row; row.Gate > both.A; note.Gate > both.B; note.Pitch > add.In 1; line > add.In 2; both > play.Gate; add > play.Pitch; note.Velocity > play.Velocity
+Trill on demand | bright fast more | Hard notes shake between two keys, soft ones stand still
+  say The repeater runs under every note. Only where the velocity is high does a flip-flop move the pitch by a whole step each time.
+  rep: GateRepeat Rate 11, Width 0.7
+  ff: FlipFlop
+  hard: Relation B 0.72
+  on: And
+  sum: PitchSum In 1 12, In 2 2
+  gatev: Or
+  note.Gate > rep; rep.Gate > ff.Trigger; note.Velocity > hard.A; ff.Gate > on.A; hard > on.B; note.Pitch > sum.In 1; on > sum.In 2; sum > play.Pitch; rep.Gate > gatev.A; note.Gate > both2.A; hard > nt > both2.B; both2 > gatev.B; gatev > play.Gate; note.Velocity > play.Velocity
+  nt: Not
+  both2: And

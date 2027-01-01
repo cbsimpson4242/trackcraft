@@ -39,7 +39,7 @@ Ferris wheel | nasal wide song | Trembles and turns over the fairground
   level -17.4
 Big stone church | cold hard film | All the large pipes at once
   low.bar16 8, low.bar5 3, low.bar8 8, low.bar4 8, low.bar2_2 3, high.bar2 7, high.bar1 6, percussion.click 0, percussion.click_off 0, keys.attack 90, keys.release 900, speaker.speed 0, out.drive 0
-  knobs low.bar16 Sixteen, low.bar5 Five, keys.release Release, keys.attack Attack, speaker.chorus Chorus, high.bar1_3 Third, high.bar1_1 High quint, out.drive Drive
+  knobs low.bar16 Sixteen, keys.release Release, keys.attack Attack, speaker.chorus Chorus, high.bar1_3 Third, high.bar1_1 High quint, out.drive Drive
   level -17.4
 Soap opera | soft nasal song | Trembling hands over a quiet registration
   low.bar16 2, low.bar8 7, low.bar4 3, low.bar2_2 4, speaker.speed 2, speaker.vibrato 60, speaker.vibrato_rate 7.2, speaker.chorus 50, keys.attack 15
@@ -175,7 +175,7 @@ Struck second | clean round arpeggio | Only the struck harmonic, the bars almost
 Struck third | wooden clean arpeggio | A short knock on the fifth above the octave
   low.bar16 0, low.bar5 0, low.bar8 0, low.bar4 0, percussion.on 2, percussion.decay 180, speaker.speed 0, percussion.click 60, out.drive 30
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, low.bar2_2 Quint, out.drive Drive
-  level -1.5
+  level -3
 == Bell
 * percussion.level 100, keys.attack 0
 Altar bells | clean thin film | Top bars, struck and left to fade

@@ -139,7 +139,7 @@ Reed chest | nasal warm song | Reeds in a box, pumped with the foot
 Last evening organ | rough warm song | An organ amplifier on its last evening
   osc.type 6, wave.table 4, wave.position 60, filter.type 3, tone.warmth 80, filter.drive 20, filter.cutoff 2200, sub.level 30, more.type 1, more.saws 3, more.detune 8
   knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, sub.level Pedal, more.detune Second, filter.drive Drive, noise.level Wind, amp_env.release Release
-  level -29.7
+  level -29.8
 == Bell
 * env amp_env 0 4000 0 2400, amp_env.hold 0, env filter_env 0 1500 0 1200, filter_env.hold 0, filter.track 80, filter.cutoff 6000, filter.envelope 1, filter.resonance 0
 * wheel filter.cutoff 0.12, amp_env.decay -0.2
@@ -152,6 +152,7 @@ Cupboard bell | clean metallic song | The bell that called the kitchen
 Ring around | metallic rough film | Two tones multiplied until neither is left
   osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 1, cross.offset 8.4, levels.a_level 30, levels.b_level 35, levels.times 60, env amp_env 0 4500 0 2600
   mod Pressure | | cross.bend 0.06
+  knobs filter.cutoff Cutoff, filter.envelope Strike, cross.offset Alloy, cross.bend Metal, osc.tune Tune, levels.b_level Second, amp_env.decay Decay, amp_env.release Release
   level -19.1
 Snow globe | glassy soft arpeggio | Shake it and it starts again
   osc.type 6, wave.table 5, wave.position 40, osc.tune 12, osc.level 35, more.type 2, cross.a_shape 0, cross.b_shape 0, cross.offset 31, cross.bend 0.1, levels.a_level 40, levels.b_level 0, env amp_env 0 1700 0 1100
@@ -204,7 +205,7 @@ Cellos in fog | round warm film | Low strings, far off
 Marching bows | hard rough film | Down, down, down, up
   osc.type 2, more.type 1, more.saws 5, more.detune 10, more.spread 70, filter.type 3, filter.drive 9, filter.cutoff 1100, filter.envelope 1.8, env filter_env 8 220 30 90, env amp_env 30 400 65 120, noise.level 5
   knobs filter.cutoff Cutoff, filter.envelope Swell, more.detune Players, osc.tune Tune, noise.level Hair, sub.level Depth, amp_env.attack Bow, amp_env.release Release
-  level -20.6
+  level -22.1
 == Brass
 * env filter_env 50 500 60 150, env amp_env 18 600 88 150, filter_env.hold 0, amp_env.hold 0, filter.envelope 2, filter.resonance 5
 * wheel filter.cutoff 0.15, filter.drive 0.15
@@ -254,7 +255,7 @@ Hooded figures | round deep film | Walk slowly and hum
 Paper choir | breathy thin film | More breath than voice
   more.saws 3, noise.colour 1, noise.level 30, filter.cutoff 1300, filter.resonance 65, env amp_env 420 900 92 1300
   knobs filter.cutoff Vowel, tone.bright Bright, filter.envelope Mouth, osc.tune Tune, noise.level Breath, amp_env.attack Attack, amp_env.release Release, filter.drive Drive
-  level -18
+  level -16
 == Percussion
 * voice.mode 1, env filter_env 0 60 0 60, env amp_env 0 220 0 120, filter_env.hold 0, amp_env.hold 0, filter.track 50, filter.envelope 2
 * wheel filter.cutoff 0.18, noise.level 0.3
@@ -283,7 +284,8 @@ Swarm takes off | wide rough transition | Nine saws climb out of the ground
   osc.level 70, more.type 1, more.saws 9, more.detune 70, more.spread 95, filter.type 1, filter.cutoff 200, filter.envelope 5, env filter_env 2800 500 100 400, env amp_env 900 500 100 400
   mod Pressure | | sub.level 0.06
   mod Timbre | | noise.level 0.06
-  level 12
+  knobs 
+  level -11.5
 Ringing off | metallic strange transition | A line that was cut in the middle
   osc.level 80, more.type 2, cross.a_shape 2, cross.b_shape 2, cross.offset 15.3, levels.a_level 0, levels.b_level 0, levels.times 90, cross.bend 0.5, filter.type 0, tone.pass 1, filter.cutoff 1500, filter.envelope 2, env filter_env 600 600 0 300, filter_form.repeat 1
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Sweep, filter_env.attack Time, filter_env.decay Fall, noise.level Noise, osc.tune Tune, amp_env.release Release
@@ -314,7 +316,8 @@ Low tide | breathy soft film | Water far out, and something in it that hums
 Hive | rough wide film | Nine saws that were never friends
   osc.level 70, more.type 1, more.saws 9, more.detune 90, more.spread 100, filter.type 5, filter.cutoff 1100, filter.drive 9
   mod Pressure | | sub.level 0.06
-  level 12
+  knobs 
+  level -28.5
 Magnet room | metallic cold film | Everything in here is a little charged
   osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 1, cross.offset -5.6, levels.a_level 10, levels.b_level 0, levels.times 80, unison.voices 2, unison.detune 9, unison.spread 90, filter.cutoff 1800
   mod Pressure | | sub.level 0.13

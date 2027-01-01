@@ -2,7 +2,7 @@
 //! Letting a result be heard before it is chosen. The project is not touched:
 //! what sounds is a small session that a thread makes for it. It leaves the
 //! program through the port in `audio/preview.rs` and nowhere else.
-use super::*;
+use super::{phrases::Phrase, *};
 use crate::studio::midi::instrument::waves;
 use crate::audio::wavetable::Own;
 use crate::audio::{
@@ -34,7 +34,9 @@ pub struct Hearing {
     /// It sounds in the output of the song.
     in_song: bool,
     name: String,
-    phase: Phase,
+    pub(super) phase: Phase,
+    /// All results are heard in turn, see `parade.rs`.
+    pub(super) parade: Option<parade::Parade>,
     since: Option<Instant>,
     /// Tests have no output, and look at what would be heard.
     #[cfg(test)]
@@ -93,7 +95,7 @@ impl Stage {
         Ok(Some((s, len.min(most))))
     }
     /// A few notes for whatever has none.
-    fn phrase(&self, rack: Rack, bass: bool) -> Result<(Session, u64)> {
+    fn phrase(&self, rack: Rack, how: Phrase) -> Result<(Session, u64)> {
         let mut s = self.bare();
         let mut sound = TrackSound::with("Preview", rack);
         sound.keys = true;
@@ -105,16 +107,16 @@ impl Stage {
         s.put_track(&sound, top)?;
         let t = &mut s.tracks[0];
         let seq = t.sequence()?;
-        let note = |step: u32, key: u8, len: u32, velocity: u8| Note {
-            tick: step * STEP,
-            key,
-            len: len * STEP,
-            velocity,
-            expression: Default::default(),
-            ops: Default::default(),
-        };
         let notes: Vec<Note> = match seq.percussive() {
             true => {
+                let note = |step: u32, key: u8, len: u32, velocity: u8| Note {
+                    tick: step * STEP,
+                    key,
+                    len: len * STEP,
+                    velocity,
+                    expression: Default::default(),
+                    ops: Default::default(),
+                };
                 let first = base(&seq);
                 let beat = [
                     (0, 0),
@@ -139,25 +141,7 @@ impl Stage {
                 all.map(|(step, pad)| note(step, first + pad, 1, 100))
                     .collect()
             }
-            false => {
-                let low = if bass { 36 } else { 60 };
-                let line = [
-                    (0, 0),
-                    (2, 3),
-                    (4, 7),
-                    (6, 12),
-                    (8, 10),
-                    (10, 7),
-                    (12, 3),
-                    (14, 7),
-                ];
-                let line = line
-                    .into_iter()
-                    .map(|(step, up)| note(step, low + up, 2, 92));
-                let chord = if bass { vec![0] } else { vec![0, 3, 7, 12] };
-                let chord = chord.into_iter().map(|up| note(16, low + up, 12, 86));
-                line.chain(chord).collect()
-            }
+            false => how.notes(),
         };
         let len = session::Sequence::new(seq.bpm, 2).frames();
         let clip = s.tracks[0].append_notes(notes, len)?;
@@ -198,9 +182,38 @@ impl Stage {
         auto::store(&mut s, Owner::Track(0), &place, way)?;
         Ok(Self::show(s, self.at, len + TAIL / 4))
     }
+    /// A modulator moves the cutoff of a filter over a plain sound that is rich
+    /// enough to tell.
+    fn moved(&self, rack: &Rack) -> Result<Show> {
+        let list = &rack.modulation.list;
+        let mut one = list.first().context("No modulator")?.clone();
+        let mut heard = rack.clone();
+        let mut tone = instruments::Patch::new(instruments::Kind::Polysynth);
+        tone.set("filter.cutoff", 20_000.);
+        heard.voice = Some(Voice::Collected(Box::new(tone), vec![]));
+        heard.sound.enabled = true;
+        heard.sound.insert(None, sound::Module::new(sound::Kind::Filter))?;
+        let to = auto::Param::Module {
+            module: heard.sound.modules[0].id,
+            kind: sound::Kind::Filter,
+            param: 0,
+        };
+        one.routes = vec![modulation::Route {
+            id: 1,
+            to,
+            amount: 0.5,
+            on: true,
+            output: 0,
+            label: String::new(),
+            around: false,
+        }];
+        heard.modulation.list = vec![one];
+        let (s, len) = self.phrase(heard, Phrase::Line)?;
+        Ok(Self::show(s, self.at, len + TAIL / 4))
+    }
     /// The same strike four times, louder and softer.
     fn strikes(&self, rack: Rack) -> Result<(Session, u64)> {
-        let (mut s, _) = self.phrase(rack, false)?;
+        let (mut s, _) = self.phrase(rack, Phrase::Line)?;
         let t = &mut s.tracks[0];
         let seq = t.sequence()?;
         let len = session::Sequence::new(seq.bpm, 2).frames();
@@ -230,7 +243,7 @@ impl Stage {
         shown(s, from, frames)
     }
     /// Devices as they would sound on the chosen track, or with a few notes.
-    fn devices(&self, kind: Kind, rack: &Rack, bass: bool) -> Result<Show> {
+    fn devices(&self, kind: Kind, rack: &Rack, how: Phrase) -> Result<Show> {
         let plays = rack.voice.is_some()
             || rack.rigged().is_some()
             || rack.plugin.as_ref().is_some_and(|p| p.0.instrument());
@@ -262,7 +275,7 @@ impl Stage {
                 s.put_rack(Owner::Track(0), rack, put)?;
                 (s, len)
             }
-            None => self.phrase(rack.clone(), bass)?,
+            None => self.phrase(rack.clone(), how)?,
         };
         Ok(Self::show(s, self.at, len + TAIL))
     }
@@ -272,7 +285,7 @@ impl Stage {
     }
     /// Read a result and make something to hear of it.
     pub(in crate::studio) fn make(&self, item: &Item) -> Result<Show> {
-        let bass = item.about.category == "Bass";
+        let how = Phrase::of(&item.about.category);
         let content = match &item.origin {
             Origin::Factory(thing) => thing.content()?,
             Origin::Offered(..) => anyhow::bail!("Its plug-in has to play this. Enter loads it"),
@@ -302,14 +315,14 @@ impl Stage {
         match content {
             Content::Rack(kind, rack) => {
                 if kind == Kind::Modulator {
-                    anyhow::bail!("A modulator is heard once it moves something. Enter adds it");
+                    return self.moved(&rack);
                 }
-                self.devices(kind, &rack, bass)
+                self.devices(kind, &rack, how)
             }
             Content::Track(t) => {
                 let mut rack = t.rack.clone();
                 rack.modulation = Default::default();
-                self.devices(Kind::Chain, &rack, bass)
+                self.devices(Kind::Chain, &rack, how)
             }
             Content::Whole(w) => inside::played(w.piece),
             Content::Clip(c) => {
@@ -327,7 +340,7 @@ impl Stage {
                     None => {
                         let kit = Thing::Instrument(instruments::Kind::Drums, Some(0)).content()?;
                         let kit = kit.rack().context("No drum kit")?.clone();
-                        self.phrase(kit, false)?.0
+                        self.phrase(kit, Phrase::Line)?.0
                     }
                 };
                 let clip = s.pattern_clip(&p, 0, "Preview")?;
@@ -399,7 +412,7 @@ impl Studio {
             let own = if bus { None } else { stage.own()? };
             let (s, len) = match own {
                 Some(own) => own,
-                None => stage.phrase(rack, false)?,
+                None => stage.phrase(rack, Phrase::Line)?,
             };
             Ok(Stage::show(s, stage.at, len + TAIL))
         })
@@ -473,6 +486,7 @@ impl Studio {
         }
     }
     pub(in crate::studio) fn hear_stop(&mut self) {
+        self.browser.hear.parade = None;
         if let Some(b) = self.booth() {
             b.stop();
         }

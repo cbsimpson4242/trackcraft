@@ -27,6 +27,7 @@ use preset::{content::Content, rack::Rack};
 use std::sync::OnceLock;
 
 mod kit;
+mod patch;
 mod rows;
 mod tone;
 pub use tone::sounding;
@@ -42,6 +43,14 @@ pub enum Sort {
     /// Note effects, one or several.
     Notes,
     Modulator(modulation::Kind),
+    Patch(Role),
+}
+/// What a patch is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Instrument,
+    Effect,
+    Notes,
 }
 /// One sound.
 #[derive(Clone, Debug)]
@@ -74,6 +83,9 @@ const TEXTS: &[(Sort, &str, &str)] = {
         (Sort::Row, "chains", include_str!("supplied/text/chains.txt")),
         (Sort::Notes, "notes", include_str!("supplied/text/notes.txt")),
         (Sort::Modulator(modulation::Kind::Macro), "modulators", include_str!("supplied/text/modulators.txt")),
+        (Sort::Patch(Role::Instrument), "patches", include_str!("supplied/text/patches.txt")),
+        (Sort::Patch(Role::Effect), "patch-effects", include_str!("supplied/text/patch-effects.txt")),
+        (Sort::Patch(Role::Notes), "patch-notes", include_str!("supplied/text/patch-notes.txt")),
     ]
 };
 /// The text itself, or for whoever tunes sounds the file as it is now.
@@ -151,6 +163,20 @@ pub fn of(sort: Sort) -> impl Iterator<Item = (usize, &'static Sound)> {
     all().iter().enumerate().filter(move |(_, s)| s.sort == sort)
 }
 impl Sound {
+    /// What it is for the library.
+    pub fn kind(&self) -> preset::Kind {
+        use preset::Kind as K;
+        match self.sort {
+            Sort::Instrument(_) => K::Instrument,
+            Sort::Kit => K::Kit,
+            Sort::Effect(_) => K::Device,
+            Sort::Row => K::Chain,
+            Sort::Notes if self.lines.len() > 1 => K::Chain,
+            Sort::Notes | Sort::Patch(Role::Notes) => K::Notes,
+            Sort::Modulator(_) => K::Modulator,
+            Sort::Patch(_) => K::Patch,
+        }
+    }
     /// Ready to be put into a project.
     pub fn content(&self) -> Result<Content> {
         let made = match self.sort {
@@ -160,6 +186,8 @@ impl Sound {
             Sort::Row => rows::row(self),
             Sort::Notes => rows::notes(self),
             Sort::Modulator(kind) => rows::mover(self, kind),
+            Sort::Patch(Role::Notes) => patch::notes(self),
+            Sort::Patch(_) => patch::sound(self),
         };
         made.with_context(|| format!("The sound {} cannot be read", self.name))
     }
@@ -177,25 +205,36 @@ fn headed(text: &str) -> Result<(&str, &str)> {
 fn number(text: &str) -> Result<f32> {
     text.parse().with_context(|| format!("{text} is no number"))
 }
+/// A setting as it is written down: its name, its ends and the names of its
+/// choices.
+type Told = (&'static str, (f32, f32), &'static [&'static str]);
 /// A setting by its name, which can have several words, and its value: a number
 /// or the name of a choice.
 fn setting(specs: &[sound::Spec], text: &str) -> Result<(usize, f32)> {
-    let named = |s: &sound::Spec| {
-        let rest = text.strip_prefix(s.name)?;
-        rest.starts_with(' ').then(|| (s.name.len(), rest.trim()))
+    let told = |s: &sound::Spec| {
+        let names = match s.unit {
+            sound::Unit::Choice(names) => names,
+            _ => &[],
+        };
+        (s.name, (s.min, s.max), names)
     };
-    let found = specs.iter().enumerate().filter_map(|(i, s)| Some((i, named(s)?)));
-    let found = found.max_by_key(|f| f.1 .0);
-    let (i, (_, value)) = found.with_context(|| format!("nothing is called {text}"))?;
-    let s = &specs[i];
-    let value = match s.unit {
-        sound::Unit::Choice(names) => match names.iter().position(|n| *n == value) {
-            Some(n) => n as f32,
-            None => number(value)?,
-        },
-        _ => number(value)?,
+    chosen(specs.iter().map(told), text)
+}
+fn chosen(specs: impl Iterator<Item = Told>, text: &str) -> Result<(usize, f32)> {
+    let named = |name: &str| {
+        let rest = text.strip_prefix(name)?;
+        rest.starts_with(' ').then(|| rest.trim())
     };
-    ensure!((s.min..=s.max).contains(&value), "{text} is out of range");
+    let found = specs.enumerate();
+    let found = found.filter_map(|(i, s)| Some((i, s, named(s.0)?)));
+    let found = found.max_by_key(|f| f.1 .0.len());
+    let (i, (_, (min, max), names), word) =
+        found.with_context(|| format!("nothing is called {text}"))?;
+    let value = match names.iter().position(|n| *n == word) {
+        Some(n) => n as f32,
+        None => number(word)?,
+    };
+    ensure!((min..=max).contains(&value), "{text} is out of range");
     Ok((i, value))
 }
 /// A modulator from `Kind | settings | where to`, which `route` reads.
@@ -238,6 +277,8 @@ fn hold(rack: &mut Rack, all: Vec<modulation::Modulator>) {
 
 #[cfg(test)]
 mod aims;
+#[cfg(test)]
+pub(crate) mod kept;
 #[cfg(test)]
 mod measure;
 #[cfg(test)]

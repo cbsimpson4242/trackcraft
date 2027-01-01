@@ -21,21 +21,21 @@ Plateau | once | Stays up for a third of a second before it falls | Attack 2, Ho
 Two-step fall | once slow | High, held, and then slowly to half | Attack 5, Hold 200, Decay 1200, Sustain 0.5, Release 600
 == Stages
 Three knocks | once | Up three times, each time lower | Stages 6, 1 Time 5, 1 Level 1, 2 Time 120, 2 Level 0, 3 Time 5, 3 Level 0.7, 4 Time 120, 4 Level 0, 5 Time 5, 5 Level 0.4, 6 Time 200, 6 Level 0
-Round and round while you hold | fast | A loop of three uneven stages | Stages 4, Loop While held, Loop from 1, Loop to 3, 1 Time 120, 1 Level 1, 2 Time 80, 2 Level 0.3, 3 Time 200, 3 Level 0.8, 4 Time 100, 4 Level 0
+Round while you hold | fast | A loop of three uneven stages | Stages 4, Loop While held, Loop from 1, Loop to 3, 1 Time 120, 1 Level 1, 2 Time 80, 2 Level 0.3, 3 Time 200, 3 Level 0.8, 4 Time 100, 4 Level 0
 == Steps
 Two against three | fast stepped | High, high, low, over and over | Steps 3, Length 1/8, Step 1 1, Step 2 0.8, Step 3 0
 Stairs up | stepped | Eight even steps in a bar | Steps 8, Length 1/8, Step 1 0, Step 2 0.14, Step 3 0.28, Step 4 0.43, Step 5 0.57, Step 6 0.71, Step 7 0.86, Step 8 1
 Off beats only | fast stepped | Silent on the beat and open between | Steps 4, Length 1/16, Step 1 0, Step 2 0.4, Step 3 1, Step 4 0.4, Range Unipolar
 Acid pattern | fast stepped | Sixteen steps with a few sharp peaks | Steps 16, Length 1/16, Step 1 0.9, Step 2 0.2, Step 3 0.3, Step 4 1, Step 5 0.1, Step 6 0.2, Step 7 0.8, Step 8 0.1, Step 9 0.5, Step 10 0.2, Step 11 1, Step 12 0.3, Step 13 0.1, Step 14 0.7, Step 15 0.2, Step 16 0.4, Range Unipolar
 Sliding stones | smooth | The same idea with soft ways between the steps | Steps 5, Length 1/4, Glide 0.9, Step 1 0.1, Step 2 0.8, Step 3 0.4, Step 4 1, Step 5 0.3
-Seven to the bar and a bit | fast stepped | Seven steps that drift across the bar line | Steps 7, Length 1/16, Step 1 1, Step 2 0, Step 3 0.6, Step 4 0, Step 5 0.3, Step 6 0.8, Step 7 0
+Seven to the bar | fast stepped | Seven steps that drift across the bar line | Steps 7, Length 1/16, Step 1 1, Step 2 0, Step 3 0.6, Step 4 0, Step 5 0.3, Step 6 0.8, Step 7 0
 == Random
 Weather | slow smooth random | New each bar, and never sudden | Clock Beats, Length 1 bar, Smooth 1, Seed 3
 Sparks | fast stepped random | A new value on every thirty-second | Clock Beats, Length 1/32, Seed 9
 Another colour each time | stepped random | One throw for each half note | Clock Beats, Length 1/2, Seed 14
 == Drawn
 Heartbeat | fast | Two beats close together and a pause | Points 7, Clock Beats, Length 1/2, Range Unipolar, 1 Place 0, 1 Level 0, 2 Place 0.05, 2 Level 1, 3 Place 0.15, 3 Level 0.1, 4 Place 0.25, 4 Level 0.1, 5 Place 0.3, 5 Level 0.7, 6 Place 0.45, 6 Level 0, 7 Place 1, 7 Level 0
-Shark fin | slow | Slowly up and quickly down, once in two beats | Points 3, Clock Beats, Length 1/2, Range Unipolar, 1 Level 0, 1 Bend 0.5, 2 Place 0.8, 2 Level 1, 2 Bend -0.5, 3 Level 0
+Shark fin | slow | Slowly up and quickly down, once in a bar | Points 3, Clock Beats, Length 1 bar, Range Unipolar, 1 Level 0, 1 Bend 0.5, 2 Place 0.8, 2 Level 1, 2 Bend -0.5, 3 Level 0
 Dip on the beat | fast | Down when the kick comes and back up before the next | Points 3, Clock Beats, Length 1/4, Range Unipolar, 1 Level 0, 1 Bend -0.4, 2 Place 0.7, 2 Level 1, 3 Level 1
 Once and stay | once slow | Runs through its curve a single time | Points 3, Rate 0.4, Start With each note, Play Once, Range Unipolar, 1 Level 0, 2 Place 0.3, 2 Level 1, 3 Level 0.5
 == Path
@@ -64,9 +64,9 @@ Again each two bars | slow | Climbs for two bars and begins again | Start With t
 Soft switch | once | On with the key, with rounded edges | Rise 80, Fall 250
 Slow door | once slow | Takes its time both ways | Rise 900, Fall 1400
 == Velocity
-Only the loud ones | once | Does nothing until a key is struck hard | Curve -0.8
+Only the loud ones | once | Does nothing until a key is struck hard | Curve -0.5
 Even the soft ones | once | Close to full after the first touch | Curve 0.8
-In the middle of the touch | once | Strongest for a key that is struck neither softly nor hard | Curve 0.3
+Middle of the touch | once | Strongest for a key that is struck neither softly nor hard | Curve 0.3
 == Key
 Low to high | once | Nothing at the bottom and everything at the top | Centre 60, Span 36
 Only the top octave | once | Turns up above the middle of the keys | Value from Drawn curve, Points 3, 1 Level 0, 2 Place 0.45, 2 Level 0, 3 Place 0.55, 3 Level 1
@@ -78,5 +78,5 @@ There and back in five | stepped | Counts up and then down again | Steps 5, Valu
 Every other note | stepped | On for one and off for the next | Every 1
 Two on, two off | stepped | Changes with every second note, without a click | Every 2, Rise 15, Fall 15
 == Voice
-Fan | once | Spreads a chord evenly from one end to the other | Voices 4, Spread Both sides
+Fan | stepped | Four places from one end to the other, note after note | Counts Notes in turn, Voices 4, Spread Both sides
 Alternate | stepped | One note this way and the next one that way | Counts Notes in turn, Voices 2, Spread Halves

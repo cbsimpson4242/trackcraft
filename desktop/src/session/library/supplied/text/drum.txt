@@ -6,246 +6,325 @@
 == Percussion
 Front door kick | round hard beat | A dry kick with a clear front, good for most things
   model Sweep kick | Sweep 62, Click 45, Hold 15
+  knobs knob.b *b, knob.d *d, knob.e *e, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine
   level -18.4
 Carpet kick | soft round beat | No click at all, only the push
   model Sweep kick | Sweep 30, Sweep time 50, Click 0, Drive 5, Harmonics 0
   hit.tune -2, hit.decay 300
+  knobs knob.a *a, knob.b *b, knob.d *d, knob.e *e, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push
   level -15.6
 Warehouse kick | hard dirty club | Driven, long and made for a large system
   model Sweep kick | Sweep 75, Click 60, Drive 70, Hold 45, Harmonics 40
+  filter.cutoff 500, filter.envelope 4, filter.resonance 10, filter_env.decay 120
   hit.decay 620
-  level -14.1
+  knobs knob.d *d, knob.e *e, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.cutoff Cutoff
+  level -14.2
 Long distance kick | round deep club | Goes on for a second and a half and is a bass of its own
-  model Bridge kick | Attack 20, Tone 30, Bend 20, Drive 25
+  model Sweep kick | Sweep 30, Sweep time 60, Click 20, Hold 60, Drive 20, Harmonics 20
+  filter.cutoff 130, filter.resonance 45, filter.envelope 2.5, filter_env.decay 150, filter_env.sustain 0
   hit.decay 1500
-  level -15
+  knobs knob.d *d, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.cutoff Cutoff, filter_env.decay Bite length
+  level -20.3
 Tap kick | thin clean beat | Small enough for a beat next to an acoustic guitar
-  model Bridge kick | Attack 80, Tone 85, Bend 10
+  model FM kick | Sweep 30, Index 35, Ratio 25, Click 35, Drive 10, Index time 20
+  filter.cutoff 190, filter.resonance 45, filter.envelope 3, filter_env.decay 40, filter_env.sustain 0
   hit.tune 7, hit.decay 180
-  level -17
+  knobs knob.a *a, knob.d *d, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.cutoff Cutoff, filter.envelope Bite
+  level -12.5
 Cable kick | metallic hard club | A kick with a modulated front, closer to a machine than to a drum
   model FM kick | Sweep 65, Index 70, Ratio 60, Click 50, Drive 25
-  level -16.5
+  filter.cutoff 500, filter.envelope 4, filter.resonance 15, filter_env.decay 90
+  knobs knob.a *a, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.cutoff Cutoff
+  level -11.5
 Mud kick | rough deep beat | Folded and rumbling, for slow music
   model Fold kick | Fold 65, Rumble 80, Grit 60, Drive 40
+  filter.cutoff 450, filter.envelope 3, filter.resonance 20, filter_env.decay 200
   hit.tune -3, hit.decay 900
-  level -15.3
+  knobs knob.a *a, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push, filter.cutoff Cutoff
+  level -11.6
 Folding chair | hard rough club | A short folded kick with a bark
   model Fold kick | Sweep 80, Fold 90, Fold time 15, Rumble 5, Grit 40
+  filter.cutoff 300, filter.resonance 40, filter.envelope 2.5, filter_env.decay 50, filter_env.sustain 0
   hit.decay 220
-  level -17.3
+  knobs knob.a *a, knob.c *c, knob.d *d, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.cutoff Cutoff, filter.envelope Bite
+  level -11.7
 Dry skin snare | clean wooden beat | A snare in a small room with a blanket over the drum
   model Bridge snare | Snap 45, Snap tone 40, Snap length 25, Strike 55
   hit.decay 150
+  knobs knob.a *a, knob.c *c, knob.d *d, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.drive Push, filter.envelope Bite
   level -14.2
 Loose wires | breathy rough beat | The wires are not tight, and they answer for a while
   model Bridge snare | Snap 85, Snap tone 60, Snap length 95, Upper mode 25
   hit.decay 420
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.d *d, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.drive Push
   level -15.3
 Crack shot | hard thin beat | High, tight and loud
   model Tone snare | Snap 70, Snap tone 80, Snap length 30, Interval 70, Bend 60, Drive 30
   hit.tune 6, hit.decay 140
+  knobs knob.a *a, knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.envelope Bite
   level -14
 Fat Tuesday snare | thick warm beat | Tuned low and hit in the middle
   model Tone snare | Snap 50, Snap tone 25, Snap length 70, Interval 20, Bend 15, Drive 25
   hit.tune -5, hit.decay 330
+  knobs knob.a *a, knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.envelope Bite
   level -14.4
 Battery snare | metallic dirty club | Modulated tone and hard noise
   model FM snare | Index 75, Ratio 60, Noise 70, Drive 45, Tone 70
+  knobs knob.c *c, knob.e *e, knob.f *f, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.drive Push, filter.envelope Bite
   level -11.7
 Paper snare | thin soft beat | Hardly more than a sheet of paper
   model FM snare | Index 15, Ratio 20, Noise 60, Tone 45, Index time 10, Drive 0
   hit.tune 5, hit.decay 120
+  knobs knob.c *c, knob.d *d, knob.f *f, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.drive Push, filter.envelope Bite
   level -13.5
 Stick on the edge | wooden clean beat | A rim with a good deal of wood
   model Rimshot | Click 65, Body 70, Interval 35, Drive 10
+  knobs knob.b *b, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push, filter.envelope Bite
   level -20.1
 Side stick | wooden soft beat | The stick lies on the skin and taps the rim
   model Ring rimshot | Ring 25, Click 25, Interval 40, Tone 35
   hit.tune -5
+  knobs knob.a *a, knob.b *b, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.envelope Bite
   level -16.7
 Glass stick | glassy thin beat | A rim of glass, for very quiet beats
   model FM rimshot | Index 75, Ratio 80, Body 15, Click 50
   hit.tune 12, hit.decay 90
+  knobs knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push, filter.envelope Bite
   level -18.6
 Five people | wide warm beat | They clap nearly together
   model Burst clap | Hands 75, Spacing 65, Room 55, Width 90
   hit.decay 340
+  knobs knob.b *b, knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.drive Push
   level -5.2
 One person | dry clean beat | Claps once, close by
   model Burst clap | Hands 5, Spacing 10, Room 5, Width 5, Tone 60
   hit.decay 120
+  knobs knob.a *a, knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.envelope Bite
   level -2.3
 Stadium clap | wide hard club | The room is larger than the clap
-  model Two-band clap | Spikes 75, Bite 70, Room 95, Width 95, Drive 30
+  model Two-band clap | Spikes 75, Bite 70, Room 95, Width 80, Drive 30
   hit.decay 620
-  level -13
+  knobs knob.b *b, knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.drive Push
+  level -12.5
 Machine clap | dirty thin club | Short, sharp and not at all human
   model FM clap | Hands 20, Spacing 20, Index 85, Drive 50, Grain 85, Room 10
-  hit.decay 140
-  level -9.9
+  hit.decay 230, hit.tune 5
+  knobs knob.a *a, knob.b *b, knob.f *f, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.drive Push, filter.envelope Bite
+  level -11.8
 Closed for lunch | thin clean beat | A dry closed hat
   model Closed hat | Metal 55, Tone 70, Density 40
   hit.decay 45
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.envelope Bite
   level -9.4
 Heavy hats | metallic rough beat | Thick brass, pressed together
   model Closed hat | Metal 90, Tone 30, Density 85, Strike 70, Drive 40
   hit.tune -5, hit.decay 110
+  knobs knob.b *b, knob.c *c, knob.f *f, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push, filter.envelope Bite
   level -13.3
 Sizzle | wide thin beat | Open, bright and full of air
   model Open hat | Metal 50, Tone 80, Density 70, Width 80
   hit.decay 900
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.envelope Bite
   level -10.6
 Short breath hat | thin soft beat | Opens a little and closes again
   model Open hat | Metal 60, Tone 55, Density 35, Width 20, Strike 10
   hit.decay 190
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.envelope Bite
   level -5.7
 Tin foil | metallic thin beat | Rods instead of plates
   model Rod closed hat | Ring 80, Tone 75, Spacing 75, Strike 60
   hit.decay 90
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.f *f, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.envelope Bite
   level -3.2
 Rain on rods | wide metallic film | Long thin rods that keep sounding
   model Rod open hat | Ring 85, Tone 60, Spacing 30, Width 90, Strike 15
   hit.decay 1400
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.envelope Bite
   level -14
 Pocket hats | cold thin club | A small closed hat out of two sines
   model FM closed hat | Index 80, Ratio 70, Tone 65, Noise 5
   hit.decay 40
+  knobs knob.b *b, knob.c *c, knob.e *e, knob.f *f, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.envelope Bite
   level -1.8
 Steam hats | breathy cold club | More steam than metal
   model FM open hat | Index 35, Ratio 30, Tone 60, Noise 85, Width 70
   hit.decay 380
+  knobs knob.c *c, knob.e *e, knob.f *f, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push, filter.envelope Bite
   level -10.6
 Slow ride | metallic soft beat | Swims along without pushing
   model Ride | Bell 20, Tone 35, Shimmer 60, Strike 25, Width 60
   hit.decay 2400
+  knobs knob.a *a, knob.b *b, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.envelope Bite
   level -10.2
 Cup ride | metallic clean beat | Played on the cup with the shoulder of the stick
   model Ride | Bell 95, Tone 55, Shimmer 10, Strike 75, Density 25, Width 15
   hit.decay 1300
+  knobs knob.b *b, knob.f *f, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, hit.fine Fine, filter.drive Push, filter.envelope Bite
   level -16.4
 Full crash | wide hard beat | Everything at once, on the one
   model Crash | Metal 50, Tone 60, Wash 60, Width 90, Strike 65
   hit.decay 2600
+  knobs knob.a *a, knob.b *b, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.envelope Bite
   level -14.1
 Small splash | thin clean beat | Over before the next beat
   model Crash | Metal 60, Tone 80, Wash 15, Strike 60, Density 40, Width 40
+  filter.cutoff 7000, filter.resonance 35, filter.envelope 1.5, filter_env.decay 90, filter_env.sustain 0
   hit.tune 9, hit.decay 420
-  level -6.1
+  knobs knob.b *b, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, filter_env.decay Bite length, filter_env.attack Bite start, filter.mode Filter
+  level -7.5
 Split plate | rough wide transition | A cymbal with a crack in it
   model Split cymbal | Low band 90, Tone 30, High length 20, Strike 70, Density 30
   hit.decay 1700
+  knobs knob.a *a, knob.b *b, knob.f *f, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.cutoff Cutoff, filter.drive Push
   level -12.4
 Bronze fog | soft wide film | Starts quietly and hangs in the air
   model FM cymbal | Index 35, Ratio 30, Wash 90, Strike 0, Shimmer 80, Width 95
+  filter.cutoff 4000, filter.resonance 35, filter.envelope 1.5, filter_env.decay 800, filter_env.sustain 0
   hit.tune -9, hit.fine 0, hit.decay 3400
-  level -18.5
+  knobs knob.b *b, knob.c *c, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.cutoff Cutoff, filter.envelope Bite, filter_env.decay Bite length
+  level -19.9
 Two bells on a stick | metallic hard club | The cowbell that everybody asks for
   model Twin cowbell | Interval 50, Tone 65, Strike 60, Ring 30, Drive 30
+  knobs knob.a *a, knob.b *b, knob.d *d, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.cutoff Cutoff, filter.envelope Bite
   level -15.6
 Farm bell | metallic warm beat | A real one, from a real neck
   model Struck cowbell | Interval 35, Overtones 70, Strike 55, Tone 45, Damping 30
   hit.tune -5, hit.decay 480
+  knobs knob.a *a, knob.b *b, knob.d *d, knob.f *f, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push
   level -18.4
 Plastic cowbell | cold thin beat | From a toy shop
   model FM cowbell | Index 25, Interval 75, Ratio 70, Strike 50, Width 10
   hit.tune 5, hit.decay 180
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.d *d, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push
   level -17
 Two sticks | wooden clean beat | Hard wood, high and short
-  model Claves | Click 50, Overtone 35
-  level -17.4
+  model Claves | Click 30, Overtone 70, Tone 95
+  hit.tune 5, hit.decay 85
+  filter.cutoff 3200, filter.resonance 40, filter.envelope 1.5, filter_env.decay 15, filter_env.sustain 0
+  knobs knob.b *b, knob.d *d, hit.decay Decay, filter.resonance Edge, hit.fine Fine, filter.drive Push, filter.envelope Bite, filter_env.decay Bite length
+  level -25.3
 Empty block | hollow wooden beat | A block with a deep slot
   model Wood block | Interval 30, Hollow 90, Strike 30, Tone 50
+  filter.cutoff 1100, filter.resonance 40, filter.envelope 2, filter_env.decay 30, filter_env.sustain 0
   hit.tune -7, hit.decay 160
-  level -18.6
+  knobs knob.a *a, knob.c *c, knob.d *d, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.cutoff Cutoff
+  level -20.6
 Temple block | round wooden beat | Tuned and soft, one of a row of five
   model Wood block | Interval 60, Hollow 70, Strike 15, Tone 35
   hit.track 60, hit.decay 200
+  knobs knob.a *a, knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push
   level -17
 Floor tom | round deep beat | Low, loose and close to the floor
   model Low tom | Bend 50, Bend time 60, Skin 50, Overtone 45, Drive 15
+  filter.cutoff 220, filter.resonance 40, filter.envelope 2.5, filter_env.decay 120, filter_env.sustain 0
   hit.decay 750
-  level -16.8
+  knobs knob.b *b, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.cutoff Cutoff
+  level -15.4
 Roto | clean round beat | A tom that bends down a good way
   model High tom | Bend 90, Bend time 70, Skin 20, Overtone 10
   hit.decay 480
+  knobs knob.a *a, knob.b *b, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine
   level -18.3
 Box tom | dirty hollow beat | A tom recorded from the next room, or so it seems
   model Bridge tom | Bend 15, Noise 70, Strike 60, Drive 50, Tone 30
+  filter.cutoff 320, filter.resonance 40, filter.envelope 2.5, filter_env.decay 60, filter_env.sustain 0
   hit.decay 260
-  level -13.2
+  knobs knob.a *a, knob.d *d, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, hit.fine Fine, filter.drive Push, filter_env.decay Bite length
+  level -11.4
 Space tom | cold round club | A sine that falls through the beat
   model FM tom | Bend 95, Index 20, Ratio 15, Index time 70, Skin 0
   hit.decay 620
+  knobs knob.a *a, knob.b *b, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine
   level -18.5
 Open palm | warm wooden beat | A low conga, struck open
   model Low conga | Slap 10, Overtone 30, Skin 55, Bend 35
+  filter.cutoff 480, filter.resonance 40, filter.envelope 2.5, filter_env.decay 80, filter_env.sustain 0
   hit.decay 420
-  level -16
+  knobs knob.a *a, knob.b *b, knob.d *d, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.cutoff Cutoff
+  level -16.7
 Slap in the corner | hard wooden beat | The high drum, slapped and held
   model High conga | Slap 90, Overtone 65, Skin 70, Tone 90
-  hit.decay 110
-  level -18.4
+  hit.tune 4, hit.decay 170
+  knobs knob.a *a, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.cutoff Cutoff, filter.envelope Bite
+  level -18.7
 Rice | breathy soft beat | A handful of it, in a tube
   model Shaker | Grain 30, Tone 60, Swing 60, Back stroke 50, Width 50
   hit.decay 130
+  knobs knob.b *b, knob.c *c, knob.d *d, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.envelope Bite
   level -6.4
 Gravel shaker | rough dirty beat | Larger stones
   model Shaker | Grain 95, Tone 25, Swing 40, Back stroke 0, Drive 40, Width 20
   hit.decay 220
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.f *f, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.envelope Bite
   level -5.5
 Hand ring | metallic thin beat | Small discs in a wooden ring
   model Tambourine | Jingle 85, Tone 60, Shake 20, Skin 5
-  level -7.1
+  filter.cutoff 6000, filter.resonance 35, filter.envelope 1, filter_env.decay 60, filter_env.sustain 0
+  knobs knob.a *a, knob.c *c, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push, filter.resonance Edge, filter.envelope Bite
+  level -12.3
 Full tambourine | wide rough beat | With a skin, shaken and struck
   model Tambourine | Jingle 50, Tone 40, Shake 80, Skin 80, Width 70
   hit.decay 480
+  knobs knob.a *a, knob.c *c, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, hit.fine Fine, filter.drive Push, filter.envelope Bite
   level -6.7
 == Bass
 * hit.track 100, filter.mode 1, filter.cutoff 900, filter.envelope 0
 * wheel filter.cutoff 0.2, filter.resonance 0.3
 Kick in tune | round deep club | A long kick that plays the bass line as well
-  model Bridge kick | Attack 30, Tone 40, Bend 15, Drive 30, Overtone 20
-  hit.tune 17, hit.fine 0, hit.decay 2400
-  level -14.6
+  model Sweep kick | Sweep 20, Sweep time 25, Click 20, Hold 35, Drive 15, Harmonics 15
+  filter.cutoff 110, filter.resonance 45, filter.envelope 2.5, filter_env.decay 300, filter_env.sustain 0
+  hit.tune 17, hit.fine -35, hit.decay 3600
+  knobs knob.d *d, knob.f *f, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine, filter.cutoff Cutoff, filter.mode Filter
+  level -15.2
 Low folded bass | rough deep club | The folded kick on the keys
   model Fold kick | Sweep 20, Fold 60, Fold time 70, Rumble 20, Grit 20, Drive 30
-  hit.tune 17, hit.fine 36, hit.decay 2600, filter.cutoff 2500
-  level -14.2
+  hit.tune 17, hit.fine 36, hit.decay 3900, filter.cutoff 2500
+  knobs knob.a *a, knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine
+  level -14
 == Bell
 * hit.track 100, voice.mode 0, voice.count 12
 Alloy in A | metallic clean film | Cast evenly, with a slow beat in it
   model Alloy bell | Index 35, Ratio 30, Strike 10, Width 60, Index time 70, Beating 60
+  filter.cutoff 1300, filter.resonance 35, filter.envelope 2, filter_env.decay 500, filter_env.sustain 0
   hit.tune -9, hit.fine 0, hit.decay 3400
-  level -20.2
+  knobs knob.a *a, knob.b *b, knob.e *e, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push, filter.cutoff Cutoff
+  level -20.6
 Small cast bell | thin hard arpeggio | Bright at the front and quickly gone
   model Alloy bell | Index 75, Ratio 75, Strike 60, Index time 20, Beating 5
   hit.tune -9, hit.fine 0, hit.decay 1500
-  level -15.9
+  knobs knob.a *a, knob.b *b, knob.e *e, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push, filter.envelope Bite
+  level -17.3
 == Pluck
 * hit.track 100, voice.mode 0, voice.count 12
 Wooden bars | wooden round arpeggio | Bars of hard wood over tubes
   model Struck tube | Material 5, Brightness 35, Damping 50, Strike 30
   hit.tune 3, hit.fine 0, hit.decay 800
-  level -16.2
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.d *d, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push
+  level -16.1
 Steel tongue | metallic soft song | A steel drum with slots, played with the fingers
   model Struck tube | Material 70, Brightness 30, Damping 15, Strike 10, Width 50
   hit.tune 3, hit.fine 0, hit.decay 2200
-  level -18.6
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.d *d, hit.decay Decay, hit.tune Tune, hit.fine Fine, filter.drive Push
+  level -18.7
 == Effect
 Laser pointer | cold hard transition | From very high to very low in a blink
   model Zap | Range 95, Fall time 25, Feedback 10, Pulse 0, Noise 0
   hit.decay 320
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push
   level -18.5
 Dying battery | rough dirty transition | The same, but tired
   model Zap | Range 45, Fall time 90, Feedback 80, Pulse 80, Noise 40, Drive 40
   hit.tune -7, hit.decay 1300
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.d *d, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.cutoff Cutoff
   level -16.9
 Curtain up | breathy wide transition | Air that rises for two seconds
   model Air sweep | Range 80, Sweep time 90, Resonance 55, Width 80, Upwards 100, Rise 80
   hit.decay 2400
+  knobs knob.a *a, knob.b *b, knob.c *c, knob.f *f, hit.decay Decay, hit.tune Tune, filter.cutoff Cutoff, filter.drive Push
   level -11
 Curtain down | breathy soft transition | And falls again
   model Air sweep | Range 70, Sweep time 70, Resonance 30, Width 80, Upwards 0, Rise 0
+  filter.cutoff 1600, filter.resonance 35, filter.envelope 1.5, filter_env.decay 400, filter_env.sustain 0
   hit.decay 1800
-  level -9.6
+  knobs knob.b *b, knob.c *c, hit.decay Decay, hit.tune Tune, filter.drive Push, filter.cutoff Cutoff, filter_env.decay Bite length, filter.mode Filter
+  level -12.6

@@ -1,0 +1,1030 @@
+# Patches that are played, each around one idea. See supplied/patch.rs for how
+# they are written.
+== Bass
+Two cliffs | hard bright still | One saw through two filters that open at different speeds
+  say The saw goes into two ladders side by side. Both follow an envelope of their own: the lower one falls fast and gives the knock, the upper one falls slowly and keeps the note alive. Brightness moves both.
+  voices 1, glide 30, legato
+  saw: Saw Level 0.6, Tune -12
+  fast: Adsr "Knock" Attack 1, Decay 90, Sustain 0.05, Release 80
+  slow: Adsr "Body" Attack 3, Decay 700, Sustain 0.5, Release 140
+  a: Ladder "Low cliff" Cutoff 110, Resonance 0.35, Drive 6
+  b: Ladder "High cliff" Cutoff 260, Resonance 0.1, Mode Low 12 dB
+  bright: Macro "Brightness" Value 0.4
+  velo: VeloGain Amount 0.7
+  saw > a > mix.In 1; saw > b > mix.In 2
+  mix: Mixer2 Level 1 0.9, Level 2 0.6
+  amp: Vca
+  mix > amp > velo > out; slow > amp.Level; fast > a.Cutoff 3.5; slow > b.Cutoff 2
+  bright > a.Cutoff 2; bright > b.Cutoff 2.5; finger.Pressure > b.Cutoff 1.5; hit > a.Cutoff 1
+Bent sine floor | deep round still | A sine whose cycle leans over as you play harder
+  say A phasor counts through each cycle and Bend makes it hurry at the start. The harder the key is struck, the more it bends, from a sine to something like a saw, and no filter is needed.
+  voices 1, legato
+  ph: Phasor Tune -12
+  bend: Bend Bend 0.1
+  sine: PhaseSine Level 0.9
+  env: Adsr Attack 2, Decay 900, Sustain 0.6, Release 120
+  lean: Ad "Lean" Attack 1, Decay 400
+  depth: Macro "Bite" Value 0.35
+  deep: Multiply
+  amp: Vca
+  ph > bend > sine > amp > velo > out; env > amp.Level; lean > deep.A; depth > deep.B; deep > bend.Bend 1.2
+  velo: VeloGain Amount 0.5
+  hit > bend.Bend 0.35; finger.Pressure > bend.Bend 0.3; finger.Timbre > bend.Bend 0.3
+Loop of its own | rough dark moving | A filter that is fed with what it gave before
+  say The square goes into a low-pass, and what comes out is folded and sent back into the input one sample later through the loop. Turn up Loop and the filter begins to growl by itself.
+  voices 1, glide 45
+  osc: Pulse Tune -12, Level 0.5, Width 0.35
+  back: Return
+  sum: Mixer2 Level 2 0.5
+  flt: Svf Cutoff 320, Resonance 0.2
+  fold: Shape Drive 8, Output -6
+  send: Send
+  loop: Macro "Loop" Value 0.5
+  feed: Vca
+  env: Adsr Attack 3, Decay 500, Sustain 0.7, Release 110
+  velo: VeloGain Amount 0.6
+  amp: Vca
+  osc > sum.In 1; back > feed > sum.In 2; loop > feed.Level 1.1; sum > flt > fold > send
+  fold > amp > velo > out; env > amp.Level; env > flt.Cutoff 2; finger.Pressure > feed.Level 0.5; hit > flt.Cutoff 1
+Divided twice | hard dark still | Square waves one and two octaves below, made by counting
+  say Nothing below the note is an oscillator of its own. Each flip-flop turns over once for every cycle of what comes before it, which halves the pitch exactly and never drifts.
+  voices 1
+  top: Pulse Level 1
+  one: FlipFlop
+  two: FlipFlop
+  sum: Mixer "Octaves" Level 1 0.25, Level 2 0.3, Level 3 0.35
+  flt: Ladder Cutoff 500, Resonance 0.15
+  bright: Macro "Brightness" Value 0.4
+  env: Adsr Attack 2, Decay 600, Sustain 0.6, Release 100
+  dc: DcBlock
+  amp: Vca
+  velo: VeloGain Amount 0.6
+  top > one.Trigger; one.Gate > two.Trigger; top > sum.In 1; one.Gate > sum.In 2; two.Gate > sum.In 3
+  sum > dc > flt > amp > velo > out; env > amp.Level; env > flt.Cutoff 1.5; bright > flt.Cutoff 2.5; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+Sixteen steps of cellar | hard dark rhythmic | A line that plays itself under one held key
+  say Hold a key and the steps walk in the time of the song. The pitch steps add to the played note, and a second row with accents opens the filter.
+  voices 1
+  line: PitchSteps "Line" Length 16, Step 0.25, Glide 20 ! 0 0 12 0 0 7 0 10 0 0 12 3 0 7 -2 0
+  push: Steps "Accents" Length 16, Step 0.25 ! 1 0 0.4 0 0.8 0 0 0.6 1 0 0.3 0 0.9 0 0.5 0
+  beat: Clock Length 0.25, Width 0.6
+  both: And
+  add: PitchSum In 1 12, In 2 12
+  saw: Saw Tune -24, Level 0.6, Keys Fixed
+  env: Adsr Attack 1, Decay 140, Sustain 0.3, Release 60
+  flt: Ladder Cutoff 180, Resonance 0.5, Drive 6
+  open: Macro "Brightness" Value 0.3
+  amp: Vca
+  velo: VeloGain Amount 0.6
+  pitch > add.In 1; line > add.In 2; add > saw.Pitch; beat.Gate > both.A; gate.Gate > both.B; both > env.Gate
+  saw > flt > amp > velo > out; env > amp.Level; env > flt.Cutoff 2; push > flt.Cutoff 1.5; open > flt.Cutoff 2.5; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+Low string on a board | woody warm still | A hammer of noise in a tuned comb, with the board behind it
+  say A short burst of noise goes round in a comb that is as long as one cycle. Every round takes a little of the top away, as in a string. Three band-passes stand for the wood.
+  voices 4
+  hit1: Burst "Finger" Length 10, Darkness 0.6, Level 1
+  str: Comb "String" Tune -12, Feedback 0.985, Damping 0.45
+  wood: Svf "Board" Cutoff 140, Resonance 0.5
+  mix: Mixer2 Level 1 0.8, Level 2 0.7
+  end: Ar Attack 0.5, Release 180
+  dc: DcBlock
+  amp: Vca
+  soft: OnePole "Softness" Cutoff 1800
+  velo: VeloGain Amount 0.7
+  hit1 > soft.Low > str > dc > mix.In 1; dc > wood.Band > mix.In 2; mix > amp > velo > out; end > amp.Level; hit > soft.Cutoff 2; finger.Timbre > soft.Cutoff 2; finger.Pressure > str.Feedback -0.03
+== Lead
+Singing edge | bright sharp moving | A saw that restarts a second one, with the sweep on your finger
+  say Two oscillators share one start: whenever the first finishes a cycle, the second begins again. Moving the second one's pitch then changes the colour and not the note. Pressure does that here.
+  voices 1, glide 70, legato
+  duo: Duo "Synced pair" A shape Saw, B shape Saw, Sync On, A level 0.1, B level 0.6, B offset 7
+  env: Adsr Attack 4, Decay 400, Sustain 0.8, Release 160
+  sweep: Ad "Sweep" Attack 5, Decay 600
+  edge: Macro "Edge" Value 0.3
+  vib: Lfo "Vibrato" Rate 5.4
+  amp: Vca
+  flt: Slopes Cutoff 7000
+  velo: VeloGain Amount 0.6
+  duo > flt > amp > velo > out; env > amp.Level; sweep > duo.B pitch 0.8; edge > duo.B pitch 1.6; finger.Pressure > duo.B pitch 1.2; vib > duo.Pitch+ 0.008; hit > duo.B pitch 0.4
+Whistle on the wind | soft thin moving | Noise that a very narrow filter turns into a note
+  say There is no oscillator. Pink noise goes through two band-passes in a row that sit on the played note, so narrow that only the note is left. Breath opens them.
+  voices 2, glide 40
+  air: Colour Colour Pink, Level 1, Sides Mono
+  a: Svf Cutoff 261.6, Resonance 0.96
+  b: Svf Cutoff 261.6, Resonance 0.9
+  env: Adsr Attack 40, Decay 300, Sustain 0.8, Release 200
+  tone: Sine "Core" Level 0.12
+  lift: Gain Gain 6
+  vib: Lfo Rate 5
+  amp: Vca
+  breath: Macro "Breath" Value 0.3
+  velo: VeloGain Amount 0.6
+  air > a.Band > b.Band > lift > amp > velo > out; tone > amp; env > amp.Level; pitch > a.Cutoff; pitch > b.Cutoff; breath > b.Resonance -0.5; finger.Pressure > b.Resonance -0.3; finger.Timbre > tone.Level 2
+Folded paper | sharp cold moving | A sine that is folded over at its tops
+  say The wavefolder turns the top of a wave back down when it gets too high. The more the sine is driven into it, the more folds, and the more partials. The envelope, the finger and the slow wave all push on the same input.
+  voices 1, glide 50
+  sine: Triangle Level 0.9
+  fold: Fold Folds 1
+  env: Adsr Attack 6, Decay 500, Sustain 0.75, Release 180
+  wave: Lfo Rate 0.4
+  more: Macro "Folds" Value 0.35
+  top: Slopes Cutoff 6000
+  amp: Vca
+  velo: VeloGain Amount 0.6
+  sine > fold > top > amp > velo > out; env > amp.Level; env > fold.Folds 1.5; wave > fold.Folds 0.5; more > fold.Folds 3; finger.Pressure > fold.Folds 2.5; hit > fold.Folds 1
+Three of me | wide warm moving | One voice copied three times, each with its own filter
+  say The patch plays three copies of itself for each note, a little out of tune and side by side. Voice says which copy it is, and that number moves the filter, so no two of them have the same colour.
+  voices 4, stack 3, detune 14, spread 0.8
+  saw: Saw Level 0.4
+  flt: WarmLadder Cutoff 1500, Resonance 0.25, Drive 4
+  env: Adsr Attack 12, Decay 500, Sustain 0.8, Release 260
+  apart: Attenuverter "Apart" Amount 0.5
+  bright: Macro "Brightness" Value 0.4
+  amp: Vca
+  velo: VeloGain Amount 0.6
+  saw > flt > amp > velo > out; env > amp.Level; voice.Copy > apart > flt.Cutoff; bright > flt.Cutoff 2; env > flt.Cutoff 0.8; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 0.8
+Answering itself | bright wide echoing | Every note comes back from the other side, a fifth higher
+  say The echo of this lead is a part of its instrument. The line runs through a pitch shifter before it comes out again, so each answer is a fifth above what was played.
+  voices 1, glide 30
+  saw: Trio Saw 0.7, Pulse 0.3, Level 0.6
+  flt: Ladder Cutoff 2200, Resonance 0.3
+  env: Adsr Attack 3, Decay 250, Sustain 0.6, Release 120
+  amp: Vca
+  velo: VeloGain Amount 0.7
+  echo: LongDelay Clock Tempo, Length 0.75, Style Ping-pong, Feedback 0.2, Mix 1
+  up: PitchShift Semitones 7
+  wet: Macro "Answer" Value 0.4
+  send: Vca
+  saw > flt > amp > velo > out; env > amp.Level; env > flt.Cutoff 1; velo > echo > up > send > out; wet > send.Level; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+Pulse in two minds | hollow reedy moving | Both edges of a pulse walk, and each has its own pace
+  say The width of the pulse is moved by two slow waves that never meet. One of them goes faster the higher you play, so chords shimmer at the top and sway at the bottom.
+  voices 6
+  osc: Pulse Level 0.6, Unison 2, Detune 0.1
+  slow: Lfo Rate 0.3
+  fast: Lfo Rate 1.1, Shape Triangle
+  track: KeyTrack Amount 1
+  flt: Svf Cutoff 2600, Resonance 0.15
+  env: Adsr Attack 8, Decay 400, Sustain 0.8, Release 200
+  amp: Vca
+  depth: Macro "Walk" Value 0.5
+  sum: Merge
+  all: Multiply
+  velo: VeloGain Amount 0.6
+  slow > sum.In 1 0.5; fast > sum.In 2 0.5; track > fast.Rate; sum > all.A; depth > all.B; all > osc.Width 0.8; osc > flt.Low > amp > velo > out; env > amp.Level; finger.Pressure > flt.Cutoff 1.5; finger.Timbre > osc.Width 0.4; hit > flt.Cutoff 1.2
+Two notes at odds | rough metallic still | A ring modulator whose second note follows at a fixed ratio
+  say Multiplying two waves gives their sum and their difference. As the second one is always seven fifths of the first, the colour stays the same on every key, half a bell and half a trumpet.
+  voices 2, glide 25
+  a: Saw Level 0.8
+  times: Ratio Times 7, Over 5
+  b: Sine Level 1
+  ring: Ring Depth 0.6
+  env: Adsr Attack 4, Decay 300, Sustain 0.7, Release 150
+  flt: Ladder Cutoff 2600, Resonance 0.1
+  dc: DcBlock
+  amp: Vca
+  bright: Macro "Brightness" Value 0.35
+  velo: VeloGain Amount 0.6
+  pitch > times > b.Pitch; a > ring.A; b > ring.B; ring > dc > flt > amp > velo > out; env > amp.Level; bright > flt.Cutoff 2; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+== Pad
+Crossing clouds | soft wide slow | Four colours, and a hand that wanders between them
+  say Four different waves play the same chord. Scan in fades from one to the next by a random drift that takes most of a minute, so the pad is never in the same place twice.
+  voices 6, stack 2, detune 9, spread 0.9
+  a: Wavetable Table Harmonics, Position 0.3, Level 0.4
+  b: Triangle Level 0.5
+  c: Wavetable Table Vowels, Position 0.5, Level 0.4
+  d: Saw Level 0.25
+  scan: ScanIn Inputs 4, Law Equal power
+  walk: Drift "Hand" Rate 0.15, Range Positive
+  flt: Svf Cutoff 1800, Resonance 0.05
+  env: Adsr Attack 900, Decay 1000, Sustain 0.85, Release 1800
+  amp: Vca
+  hall: Reverb Size 0.8, Mix 0.3
+  place: Macro "Colour" Value 0.2
+  velo: VeloGain Amount 0.5
+  a > scan.In 1; b > scan.In 2; c > scan.In 3; d > scan.In 4; walk > scan.Place 0.7; place > scan.Place 0.6; scan > flt.Low > amp > velo > hall > out; env > amp.Level; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+Breathing in turns | soft warm slow | Each voice of a chord rises while another sinks
+  say Every voice has its own place in one slow wave of the song, by the number of the voice. The chord is always there, but another note of it is in front each time.
+  voices 4
+  saw: Saw Level 0.4, Unison 3, Detune 0.15, Spread 0.8
+  slow: SharedPhase Counts Bars, Rate 0.5
+  quarter: PhaseShift
+  wave: PhaseWindow Shape Cosine, Level 1
+  flt: Ladder Cutoff 700, Resonance 0.15
+  env: Adsr Attack 600, Decay 800, Sustain 0.9, Release 1400
+  deep: Macro "Tide" Value 0.6
+  both: Vca
+  amp: Vca
+  hall: Reverb Size 0.7, Mix 0.25
+  velo: VeloGain Amount 0.5
+  slow.Phase > quarter > wave.Phase; voice.Number > quarter.Shift 0.25; wave > both; deep > both.Level; both > flt.Cutoff 3; saw > flt > amp > velo > hall > out; env > amp.Level; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+Long way down the combs | glassy cold slow | Breath that is caught in tuned pipes
+  say Quiet noise blows into three combs tuned to the note, its fifth and its octave. They ring as long as there is breath, and for a while after.
+  voices 6
+  air: Colour Colour Pink, Level 0.5
+  env: Adsr Attack 800, Decay 800, Sustain 0.7, Release 900
+  blow: Vca
+  a: Comb Feedback 0.96, Damping 0.3
+  b: Comb Tune 7, Feedback 0.95, Damping 0.35
+  c: Comb Tune 12, Feedback 0.94, Damping 0.4
+  mix: Mixer Level 1 0.5, Level 2 0.25, Level 3 0.3
+  end: Adsr Attack 300, Decay 100, Sustain 1, Release 1800
+  dc: DcBlock
+  amp: Vca
+  ring: Macro "Ring" Value 0.3
+  velo: VeloGain Amount 0.5
+  air > blow; env > blow.Level; blow > a > mix.In 1; blow > b > mix.In 2; blow > c > mix.In 3; mix > dc > amp > velo > out; end > amp.Level; ring > a.Feedback 0.035; ring > b.Feedback 0.03; finger.Pressure > blow.Level 1; hit > blow.Level 0.5; finger.Timbre > c.Feedback 0.05
+Frozen in the river | dark wide slow | A chord that goes round and round in a loop of soft rooms
+  say The sound runs into four diffusers in a ring. What comes out at the end goes in again at the start, so a short note leaves a lake behind. How long it stays is set by the level in the loop.
+  voices 6
+  saw: Saw Level 0.35, Unison 2, Detune 0.2
+  flt: Svf Cutoff 1100
+  env: Adsr Attack 300, Decay 600, Sustain 0.6, Release 700
+  amp: Vca
+  velo: VeloGain Amount 0.5
+  ret: Return
+  sum: Mixer2 Level 1 0.6, Level 2 0.7
+  a: Diffuser Time 43, Gain 0.6
+  b: Diffuser Time 67, Gain 0.55
+  c: Diffuser Time 97, Gain 0.5
+  d: LongDelay Time 180, Feedback 0, Mix 1, Damping 0.4
+  send: Send
+  wet: Macro "Lake" Value 0.6
+  out2: Vca "Lake out"
+  saw > flt.Low > amp > velo > out 0.6; env > amp.Level; velo > sum.In 1; ret > sum.In 2; sum > a > b > c > d > send; d > out2 > out; wet > out2.Level; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1.5
+Sine choir in a chapel | soft warm slow | Eight pure tones, each with its own shake
+  say One note is eight sines, and every one is moved by a drift of its own. Nothing else is done to them: the chorus comes out of the small differences.
+  voices 6, stack 4, detune 16, spread 1
+  a: Sine Level 0.5
+  b: Sine Tune 12, Level 0.15
+  move: Drift Rate 2.5
+  env: Adsr Attack 500, Decay 500, Sustain 0.9, Release 1200
+  amp: Vca
+  breath: Colour Colour Pink, Level 0.02
+  hall: Reverb Size 0.9, Mix 0.4
+  high: Macro "Overtones" Value 0.5
+  warm: Shape Drive 6, Output -3
+  velo: VeloGain Amount 0.5
+  move > a.Pitch+ 0.008; move > b.Pitch+ 0.01; a > amp; b > amp; breath > amp; amp > warm > velo > hall > out; env > amp.Level; high > b.Level 2; finger.Pressure > warm.Drive 0.4; finger.Timbre > b.Level 2
+Opens by the bar | bright wide rhythmic | A pad that takes four bars to open and begins again with the song
+  say Bar phase counts four bars of the song, and the phase itself is the movement: it goes straight into the filter. Start anywhere and the filter is where the song is.
+  voices 6
+  saw: Swarm Level 0.35, Detune 0.3
+  bars: BarPhase Bars 4
+  rise: PhaseCurve Curve -0.4
+  read: DrawnPhase "Shape" Length 16, Range Positive ! 0,0,0 0.8,1,0.3 1,0,0
+  flt: Ladder Cutoff 300, Resonance 0.2
+  env: Adsr Attack 250, Decay 500, Sustain 0.9, Release 900
+  amp: Vca
+  deep: Macro "How far" Value 0.7
+  by: Multiply
+  velo: VeloGain Amount 0.5
+  bars.Phase > rise > read; read > by.A; deep > by.B; by > flt.Cutoff 4.5; saw > flt > amp > velo > out; env > amp.Level; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+== Keys
+Hammers on glass | clean bright still | Three sines, where the highest one is gone before you hear it
+  say The second sine shakes the phase of the first. Its envelope is short, so the strike is full of partials and what follows is nearly pure. Velocity decides how hard it shakes.
+  mod: Sine "Hammer" Level 1, Tune 36
+  body: Sine "Tone" Level 0.7
+  low: Sine "Root" Level 0.3
+  knock: Ad Attack 0.1, Decay 260
+  env: Adsr Attack 1, Decay 2600, Sustain 0.1, Release 220
+  hard: Vca
+  hard2: Vca
+  amp: Vca
+  bright: Macro "Brightness" Value 0.4
+  velo: VeloGain Amount 0.6
+  knock > hard.Level 0.35; mod > hard > hard2 > body.Phase; hit > hard2.Level 0.7; bright > hard2.Level 0.8; body > amp; low > amp; amp > velo > out; env > amp.Level; finger.Pressure > hard2.Level 1.5; finger.Timbre > hard.Level 0.3
+Loose tines | warm round moving | Two forks that are never quite in tune, with a tremble that follows the key
+  say Two sines on the same note bend each other. The lower the key, the slower the tremble, as if heavier tines swung more slowly.
+  a: Sine Level 0.6, Fine 3
+  b: Sine "Overtone" Tune 12, Fine -4, Level 1
+  bend: Vca "Bark"
+  bark: Ad Attack 0.2, Decay 500
+  env: Pluck Decay 2600, Damping 180
+  tr: Lfo "Tremble" Rate 4
+  key: KeyTrack Amount 0.6
+  pan: Pan
+  amp: Vca
+  more: Macro "Bark" Value 0.4
+  velo: VeloGain Amount 0.6
+  sub: Triangle "Body" Level 0.2
+  b > bend > a.Phase; bark > bend.Level 0.18; more > bend.Level 0.15; hit > bend.Level 0.12; finger.Pressure > bend.Level 0.35; a > amp; sub > amp; amp > velo > pan > out; env > amp.Level; key > tr.Rate; tr > pan.Pan 0.4; finger.Timbre > sub.Level 2
+Struck string, two bridges | woody bright still | A string that is heard at both of its ends
+  say One comb is the string. A second one, tuned almost alike, takes what the first gives. Left hears the one, right hears the other, and the small difference between them is the room inside the instrument.
+  tap: Burst "Hammer" Length 4, Darkness 0.3, Level 1
+  soft: OnePole Cutoff 2600
+  a: Comb Feedback 0.99, Damping 0.3
+  b: Comb Fine 4, Feedback 0.98, Damping 0.35
+  dca: DcBlock
+  dcb: DcBlock
+  both: Join
+  end: Ar Attack 0.2, Release 260
+  amp: Vca
+  hard: Macro "Hammer" Value 0.5
+  velo: VeloGain Amount 0.6
+  tap > soft.Low > a > dca > both.Left; a > b > dcb > both.Right 0.5; dca > both.Right 0.6; both > amp > velo > out; end > amp.Level; hit > soft.Cutoff 2; hard > soft.Cutoff 1.5; finger.Timbre > soft.Cutoff 2; finger.Pressure > a.Feedback -0.02
+Bent clock keys | hollow cold still | A square that is a sine with its phase pulled apart
+  say Pinch makes the phase hurry through the middle of each cycle and wait at both ends. A sine read that way turns square. The envelope lets go of it, and the sine comes back.
+  ph: Phasor
+  pinch: Pinch Pinch 0.1
+  sine: PhaseSine Level 0.7
+  env: Adsr Attack 1, Decay 1600, Sustain 0.2, Release 180
+  tight: Ad "Pull" Attack 0.5, Decay 700
+  amp: Vca
+  pull: Macro "Pull" Value 0.5
+  velo: VeloGain Amount 0.6
+  by: Multiply
+  ph > pinch > sine > amp > velo > out; env > amp.Level; tight > by.A; pull > by.B; by > pinch.Pinch 1.4; hit > pinch.Pinch 0.3; finger.Pressure > pinch.Pinch 0.5; finger.Timbre > pinch.Pinch 0.5
+Typewriter piano | dry thin still | Two bits for the strike and eight for the rest
+  say The number of bits is a setting like any other. Here an envelope turns it from rough to fine within a tenth of a second, so that every key begins with a crunch.
+  osc: Triangle Level 0.8
+  crush: Crush Bits 9, Rate 24000
+  knock: Ad Attack 0.1, Decay 180
+  env: Adsr Attack 0.5, Decay 1200, Sustain 0.1, Release 120
+  amp: Vca
+  crunch: Macro "Crunch" Value 0.4
+  velo: VeloGain Amount 0.6
+  flt: Slopes Cutoff 5000, Slope 12 dB
+  osc > crush > flt > amp > velo > out; env > amp.Level; knock > crush.Bits -4; crunch > crush.Bits -5; hit > crush.Bits -2; finger.Pressure > crush.Bits -6; finger.Timbre > crush.Rate -3
+== Pluck
+Rain on a wire | bright thin still | Plucks whose brightness is drawn by lot
+  say Every note draws a number. It sets the filter and the place from left to right, so a repeated key is never a copy of the last one.
+  saw: Saw Level 0.5
+  env: Ad Attack 0.3, Decay 420
+  flt: PassGate Decay 320, Colour 0.9
+  pan: Pan
+  spread: Attenuverter Amount 1.4
+  high: Svf Cutoff 1800, Resonance 0.3
+  chance: Macro "Chance" Value 0.5
+  velo: VeloGain Amount 0.7
+  by: Multiply
+  voice.Random > by.A; chance > by.B; by > high.Cutoff 3; voice.Random > spread > pan.Pan 0.5; saw > high.Low > flt > velo > pan > out; env > flt.Level; finger.Timbre > high.Cutoff 2; hit > high.Cutoff 1; finger.Pressure > high.Resonance 0.5
+Koto for robots | metallic bright still | A plucked string that is pushed sharp and settles
+  say The comb is the string, and its pitch is pulled up by a short envelope, as a finger does behind the bridge. Smear lets high partials run ahead of low ones.
+  tap: Burst Length 3, Darkness 0.1, Level 1
+  str: Comb Feedback 0.988, Damping 0.2
+  bend: Ad "Pull" Attack 0.1, Decay 90
+  sm: Smear Centre 2500, Stages 12, Mix 0.6
+  dc: DcBlock
+  end: Ar Attack 0.2, Release 300
+  amp: Vca
+  pull: Macro "Pull" Value 0.3
+  by: Multiply
+  soft: OnePole Cutoff 4500
+  velo: VeloGain Amount 0.6
+  bend > by.A; pull > by.B; by > str.Pitch+ 0.25; tap > soft.Low > str > sm > dc > amp > velo > out; end > amp.Level; hit > soft.Cutoff 1.5; finger.Timbre > soft.Cutoff 1.5; finger.Pressure > str.Pitch 0.08
+Gate that lets light in | warm round still | A wave through a gate that closes slowly and darkly
+  say The lowpass gate is opened by a pulse so short that it is no envelope at all. It is the gate itself that takes its time to close, and it gets darker as it does.
+  osc: Fold Folds 1.5
+  tri: Triangle Level 0.8
+  tick: Trigger Length 8
+  gt: PassGate Attack 0.5, Decay 500, Colour 0.8
+  folds: Macro "Folds" Value 0.3
+  velo: VeloGain Amount 0.6
+  tri > osc > gt > velo > out; gate.Gate > tick > gt.Level; folds > osc.Folds 4; hit > osc.Folds 1; finger.Timbre > osc.Folds 2.5; finger.Pressure > gt.Level 0.3
+Water in a bottle | round dark moving | Each pluck rises, as when something is being filled
+  say The pitch does not fall behind the strike, it climbs. A resonant filter climbs with it, twice as fast.
+  sine: Sine Level 0.9
+  up: Ad "Rise" Attack 160, Decay 20
+  env: Ad Attack 1, Decay 300
+  flt: Svf Cutoff 700, Resonance 0.7
+  air: Colour Level 0.15, Colour Pink
+  amp: Vca
+  rise: Macro "Rise" Value 0.3
+  by: Multiply
+  velo: VeloGain Amount 0.6
+  up > by.A; rise > by.B; by > sine.Pitch+ 0.4; by > flt.Cutoff 3; sine > flt.Low > amp; air > flt; amp > velo > out; env > amp.Level; hit > air.Level 2; finger.Pressure > air.Level 4; finger.Timbre > flt.Cutoff 2
+Harmonics under a thumb | clean hollow still | Only some partials of a saw are let through
+  say Four narrow filters stand on the second, third, fifth and seventh partial of the note. They ring, so what is left of the saw is a chord inside of one tone.
+  saw: Saw Level 0.5
+  a: Svf Cutoff 523.25, Resonance 0.9
+  b: Svf Cutoff 784.9, Resonance 0.92
+  c: Svf Cutoff 1308.1, Resonance 0.94
+  d: Svf Cutoff 1831.4, Resonance 0.95
+  mix: Mixer Level 1 0.8, Level 2 0.6, Level 3 0.5, Level 4 0.4
+  low: Sine Level 0.35
+  env: Ad Attack 0.5, Decay 900
+  amp: Vca
+  high: Macro "High ones" Value 0.5
+  send: Vca
+  velo: VeloGain Amount 0.6
+  saw > a.Band > mix.In 1; saw > b.Band > mix.In 2; saw > c.Band > send > mix.In 3; saw > d.Band > send; high > send.Level; finger.Timbre > send.Level 2; hit > send.Level 0.6; pitch > a.Cutoff; pitch > b.Cutoff; pitch > c.Cutoff; pitch > d.Cutoff; mix > amp; low > amp; amp > velo > out; env > amp.Level; finger.Pressure > low.Level 2
+== Bell
+Seven dishes | bright metallic still | Seven sines at the ratios of a struck plate
+  say Nothing is modulated here. Each partial is a sine of its own, tuned by hand to where a plate has them, and the high ones are quieter and gone sooner.
+  a: Sine Level 0.35
+  b: Sine Tune 17.5, Level 0.25
+  c: Sine Tune 24.8, Level 0.2
+  d: Sine Tune 29.1, Level 0.15
+  e: Sine Tune 34.3, Level 0.12
+  long: Ad Attack 0.3, Decay 3800
+  mid: Ad Attack 0.2, Decay 1900
+  short: Ad Attack 0.1, Decay 700
+  va: Vca
+  vb: Vca
+  vc: Vca
+  high: Macro "High ones" Value 0.5
+  gl: Vca
+  velo: VeloGain Amount 0.6
+  a > va; b > vb; c > vb; d > vc; e > vc; long > va.Level; mid > vb.Level; short > vc.Level; va > velo; vb > gl; vc > gl; gl > velo > out; high > gl.Level 1; hit > gl.Level 0.6; finger.Pressure > gl.Level 1.5; finger.Timbre > gl.Level 1.5
+Bell from a clock tower | dark metallic moving | The hum comes after the strike
+  say The strike is a loud cluster that dies quickly. Below it the hum swells for half a second before it begins to fade, as in large bells. The two beat against each other.
+  strike: Sine Level 0.6
+  mod: Sine "Metal" Level 1
+  by: Ratio Times 17, Over 12
+  hum: Sine "Hum" Tune -12, Fine 2, Level 0.5
+  hum2: Sine Tune -12, Fine -3, Level 0.4
+  e1: Ad Attack 0.3, Decay 1600
+  e2: Ad Attack 400, Decay 5000
+  em: Ad Attack 0.1, Decay 900
+  va: Vca
+  vb: Vca
+  vm: Vca
+  metal: Macro "Metal" Value 0.5
+  velo: VeloGain Amount 0.6
+  pitch > by > mod.Pitch; mod > vm > strike.Phase; em > vm.Level 0.35; metal > vm.Level 0.2; hit > vm.Level 0.15; strike > va; hum > vb; hum2 > vb; e1 > va.Level; e2 > vb.Level 0.8; va > velo; vb > velo; velo > out; finger.Pressure > vm.Level 0.5; finger.Timbre > vb.Level 0.6
+Glass harp | clean soft slow | A rim that is rubbed until it sings
+  say A sine starts slowly and is pushed by a little noise through a narrow filter. Pressure is the finger on the rim: more of it gives more overtones and more scratch.
+  sine: Sine Level 0.6
+  top: Sine Tune 19, Fine 2, Level 0.1
+  air: Colour Level 0.4, Colour Pink
+  rub: Svf Cutoff 1046.5, Resonance 0.95
+  env: Adsr Attack 20, Decay 1800, Sustain 0.35, Release 900
+  amp: Vca
+  scratch: Macro "Scratch" Value 0.3
+  hall: Reverb Size 0.7, Mix 0.25
+  velo: VeloGain Amount 0.5
+  sine > amp; top > amp; air > rub.Band > sv > amp; pitch > rub.Cutoff; scratch > sv.Level 0.6; finger.Pressure > sv.Level 1.5; finger.Timbre > top.Level 4; hit > top.Level 1.5; amp > velo > hall > out; env > amp.Level
+  sv: Vca
+Gong that turns over | dark metallic moving | The weight of the sound climbs while it fades
+  say In a gong the high partials come last. Here the amount of bending rises for a second while the loudness already falls, and a random drift keeps it from standing still.
+  a: Sine Level 0.7, Tune -12
+  m1: Sine Tune -7.3, Level 1
+  m2: Sine Tune 3.7, Level 1
+  rise: Ad Attack 900, Decay 2500
+  env: Ad Attack 8, Decay 5000
+  v1: Vca
+  amp: Vca
+  move: Drift Rate 1.5
+  turn: Macro "Turn" Value 0.4
+  velo: VeloGain Amount 0.6
+  m1 > v1; m2 > v1 0.7; v1 > a.Phase; rise > v1.Level 0.3; turn > v1.Level 0.25; move > v1.Level 0.05; finger.Pressure > v1.Level 0.6; hit > v1.Level 0.15; a > amp > velo > out; env > amp.Level; finger.Timbre > m2.Level 2
+Small change | bright light still | Coins, not tuned to anything that you would sing
+  say A burst of clicks excites three short combs that are far out of tune with each other. What is left in tune is the lowest one.
+  tap: Burst Kind Click, Length 2, Level 1
+  n: Burst Length 12, Darkness 0, Level 0.5
+  a: Comb Feedback 0.992, Damping 0.05
+  b: Comb Tune 16.3, Feedback 0.985, Damping 0.05
+  c: Comb Tune 27.6, Feedback 0.98, Damping 0.05
+  mix: Mixer Level 1 0.6, Level 2 0.5, Level 3 0.35
+  dc: DcBlock
+  end: Ar Attack 0.1, Release 1200
+  amp: Vca
+  noise: Macro "Dirt" Value 0.3
+  nv: Vca
+  velo: VeloGain Amount 0.6
+  tap > a > mix.In 1; tap > b > mix.In 2; tap > c > mix.In 3; n > nv > a; nv > b; noise > nv.Level 0.8; hit > nv.Level 0.5; finger.Timbre > nv.Level 2; mix > dc > amp > velo > out; end > amp.Level; finger.Pressure > a.Feedback -0.02
+== Organ
+Nine sliders in one table | warm round still | Registers that the finger pulls out while you play
+  say Each slider is one partial of a single sine that is bent by a shaper. Because all of them come from the same sine they never beat, and the patch is as light as one oscillator.
+  sine: Sine Level 1, Tune -12
+  bars: Harmonics "Registers" 1st 0.5, 2nd 0.6, 3rd 0.4, 4th 0.3, 6th 0.15, 8th 0.15
+  top: Harmonics "Mixture" 1st 0, 2nd 0, 5th 0.3, 6th 0.3, 8th 0.4
+  env: Adsr Attack 4, Decay 10, Sustain 1, Release 30
+  tv: Vca
+  amp: Vca
+  pull: Macro "Mixture" Value 0.3
+  spin: Chorus Style Ensemble, Mix 0.3
+  velo: VeloGain Amount 0.4
+  sine > bars > amp; sine > top > tv > amp; pull > tv.Level 0.9; finger.Pressure > tv.Level 1; finger.Timbre > tv.Level 1; hit > tv.Level 0.4; amp > velo > spin > out; env > amp.Level
+Pipe with a valve | clean hollow still | The air comes first, and then the pipe speaks
+  say A pipe needs a moment before it sounds. A short chiff of noise stands in front, and two square waves come in behind it at different speeds.
+  low: Oscillator Shape Triangle, Level 0.5
+  high: Pulse Tune 12, Level 0.12, Width 0.3
+  chiff: Colour Level 0.6, Colour Pink
+  nf: Svf Cutoff 1500, Resonance 0.6
+  en: Ad Attack 4, Decay 70
+  e1: Adsr Attack 25, Decay 20, Sustain 1, Release 70
+  e2: Adsr Attack 60, Decay 20, Sustain 1, Release 50
+  nv: Vca
+  v1: Vca
+  v2: Vca
+  air: Macro "Air" Value 0.4
+  velo: VeloGain Amount 0.3
+  chiff > nf.Band > nv; en > nv.Level 0.5; air > nv.Level 0.15; finger.Pressure > nv.Level 0.8; pitch > nf.Cutoff; low > v1; high > v2; e1 > v1.Level; e2 > v2.Level; nv > velo; v1 > velo; v2 > velo; velo > out; finger.Timbre > high.Level 3; hit > high.Level 1.5
+Organ in a seashell | soft wide slow | Each register moves through the room by itself
+  say Three registers go round the listener at three speeds, slow at the bottom and faster at the top. No chorus, only places.
+  a: Sine Level 0.5, Tune -12
+  b: Sine Level 0.4
+  c: Sine Tune 19, Level 0.25
+  la: Lfo Rate 0.11
+  lb: Lfo Rate 0.27
+  lc: Lfo Rate 0.6
+  pa: Pan
+  pb: Pan
+  pc: Pan
+  env: Adsr Attack 30, Decay 10, Sustain 1, Release 200
+  amp: Vca
+  high: Macro "Third" Value 0.5
+  warm: Shape Drive 8, Output -4
+  velo: VeloGain Amount 0.4
+  a > pa > amp; b > pb > amp; c > pc > amp; la > pa.Pan 0.5; lb > pb.Pan 0.7; lc > pc.Pan 0.9; amp > warm > velo > out; env > amp.Level; high > c.Level 2; finger.Pressure > warm.Drive 0.4; finger.Timbre > c.Level 2; hit > warm.Drive 0.2
+== Strings
+Bow on the edge | bright rough moving | The bow lets go of the string a little earlier each time
+  say A saw is what a bowed string does: it is pulled and lets go. The place where it lets go shakes a little by chance, which is heard as rosin. A resonator behind it is the body.
+  saw: DrawnWave "Bow" Level 0.6 ! 0,-1,0 0.86,1,0.2 1,-1,0
+  rosin: Drift Rate 30
+  env: Adsr Attack 90, Decay 300, Sustain 0.85, Release 260
+  vib: Lfo Rate 5.3
+  late: Ar "Late" Attack 900, Release 100
+  deep: Multiply
+  body: Svf "Body" Cutoff 480, Resonance 0.5
+  top: Slopes Cutoff 4200
+  sum: Mixer2 Level 1 0.8, Level 2 0.5
+  amp: Vca
+  grit: Macro "Rosin" Value 0.3
+  gr: Multiply
+  velo: VeloGain Amount 0.5
+  vib > deep.A; late > deep.B; deep > saw.Pitch+ 0.012; rosin > gr.A; grit > gr.B; gr > saw.FM 0.02; saw > sum.In 1; saw > body.Band > sum.In 2; sum > top > amp > velo > out; env > amp.Level; finger.Pressure > top.Cutoff 1.5; finger.Timbre > body.Cutoff 1.5; hit > top.Cutoff 1
+Sixteen chairs | wide warm moving | A section, where nobody begins at the same moment
+  say Four copies of the patch play each note. Each waits for its own short while before it starts, by the number of the copy, and each has its own slow drift in tune.
+  voices 5, stack 4, detune 18, spread 1
+  saw: Saw Level 0.35
+  wait: GateDelay Open after 5, Close after 20
+  move: Drift Rate 3
+  env: Adsr Attack 180, Decay 400, Sustain 0.9, Release 420
+  seat: Attenuverter Amount 0.25
+  flt: Svf Cutoff 2400
+  amp: Vca
+  bright: Macro "Brightness" Value 0.4
+  velo: VeloGain Amount 0.5
+  hall: Reverb Size 0.6, Mix 0.2
+  gate.Gate > wait > env.Gate; move > saw.Pitch+ 0.01; voice.Copy > seat > flt.Cutoff; saw > flt.Low > amp > velo > hall > out; env > amp.Level; bright > flt.Cutoff 1.5; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+Plucked and bowed at once | bright woody still | One key, two players
+  say The gate starts a pluck and a bow together. Play short notes and only the first is heard, hold the key and the second takes over.
+  tap: Burst Length 5, Darkness 0.3, Level 1
+  str: Comb Feedback 0.975, Damping 0.3
+  dc: DcBlock
+  saw: Saw Level 0.3, Unison 2, Detune 0.1
+  flt: Svf Cutoff 2200, Resonance 0.1
+  slow: Adsr Attack 380, Decay 300, Sustain 0.9, Release 220
+  end: Ar Attack 0.2, Release 250
+  v1: Vca
+  v2: Vca
+  bow: Macro "Bow" Value 0.5
+  bv: Vca
+  velo: VeloGain Amount 0.5
+  tap > str > dc > v1 > velo; end > v1.Level; saw > flt.Low > v2 > bv > velo; slow > v2.Level; bow > bv.Level 1; velo > out; finger.Pressure > bv.Level 0.8; finger.Timbre > flt.Cutoff 1.5; hit > flt.Cutoff 1
+== Brass
+Lips and a tube | hard bright still | The loudness of a note decides its colour
+  say One envelope does everything. It opens the amplifier, and the same signal, a moment late, opens the filter. That is why a brass player who blows harder is brighter and not only louder.
+  saw: Saw Level 0.5
+  env: Adsr Attack 45, Decay 250, Sustain 0.8, Release 120
+  lag: Lag Time 35
+  flt: Ladder Cutoff 300, Resonance 0.1, Drive 3
+  blow: Macro "Blow" Value 0.5
+  fall: Ad "Lips" Attack 0.1, Decay 60
+  amp: Vca
+  velo: VeloGain Amount 0.5
+  env > amp.Level; env > lag > flt.Cutoff 2.4; blow > flt.Cutoff 1.6; fall > saw.Pitch+ -0.04; saw > flt > amp > velo > out; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1.4; finger.Timbre > flt.Resonance 0.4
+Section with a mute | nasal warm moving | The hand in front of the bell opens and closes
+  say A band-pass stands for the mute. It moves between two places in the time of the song, as a hand does, and a part of the sound goes around it.
+  voices 6, stack 2, detune 10, spread 0.5
+  saw: Saw Level 0.4
+  mute: Svf "Mute" Cutoff 700, Resonance 0.6
+  hand: Lfo "Hand" Clock Tempo, Length 2, Shape Triangle
+  env: Adsr Attack 35, Decay 200, Sustain 0.85, Release 110
+  mix: Mixer2 Level 1 0.35, Level 2 0.8
+  amp: Vca
+  wah: Macro "Hand" Value 0.5
+  by: Multiply
+  flt: Slopes Cutoff 3500
+  velo: VeloGain Amount 0.5
+  hand > by.A; wah > by.B; by > mute.Cutoff 1.6; saw > mix.In 1; saw > mute.Band > mix.In 2; mix > flt > amp > velo > out; env > amp.Level; finger.Pressure > mute.Cutoff 1.5; hit > flt.Cutoff 1.2; finger.Timbre > flt.Cutoff 1
+Horns behind a hill | dark warm slow | Fifths that are always there, far off
+  say Each key plays its own note and the fifth above, where the fifth is quieter and darker. Both swell, and the hill is two soft echoes.
+  voices 5
+  a: Saw Level 0.4
+  b: Saw Tune 7, Level 0.2
+  env: Adsr Attack 220, Decay 400, Sustain 0.9, Release 500
+  flt: WarmLadder Cutoff 480, Resonance 0.05, Drive 3
+  amp: Vca
+  hill: LongDelay "Hill" Time 310, Feedback 0.25, Mix 0.25, Damping 0.6
+  near: Macro "Nearness" Value 0.4
+  velo: VeloGain Amount 0.5
+  a > flt; b > flt; flt > amp > velo > hill > out; env > amp.Level; env > flt.Cutoff 1; near > flt.Cutoff 1.8; finger.Pressure > flt.Cutoff 1.5; finger.Timbre > b.Level 1.5; hit > flt.Cutoff 1
+== Reed
+Reed that closes | nasal bright moving | The pulse gets thinner when you blow harder
+  say A reed shuts for a part of every cycle. More breath keeps it shut for longer, so the pulse is narrow when loud and wide when soft, and a fixed filter stands for the pipe.
+  voices 4, glide 20
+  osc: Pulse Level 0.6, Width 0.45
+  env: Adsr Attack 30, Decay 150, Sustain 0.85, Release 90
+  pipe: Svf "Pipe" Cutoff 1200, Resonance 0.45
+  sum: Mixer2 Level 1 0.4, Level 2 0.7
+  top: Slopes Cutoff 5000
+  vib: Lfo Rate 5
+  air: Colour Level 0.05
+  breath: Macro "Breath" Value 0.4
+  amp: Vca
+  velo: VeloGain Amount 0.5
+  breath > osc.Width -0.35; finger.Pressure > osc.Width -0.3; hit > osc.Width -0.12; osc > sum.In 1; osc > pipe.Band > sum.In 2; air > sum.In 1; sum > top > amp > velo > out; env > amp.Level; vib > amp.Level 0.06; finger.Timbre > pipe.Cutoff 1.2
+Box of reeds | rough warm moving | Two rows, one a little sharp, and bellows that move both
+  say The bellows are one slow wave for all voices together, as in the real thing: it moves the loudness and, by a little, the pitch. The two rows beat against each other.
+  a: Oscillator Shape Pulse, Width 0.3, Level 0.35, Fine -6
+  b: Oscillator Shape Saw, Level 0.3, Fine 7
+  bell: SharedPhase "Bellows" Counts Beats, Rate 0.25
+  wind: PhaseSine Level 1
+  env: Adsr Attack 18, Decay 50, Sustain 1, Release 60
+  flt: Svf Cutoff 3000, Resonance 0.2
+  deep: Macro "Bellows" Value 0.4
+  by: Multiply
+  amp: Vca
+  velo: VeloGain Amount 0.3
+  bell.Phase > wind; wind > by.A; deep > by.B; by > amp.Level 0.5; by > a.Pitch+ 0.006; a > flt; b > flt; flt.Low > amp > velo > out; env > amp.Level 0.8; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1; finger.Timbre > flt.Resonance 0.5
+Overblown | hollow bright still | Press harder and it jumps to the twelfth
+  say Two tones, the note and its third partial, share one breath. Pressure moves from the one to the other. In between both sound, which is where the roughness comes from.
+  voices 4, glide 15
+  a: Triangle "Note" Level 0.7
+  b: Pulse "Twelfth" Tune 19, Level 0.35
+  blend: Blend Blend 0
+  env: Adsr Attack 25, Decay 100, Sustain 0.9, Release 100
+  over: Macro "Overblow" Value 0.25
+  chiff: Colour Colour Pink, Level 0.3
+  cv: Vca
+  ch: Ad Attack 5, Decay 80
+  amp: Vca
+  flt: Slopes Cutoff 4500
+  velo: VeloGain Amount 0.5
+  a > blend.A; b > blend.B; over > blend.Blend 0.8; finger.Pressure > blend.Blend 0.6; hit > blend.Blend 0.12; blend > flt > amp > velo > out; chiff > cv > flt; ch > cv.Level 0.5; env > amp.Level; finger.Timbre > cv.Level 0.5
+== Choir
+Mouths of a crowd | soft wide slow | Each voice says its own vowel, and changes its mind
+  say The random number of a note decides which vowel it begins with, and a drift moves it on from there. A chord is therefore a crowd that does not agree.
+  voices 6, stack 2, detune 15, spread 0.9
+  osc: Pulse Level 0.5, Width 0.2
+  mouth: Vowel Sharpness 0.5
+  walk: Drift Rate 0.3, Range Positive
+  env: Adsr Attack 350, Decay 400, Sustain 0.9, Release 800
+  vib: Lfo Rate 4.8
+  air: Colour Colour Pink, Level 0.06
+  amp: Vca
+  word: Macro "Vowel" Value 0.3
+  hall: Reverb Size 0.8, Mix 0.3
+  velo: VeloGain Amount 0.5
+  top: Slopes Cutoff 3200
+  vib > osc.Pitch+ 0.008; osc > mouth; air > mouth; word > mouth.Vowel 3; walk > mouth.Vowel 1.5; voice.Random > mouth.Vowel 0.8; mouth > top > amp > velo > hall > out; env > amp.Level; finger.Pressure > top.Cutoff 1.5; finger.Timbre > mouth.Vowel 2.5; hit > top.Cutoff 1
+Says the same word | nasal dark rhythmic | Four vowels in a row, in time with the song
+  say The steps hold four places between five vowels, and Lag slides from one to the next. It is a mouth that recites with the beat for as long as you hold a chord.
+  voices 6
+  saw: Saw Level 0.45, Unison 2, Detune 0.15
+  word: Steps "Word" Length 4, Step 1, Smooth 0.4 ! 0 0.75 0.3 1
+  mouth: Vowel Sharpness 0.6, Voice Bass
+  env: Adsr Attack 60, Decay 200, Sustain 0.9, Release 400
+  amp: Vca
+  place: Macro "Vowel" Value 0.2
+  top: Slopes Cutoff 3000
+  velo: VeloGain Amount 0.5
+  word > mouth.Vowel 3; place > mouth.Vowel 1.5; saw > mouth > top > amp > velo > out; env > amp.Level; finger.Pressure > top.Cutoff 1.5; finger.Timbre > mouth.Shift 0.5; hit > top.Cutoff 1
+Formants without a filter | hollow cold moving | Windows over a phase do what a mouth does
+  say Formant runs the phase several times within one cycle and fades each run out. What it gives has a peak at that ratio and keeps the pitch of the note. Two of them make a vowel.
+  voices 6
+  ph: Phasor
+  f1: Formant "First" Ratio 3
+  f2: Formant "Second" Ratio 7
+  s1: PhaseSine Level 0.6
+  s2: PhaseSine Level 0.35
+  w1: Vca
+  w2: Vca
+  env: Adsr Attack 200, Decay 300, Sustain 0.9, Release 500
+  sway: Lfo Rate 0.25
+  place: Macro "Mouth" Value 0.4, Range Both ways
+  amp: Vca
+  dc: DcBlock
+  velo: VeloGain Amount 0.5
+  ph > f1; ph > f2; f1.Phase > s1; f2.Phase > s2; s1 > w1; s2 > w2; f1.Window > w1.Level; f2.Window > w2.Level; sway > f1.Ratio 0.3; sway > f2.Ratio -0.4; place > f1.Ratio 0.8; place > f2.Ratio 0.5; w1 > dc; w2 > dc; dc > amp > velo > out; env > amp.Level; finger.Pressure > s2.Level 2; finger.Timbre > f2.Ratio 0.8; hit > s2.Level 1
+== Percussion
+Anything can be a kick | deep hard still | A sine that falls five octaves in the time of a click
+  say The whole drum is one envelope on the pitch and one on the loudness. The first is thirty times as short as the second. The drive behind it makes it solid.
+  voices 2
+  osc: Sine Level 1, Keys Fixed, Tune -30
+  fall: Ad "Fall" Attack 0.1, Decay 60, Curve 0.8
+  env: Ad "Length" Attack 0.3, Decay 420
+  amp: Vca
+  sat: Shape Drive 6, Output -2
+  drop: Macro "Drop" Value 0.6
+  by: Multiply
+  velo: VeloGain Amount 0.7
+  tune: Attenuverter "Keys" Amount 0.3
+  pitch > tune > osc.Pitch; fall > by.A; drop > by.B; by > osc.Pitch 6; gate.Trigger > osc.Reset; osc > amp > sat > velo > out; env > amp.Level; hit > sat.Drive 0.2; finger.Pressure > sat.Drive 0.5; finger.Timbre > osc.Pitch 1
+Snare of two halves | hard bright still | Skin and wires, each with its own room to decay
+  say The skin is two triangles that fall a little. The wires are noise above a filter that opens with the strike. Wires sets how much of them there is.
+  voices 3
+  s1: Triangle Level 0.5, Keys Fixed, Tune -5
+  s2: Triangle Level 0.35, Keys Fixed, Tune 3
+  n: Colour Level 0.6
+  f: Svf Cutoff 2200, Resonance 0.1
+  es: Ad Attack 0.2, Decay 120
+  en: Ad Attack 0.3, Decay 200
+  fall: Ad Attack 0.1, Decay 30
+  vs: Vca
+  vn: Vca
+  wires: Macro "Wires" Value 0.5
+  wv: Vca
+  velo: VeloGain Amount 0.7
+  fall > s1.Pitch 0.8; fall > s2.Pitch 0.8; s1 > vs; s2 > vs; es > vs.Level; n > f.High > vn > wv > velo; en > vn.Level; wires > wv.Level 1; finger.Pressure > wv.Level 1; hit > f.Cutoff 1; finger.Timbre > f.Cutoff 1.5; vs > velo > out
+Clap of four hands | dry bright still | Three short bursts and a long one, counted out
+  say The gate goes through a repeater that fires three times in thirty milliseconds, and each time it opens a short envelope. The fourth envelope is the room, and it is opened by the key itself.
+  voices 2
+  n: Colour Level 1
+  f: Svf Cutoff 1300, Resonance 0.45
+  len: GateLength Length 32
+  rep: GateRepeat Rate 95
+  e1: Ad "Hands" Attack 0.2, Decay 9
+  e2: Ad "Room" Attack 25, Decay 190
+  v: Vca
+  room: Macro "Room" Value 0.5
+  by: Multiply
+  lift: Gain Gain 6
+  velo: VeloGain Amount 0.7
+  gate.Trigger > len > rep > e1.Gate; n > f.Band > v > lift > velo > out; e1 > v.Level 0.9; e2 > by.A; room > by.B; by > v.Level 1.2; hit > f.Cutoff 0.8; finger.Timbre > f.Cutoff 1.5; finger.Pressure > f.Resonance 0.4
+Six coins for a hat | bright metallic still | Squares that do not fit together, and a length for every velocity
+  say Six pulses at odd ratios stand for the metal. The key's velocity sets how long the hat stays open, so soft strokes tick and hard ones splash.
+  voices 2, oversample 2
+  a: Pulse Keys Fixed, Tune 2.2, Level 0.5
+  b: Pulse Keys Fixed, Tune 7.9, Level 0.5
+  c: Pulse Keys Fixed, Tune 11.3, Level 0.5
+  d: Pulse Keys Fixed, Tune 15.6, Level 0.5
+  e: Pulse Keys Fixed, Tune 19.1, Level 0.5
+  f: Pulse Keys Fixed, Tune 23.8, Level 0.5
+  hp: Slopes Mode High-pass, Cutoff 6500, Slope 24 dB
+  short: Ad Attack 0.1, Decay 50
+  long: Ad Attack 0.1, Decay 380
+  mix: Lerp
+  open: Macro "Open" Value 0.1
+  v: Vca
+  lift: Gain Gain 4
+  velo: VeloGain Amount 0.7
+  a > hp; b > hp; c > hp; d > hp; e > hp; f > hp; hp > v > lift > velo > out; short > mix.A; long > mix.B; open > mix.At; hit > mix.At 0.5; finger.Pressure > mix.At 0.6; mix > v.Level 0.8; finger.Timbre > hp.Cutoff 0.8
+Wood that answers | woody dry still | A click in two tuned boxes, one inside the other
+  say A click goes into a narrow filter, and that one goes into another a fourth higher. The first rings longer. Play a scale and it is a marimba, play one key and it is a block.
+  voices 6
+  tick: Burst Kind Click, Length 3, Level 1
+  a: Svf Cutoff 261.6, Resonance 0.975
+  b: Svf Cutoff 698, Resonance 0.96
+  tone: Sine Level 0.5
+  et: Ad Attack 0.3, Decay 210
+  tv: Vca
+  sum: Mixer2 Level 1 1.4, Level 2 0.9
+  velo: VeloGain Amount 0.7
+  box: Macro "Box" Value 0.5
+  bv: Vca
+  tick > a.Band > sum.In 1; tick > b.Band > bv > sum.In 2; box > bv.Level 1.4; pitch > a.Cutoff; pitch > b.Cutoff; tone > tv > sum.In 1; et > tv.Level 0.7; sum > velo > out; hit > bv.Level 0.8; finger.Timbre > bv.Level 1.5; finger.Pressure > tone.Level 1
+Tabla by feel | warm round moving | The palm slides over the skin while it still rings
+  say Pressure and the slide of the finger bend the pitch after the stroke, by an octave. Without either, the skin bends by itself: a little down, and then up.
+  voices 4
+  osc: Sine Level 0.9
+  bend: DrawnEnv "Palm" Length 420, Held Through ! 0,1,0 0.15,-0.4,0 0.6,0.35,0 1,0.3,0
+  env: Ad Attack 0.3, Decay 520
+  slap: Burst Length 5, Darkness 0.4, Level 0.5
+  amp: Vca
+  two: Sine Tune 12.3, Level 0.25
+  palm: Macro "Palm" Value 0.4
+  by: Multiply
+  velo: VeloGain Amount 0.7
+  bend > by.A; palm > by.B; by > osc.Pitch+ 0.6; by > two.Pitch+ 0.6; osc > amp; two > amp; slap > velo; amp > velo > out; env > amp.Level; finger.Pressure > osc.Pitch 0.7; finger.Timbre > osc.Pitch 1; hit > two.Level 2
+== Effect
+Siren with a mind | bright hard moving | A pitch that is chased by a slower one
+  say One slow wave sets the speed of another, and that one moves the pitch over an octave and a half. The result repeats, but it takes a long time to do so.
+  voices 1
+  osc: Trio Pulse 0.6, Saw 0.4, Level 0.5
+  slow: Lfo Rate 0.23
+  fast: Lfo Rate 1.3, Shape Triangle
+  flt: Ladder Cutoff 1800, Resonance 0.4
+  env: Adsr Attack 30, Decay 100, Sustain 1, Release 300
+  amp: Vca
+  wide: Macro "Range" Value 0.5
+  by: Multiply
+  velo: VeloGain Amount 0.5
+  slow > fast.Rate 1.5; fast > by.A; wide > by.B; by > osc.Pitch+ 1.5; fast > flt.Cutoff 1; osc > flt > amp > velo > out; env > amp.Level; finger.Pressure > fast.Rate 2; hit > flt.Cutoff 1.5; finger.Timbre > flt.Cutoff 2
+Geiger counter | dry thin random | Clicks that come by chance, more of them higher up the keys
+  say A fast clock asks Chance each time whether it may pass. The key decides how fast the clock runs, pressure how often the answer is yes.
+  voices 4
+  clk: Clock Clock Free, Rate 60
+  maybe: Chance Chance 0.12
+  tick: Burst Kind Click, Length 1.5, Level 1
+  box: Svf Cutoff 2400, Resonance 0.85
+  env: Adsr Attack 5, Decay 10, Sustain 1, Release 50
+  amp: Vca
+  often: Macro "How often" Value 0.3
+  pan: Pan
+  where: Dice Low -0.7, High 0.7
+  lift: Gain Gain 8
+  velo: VeloGain Amount 0.6
+  clk.Gate > maybe.Gate > tick.Trigger; often > maybe.Chance 0.5; finger.Pressure > maybe.Chance 0.6; pitch > clk.Rate 1; maybe.Gate > where.Trigger; where > pan.Pan; tick > box.Band > amp > lift > pan > velo > out; env > amp.Level; finger.Timbre > box.Cutoff 1.5; hit > box.Cutoff 1
+Dive through the floor | dark hard slow | Falls for as long as the key is down, and never gets there
+  say Two tones an octave apart sink together. One fades out at the bottom while the other fades in at the top, so the fall has no end. Everything comes from a single phase.
+  voices 2
+  time: Clock "Fall" Clock Free, Rate 0.25
+  half: PhaseShift Shift 0.5
+  w1: PhaseWindow Shape Cosine, Level 1
+  w2: PhaseWindow Shape Cosine, Level 1
+  a: Saw Level 0.5
+  b: Saw Level 0.5
+  p1: PhaseTri Level 1
+  r1: DrawnPhase Length 4, Range Both ways ! 0,1,0 1,-1,0
+  r2: DrawnPhase Length 4, Range Both ways ! 0,1,0 1,-1,0
+  v1: Vca
+  v2: Vca
+  flt: Ladder Cutoff 900, Resonance 0.3, Drive 4
+  env: Adsr Attack 20, Decay 50, Sustain 1, Release 400
+  amp: Vca
+  speed: Macro "Speed" Value 0.3
+  velo: VeloGain Amount 0.5
+  speed > time.Rate 3; time.Phase > r1; time.Phase > half > r2; time.Phase > w1; half > w2; r1 > a.Pitch+ 1; r2 > b.Pitch+ 1; a > v1; b > v2; w1 > v1.Level; w2 > v2.Level; v1 > flt; v2 > flt; flt > amp > velo > out; env > amp.Level; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1.5; finger.Timbre > flt.Resonance 0.5
+Radio between towns | rough thin random | A carrier that slips away while you look for it
+  say Two signals lie close together and are multiplied, so the difference between them is heard as a whistle. A slow random walk moves one of them, and noise rises whenever it gets too far.
+  voices 1
+  a: Sine Level 1
+  b: Sine Level 1
+  walk: Drift Rate 0.5
+  ring: Ring
+  far: Absolute
+  n: Colour Level 0.5
+  nv: Vca
+  f: Svf Cutoff 1500, Resonance 0.3
+  env: Adsr Attack 10, Decay 20, Sustain 1, Release 120
+  amp: Vca
+  slip: Macro "Slip" Value 0.4
+  by: Multiply
+  velo: VeloGain Amount 0.4
+  walk > by.A; slip > by.B; by > b.Pitch+ 1.5; a > ring.A; b > ring.B; ring > f; by > far > nv.Level 1.5; n > nv > f; f.Band > amp > velo > out; env > amp.Level; finger.Pressure > nv.Level 1; finger.Timbre > f.Cutoff 1.5; hit > f.Cutoff 1
+== Rhythm
+Euclid at the door | dry hard rhythmic | Five strokes spread over sixteen steps, as evenly as it goes
+  say Spread hits puts any number of strokes into any number of steps. Two of them, with five and seven, play two drums that meet once a bar.
+  voices 4
+  time: SharedPhase Counts Bars
+  five: Spread "Five" Hits 5
+  seven: Spread "Seven" Hits 7, Rotate 2
+  a1: And
+  a2: And
+  e1: Ad Attack 0.5, Decay 160
+  e2: Ad Attack 0.3, Decay 60
+  low: Saw Level 0.5
+  high: Pulse Tune 12, Level 0.35, Width 0.3
+  v1: Vca
+  v2: Vca
+  flt: Ladder Cutoff 1600, Resonance 0.3
+  more: Macro "High one" Value 0.5
+  hv: Vca
+  velo: VeloGain Amount 0.6
+  time.Phase > five; time.Phase > seven; five.Gate > a1.A; gate.Gate > a1.B; seven.Gate > a2.A; gate.Gate > a2.B; a1 > e1.Gate; a2 > e2.Gate; low > v1 > flt; high > v2 > hv > flt; e1 > v1.Level; e2 > v2.Level; more > hv.Level 1; flt > velo > out; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1.5; finger.Timbre > hv.Level 1
+Chord in the letterbox | hard bright rhythmic | A chord that is cut into sixteenths, with holes where you draw them
+  say The gate steps open and close the amplifier. Every step can be off, on or tied to the one before. Slope rounds the edges so that nothing clicks.
+  voices 6
+  saw: Swarm Level 0.35, Detune 0.25
+  time: SharedPhase Counts Bars
+  cut: GateSteps "Holes" Width 0.6 ! 1 0 1 1 0 1 1 0 1 0 1 2 0 1 0 1
+  edge: Slope Rise 2, Fall 25
+  flt: Ladder Cutoff 1800, Resonance 0.2
+  env: Adsr Attack 5, Decay 50, Sustain 1, Release 200
+  amp: Vca
+  gv: Vca
+  bright: Macro "Brightness" Value 0.4
+  velo: VeloGain Amount 0.5
+  time.Phase > cut > edge > gv.Level; saw > flt > gv > amp > velo > out; env > amp.Level; bright > flt.Cutoff 2; edge > flt.Cutoff 0.8; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+Three against four | clean light rhythmic | The same chord told at two speeds at once
+  say One clock divides a bar by three, another by four. Each has its own colour. They fall together on the first beat and nowhere else.
+  voices 6
+  c3: Clock "Three" Length 1.3333
+  c4: Clock "Four" Length 1
+  e3: Ad Attack 2, Decay 300
+  e4: Ad Attack 2, Decay 200
+  a3: And
+  a4: And
+  low: Triangle Level 0.6
+  high: Wavetable Table Bell, Position 0.3, Tune 12, Level 0.3
+  v3: Vca
+  v4: Vca
+  mix: Macro "Three or four" Value 0.5
+  sum: Blend Blend 0
+  velo: VeloGain Amount 0.6
+  top: Slopes Cutoff 5000
+  c3.Gate > a3.A; gate.Gate > a3.B; c4.Gate > a4.A; gate.Gate > a4.B; a3 > e3.Gate; a4 > e4.Gate; low > v3 > sum.A; high > v4 > sum.B; e3 > v3.Level; e4 > v4.Level; mix > sum.Blend; sum > top > velo > out; finger.Timbre > high.Position 0.5; finger.Pressure > top.Cutoff -1.5; hit > top.Cutoff 1; hit > high.Position 0.3
+Finds its own tune | glassy light random | A short tune that is drawn by chance and then repeated
+  say A table holds eight values. Most of the time it is only read, but now and then the dice write a new one into it, so the tune stays and slowly becomes another.
+  voices 1
+  time: SharedPhase Counts Bars
+  steps: Pulses Count 8
+  both: And
+  dice: Dice Low 0, High 1
+  new: Chance Chance 0.1
+  tab: TableWrite "Memory" Size 16
+  sc: ScaleSteps Scale Minor penta, Range 10
+  add: PitchSum
+  osc: Triangle Level 0.7, Keys Fixed
+  bell: Sine Tune 19, Level 0.2, Keys Fixed
+  env: Ad Attack 1, Decay 320
+  amp: Vca
+  change: Macro "Change" Value 0.2
+  velo: VeloGain Amount 0.6
+  echo: LongDelay Clock Tempo, Length 0.75, Style Ping-pong, Feedback 0.35, Mix 0.25
+  time.Phase > steps; steps.Gate > both.A; gate.Gate > both.B; both > dice.Trigger; both > new.Gate; change > new.Chance 0.8; new.Gate > tab.Record; time.Phase > tab.Read; time.Phase > tab.Write; dice > tab.In; tab > sc.In; sc.Pitch > add.In 1; pitch > add.In 2; add > osc.Pitch; add > bell.Pitch; both > env.Gate; osc > amp; bell > amp; amp > velo > echo > out; env > amp.Level; finger.Pressure > bell.Level 2; finger.Timbre > bell.Level 2; hit > bell.Level 1.5
+Walks up and waits | warm round rhythmic | A counter climbs the scale and starts over every fifth step
+  say The counter goes one on with each eighth note. Its number is read as a step of a scale, so the patch is an arpeggiator without notes. With five steps it crosses the bar.
+  voices 1
+  clk: Clock Length 0.5, Swing 0.2
+  both: And
+  cnt: Counter Length 5
+  sc: ScaleSteps Scale Major penta, Reads Steps
+  add: PitchSum
+  osc: Saw Level 0.5, Keys Fixed
+  sub: Sub Shape Sine, Level 0.4, Keys Fixed
+  env: Adsr Attack 2, Decay 260, Sustain 0.1, Release 120
+  flt: Ladder Cutoff 500, Resonance 0.35
+  amp: Vca
+  bright: Macro "Brightness" Value 0.3
+  velo: VeloGain Amount 0.6
+  clk.Gate > both.A; gate.Gate > both.B; both > cnt.Clock; cnt.Count > sc.In; sc.Pitch > add.In 1; pitch > add.In 2; add > osc.Pitch; add > sub.Pitch; both > env.Gate; osc > flt > amp; sub > amp; amp > velo > out; env > amp.Level; env > flt.Cutoff 2; bright > flt.Cutoff 2; finger.Pressure > flt.Cutoff 1.5; hit > flt.Cutoff 1
+== Texture
+Snow on a screen | bright soft random | Noise that is cut into grains and set down by chance
+  say A fast clock draws a new value for the filter and the place with every pulse. Lag rounds them off. What was a hiss is now a surface.
+  voices 4
+  n: Colour Colour Pink, Level 0.8
+  clk: Clock Clock Free, Rate 18
+  cut: Dice Low -2, High 2.5
+  where: Dice Low -1, High 1
+  lag: Lag Time 15
+  f: Svf Cutoff 900, Resonance 0.75
+  pan: Pan
+  env: Adsr Attack 500, Decay 200, Sustain 1, Release 900
+  amp: Vca
+  fine: Macro "Grain" Value 0.4
+  velo: VeloGain Amount 0.5
+  fine > clk.Rate 2.5; clk.Gate > cut.Trigger; clk.Gate > where.Trigger; cut > lag > f.Cutoff; pitch > f.Cutoff 0.8; where > pan.Pan 0.8; n > f.Band > amp > pan > velo > out; env > amp.Level; finger.Pressure > clk.Rate 2; finger.Timbre > f.Cutoff 2; hit > f.Cutoff 1.5
+Engine room | dark rough moving | Three machines below the deck, out of step
+  say Three low saws are each switched by a clock of their own, and the clocks are close but not alike. Every few seconds they fall into step and out again.
+  voices 2
+  a: Saw Tune -24, Level 0.5
+  b: Saw Tune -23.8, Level 0.4
+  c: Saw Tune -17, Level 0.3
+  l1: Lfo Rate 3, Range Positive
+  l2: Lfo Rate 3.37, Range Positive
+  l3: Lfo Rate 5.1, Range Positive
+  v1: Vca
+  v2: Vca
+  v3: Vca
+  flt: Ladder Cutoff 500, Resonance 0.3, Drive 10
+  room: Reverb Size 0.7, Mix 0.35
+  env: Adsr Attack 800, Decay 200, Sustain 1, Release 1200
+  amp: Vca
+  open: Macro "Hatch" Value 0.3
+  velo: VeloGain Amount 0.5
+  a > v1 > flt; b > v2 > flt; c > v3 > flt; l1 > v1.Level; l2 > v2.Level; l3 > v3.Level; open > flt.Cutoff 3; flt > amp > velo > room > out; env > amp.Level; finger.Pressure > flt.Cutoff 2; hit > flt.Cutoff 1.5; finger.Timbre > flt.Resonance 0.5
+Slow glass | cold clean slow | Partials that come and go, each in its own time
+  say Six sines stand on the first partials of the note. Each has a slow wave, and no two have the same length. Listen for a minute and you will not hear the same chord again.
+  voices 4
+  s1: Sine Level 1
+  s2: Sine Tune 12, Level 1
+  s3: Sine Tune 19.02, Level 1
+  s4: Sine Tune 24, Level 1
+  s5: Sine Tune 27.86, Level 1
+  l1: Lfo Rate 0.07, Range Positive
+  l2: Lfo Rate 0.11, Range Positive, Phase 0.2
+  l3: Lfo Rate 0.13, Range Positive, Phase 0.5
+  l4: Lfo Rate 0.17, Range Positive, Phase 0.7
+  l5: Lfo Rate 0.19, Range Positive, Phase 0.9
+  high: Macro "High ones" Value 0.5
+  top: Vca
+  env: Adsr Attack 900, Decay 200, Sustain 1, Release 1800
+  amp: Vca
+  hall: Reverb Size 0.9, Mix 0.4
+  velo: VeloGain Amount 0.5
+  l1 > s1.Level 0.4; l2 > s2.Level 0.3; l3 > s3.Level 0.25; l4 > s4.Level 0.2; l5 > s5.Level 0.2; s1 > amp; s2 > amp; s3 > top; s4 > top; s5 > top; top > amp; high > top.Level 1.2; finger.Pressure > top.Level 1.5; finger.Timbre > top.Level 1.5; hit > top.Level 0.8; amp > velo > hall > out; env > amp.Level
+Insects at dusk | thin bright random | Many small oscillators that start and stop by themselves
+  say Each voice has two chirpers. A comparator listens to a random drift and lets the chirper sound only while that is high, so nobody decides when they begin.
+  voices 4, stack 3, detune 40, spread 1
+  a: Sine Tune 36, Level 0.5
+  trill: Lfo Rate 24, Range Positive
+  walk: Drift Rate 1.3
+  open: Schmitt High 0.15, Low -0.1
+  edge: Slope Rise 30, Fall 60
+  v: Vca
+  tv: Vca
+  bed: Colour Colour Pink, Level 0.03
+  env: Adsr Attack 600, Decay 200, Sustain 1, Release 900
+  amp: Vca
+  often: Macro "How many" Value 0.5, Range Both ways
+  sum: Add
+  velo: VeloGain Amount 0.5
+  walk > sum.A; often > sum.B 0.5; finger.Pressure > sum.B 0.8; sum > open > edge > v.Level; a > tv > v > amp; trill > tv.Level; bed > amp; amp > velo > out; env > amp.Level; finger.Timbre > trill.Rate 1; hit > a.Pitch+ 0.3
+Everything is a loop | rough metallic moving | A delay so short that it has a pitch, and it sings by itself
+  say A line of a few milliseconds is fed back through a soft clipper. It begins with a breath of noise and goes on without one. The clipper is what keeps it from running away.
+  voices 4
+  n: Colour Level 0.3
+  kick: Ad Attack 1, Decay 200
+  nv: Vca
+  str: Comb Tune -12, Feedback 0.97, Damping 0.5
+  bite: Shape Drive 10, Output -6
+  sway: Lfo Rate 0.2
+  env: Adsr Attack 200, Decay 300, Sustain 1, Release 900
+  dc: DcBlock
+  two: Comb Tune 7, Feedback -0.9, Damping 0.3, Mix 0.5
+  amp: Vca
+  feed: Macro "Breath" Value 0.3
+  velo: VeloGain Amount 0.5
+  kick > nv.Level 0.8; feed > nv.Level 0.5; finger.Pressure > nv.Level 1; n > nv > str > bite > dc > two > amp > velo > out; env > amp.Level; sway > two.Pitch+ 0.02; finger.Timbre > bite.Drive 0.4; hit > nv.Level 0.5
