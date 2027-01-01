@@ -578,8 +578,9 @@ fn heard(t: &Track) -> Option<Box<session::rig::Rig>> {
     Some(rig)
 }
 impl Voicing {
-    /// None if only the mixing engine can play this track: audio tracks have
-    /// no instrument, and plug-ins and modular patches keep state there.
+    /// None if only an engine can play this track: audio tracks have no
+    /// instrument, and plug-ins and modular patches keep state there. They are
+    /// played live through the track itself, see `live.rs`.
     pub fn of(t: &Track) -> Option<Self> {
         let lane = &t.lane;
         if let Some(rig) = lane.rigged() {
@@ -669,7 +670,7 @@ impl Voicing {
             let seed = self.seq.seed.into();
             let tempo = shared.1.clone();
             parts.push(Part {
-                effects: Effects::new(&chain.unwrap_or_default(), seed, tempo, rate.0, board.clone()),
+                effects: Effects::new(&chain.unwrap_or_default(), seed, tempo, rate, board.clone()),
                 player: own.player(&track, rate, shared.clone(), board)?,
                 level: [level[0] * sides[0], level[1] * sides[1]],
                 wait: 0,

@@ -40,6 +40,19 @@ pub(in crate::audio) struct Ways {
     takes: Vec<Vec<(usize, usize)>>,
 }
 
+impl Ways {
+    /// The inputs of a bus: from which node, and which gift.
+    pub(super) fn takes(&self, bus: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.takes[bus].iter().copied()
+    }
+    /// Room for a gift of a node that is worked out elsewhere.
+    pub(super) fn fill(&mut self, gift: usize, len: usize) -> &mut [f32] {
+        let gift = &mut self.gifts[gift];
+        (gift.way, gift.level) = (Way::Own, 1.);
+        &mut gift.own[..len]
+    }
+}
+
 impl Router {
     pub fn ways(&self) -> Ways {
         let (mut first, mut gifts) = (vec![], vec![]);
@@ -49,7 +62,8 @@ impl Router {
                 let line = s
                     .checked_sub(1)
                     .and_then(|s| n.strip.as_ref()?.sends.get(s));
-                let own = !n.waits.printed.is_empty() || matches!(line, Some(Some(_)));
+                let moves = !n.waits.printed.is_empty() || matches!(line, Some(Some(_)));
+                let own = moves || n.away;
                 gifts.push(Gift {
                     way: Way::Closed,
                     level: 1.,
@@ -72,6 +86,20 @@ impl Router {
             gifts,
             takes,
         }
+    }
+    /// What a gift had in the last block, if anything, and the level it takes.
+    pub(super) fn gift<'a>(&'a self, ways: &'a Ways, gift: usize) -> Option<(&'a [f32], f32)> {
+        let from = ways.first.partition_point(|f| *f <= gift) - 1;
+        let (n, gift) = (&self.nodes[from], &ways.gifts[gift]);
+        let heard: &[f32] = match gift.way {
+            Way::Closed => return None,
+            Way::Pre => &n.pre,
+            Way::Post => &n.post,
+            Way::Spout(k) => &n.spouts[k],
+            Way::Faded => &n.faded,
+            Way::Own => &gift.own,
+        };
+        Some((heard, gift.level))
     }
     /// The nodes that must be finished before each one: whatever feeds it, and
     /// its sidechain key. A bus also waits for all that its plug-ins listen to.

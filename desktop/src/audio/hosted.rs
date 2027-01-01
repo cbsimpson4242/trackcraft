@@ -221,7 +221,7 @@ pub(super) struct Heard {
     track: usize,
     knobs: Vec<Knob>,
     /// Played by hand since the last block.
-    live: Vec<[u8; 3]>,
+    live: Vec<(u16, [u8; 3])>,
     midi: Vec<Midi>,
     /// Exclusive messages of the note effects.
     long: Long,
@@ -256,6 +256,12 @@ impl Heard {
     pub fn visit(&mut self, f: Visit) {
         self.knobs.iter_mut().for_each(|k| f(&mut k.line));
     }
+    /// Something played by hand, on a frame of the stretch that comes.
+    pub fn hand(&mut self, at: u16, data: [u8; 3]) {
+        if self.live.len() < self.live.capacity() {
+            self.live.push((at, data));
+        }
+    }
     fn renew(&mut self) {
         self.knobs.iter_mut().for_each(|k| k.last = None);
     }
@@ -263,7 +269,7 @@ impl Heard {
     pub fn take(&mut self, start: u64, end: u64, players: &[Player]) -> (&[Midi], Option<&Long>) {
         self.midi.clear();
         self.midi
-            .extend(self.live.drain(..).map(|data| Midi { at: 0, data }));
+            .extend(self.live.drain(..).map(|(at, data)| Midi { at, data }));
         for k in &mut self.knobs {
             for at in start..end {
                 // On the very frame where the curve breaks, and often between.
@@ -380,29 +386,43 @@ impl Graph {
             return;
         };
         s.all(&mut |s| {
-            if s.instrument && s.heard.live.len() < s.heard.live.capacity() {
-                s.heard.live.push(message);
+            if s.instrument {
+                s.heard.hand(0, message);
             }
         });
     }
 }
+impl Graph {
+    /// What plug-ins have sent in the last block.
+    pub(super) fn sent(&mut self, f: &mut dyn FnMut(Sent)) {
+        for s in &mut self.sources {
+            s.all(&mut |s| s.heard.sent.drain(..).for_each(&mut *f));
+        }
+    }
+}
 impl performance::Board {
+    /// A message as the project counts it.
+    pub(super) fn told_sent(&self, sent: Sent) -> Sent {
+        Sent {
+            frame: self.gauge().back(sent.frame),
+            ..sent
+        }
+    }
     /// Keep what plug-ins have sent while it is recorded.
     pub(super) fn collect_heard(&self, graph: &mut Graph) {
         let wanted = self.recording.load(Acquire);
-        for s in &mut graph.sources {
-            s.all(&mut |s| {
-                let sent = &mut s.heard.sent;
-                if wanted && !sent.is_empty() {
-                    if let Ok(mut all) = self.heard.lock() {
-                        if all.len() < MOST * 256 {
-                            all.extend(sent.iter().copied());
-                        }
-                    }
+        let mut all = None;
+        graph.sent(&mut |sent| {
+            if !wanted {
+                return;
+            }
+            let all = all.get_or_insert_with(|| self.heard.lock());
+            if let Ok(all) = all {
+                if all.len() < MOST * 256 {
+                    all.push_back(self.told_sent(sent));
                 }
-                sent.clear();
-            });
-        }
+            }
+        });
     }
     /// Messages of plug-ins for the one who records them.
     pub fn sent(&self) -> Vec<Sent> {
@@ -430,12 +450,20 @@ impl Playback {
 
 /// How long the plug-ins of a song ring on behind its end, as far as they have
 /// told and are allowed to.
+/// Counts as the project does, or as the engine for its copy.
 pub(super) fn longest(s: &Session, cycle: bool) -> u64 {
     if cycle {
         return 0;
     }
     let all = s.seats().into_iter().filter(|x| x.1);
-    let most = all.map(|(_, _, p)| p.rings(s.rate)).max().unwrap_or(0);
+    let most = all.map(|(_, _, p)| p.rings(s.chosen)).max().unwrap_or(0);
+    // A plug-in counts as the engine does.
+    let most = match s.rate == s.chosen {
+        true => most,
+        // Never less than it asks for.
+        false if most > 0 => s.chosen.back(most) + 1,
+        false => 0,
+    };
     // Notes may ring on behind the last clip.
     let held = s.tracks.iter().map(|t| t.overhang()).max().unwrap_or(0);
     (most + held).min(s.rate.most().saturating_sub(s.end()))
@@ -467,7 +495,7 @@ pub(super) fn load(s: &Session) -> Vec<Arc<live::Instance>> {
             sides: p.side_bits(),
             outs: outs as u8,
             offline: false,
-            rate: s.rate,
+            rate: s.chosen,
         };
         (p, wanted)
     }))

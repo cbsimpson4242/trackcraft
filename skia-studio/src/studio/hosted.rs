@@ -495,6 +495,7 @@ impl Studio {
             out.push(tool(G, "Add plug-in", self.sound_channel(), false));
             return out;
         };
+        let own = self.now.session.chosen;
         let uid = p.uid();
         let instance = live::find(uid);
         let kept = instance.as_ref();
@@ -535,8 +536,8 @@ impl Studio {
                         "Latency",
                         format!(
                             "{} frames, {:.1} ms",
-                            p.latency(),
-                            p.latency() as f64 * 1000. / RATE as f64
+                            p.latency(own),
+                            f64::from(p.latency(own)) * 1000. / own.f64()
                         ),
                         false,
                     ),
@@ -560,7 +561,7 @@ impl Studio {
                     tool(
                         "Setup",
                         "Longest tail",
-                        match (p.ring, p.has().tail) {
+                        match (p.ring, p.tail(session::Rate::FILE)) {
                             (0, _) => "Off".into(),
                             (n, 0) => format!("{n} s"),
                             (n, t) if u64::from(t) > u64::from(n) * RATE as u64 => {
@@ -1491,6 +1492,10 @@ impl Studio {
     /// The parameter that was last turned in a plug-in's own window.
     pub(super) fn hosted_touched(&self) -> Option<(Owner, Param)> {
         let (uid, id) = self.hosted.last?;
+        self.hosted_setting(uid, id)
+    }
+    /// A setting of a plug-in by the plug-in's lasting number.
+    pub(super) fn hosted_setting(&self, uid: u64, id: u32) -> Option<(Owner, Param)> {
         let seat = self.now.session.seat_of(uid)?;
         let p = self.now.session.plugin(seat)?;
         Some((seat.owner, address(seat, p, id)))
@@ -2044,9 +2049,9 @@ impl Studio {
                 let Some(p) = self.now.session.plugin_mut(seat) else {
                     return;
                 };
-                let moved = p.latency() != has.latency;
+                let moved = p.latency(i.rate()) != has.latency;
                 let before = (p.side_bits(), p.taps().collect::<Vec<_>>());
-                p.note(has);
+                p.note_at(has, i.rate());
                 // Inputs that came, went or changed places while it runs.
                 let sides = before != (p.side_bits(), p.taps().collect::<Vec<_>>());
                 if (moved || sides) && self.play.is_some() {
@@ -2106,10 +2111,10 @@ impl Studio {
                 // The song may end later for it. The mix that plays goes on.
                 let has = i.has();
                 if let Some(p) = self.now.session.plugin_mut(seat) {
-                    p.note(has.clone());
+                    p.note_at(has.clone(), i.rate());
                 }
                 if let Some(p) = self.live.base.as_mut().and_then(|b| b.plugin_mut(seat)) {
-                    p.note(has);
+                    p.note_at(has, i.rate());
                 }
             }
             Word::News(News::Said(how, words)) => {

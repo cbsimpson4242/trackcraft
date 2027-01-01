@@ -48,6 +48,10 @@ pub struct Unit {
     motors: Option<Box<Motors>>,
 }
 impl Unit {
+    /// Nothing that comes from it is a note for a track.
+    pub(super) fn plays_nothing(&self) -> bool {
+        self.motors.is_some()
+    }
     /// It asks with exclusive messages of its own.
     pub fn answers(&self) -> bool {
         self.motors.is_some()
@@ -137,7 +141,7 @@ impl Studio {
             }
         }
     }
-    fn unit(&mut self, port: &str) -> Option<usize> {
+    pub(super) fn unit(&self, port: &str) -> Option<usize> {
         self.control.units.iter().position(|u| u.port == port)
     }
     /// A message for the profile of its port. True if it belongs to that.

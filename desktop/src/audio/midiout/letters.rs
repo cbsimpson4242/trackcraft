@@ -153,11 +153,17 @@ impl Graph {
     }
 }
 impl performance::Board {
+    /// The same at the frame of the project at which it is heard.
+    pub(in crate::audio) fn told_letter(&self, letter: Letter) -> Letter {
+        let at = self.gauge().early(letter.at);
+        Letter { at, ..letter }
+    }
     /// Pass on what was written in the last block.
     pub(in crate::audio) fn collect_letters(&self, graph: &mut Graph) {
         let mut all = None;
         graph.letters(&mut |seat, letter| {
             let all = all.get_or_insert_with(|| self.letters.lock());
+            let letter = self.told_letter(letter);
             if let Ok(all) = all {
                 if all.len() < MOST {
                     all.push_back((seat, letter));

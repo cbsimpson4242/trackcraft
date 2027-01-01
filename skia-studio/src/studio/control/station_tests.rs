@@ -132,6 +132,47 @@ fn eight_knobs_move_the_device_in_focus() -> Result<()> {
 }
 
 #[test]
+fn a_knob_that_its_script_gives_away_is_learned_as_a_user_knob() -> Result<()> {
+    for surface in [false, true] {
+        let mut r = shipped(Studio::new(None)?, ":knobs")?;
+        r.control.ports.setup_mut("dev").roles.surface = surface;
+        // On the remote pages it is a control like any other.
+        r.learn(Owner::Track(0), Param::Balance, 1)?;
+        r.send(&[0xb0, 20, 0, 0xb0, 20, 90])?;
+        let from = |r: &Rig| r.now.session.mappings.last().map(|m| m.from.port.clone());
+        assert_eq!(from(&r).as_deref(), Some("dev"));
+        r.a.now.session.mappings.clear();
+
+        r.control.ports.setup_mut("dev").roles.surface = surface;
+        r.station_set(0, "turns", &script::Value::text("User knobs"));
+        r.tick()?;
+        r.learn(Owner::Track(0), Param::Balance, 1)?;
+        r.send(&[0xb0, 22, 0, 0xb0, 22, 90])?;
+        assert_eq!(from(&r).as_deref(), Some(user::PORT), "{}", r.status);
+        let signal = r.now.session.mappings.last().map(|m| m.from.signal);
+        assert_eq!(signal, Some(session::control::Signal::Cc(3)), "the third one");
+        // It moves that, and its ring goes along with whatever else does.
+        r.send(&[0xb0, 22, 127, 0xb0, 22, 0])?;
+        near(at(&r, 0, &Param::Balance), 0.);
+        r.back();
+        r.param_moved(Owner::Track(0), Param::Balance, 1.)?;
+        r.tick()?;
+        assert_eq!(last(&r.back(), 0xb0, 22), Some(127));
+        // Back on the remote pages it is nobody's knob.
+        r.station_set(0, "turns", &script::Value::text("Remote pages"));
+        r.tick()?;
+        r.send(&[0xb0, 22, 127, 0xb0, 22, 0])?;
+        near(at(&r, 0, &Param::Balance), 1.);
+        // A button of the same script still is a control of its own.
+        r.learn(Owner::Track(0), Param::Mute, 1)?;
+        r.send(&[0xb0, 29, 127])?;
+        assert_eq!(from(&r).as_deref(), Some("dev"));
+        fine(&r);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
     let mut a = wide()?;
     let bus = audio::routing::Bus {
@@ -1005,7 +1046,7 @@ fn another_project_takes_over_without_stuck_keys_or_fingers() -> Result<()> {
         std::thread::sleep(Duration::from_millis(1));
     }
     let later = r.control_messages();
-    let up = |m: &(Instant, LiveMidi, usize)| matches!(m.1, LiveMidi::Off { key: 60, .. });
+    let up = |m: &(Instant, LiveMidi, usize, bool)| matches!(m.1, LiveMidi::Off { key: 60, .. });
     assert!(off.iter().chain(&later).any(up), "{off:?} {later:?}");
     // The new one is moved, and the old one is as it was.
     let t = Studio::new(None)?.now.session.tracks[0].clone();
@@ -1053,6 +1094,7 @@ fn a_script_moves_things_when_a_learned_control_would() -> Result<()> {
         let rest = at(r, 0, &Param::Balance);
         // A message that waited for a tenth of a second.
         let h = Heard {
+            struck: false,
             at: Instant::now() - Duration::from_millis(100),
             slot: r.control.ports.slot_of("dev").unwrap(),
             message: LiveMidi::Control {

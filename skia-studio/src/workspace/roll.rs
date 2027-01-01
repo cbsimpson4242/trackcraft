@@ -1258,7 +1258,7 @@ fn pane(
         lines.push((
             "Plays",
             match kind {
-                _ if collected(t).is_some() => collected(t).unwrap_or_default().into(),
+                _ if collected(t).is_some() => collected(t).unwrap_or_default(),
                 Instrument::Synth | Instrument::Patch => format!("{:?} synth", t.lane.voice),
                 Instrument::Drums => "Drum kit".into(),
                 Instrument::Sampler => "Sampler".into(),

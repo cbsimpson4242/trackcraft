@@ -15,6 +15,7 @@ use super::{
     deck::Ramp,
     modulation::carried::Coming,
     instruments::{last, Act, Host, Program, Shape},
+    live::hands::{Move, Moved},
     order::settle,
     *,
 };
@@ -175,6 +176,8 @@ pub(super) struct Notes {
     /// Keys struck in this block whose notes say how fast they come up, with
     /// that and the place of the attack.
     pub lifts: Vec<(u16, u8, u8)>,
+    /// Keys that come up in this block after a hand, and how fast.
+    pub rises: Vec<(u8, u8)>,
     /// Notes of this block that carry curves for settings of the track.
     pub brings: Vec<Coming>,
     /// Controllers that note effects send in this block: offset, number and
@@ -223,10 +226,19 @@ impl Notes {
         hosted: bool,
         sections: Arc<[session::Section]>,
     ) -> Result<Option<Self>> {
-        if let Some(plan) = Plan::of(s, t, sections) {
+        let played = super::live::hands::Open::now() && t.sequence().is_ok();
+        let plan = match played {
+            true => Some(Plan::always(s, t, sections)?),
+            false => Plan::of(s, t, sections),
+        };
+        if let Some(plan) = plan {
             let crowd = plan.crowd();
+            let mut live = Live::new(plan, t, hosted)?;
+            if played {
+                live.take_hands();
+            }
             return Ok(Some(Self {
-                live: Some(Box::new(Live::new(plan, t, hosted)?)),
+                live: Some(Box::new(live)),
                 ..Self::roomy(crowd)
             }));
         }
@@ -287,6 +299,53 @@ impl Notes {
         if let Some(live) = &mut self.live {
             live.give(place, t);
         }
+    }
+    /// The tick on which a note at this frame would be recorded.
+    pub fn tick(&self, frame: u64) -> Option<u64> {
+        let open = |r: &&Running| matches!(r.source, Some(Source::Open));
+        let run = self.live.as_ref()?.running.iter().find(open)?;
+        Some(run.pass.as_ref()?.tick(frame + self.live.as_ref()?.epoch))
+    }
+    /// What a hand does to the notes that were given, with them or after them.
+    pub fn move_hand(&mut self, m: &Moved) {
+        let Some(live) = &mut self.live else { return };
+        if let Move::Control(cc, value) = m.what {
+            return self.control(m.channel, cc, value);
+        }
+        if live.hands.len() < live.hands.capacity() {
+            live.hands.push(*m);
+        }
+    }
+    /// A hand holds something, or did so right before the performance began
+    /// anew, so that what sounds must not be cut off by a jump.
+    pub fn holds(&self) -> bool {
+        let live = self.live.as_ref();
+        live.is_some_and(|l| l.wheels.is_some() && (l.carried || !l.downs.is_empty()))
+    }
+    /// The next frame is played in place of a jump to it, see `Live::move_on`.
+    /// The frames before it ended at `was`.
+    pub fn move_on(&mut self, was: u64, now: u64) {
+        self.flush(now, true);
+        if let Some(live) = &mut self.live {
+            live.shift = self.shift;
+            live.move_on(was, now);
+        }
+    }
+    /// The wheels stand as they do there.
+    pub fn take_wheels(&mut self, old: &Self) {
+        let old = old.live.as_ref().and_then(|l| l.wheels.as_ref());
+        let new = self.live.as_mut().and_then(|l| l.wheels.as_mut());
+        if let Some((new, old)) = new.zip(old) {
+            **new = **old;
+        }
+    }
+    /// What sounds goes on with the next jump, whether it is held or not.
+    pub fn carry(&mut self) {
+        self.live.iter_mut().for_each(|l| l.carried = true);
+    }
+    /// A hand plays into these.
+    pub fn by_hand(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.wheels.is_some())
     }
     /// The notes are played here, so the rendered audio must stay silent.
     pub fn live(&self) -> bool {
@@ -362,6 +421,7 @@ impl Notes {
             tells: room(most),
             touches: room(most),
             lifts: room(most),
+            rises: Vec::with_capacity(128),
             brings: room(most),
             controls: crowd(most),
             cuts: room(most),
@@ -482,7 +542,7 @@ impl Notes {
     pub fn settle(&mut self, at: u64) {
         if let Some(live) = &mut self.live {
             if let Some(next) = live.next.take() {
-                live.replace(*next, at + EPOCH);
+                live.replace(*next, at + live.epoch);
             }
         }
     }
@@ -573,6 +633,8 @@ impl Notes {
             );
             live.finish(self.base, end, &mut self.events, news, self.told.as_mut());
             live.aside(self.base, end, &mut self.controls, &mut self.touches);
+            self.rises.clear();
+            live.follow_hand(self.base, end, &mut self.touches, &mut self.rises);
             if self.controls.iter().any(|c| c.1 == CUT) {
                 let cuts = self.controls.iter().filter(|c| c.1 == CUT);
                 self.cuts.extend(cuts.map(|c| (c.0, c.2 == 0)));
@@ -669,17 +731,21 @@ enum Source {
     Round(u64, (u64, u64), u32, (bool, u32)),
     /// Whatever comes from elsewhere.
     Open,
+    /// The same from before the performance began anew, as long as something of
+    /// that is held.
+    Left,
 }
 impl Source {
+    /// `start` is on the clock of the passes.
     fn round(c: &Clip, (start, r): (i64, Round), pass: u32) -> Self {
-        let start = (start + EPOCH as i64) as u64;
+        let start = start as u64;
         let part = (c.offset + r.from, c.offset + r.to);
         Self::Round(start, part, r.cycle, (c.straight, pass))
     }
     fn is(self, other: Self) -> bool {
         match (self, other) {
             (Self::Part(i, a), Self::Part(j, b)) => (i, a) == (j, b),
-            (Self::Open, Self::Open) => true,
+            (Self::Open, Self::Open) | (Self::Left, Self::Left) => true,
             // Loops that keep a tempo differ by a frame now and then, and are
             // counted from another round after a scene was moved.
             (Self::Round(a, f, i, g), Self::Round(b, k, j, h)) => {
@@ -866,6 +932,9 @@ struct Live {
     dials: Vec<automation::Line>,
     keys: Keys,
     shift: u64,
+    /// How far the clock of the passes is ahead of the performance. Another
+    /// part of the performance may begin while notes sound on.
+    epoch: u64,
     hosted: bool,
     parts: Vec<Part>,
     /// Finds the parts of a clip by its start on the timeline and the frame
@@ -898,6 +967,15 @@ struct Live {
     guides: Spares<modulation::voices::Guide>,
     /// It has a pass that takes notes from elsewhere.
     open: bool,
+    /// Notes that a hand holds, and those that it held when the performance
+    /// began anew.
+    downs: Vec<u64>,
+    left: Vec<u64>,
+    /// Voices sound on over the next jump even if nothing is held.
+    carried: bool,
+    /// What a hand does in this block, and where its channels stand.
+    hands: Vec<Moved>,
+    wheels: Option<Box<[[i16; 3]; session::CHANNELS]>>,
     /// Pass and note that own each key of a hosted instrument.
     owners: [Option<(u32, u64)>; 128],
     cues: Cues,
@@ -930,7 +1008,8 @@ impl Live {
     fn new(plan: Plan, t: &session::Track, hosted: bool) -> Result<Self> {
         let (seq, rate) = (t.sequence()?, plan.rate());
         let source = match seq.sample.filter(|_| !hosted) {
-            Some(x) => t.media.samples(seq.frames_at(rate), x.len)?,
+            // A file, which counts as files do.
+            Some(x) => t.media.samples(seq.frames(), x.len)?,
             None => vec![],
         };
         let program = match hosted {
@@ -977,11 +1056,17 @@ impl Live {
                 },
             keys,
             open: plan.receives(),
+            downs: vec![],
+            left: vec![],
+            carried: false,
+            hands: vec![],
+            wheels: None,
             plan,
             player: Arc::new(player),
             moving: None,
             dials: vec![],
             shift: 0,
+            epoch: EPOCH,
             hosted,
             turns: Self::turns(&parts),
             parts,
@@ -1012,7 +1097,7 @@ impl Live {
         if let (Some(m), Some(p)) = (&self.moving, &self.player.program) {
             self.guides.retain(|g| m.serves(g));
             while self.guides.len() < STAGES {
-                let Some(g) = m.guide(p, EPOCH as i64) else {
+                let Some(g) = m.guide(p, self.epoch as i64) else {
                     break;
                 };
                 self.guides.push(g);
@@ -1040,7 +1125,7 @@ impl Live {
                 return Some(g);
             }
         }
-        moving.guide(program, EPOCH as i64)
+        moving.guide(program, self.epoch as i64)
     }
     fn steer(&mut self, moving: Moving) {
         let spots = moving.spots();
@@ -1057,7 +1142,7 @@ impl Live {
     }
     /// Where the clock of the passes begins on the timeline.
     fn place(&self) -> i64 {
-        -((EPOCH + self.shift) as i64)
+        -((self.epoch + self.shift) as i64)
     }
     /// Where an arrangement needs new stages: where a part is joined in the
     /// middle, and where the parts before were made to fall silent.
@@ -1082,7 +1167,7 @@ impl Live {
     }
     fn begin(&mut self, start: u64, jump: bool) {
         if let Some(next) = self.next.take() {
-            self.replace(*next, start + EPOCH);
+            self.replace(*next, start + self.epoch);
         }
         if jump {
             self.running.clear();
@@ -1095,17 +1180,20 @@ impl Live {
             self.jumped = true;
         }
         if self.open && !self.playing(Source::Open) {
-            self.enter_open(start + EPOCH);
+            self.enter_open(start + self.epoch);
         }
     }
     /// Begin the pass that takes notes from elsewhere.
     fn enter_open(&mut self, at: u64) {
         self.serial += 1;
-        let zero = self.shift + EPOCH;
+        let zero = self.shift + self.epoch;
         let stage = self.stage(Source::Open, at, false);
         self.running.push(Running {
             rate: self.plan.rate(),
-            pass: Some(self.plan.open(zero, at)),
+            pass: Some(match self.wheels {
+                Some(_) => self.plan.by_hand(zero, at),
+                None => self.plan.open(zero, at),
+            }),
             source: Some(Source::Open),
             old: false,
             serial: self.serial,
@@ -1133,17 +1221,23 @@ impl Live {
         });
     }
     fn give(&mut self, place: Option<usize>, t: &Told) {
-        let open = |r: &&mut Running| matches!(r.source, Some(Source::Open));
-        let run = self.running.iter_mut().find(open);
-        if let Some(pass) = run.and_then(|r| r.pass.as_mut()) {
-            let frame = t.frame + EPOCH;
-            pass.give(place, &Told { frame, ..*t });
+        let frame = t.frame + self.epoch;
+        let left = self.leave_hold(t);
+        let source = if left { Source::Left } else { Source::Open };
+        let open = |r: &&mut Running| r.source.is_some_and(|s| s.is(source));
+        for r in self.running.iter_mut().filter(open) {
+            if let Some(pass) = &mut r.pass {
+                pass.give(place, &Told { frame, ..*t });
+            }
+        }
+        if left && self.left.is_empty() {
+            self.leave(frame + 1);
         }
     }
     /// Go on with another version of the notes. What plays now is started
     /// again in the state it would have here, and both cross over.
     fn replace(&mut self, mut next: Self, at: u64) {
-        next.shift = self.shift;
+        (next.shift, next.epoch) = (self.shift, self.epoch);
         if let (Some(new), Some(old)) = (&mut next.moving, &mut self.moving) {
             new.follow(old);
         }
@@ -1184,10 +1278,19 @@ impl Live {
         next.stages = std::mem::take(&mut self.stages);
         (next.serial, next.owners) = (self.serial, self.owners);
         (next.jumped, next.arranged) = (self.jumped, self.arranged);
+        if let (Some(new), Some(old)) = (&mut next.wheels, &self.wheels) {
+            **new = **old;
+        }
         next.looked |= self.looked;
+        next.downs = std::mem::take(&mut self.downs);
+        next.carried = self.carried;
+        let kept = next.keep_hold(self.wheels.is_some() && self.hosted == next.hosted);
         let mut loose = [false; 128];
         for r in &mut next.running {
             r.old = true;
+            if kept && matches!(r.source, Some(Source::Left)) {
+                continue;
+            }
             // Rounds before this one ring on as they were.
             if r.source.take().is_none() || r.end <= at + 1 {
                 continue;
@@ -1206,6 +1309,9 @@ impl Live {
         next.loose = Some(loose);
         next.turned = Some((at, true));
         *self = next;
+        if kept && self.left.is_empty() {
+            self.leave(at);
+        }
     }
     /// Keys an instrument holds now.
     fn down(&self) -> Vec<u8> {
@@ -1214,27 +1320,29 @@ impl Live {
             .collect()
     }
     fn transition(&mut self, at: u64, next: Next) {
-        let at = at + EPOCH;
+        let at = at + self.epoch;
         let joins = match next {
             Next::Joins(c, r, first) => {
-                let pass = Throws::time(first).key();
+                let pass = Throws::heard(first, self.player.rate).key();
+                let (start, r) = r;
+                let r = (start + self.epoch as i64, r);
                 Some(Source::round(c, r, self.dice(pass)))
             }
             Next::Back(shift) => {
-                self.give_back(at, shift + EPOCH);
+                self.give_back(at, shift + self.epoch);
                 None
             }
             Next::New => None,
         };
         let place = self.place();
-        let look = looking(&self.dials, self.late());
+        let look = looking(&self.dials, (self.epoch, self.late()));
         let look = (!self.dials.is_empty()).then_some(&look as Look);
         for r in &mut self.running {
             let look = look.filter(|_| !r.old);
             let same = |s: Source| match s {
                 // What was given back just now. No others are left here.
                 Source::Part(..) => matches!(next, Next::Back(_)),
-                Source::Open => true,
+                Source::Open | Source::Left => true,
                 s => joins.is_some_and(|j| s.is(j)),
             };
             if r.source.is_some_and(same) {
@@ -1260,7 +1368,7 @@ impl Live {
     /// Launched rounds that the arrangement plays in the same place, too, are
     /// its own from now on.
     fn give_back(&mut self, at: u64, shift: u64) {
-        let look = looking(&self.dials, self.late());
+        let look = looking(&self.dials, (self.epoch, self.late()));
         let look = (!self.dials.is_empty()).then_some(&look as Look);
         let here = |p: &Part| !p.silent && (p.begin + shift..p.end + shift).contains(&at);
         for (i, p) in self.parts.iter().enumerate().filter(|(_, p)| here(p)) {
@@ -1285,7 +1393,7 @@ impl Live {
         let origin = (at - shift) as i64 - offset as i64;
         let mut n = 0;
         while let Some(&i) = (self.index.get(&(c.start, origin))).and_then(|all| all.get(n)) {
-            self.start_part(i, at + EPOCH, shift + EPOCH);
+            self.start_part(i, at + self.epoch, shift + self.epoch);
             n += 1;
         }
     }
@@ -1293,7 +1401,7 @@ impl Live {
         let (p, source) = (&self.parts[i], Source::Part(i, shift));
         let (mut span, begin, end) = (p.span(shift), p.begin + shift, p.end + shift);
         span.pass = self.passes(span.pass, shift);
-        span.spot = span.spot.ahead(shift - EPOCH);
+        span.spot = span.spot.ahead(shift - self.epoch);
         let hush = p.turn.hush.map(|h| span.start + h);
         let blend = self.plan.rate().long(BLEND);
         if hush.is_some_and(|h| h + blend <= at) || self.playing(source) {
@@ -1320,11 +1428,11 @@ impl Live {
         at: u64,
         (first, lap): (u64, Option<Lap>),
     ) {
-        let at = at + EPOCH;
-        let pass = Throws::time(first).key();
+        let at = at + self.epoch;
+        let pass = Throws::heard(first, self.player.rate).key();
         for (i, (began, r)) in rounds.enumerate() {
-            let start = (began + EPOCH as i64) as u64;
-            let source = Source::round(c, (began, r), self.dice(pass));
+            let start = (began + self.epoch as i64) as u64;
+            let source = Source::round(c, (start as i64, r), self.dice(pass));
             let len = r.to - r.from;
             if i > 0 && start + len + self.reach <= at || self.playing(source) {
                 break;
@@ -1333,7 +1441,7 @@ impl Live {
                 // Settings of the clip that were changed as it plays.
                 let mut old = false;
                 for r in &mut self.running {
-                    let clip = !matches!(r.source, None | Some(Source::Open));
+                    let clip = !matches!(r.source, None | Some(Source::Open | Source::Left));
                     if clip && r.end > at + 1 {
                         r.source = None;
                         r.fade(at, true, &mut self.cues, &mut self.stages);
@@ -1381,7 +1489,8 @@ impl Live {
     }
     /// What the ranges of a part go by in the lap that is this far ahead.
     fn passes(&self, own: u32, shift: u64) -> u32 {
-        Throws::of(own).and(Throws::time(shift - EPOCH)).key()
+        let lap = Throws::heard(shift - self.epoch, self.player.rate);
+        Throws::of(own).and(lap).key()
     }
     /// The same, if the notes have any.
     fn dice(&self, pass: u32) -> u32 {
@@ -1482,7 +1591,7 @@ impl Live {
             if let Some(pass) = &mut r.pass {
                 pass.catch_up(last);
             }
-            let look = looking(&self.dials, self.late());
+            let look = looking(&self.dials, (self.epoch, self.late()));
             let look = (!self.dials.is_empty()).then_some(&look as Look);
             let mut to = e.span.start;
             let mut past = vec![];
@@ -1531,10 +1640,11 @@ impl Live {
         mut tell: Option<&mut Vec<Told>>,
     ) {
         let (struck, carried, tells, channels, brings) = news;
-        let (base, end) = (base + EPOCH, end + EPOCH);
+        let epoch = self.epoch;
+        let (base, end) = (base + epoch, end + epoch);
         let jumped = std::mem::take(&mut self.jumped);
         if let Some(shift) = self.arranged.filter(|_| jumped) {
-            let shift = shift + EPOCH;
+            let shift = shift + epoch;
             let past = self.parts.partition_point(|p| p.begin + shift < base);
             for i in 0..past {
                 let p = &self.parts[i];
@@ -1549,7 +1659,7 @@ impl Live {
             events.extend(left.map(|key| (0, key, 0)));
         }
         let place = self.place();
-        let reader = looking(&self.dials, self.late());
+        let reader = looking(&self.dials, (self.epoch, self.late()));
         let look = (!self.dials.is_empty()).then_some(&reader as Look);
         for r in &mut self.running {
             let look = look.filter(|_| !r.old);
@@ -1574,7 +1684,7 @@ impl Live {
                 let (expression, _, glide) =
                     voice.map_or((Expression::default(), 0, 1), |v| v.strike.feel());
                 tell.push(Told {
-                    frame: base + at as u64 - EPOCH,
+                    frame: base + at as u64 - epoch,
                     id: session::notefx::hash(id, serial as u64),
                     on,
                     key,
@@ -1609,7 +1719,7 @@ impl Live {
                         }
                         let feel = Feel {
                             key,
-                            start: start.saturating_sub(EPOCH),
+                            start: start.saturating_sub(epoch),
                             glide,
                             expression,
                             sent: [None; 5],
@@ -1636,7 +1746,7 @@ impl Live {
         controls: &mut Vec<(u16, u8, u8)>,
         touches: &mut Vec<Touch>,
     ) {
-        let (base, end) = (base + EPOCH, end + EPOCH);
+        let (base, end) = (base + self.epoch, end + self.epoch);
         for r in &mut self.running {
             for a in r.asides.drain(..) {
                 let at = (a.frame.clamp(base, end - 1) - base) as u16;
@@ -1702,7 +1812,7 @@ impl Live {
             moving.begin(base - self.shift, self.shift, dst.len() / 2);
         }
         let moving = self.moving.as_ref();
-        let base = base + EPOCH;
+        let base = base + self.epoch;
         let tempo = self.plan.winds();
         let mut block = [[0f32; 2]; BLOCK];
         let block = &mut block[..dst.len() / 2];
@@ -1743,7 +1853,7 @@ impl Live {
                         let note = v
                             .solo
                             .get_or_insert_with(|| older.solo(struck, spares.pop()));
-                        let ahead = EPOCH as i64;
+                        let ahead = self.epoch as i64;
                         m.alone(note, &mut v.strike, &tone, (base, to), ahead, &mut own);
                         let tone = player.tone(moving, place).alone(&own);
                         tone.carry(&v.strike, base, block, &mut v.second);
@@ -1760,9 +1870,12 @@ impl Live {
     }
 }
 /// Reads the moving settings of note effects on the clock of the passes.
-fn looking(dials: &[automation::Line], late: u64) -> impl Fn(usize, u64) -> f32 + '_ {
+fn looking(
+    dials: &[automation::Line],
+    (epoch, late): (u64, u64),
+) -> impl Fn(usize, u64) -> f32 + '_ {
     move |k, frame| {
-        let at = frame as i64 - EPOCH as i64;
+        let at = frame as i64 - epoch as i64;
         dials.get(k).map_or(0., |l| l.aim_at(at, late))
     }
 }
@@ -1936,10 +2049,12 @@ fn level(c: &Clip, frame: u64) -> f32 {
     }
 }
 
+mod hands;
+
 #[cfg(test)]
 mod crowd_tests;
 #[cfg(test)]
-mod curve_tests;
+pub(super) mod curve_tests;
 #[cfg(test)]
 mod guide_tests;
 #[cfg(test)]

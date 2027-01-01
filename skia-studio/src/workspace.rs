@@ -503,12 +503,15 @@ pub fn hit_name(t: &Track, key: u8) -> Option<String> {
     }
 }
 /// The instrument from the collection that this track plays.
-fn collected(t: &Track) -> Option<&str> {
+fn collected(t: &Track) -> Option<String> {
     if let Some(r) = t.lane.rigged() {
-        return Some(r.title());
+        return Some(r.title().into());
+    }
+    if let Some(p) = t.lane.instrument() {
+        return Some(p.name());
     }
     let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
-    Some(patch.kind.name())
+    Some(patch.kind.name().into())
 }
 /// What plays this lane's notes. None for a plain audio lane.
 fn instrument(t: &Track) -> Option<Instrument> {
@@ -1757,13 +1760,15 @@ fn clip(
             own.to_string()
         };
         let size = if bar >= 14. { 11. } else { 10. };
+        let played = collected(t).unwrap_or_default();
+        let hosted = t.lane.rigged().is_some() || t.lane.instrument().is_some();
         let tag = match score.map(|s| s.kind) {
             Some(_) if t.lane.mute_keys() => "Notes",
-            Some(_) if t.lane.rigged().is_some() => collected(t).unwrap_or(""),
+            Some(_) if hosted => &played,
             Some(Instrument::Drums) => "Drums",
             Some(Instrument::Sampler) => "Sampler",
             Some(Instrument::Synth) => "Synth",
-            Some(Instrument::Patch) => collected(t).unwrap_or(""),
+            Some(Instrument::Patch) => &played,
             None => "",
         };
         // A low bar has no room below the tail of a letter.
@@ -2267,12 +2272,14 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.measure(&t.label, size) + if used > 0. { used + gap } else { 0. }
     };
     let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
+    let least = SIZES[SIZES.len() - 1];
+    // A choice in words is shown whole or not at all.
+    let choice = t.value.starts_with(char::is_alphabetic) && d.measure(&t.value, least) <= inner;
     if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
         d.text(left, cy, size, &t.label, TEXT);
         d.right(left + inner, cy, size, &t.value, ink);
     } else if !key && h >= 20. {
         // One below the other, and a long one in two lines where they fit.
-        let least = SIZES[SIZES.len() - 1];
         let mut lines = vec![];
         for (text, ink) in [(&*t.label, TEXT), (&*t.value, ink)] {
             let long = d.measure(text, least) > inner;
@@ -2292,17 +2299,20 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
             at += step;
         }
     } else if !key
-        && t.value.starts_with(char::is_alphabetic)
-        && d.measure(&t.value, SIZES[SIZES.len() - 1]) <= inner
+        && choice
+        && (t.value.contains(' ') || d.measure(&t.label, least) > inner + 6.)
     {
-        // Too low for both. A choice in words says by itself what it is of.
+        // Too low for both. A choice in some words says by itself what it is of.
+        // One word, such as On or Open, could be anybody's.
         let (value, size) = snug(d, &t.value, 11., inner);
         d.text(left, cy, size, &value, ink);
     } else {
-        let (label, size) = snug(d, &t.label, 11., inner);
+        // A name that needs it goes closer to the edge.
+        let near = d.measure(&t.label, least) > inner;
+        let (label, size) = snug(d, &t.label, 11., inner + if near { 6. } else { 0. });
         d.text(left, cy, size, &label, TEXT);
         let spare = inner - d.measure(&label, size) - gap;
-        if !key && spare > 24. {
+        if !key && !choice && spare > 24. {
             let value = fit(d, &t.value, size, spare);
             d.right(left + inner, cy, size, &value, ink);
         }
@@ -2795,7 +2805,14 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     // What fader moves do, while they are written.
     let (state, color) = match v.auto.mode {
         _ if v.piano.on => ("Letters play notes, Esc ends".to_string(), HOT),
-        0 => ("48 kHz stereo".to_string(), DIM),
+        0 => {
+            let own = v.session.chosen.hz();
+            let own = crate::audio::khz(own);
+            match v.converted {
+                None => (format!("{own} stereo"), DIM),
+                Some(rate) => (format!("{own}, device {}", crate::audio::khz(rate)), DIM),
+            }
+        }
         n => {
             let what = if v.auto.writing { "writing" } else { "armed" };
             (format!("{} {what}", curve::MODES[n]), HOT)

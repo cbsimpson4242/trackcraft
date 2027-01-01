@@ -2,11 +2,16 @@
 //! Launching clips while the transport runs, and reading each track's audio.
 use super::{
     deck::{bank, Launch, Reel, Take},
+    live::report::Report,
     modulation::run::Tap,
     *,
 };
 use session::{
-    launcher::{rounds::line_after, Lap, Mode, Quantum},
+    launcher::{
+        road::{Gauge, Road},
+        rounds::line_after,
+        Lap, Mode, Quantum,
+    },
     sequence::Moving,
     Section,
 };
@@ -81,7 +86,13 @@ impl Feedback {
 /// Shared by the worker, the editor and the MIDI clock.
 #[derive(Default)]
 pub struct Board {
-    /// Performance frame up to which audio is rendered.
+    /// How the engine counts. Everybody else counts as the project does, and
+    /// what leaves here is told in frames of it.
+    road: Road,
+    /// Frames of the engine and of the project for launches that were asked for
+    /// at some frame.
+    plans: Mutex<VecDeque<(u64, u64)>>,
+    /// Performance frame of the engine up to which audio is rendered.
     horizon: AtomicU64,
     /// The scene that was launched last, if one was, with its frame.
     scene: AtomicU64,
@@ -96,13 +107,60 @@ pub struct Board {
     pub(super) heard: Mutex<VecDeque<hosted::Sent>>,
     pub recording: AtomicBool,
 }
+/// Launches at chosen frames that are remembered.
+const PLANS: usize = 256;
 impl Board {
+    pub(super) fn new(road: Road) -> Self {
+        Self {
+            road,
+            ..Self::default()
+        }
+    }
+    pub(super) fn gauge(&self) -> &Gauge {
+        &self.road.gauge
+    }
     pub fn horizon(&self) -> u64 {
-        self.horizon.load(Relaxed)
+        self.gauge().over(self.horizon.load(Relaxed))
+    }
+    /// The frame of the engine for a launch at a frame of the project.
+    fn planned(&self, frame: u64) -> u64 {
+        let own = self.gauge().own(frame);
+        if self.gauge().back(own) != frame {
+            if let Ok(mut all) = self.plans.lock() {
+                all.retain(|p| p.0 != own);
+                if all.len() == PLANS {
+                    all.pop_front();
+                }
+                all.push_back((own, frame));
+            }
+        }
+        own
+    }
+    /// The frame of the project that one of the engine stands for.
+    pub(super) fn told(&self, at: u64) -> u64 {
+        let plans = self.plans.lock().ok();
+        let plan = plans.and_then(|all| all.iter().find(|p| p.0 == at).map(|p| p.1));
+        plan.unwrap_or_else(|| self.road.told(at))
+    }
+    /// A launch as the project has it.
+    pub(super) fn tell(&self, mut e: Launch) -> Launch {
+        let rate = e.rate;
+        if rate != Rate::FILE {
+            (e.frame, e.first) = (self.told(e.frame), self.told(e.first));
+            (e.from, e.open) = (rate.back(e.from), rate.back(e.open));
+            if let Some(due) = e.on.as_mut().and_then(|on| on.due.as_mut()) {
+                *due = self.told(*due);
+            }
+            e.rate = Rate::FILE;
+            let kept = e.clip.as_ref().and_then(|c| c.cue().kept.clone());
+            e.clip = kept.or(e.clip);
+        }
+        e
     }
     /// The scene that was launched last, and the frame that it began on.
     pub(super) fn scene(&self) -> Option<(usize, u64)> {
-        super::scenes::Scenes::heard(self.scene.load(Relaxed))
+        let (scene, at) = super::scenes::Scenes::heard(self.scene.load(Relaxed))?;
+        Some((scene, self.told(at)))
     }
     /// Pass on what the last block announced.
     pub(super) fn publish(
@@ -118,15 +176,17 @@ impl Board {
             // Tracks that mix at the same time announce in any order.
             fresh.sort_by_key(|e| e.track);
         }
-        for e in fresh {
-            if let Ok(mut tap) = self.tap.lock() {
-                if tap.len() == TAPPED {
-                    tap.pop_front();
-                }
-                tap.push_back(e.clone());
+        fresh.into_iter().for_each(|e| self.announce(e, tx));
+    }
+    pub(super) fn announce(&self, e: Launch, tx: &mpsc::Sender<Launch>) {
+        let e = self.tell(e);
+        if let Ok(mut tap) = self.tap.lock() {
+            if tap.len() == TAPPED {
+                tap.pop_front();
             }
-            let _ = tx.send(e);
+            tap.push_back(e.clone());
         }
+        let _ = tx.send(e);
     }
     /// Announcements for the one thread that follows along.
     pub fn drain(&self) -> Vec<Launch> {
@@ -158,6 +218,27 @@ pub struct Bank {
     later: bool,
 }
 impl Bank {
+    /// The same for a scout of the track, which only reads.
+    pub(super) fn scout(&mut self) -> Self {
+        let played = self.notes.as_ref().is_some_and(notes::Notes::live);
+        Self {
+            track: self.track,
+            slots: self.slots.clone(),
+            clips: self.clips.clone(),
+            follow: self.follow,
+            reel: self.reel.as_mut().map(|r| r.scout(played)),
+            notes: None,
+            take: self.take.clone(),
+            play: self.play,
+            same: self.same,
+            patch: None,
+            inner: vec![],
+            later: self.later,
+        }
+    }
+    pub(super) fn track(&self) -> usize {
+        self.track
+    }
     pub(super) fn play_live(&mut self, haste: &session::stretch::Haste) -> Result<()> {
         if let Some(reel) = &mut self.reel {
             reel.play_live(haste)?;
@@ -221,9 +302,9 @@ impl Bank {
         let inner = rig::banks(s, track, old, new)?;
         let was = old.is_some_and(|t| automation::moves(&t.lane));
         let fresh = !kept || live.is_some() || was;
-        let reel = fresh.then(|| new.media.reader()).transpose()?;
+        let reel = fresh.then(|| new.media.reader_at(s.rate)).transpose()?;
         let tape = new.tape.as_ref().filter(|_| fresh);
-        let tape = tape.map(|m| m.reader()).transpose()?;
+        let tape = tape.map(|m| m.reader_at(s.rate)).transpose()?;
         let reel = reel.map(|media| Reel::new(media, live).with(tape));
         let wider =
             new.lane.modular.active() && patching::pans(new) && !old.is_some_and(patching::pans);
@@ -397,6 +478,7 @@ impl Playback {
         self.command(Command::Cancel(track))
     }
     pub fn plan(&self, track: usize, slot: Option<usize>, stop: bool, frame: u64) -> Result<()> {
+        let frame = self.board.planned(frame);
         self.command(Command::Plan {
             track,
             slot,
@@ -413,7 +495,8 @@ impl Playback {
     }
     /// The next launch point at least `ahead` frames past what is rendered.
     pub fn next_boundary(&self, q: Quantum, ahead: u64) -> u64 {
-        let from = self.board.horizon.load(Relaxed).max(self.start) + ahead;
+        let done = self.board.gauge().over(self.board.horizon.load(Relaxed));
+        let from = done.max(self.start) + ahead;
         self.boundary_after(from, q)
     }
     /// The next launch point after a chosen frame.
@@ -434,6 +517,7 @@ impl Playback {
     pub fn carries(&self, s: &Session) -> bool {
         !self.done()
             && self.end == s.end()
+            && self.own == s.chosen
             && self.bpm == s.bpm
             && self.range == s.cycle_range()
             && self.slots.borrow().len() == s.tracks.len()
@@ -447,7 +531,10 @@ impl Playback {
         new: &session::Track,
         s: &Session,
     ) -> Result<()> {
-        let bank = Bank::new(track, Some(old), new, s)?;
+        let bank = match self.own == Rate::FILE {
+            true => Bank::new(track, Some(old), new, s)?,
+            false => Self::recast(track, old, new, s)?,
+        };
         self.install(track, new, bank)
     }
     /// The same for a recording that is a scratch file of its own.
@@ -461,9 +548,26 @@ impl Playback {
         s: &Session,
     ) -> Result<()> {
         let clip = t.lane.launched(slot).context("Empty slot")?;
-        let mut bank = Bank::new(track, Some(t), t, s)?;
-        bank.take = Some(Take::raw(tape.file()?, slot, clip.offset, skip));
+        let mut bank = match self.own == Rate::FILE {
+            true => Bank::new(track, Some(t), t, s)?,
+            false => Self::recast(track, t, t, s)?,
+        };
+        let file = tape.original()?.filter(|_| tape.rate() == self.own);
+        let file = file.map_or_else(|| tape.file(), Ok)?;
+        let (offset, skip) = (self.own.long(clip.offset), self.own.signed(skip));
+        bank.take = Some(Take::raw(file, slot, offset, skip));
         self.install(track, t, bank)
+    }
+    /// New slots at the rate of the engine, for one state of a track in place of
+    /// another.
+    fn recast(track: usize, old: &session::Track, new: &session::Track, s: &Session) -> Result<Bank> {
+        let with = |t: &session::Track| -> Result<Session> {
+            let mut s = s.clone();
+            *s.tracks.get_mut(track).context("Choose a track")? = t.clone();
+            Ok(s.at_own().into_owned())
+        };
+        let (old, s) = (with(old)?, with(new)?);
+        Bank::new(track, Some(&old.tracks[track]), &s.tracks[track], &s)
     }
     fn install(&self, track: usize, t: &session::Track, mut bank: Bank) -> Result<()> {
         self.prepare_bank(track, &mut bank)?;
@@ -503,7 +607,8 @@ impl Playback {
         if self.cycle {
             at
         } else {
-            at.min(self.end.max(self.board.horizon.load(Relaxed)))
+            let done = self.board.gauge().back(self.board.horizon.load(Relaxed));
+            at.min(self.end.max(done))
         }
     }
     /// What repeats, when playback runs in a loop.
@@ -520,6 +625,7 @@ impl Playback {
             sections: self.sections.clone().into(),
             rate: self.rate,
             start: self.start,
+            first: self.first,
             intro: self.intro,
             lap: self.lap(),
         }
@@ -537,7 +643,7 @@ pub struct Heard {
     /// Performance frame. Keeps its fraction at any device rate.
     pub frame: f64,
     /// All that the device has asked for until then, whoever played, in frames
-    /// at the rate of the session. Nothing but the device moves this.
+    /// at the rate of files. Nothing but the device moves this.
     pub device: f64,
     pub at: std::time::Instant,
     /// Performance frames for each frame of the device.
@@ -551,27 +657,34 @@ pub struct Clock {
     pub board: Arc<Board>,
     pub sections: Arc<[Section]>,
     rate: u32,
-    /// The rate at which the performance is counted.
+    /// The rate of the engine, and the frame at which it began there, behind
+    /// so many of a count-in. All that is told is in frames of the project.
     own: Rate,
     pub start: u64,
+    first: u64,
     intro: u64,
     pub lap: Option<Lap>,
 }
 impl Clock {
+    /// The place in the project after so many frames of the engine.
+    fn place(&self, frames: f64) -> f64 {
+        // Before the start during a count-in.
+        let at = self.first as f64 + frames - self.intro as f64;
+        self.board.gauge().back_at(at)
+    }
     /// Performance frame and when it was current. None before the first
     /// callback. The frame keeps its fraction at any device rate.
     pub fn read(&self) -> Option<(f64, std::time::Instant)> {
         let (frames, at) = self.stats.pulse.read()?;
         let frames = frames as f64 * self.own.f64() / self.rate as f64;
-        // Before the start during a count-in.
-        Some((self.start as f64 + frames - self.intro as f64, at))
+        Some((self.place(frames), at))
     }
     /// The one that was played as frame `at` of a shared device. Fails unless
     /// the playback is on one.
     pub(super) fn beside(&self, at: i64, rate: u32) -> Option<f64> {
         let zero = self.stats.zero().filter(|_| self.rate == rate)?;
         let frames = (at - zero) as f64 * self.own.f64() / rate as f64;
-        Some(self.start as f64 + frames - self.intro as f64)
+        Some(self.place(frames))
     }
     /// The same frame, and when it is at the speakers, as the device tells.
     pub fn heard(&self) -> Option<Heard> {
@@ -579,8 +692,8 @@ impl Clock {
         let (rate, own) = (self.rate as f64, self.own.f64());
         let since = at.saturating_duration_since(call.at).as_secs_f64();
         Some(Heard {
-            frame: self.start as f64 + frames as f64 * own / rate - self.intro as f64,
-            device: call.asked as f64 * own / rate + since * own,
+            frame: self.place(frames as f64 * own / rate),
+            device: call.asked as f64 * Rate::FILE.f64() / rate + since * Rate::FILE.f64(),
             at: at + std::time::Duration::from_secs_f64(call.ahead as f64 / rate),
             pace: 1. + self.stats.steer.load(Relaxed) as f64 * 1e-9,
         })
@@ -595,7 +708,7 @@ impl Clock {
         let (frame, then) = self.read()?;
         let ahead = at.saturating_duration_since(then).as_secs_f64();
         let behind = then.saturating_duration_since(at).as_secs_f64();
-        Some(frame + (ahead.min(0.25) - behind) * self.own.f64())
+        Some(frame + (ahead.min(0.25) - behind) * Rate::FILE.f64())
     }
     /// The performance frame at some moment near now.
     pub fn frame_at(&self, at: std::time::Instant) -> Option<f64> {
@@ -603,20 +716,18 @@ impl Clock {
         let ahead = at.saturating_duration_since(then).as_secs_f64();
         let behind = then.saturating_duration_since(at).as_secs_f64();
         // A device that stopped asking does not run on for long.
-        Some((frame + (ahead.min(0.25) - behind) * self.own.f64()).max(self.start as f64))
+        Some((frame + (ahead.min(0.25) - behind) * Rate::FILE.f64()).max(self.start as f64))
     }
     /// Performance frames that the device has taken. Before the start during a
     /// count-in, as far as that can be told.
     pub(super) fn performed(&self) -> u64 {
         let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
-        (self.start + taken).saturating_sub(self.intro)
-    }
-    pub(super) fn own(&self) -> Rate {
-        self.own
+        let at = (self.first + taken).saturating_sub(self.intro);
+        self.board.gauge().back(at)
     }
     /// The frame of the output at which a performance frame is heard.
     pub(super) fn output_frame(&self, frame: u64) -> u64 {
-        let ahead = frame.saturating_sub(self.start) + self.intro;
+        let ahead = self.board.gauge().own(frame).saturating_sub(self.first) + self.intro;
         let (from, to) = (u128::from(self.own.hz()), u128::from(self.rate));
         (u128::from(ahead) * to).div_ceil(from) as u64
     }
@@ -624,8 +735,6 @@ impl Clock {
     pub fn timeline(&self, frame: u64) -> u64 {
         self.lap.map_or(frame, |lap| lap.timeline(frame))
     }
-}
-impl Recording {
 }
 
 /// Tells tracks which lap of the loop a span belongs to.
@@ -657,10 +766,13 @@ pub(super) fn finish_block(now: &mut u64, frames: usize, sources: &mut [Source])
 
 impl Graph {
     pub(super) fn delay(&self) -> u64 {
-        self.sources.iter().map(Source::foremost).max().unwrap_or(0)
+        let own = self.sources.iter().map(Source::foremost).max();
+        let other = self.joint.as_ref().map_or(0, |j| j.delay);
+        own.unwrap_or(0).max(other)
     }
     /// Launch on the very first frame, before anything is rendered.
-    pub(super) fn open_with(&mut self, opening: Opening, tx: &mpsc::Sender<Launch>) {
+    pub(super) fn open_with(&mut self, opening: Opening, tx: impl Into<Report>) {
+        let tx = &tx.into();
         let Some((track, slot)) = opening else { return };
         if let (None, Some(first)) = (track, self.sources.first()) {
             let begin = first.deck.begin;
@@ -671,7 +783,7 @@ impl Graph {
             let s = &mut self.sources[i];
             let deck = &mut s.deck;
             if track.is_none_or(|t| t == i) && deck.mode(slot).is_some() {
-                deck.report = Some(tx.clone());
+                deck.report = Some(tx.clone()).filter(|_| !s.away);
                 deck.queue(Some(slot), false, deck.begin);
                 s.follow_decks(&mut |d| d.queue(Some(slot), false, d.begin));
                 self.copies(i, &mut |s| s.deck.queue(Some(slot), false, s.deck.begin));
@@ -683,8 +795,9 @@ impl Graph {
         &mut self,
         ((first, last), bus): ((usize, usize), Option<u16>),
         slot: usize,
-        tx: &mpsc::Sender<Launch>,
+        tx: impl Into<Report>,
     ) {
+        let tx = &tx.into();
         for i in first..=last {
             self.open_with(Some((Some(i), slot)), tx);
         }
@@ -713,7 +826,9 @@ impl Graph {
     pub(super) fn open_end(&mut self) {
         let busy = self.busy();
         let end = self.end + self.tail;
-        if !busy && self.limit == end || self.sources.iter().any(|s| s.deck.lap.is_some()) {
+        let most = self.rate.most();
+        let apart = self.joint.is_some();
+        if !busy && self.limit == end && !apart || self.sources.iter().any(|s| s.deck.lap.is_some()) {
             return;
         }
         // Blocks may have been run past the end already to get buses in time.
@@ -722,13 +837,17 @@ impl Graph {
         let limit = self
             .decks()
             .map(|deck| match deck.busy() {
-                true => deck.needs().unwrap_or(MAX_FRAMES),
+                true => deck.needs().unwrap_or(most),
                 // Devices with a latency have it read some time before.
                 false => deck.turned(),
             })
             .fold(end, u64::max)
             .max(at)
-            .min(MAX_FRAMES);
+            .min(most);
+        let (limit, busy) = match &mut self.joint {
+            Some(j) => j.agree(self.now, most, (limit, busy)),
+            None => (limit, busy),
+        };
         if limit != self.limit {
             if busy {
                 self.ahead.go_on();
@@ -743,8 +862,9 @@ impl Graph {
         &mut self,
         track: Option<usize>,
         slot: Option<usize>,
-        tx: &mpsc::Sender<Launch>,
+        tx: impl Into<Report>,
     ) {
+        let tx = &tx.into();
         self.launch(track, slot, false, tx);
     }
     fn launch(
@@ -752,20 +872,24 @@ impl Graph {
         track: Option<usize>,
         slot: Option<usize>,
         stop: bool,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) {
         let after = self.now + self.delay();
         for i in 0..self.sources.len() {
             let source = &mut self.sources[i];
+            if source.away && source.scout.is_none() {
+                continue;
+            }
+            let silent = source.away;
             let deck = &mut source.deck;
             if track.is_some_and(|t| t != i) || slot.is_some_and(|j| deck.mode(j).is_none()) {
                 continue;
             }
             let frame = deck.boundary(after, deck.quantum_of(slot));
-            if deck.lap.is_none() && frame >= MAX_FRAMES {
+            if deck.lap.is_none() && frame >= self.rate.most() {
                 continue;
             }
-            deck.report = Some(tx.clone());
+            deck.report = Some(tx.clone()).filter(|_| !silent);
             deck.queue(slot, stop, frame);
             source.follow_decks(&mut |d| d.queue(slot, stop, frame));
             self.copies(i, &mut |s| s.deck.queue(slot, stop, frame));
@@ -782,7 +906,8 @@ impl Graph {
     pub(super) fn copies(&mut self, track: usize, f: &mut dyn FnMut(&mut Source)) {
         self.sources.iter_mut().for_each(|s| s.copies(track, f));
     }
-    pub(super) fn command(&mut self, c: Command, tx: &mpsc::Sender<Launch>) {
+    pub(super) fn command(&mut self, c: Command, tx: impl Into<Report>) {
+        let tx = &tx.into();
         match c {
             Command::Launch(track, slot) => self.launch(track, slot, false, tx),
             Command::Return(track) | Command::Halt(track) => {
@@ -849,8 +974,9 @@ impl Graph {
                 stop,
                 frame,
             } => {
-                if let Some(s) = self.sources.get_mut(track) {
-                    s.deck.report = Some(tx.clone());
+                let here = |s: &&mut Source| !s.away || s.scout.is_some();
+                if let Some(s) = self.sources.get_mut(track).filter(here) {
+                    s.deck.report = Some(tx.clone()).filter(|_| !s.away);
                     s.all(&mut |s| s.deck.plan(slot, stop, frame));
                 }
                 self.copies(track, &mut |s| s.deck.plan(slot, stop, frame));
@@ -885,7 +1011,7 @@ impl Graph {
                     return;
                 };
                 let track = b.track;
-                s.deck.report = Some(tx.clone());
+                s.deck.report = Some(tx.clone()).filter(|_| !s.away);
                 let b = match b.later {
                     true => s.hold(b),
                     false => {
@@ -907,14 +1033,20 @@ impl Graph {
         self.now = old.now;
         // Whoever listens to other tracks takes their last block along.
         old.overhear();
-        self.heard = true;
-        for (new, old) in self.sources.iter_mut().zip(&mut old.sources) {
-            new.adopt(old);
+        (self.heard, old.heard) = (true, true);
+        let pairs = self.sources.iter_mut().zip(&mut old.sources);
+        // What one of them does not play has nothing to go on with.
+        for (new, old) in pairs {
+            if !new.away && !old.away {
+                new.adopt(old);
+            } else if new.away && (!old.away || old.scout.is_some()) {
+                new.shadow(old);
+            }
         }
         self.adopt_movers(old);
         let deck = self.sources.first().map(|s| &s.deck);
         self.scenes
-            .adopt(&mut old.scenes, deck, self.now + self.delay());
+            .adopt(&old.scenes, deck, self.now + self.delay());
         self.open_end();
         self.limit > self.end + self.tail
     }
@@ -937,7 +1069,7 @@ pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 
 impl Source {
     /// The same for the decks of every chain inside.
-    fn follow_decks(&mut self, f: &mut dyn FnMut(&mut deck::Deck)) {
+    pub(super) fn follow_decks(&mut self, f: &mut dyn FnMut(&mut deck::Deck)) {
         for c in self.inner() {
             c.source.all(&mut |s| f(&mut s.deck));
         }
@@ -982,6 +1114,9 @@ impl Source {
     /// Frames of media read before they are heard: the latency of a hosted
     /// plug-in and of the sound devices.
     pub(super) fn ahead(&self) -> u64 {
+        if let Some(scout) = &self.scout {
+            return scout.ahead;
+        }
         if self.feed.is_some() || self.prompt {
             return 0;
         }
@@ -996,11 +1131,14 @@ impl Source {
     }
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let delay = self.ahead() as i64;
-        if delay > 0 && self.host.is_none() {
+        let hosted = self.scout.as_ref().map_or(self.host.is_some(), |s| s.hosted);
+        if delay > 0 && !hosted {
             return self.read_on(span, delay as u64, dst);
         }
+        let was = self.played;
         let jump = self.jumps(&span);
-        if jump {
+        let soft = jump && self.softly(was);
+        if jump && !soft {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
             let mut at = span.start;
             let mut scratch = [0f32; BLOCK * 2];
@@ -1018,7 +1156,7 @@ impl Source {
         self.process(
             span.start + delay..span.end + delay,
             dst,
-            jump && delay == 0,
+            jump && delay == 0 && !soft,
         )
     }
     /// As `read` for sound devices with a latency. They hear the timeline just
@@ -1061,12 +1199,26 @@ impl Source {
             rest = tail;
             self.deck.shift = from - at;
             let span = at as i64..(at + n) as i64;
+            let was = self.played;
             let jump = self.jumps(&span);
-            self.process(span, part, jump)?;
+            let soft = jump && self.softly(was);
+            self.process(span, part, jump && !soft)?;
             from += n;
         }
         self.deck.shift = shift;
         Ok(())
+    }
+    /// Whether what a hand holds sounds on over a jump, which then is none for
+    /// whatever plays it. The frames before the jump ended at `was`.
+    fn softly(&mut self, was: Option<u64>) -> bool {
+        let holds = self.notes.as_ref().is_some_and(notes::Notes::holds);
+        let (Some(was), true) = (was, holds) else {
+            return false;
+        };
+        // What counts the frames of the song is still told that they changed.
+        self.lapped = true;
+        self.moved_on = Some(was);
+        true
     }
     /// Whether these frames do not follow the last ones. A launched clip runs
     /// on when the arrangement below it loops.
@@ -1083,6 +1235,9 @@ impl Source {
     }
 
     fn process(&mut self, span: std::ops::Range<i64>, dst: &mut [f32], jump: bool) -> Result<()> {
+        if let Some(audio) = self.scout.as_ref().map(|s| s.audio) {
+            return self.scan(span, audio, dst);
+        }
         if jump {
             self.synth.reset();
         }
@@ -1090,7 +1245,7 @@ impl Source {
         while at < span.end {
             let section =
                 self.sections[self.sections.partition_point(|s| s.frame <= at as u64) - 1];
-            let end = if section.end > MAX_FRAMES {
+            let end = if section.end > self.rate.most() {
                 span.end
             } else {
                 span.end.min(section.end as i64)
@@ -1101,6 +1256,9 @@ impl Source {
             }
             if let Some(notes) = &mut self.notes {
                 notes.shift = self.deck.shift;
+                if let Some(was) = self.moved_on.take() {
+                    notes.move_on(was, at as u64 + self.deck.shift);
+                }
                 notes.begin(at as u64 + self.deck.shift, jump && at == span.start);
                 if jump && at == span.start {
                     let taps = self.external.iter_mut().chain(&mut self.outboard);
@@ -1157,7 +1315,7 @@ impl Source {
         while !rest.is_empty() {
             let here = at.saturating_sub(late);
             let section = self.sections[self.sections.partition_point(|s| s.frame <= here) - 1];
-            let left = if section.end > MAX_FRAMES {
+            let left = if section.end > self.rate.most() {
                 u64::MAX
             } else {
                 section.end + late - at
@@ -1178,6 +1336,16 @@ impl Source {
         }
         Ok(())
     }
+    /// Whether clips on the main way are heard. Hosted instruments and notes
+    /// played live leave the stored audio out.
+    pub(super) fn plays_clips(&self) -> bool {
+        !self.notes.as_ref().is_some_and(notes::Notes::live) && self.may_play_clips()
+    }
+    /// The same if the notes were not played live.
+    pub(super) fn may_play_clips(&self) -> bool {
+        let audio = !self.instrument && self.external.is_none() && !self.hollow;
+        audio && self.rig.as_ref().is_none_or(|r| r.beside)
+    }
     fn input(
         &mut self,
         span: std::ops::Range<i64>,
@@ -1186,10 +1354,7 @@ impl Source {
         jump: bool,
     ) -> Result<()> {
         let (start, end, shift) = (span.start as u64, span.end as u64, self.deck.shift);
-        // Hosted instruments and notes played live leave the stored audio out.
-        let live = self.notes.as_ref().is_some_and(notes::Notes::live);
-        let audio = !self.instrument && !live && self.external.is_none() && !self.hollow;
-        let audio = audio && self.rig.as_ref().is_none_or(|r| r.beside);
+        let audio = self.plays_clips();
         let mut at = start;
         if let Some(aside) = &mut self.aside {
             aside.begin(dst.len());

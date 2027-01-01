@@ -90,6 +90,8 @@ impl Source {
             let touches = notes.map_or(&[][..], |n| &n.touches);
             let lifts = notes.map_or(&[][..], |n| &n.lifts);
             m.expect(lifts);
+            let rises = notes.map_or(&[][..], |n| &n.rises);
+            rises.iter().for_each(|r| m.lifting(r.0, r.1));
             if m.carries() {
                 let brings = notes.map_or(&[][..], |n| &n.brings);
                 let map = &self.sections;

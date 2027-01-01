@@ -101,6 +101,7 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, i: &Inside, (x, y, w): (f32, f32, f32))
                     false => format!("{bpm} BPM"),
                 },
             ];
+            all.extend(g.rate_name());
             if !g.comment.is_empty() {
                 all.push(g.comment.clone());
             }

@@ -573,6 +573,11 @@ impl Studio {
             _ => "Auto".into(),
         }
     }
+    /// The rate of the device, where that is another than that of the project.
+    pub(super) fn converted(&self) -> Option<u32> {
+        let own = self.now.session.chosen.hz();
+        self.panel.output_rate.filter(|rate| *rate != own)
+    }
     /// Ask the output what it can do. Keeps a chosen rate only if it is there.
     fn check_rate(&mut self) -> Result<Vec<u32>> {
         self.panel.output_rate = None;
@@ -587,7 +592,7 @@ impl Studio {
     /// The next sample rate that the output offers.
     pub(super) fn rate_step(&mut self, d: i32) {
         // The cue may hold the device. It reopens at the new rate.
-        self.midi.idle_cue = None;
+        self.hand_close();
         let set = self.panel.io.rate;
         let known = self.check_rate();
         let all = audio::resample::RATES.to_vec();
@@ -600,12 +605,13 @@ impl Studio {
         };
         self.status = match known.and_then(|_| self.check_rate()) {
             Ok(_) => {
-                let actual = self.panel.output_rate.unwrap_or(RATE);
-                if actual == RATE {
-                    format!("{name} • device and timeline both at 48 kHz")
-                } else {
-                    let actual = audio::khz(actual);
-                    format!("{name} • device at {actual}, timeline at 48 kHz")
+                let own = audio::khz(self.now.session.chosen.hz());
+                match self.converted() {
+                    None => format!("{name} • device and project both at {own}"),
+                    Some(actual) => {
+                        let actual = audio::khz(actual);
+                        format!("{name} • device at {actual}, project at {own}")
+                    }
                 }
             }
             Err(e) => format!("{name} • could not check the output: {e:#}"),
@@ -632,7 +638,7 @@ impl Studio {
         *slot = next.checked_sub(1).map(|j| list[j].clone());
         self.status = slot.clone().unwrap_or("Default device".into());
         if !input {
-            self.midi.idle_cue = None;
+            self.hand_close();
             let set = self.panel.io.rate;
             if self.check_rate().is_ok() && set != self.panel.io.rate {
                 self.status += &format!(" • no {}, Rate set to Auto", audio::khz(set));

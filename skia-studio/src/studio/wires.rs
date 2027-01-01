@@ -147,7 +147,11 @@ pub(super) struct Wires {
     /// device. Nothing in it if the device did not say.
     counts: [Option<(AudioConfig, Option<usize>)>; 2],
     /// The device was opened for the page.
-    tried: Option<AudioConfig>,
+    pub(super) tried: Option<AudioConfig>,
+    /// The rate of the project that everything here was last asked for.
+    pub(super) near: session::Rate,
+    /// What converts its audio, and for which state of the project.
+    pub(super) warm: Option<((u64, session::Rate), Option<audio::warm::Warm>)>,
     report: Report,
     /// Levels of the inputs, falling slowly.
     heard: Vec<f32>,
@@ -194,6 +198,8 @@ impl Default for Wires {
             leaf: 0,
             counts: [None, None],
             tried: None,
+            near: Default::default(),
+            warm: None,
             report: Report::default(),
             heard: vec![],
             test: (Jack::Pair(0), Jack::Mono(0)),
@@ -327,6 +333,7 @@ impl Studio {
     pub(super) fn device(&self) -> AudioConfig {
         AudioConfig {
             channels: 0,
+            near: self.now.session.chosen,
             ..self.panel.io.clone()
         }
     }
@@ -792,7 +799,7 @@ impl Studio {
             print: Some(print.clone()),
             ..Default::default()
         };
-        self.midi.idle_cue = None;
+        self.hand_close();
         self.hear_leave();
         let play = Playback::on(&self.rig(), &s, 0, false, None, roll);
         self.play = Some(play.context("The real-time pass cannot start")?);
@@ -883,6 +890,7 @@ impl Studio {
         }
     }
     pub(super) fn wires_tick(&mut self) -> Result<()> {
+        self.rate_tick();
         self.wires_store();
         match self.rig().tick() {
             None => {}
@@ -981,7 +989,7 @@ impl Studio {
     fn wires_lost(&mut self, why: &str) {
         self.wires.counts = [None, None];
         self.wires.tried = Some(self.device());
-        self.midi.idle_cue = None;
+        self.hand_close();
         self.control.listen = None;
         if self.play.is_some() && !self.recording() && self.wires.pass.is_none() {
             let _ = self.pause();
@@ -1646,7 +1654,7 @@ impl Studio {
         (self.wires.probe, self.wires.found) = (None, None);
         self.wires.check.stop();
         self.tuner_stop();
-        self.midi.idle_cue = None;
+        self.hand_close();
         self.wires.tried = None;
         self.wires.report = Report::default();
         self.panel.output_rate = None;

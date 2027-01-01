@@ -994,23 +994,35 @@ impl Source {
     }
     /// Go on from the source that a graph before this one had here.
     pub(super) fn adopt(&mut self, old: &mut Source) {
-        std::mem::swap(&mut self.deck, &mut old.deck);
+        self.adopt_at(old, None);
+    }
+    /// The same where the performance of the other one has ended, see
+    /// `live::carry`: of its clips nothing goes on then.
+    pub(super) fn adopt_at(&mut self, old: &mut Source, anew: Option<live::carry::Anew>) {
         let taps = self.external.iter_mut().chain(&mut self.outboard);
         taps.for_each(|tap| tap.adopted = true);
-        let (fresh, deck) = (&mut old.deck, &mut self.deck);
-        deck.quantum = fresh.quantum;
-        let (slots, follow) = fresh.surrender();
-        deck.play = fresh.play;
-        let clips = (&mut old.clips, &self.clips[..]);
-        deck.restretch(slots, follow, &mut old.reel, clips);
+        if anew.is_none() {
+            std::mem::swap(&mut self.deck, &mut old.deck);
+            let (fresh, deck) = (&mut old.deck, &mut self.deck);
+            deck.quantum = fresh.quantum;
+            let (slots, follow) = fresh.surrender();
+            deck.play = fresh.play;
+            let clips = (&mut old.clips, &self.clips[..]);
+            deck.restretch(slots, follow, &mut old.reel, clips);
+        }
         if let (Some(new), Some(old)) = (&mut self.modulation, &mut old.modulation) {
             new.adopt(old);
+            if let Some(anew) = anew {
+                new.move_on(anew.was, anew.now);
+            }
         }
         if self.mouth.is_some() && old.mouth.is_some() {
             std::mem::swap(&mut self.mouth, &mut old.mouth);
             self.mouth.iter_mut().for_each(|m| m.resume());
         }
-        if !self.rack.take_over(&mut old.rack) {
+        self.keep_hand(old, anew);
+        let whole = self.handed && self.rack.go_on(&mut old.rack);
+        if !whole && !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
         }
         // A rack that goes on still speaks to the old followers.
@@ -1022,13 +1034,20 @@ impl Source {
         let mut lines = vec![];
         old.visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
         self.visit(&mut |l| automation::follow(l, &mut lines));
-        self.keep_guests(old);
+        if anew.is_none() {
+            self.keep_guests(old);
+        }
         if let (Some(new), Some(old)) = (&mut self.raw, &mut old.raw) {
             if new.wait.frames() == old.wait.frames() {
                 std::mem::swap(&mut new.wait, &mut old.wait);
             }
         }
         self.adopt_spouts(old);
+        // Nothing is run up for what goes on, so its inserts do as well.
+        if anew.is_some() || self.handed {
+            let inserts = self.inserts.iter_mut().zip(&mut old.inserts);
+            inserts.for_each(|(new, old)| new.follow(old));
+        }
         let Some(rig) = &mut self.rig else { return };
         for (ear, wait) in &mut rig.keys {
             let mut before = old.rig.iter_mut().flat_map(|r| &mut r.keys);
@@ -1046,8 +1065,8 @@ impl Source {
                 c.strip.gate = o.strip.gate;
                 c.wait.adopt(&mut o.wait, 0);
                 c.outs.adopt(&mut o.outs);
-                c.source.adopt(&mut o.source);
-            } else {
+                c.source.adopt_at(&mut o.source, anew);
+            } else if anew.is_none() {
                 // It joins what the track is playing.
                 c.source.join(&self.deck);
             }

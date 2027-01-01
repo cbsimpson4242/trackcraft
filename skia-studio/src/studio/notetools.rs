@@ -606,8 +606,12 @@ impl Studio {
     }
     /// The output for a preview is there, and the instrument of the track.
     fn tools_ready(&mut self) -> bool {
-        if self.play.is_none() && self.midi.idle_cue.is_none() {
-            match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
+        self.tools_awake();
+        if self.hand_answers() {
+            return true;
+        }
+        if self.cue().is_none() {
+            match audio::audition::Cue::through(&self.rig(), self.now.session.chosen) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;
@@ -634,8 +638,10 @@ impl Studio {
         self.midi.heard = Some(Instant::now());
     }
     fn tools_send(&mut self, m: LiveMidi) {
-        let cue = self.play.as_mut().map(|p| &mut p.cue);
-        if let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) {
+        if self.hand_play(None, m, Instant::now()) {
+            return;
+        }
+        if let Some(cue) = self.cue() {
             if let Err(e) = cue.send(m) {
                 self.status = e.to_string();
             }
