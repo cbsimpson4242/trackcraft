@@ -4,7 +4,7 @@
 //! alike, and leaves everything as it was if something goes wrong.
 use super::*;
 use crate::session::{
-    edits::Cut,
+    edits::{Cut, NEAR},
     elastic::{Edit, GAP},
     level::Fade,
     stretch::Progress,
@@ -484,8 +484,12 @@ impl Session {
                             w.markers().iter().map(|m| e.start + m.1).collect()
                         }
                         _ => {
+                            // An attack right at an edge is the one of the
+                            // event itself. Markers set by hand count anywhere.
                             let found = onsets_of(&tape, e, progress)?;
-                            found.iter().map(|o| e.start + o.at).collect()
+                            let apart = |o: &&Onset| o.at >= NEAR && o.at + NEAR <= e.len;
+                            let found = found.iter().filter(|o| o.own || apart(o));
+                            found.map(|o| e.start + o.at).collect()
                         }
                     })
                 };

@@ -731,6 +731,8 @@ impl Roll {
                 let n = Lane::ALL.len() as i8 + 1;
                 let to = (at + d).rem_euclid(n);
                 self.feel.lane = (to > 0).then(|| Lane::ALL[to as usize - 1]);
+                // The lane takes its room from the notes.
+                self.seek = 3;
                 return Ok(None);
             }
             Way::Span(d) => {

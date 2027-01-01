@@ -492,8 +492,6 @@ pub fn cuts(media: &Media, z: &Zone, how: Cuts) -> Result<Vec<u64>> {
     ensure!(!out.is_empty(), "There is nothing to cut here");
     Ok(out)
 }
-/// Frames that a slice plays into the next one.
-const SEAM: u64 = 30;
 /// What a key does with its slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
@@ -520,8 +518,7 @@ impl Trigger {
     pub fn set(self, z: &mut Zone, end: u64, last: u64) {
         z.end = match self {
             Self::Through => last,
-            // Voices fade out at the end, while the next slice fades in.
-            Self::Slice => (end + SEAM).min(last),
+            // No further: nothing fades there, so what both play is heard twice.
             _ => end,
         };
         z.once = matches!(self, Self::Slice);

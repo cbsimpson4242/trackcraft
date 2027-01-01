@@ -316,15 +316,18 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
         }
         let cy = ry + LINE / 2. - 0.5;
         let keys = key_of(v, action);
-        let keys = fit(d, &keys, 9., 48.);
-        d.right(x + w - 9., cy, 9., &keys, if marked { MID } else { DIM });
-        let edge = x + w - 58.;
         let value = roll.desk_value(item.act);
         let value = if item.look == Look::Do {
             String::new()
         } else {
             value
         };
+        // Long keys go on into the empty place of the value.
+        let left = d.measure(item.label, 11.) + 25.;
+        let most = if value.is_empty() { (w - 9. - left).max(48.) } else { 48. };
+        let keys = fit(d, &keys, 9., most);
+        d.right(x + w - 9., cy, 9., &keys, if marked { MID } else { DIM });
+        let edge = x + w - 10. - d.measure(&keys, 9.).max(48.);
         let value = fit(d, &value, 10., 92.);
         let on = item.look == Look::Switch && value == "On";
         d.right(edge, cy, 10., &value, if on { HOT } else { TEXT });
