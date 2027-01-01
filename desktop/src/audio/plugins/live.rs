@@ -666,6 +666,17 @@ impl Instance {
         self.editing.store(false, Relaxed);
         locked(&self.words).push(Word::Failed(why));
     }
+    /// Waits until it is known why it has failed.
+    fn failing(&self, end: Instant) {
+        let mut now = locked(&self.status);
+        while !matches!(*now, Status::Failed(_)) {
+            let Some(left) = end.checked_duration_since(Instant::now()) else {
+                return;
+            };
+            let woken = self.changed.wait_timeout(now, left);
+            now = woken.unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
     /// Everything it has said since the last time.
     pub fn listen(&self) -> Vec<Word> {
         std::mem::take(&mut *locked(&self.words))
@@ -1061,7 +1072,13 @@ fn hear(to: &Weak<Instance>, mut socket: UnixStream, replies: &mpsc::Sender<(u8,
     let Some(i) = to.upgrade() else { return };
     let home = locked(&i.home).clone();
     let Some((process, who)) = home else { return };
-    i.fail(process.explain(who, Duration::from_millis(500)));
+    let why = process.explain(who, Duration::from_millis(500));
+    let code = process.wait(Duration::ZERO).and_then(|s| s.code());
+    if code == Some(super::stage::GAVE_UP) {
+        // The reason is on its way to the mix, and says more than this.
+        i.failing(Instant::now() + Duration::from_millis(500));
+    }
+    i.fail(why);
 }
 
 impl Instance {
