@@ -160,7 +160,7 @@ Some pages did the same as a newer one and are gone. Your projects have lost not
 - “Tremolo”, “Auto pan” and “Period”: an [modulator.Lfo|LFO] of the track, with “Level goes” at “Only down” for a tremolo.
 - “Automation” and “Edit”: the lanes of gain and pan on the [page.automation|automation page].
 ## Comp groups
-“Comp group” and “Comp region” on the [page.clip|Clip page] chose between takes on tracks of their own. A clip keeps its takes itself now, see [panel.take-lanes|take lanes] and <arrange.takes>. Tracks with one number become one track, whose clips have the takes and the same comp. That needs tracks that are mixed alike and have no effects or notes; others stay as they are, with their silenced clips.
+“Comp group” and “Comp region” on the [page.clip|Clip page]: they chose between takes on tracks of their own. A clip keeps its takes itself now, see [panel.take-lanes|take lanes] and <arrange.takes>. Tracks with one number become one track, whose clips have the takes and the same comp. That needs tracks that are mixed alike and have no effects or notes; others stay as they are, with their silenced clips.
 ## Projects from before
 An older project opens, sounds and is saved as it was. As soon as you change one of these parts, all of them are turned into what stands here, in the same step, so that undo brings them back. <file.renew> does it at once. Curves, automation clips, controllers and pages of remote controls go along. A part that would sound different stays as it is. <file.results> lists what became of each, with the reason.
 The sound is the same. Where several tracks met in one sum and now meet in two, the last bit is rounded in another order, which is far below hearing.

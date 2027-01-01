@@ -226,7 +226,7 @@ impl Studio {
             let c = &mut t.lane.clips[j];
             let (lo, hi) = c.elastic_bounds().unwrap_or((0, available));
             let len = c.len;
-            let before = matches!(k, 2 | 4 | 5 | 7 | 18 | 19).then(|| c.clone());
+            let before = matches!(k, 2 | 4 | 5 | 7 | 16 | 17).then(|| c.clone());
             match k {
                 0 => s.edit(i, j, "Group split", at)?,
                 2 => {
@@ -327,9 +327,9 @@ mod tests {
         a.action(Tool(4))?;
         assert!(a.now.session.tracks[0].lane.clips[0].fade_in.is_some());
         let id = a.now.id;
-        assert!(a.action(Tool(12)).is_err());
+        assert!(a.action(Tool(10)).is_err());
         assert_eq!(a.now.id, id);
-        a.action(Tool(14))?;
+        a.action(Tool(12))?;
         assert_eq!(a.now.session.tracks.len(), 5);
         a.action(Undo)?;
         assert_eq!(a.now.session.tracks.len(), 6);
@@ -378,9 +378,9 @@ fn clip_tools_at_their_end_say_so() -> Result<()> {
     a.clip_tool(2, -1)?;
     assert_eq!(at(&a), 480);
     for _ in 0..20 {
-        a.clip_tool(19, 1)?;
+        a.clip_tool(17, 1)?;
     }
-    refused(&mut a, 19, 1, "at its end")
+    refused(&mut a, 17, 1, "at its end")
 }
 #[cfg(test)]
 #[test]
