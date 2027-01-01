@@ -13,6 +13,16 @@ use std::{collections::BTreeMap, time::Instant};
 /// How long an edit may take to get ready. What is not done by then is made
 /// while it plays.
 const PATIENCE: Duration = Duration::from_millis(40);
+/// Until when a graph may take to get ready.
+fn patience() -> Instant {
+    // Where a test compares stretched sound to the bit, nothing may stand in for
+    // it, however busy the machine is.
+    #[cfg(test)]
+    if crate::session::stretch::Hold::on() {
+        return Instant::now() + Duration::from_secs(20);
+    }
+    Instant::now() + PATIENCE
+}
 
 /// The last transition of every track and row with automation.
 pub(super) type Heard = BTreeMap<usize, Launch>;
@@ -42,7 +52,7 @@ impl Playback {
     pub(super) fn prepare_graph(&self, next: &mut Graph) -> Result<()> {
         let now = self.board.horizon();
         let heard = self.feedback.playing(now);
-        let until = Instant::now() + PATIENCE;
+        let until = patience();
         for (i, s) in next.sources.iter_mut().enumerate() {
             let place = self.place(heard.get(&i), now);
             s.prepare(place, until)?;
@@ -55,7 +65,7 @@ impl Playback {
         let now = self.board.horizon();
         let heard = self.feedback.playing(now);
         let place = self.place(heard.get(&track), now);
-        bank.prepare(place, Instant::now() + PATIENCE)
+        bank.prepare(place, patience())
     }
     fn place(&self, last: Option<&Launch>, now: u64) -> Option<Place> {
         match last {
