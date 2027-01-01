@@ -30,6 +30,7 @@ pub(super) mod chosen;
 mod deeper;
 #[path = "graph_tests/marks.rs"]
 mod marks;
+pub(super) use marks::known;
 #[path = "graph_tests/steps.rs"]
 mod steps;
 #[path = "graph_tests/union.rs"]
@@ -196,7 +197,8 @@ fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
             sound::presets::apply(&mut m, d.of(20));
         }
         // Devices that take a sidechain key do so half of the time.
-        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+        let known = marks::known(m.kind);
+        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).take(known) {
             if let sound::Unit::Choice(names) = spec.unit {
                 let key = names.iter().position(|n| n.contains("idechain"));
                 if let Some(key) = key.filter(|_| d.one(2)) {
@@ -209,7 +211,7 @@ fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
     Ok(p)
 }
 fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
-    let all = automation::list(s, owner);
+    let all = marks::list(s, owner);
     let mut out: Vec<Curve> = vec![];
     for _ in 0..count {
         if all.is_empty() {
@@ -285,7 +287,7 @@ fn movers(
             };
             let _ = all.wire(id, k, Some(from));
         }
-        let mut targets = automation::list(s, owner);
+        let mut targets = marks::list(s, owner);
         targets.extend(automation::Place::ALL.map(automation::Param::Voice));
         for _ in 0..1 + d.of(3) {
             // Whatever cannot be moved, or would go round in a circle, is
@@ -300,6 +302,14 @@ fn movers(
 
 /// Any project at all.
 pub(super) fn song(seed: u64) -> Result<Session> {
+    let (mut s, plain) = early(seed)?;
+    marks::last(seed, plain, &mut s)?;
+    Ok(s)
+}
+/// The same without what came in the last round, and whether it does without
+/// buses, keys and curves. Whoever goes on from it adds `marks::last` at the
+/// end, so that the dice fall as they did before.
+fn early(seed: u64) -> Result<(Session, bool)> {
     let d = &mut Dice::new(seed);
     let mut s = Session {
         master: 0.5 + d.real() * 0.5,
@@ -549,10 +559,7 @@ pub(super) fn song(seed: u64) -> Result<Session> {
     if seed % 4 == 1 {
         marks::kinds(&mut Dice::new(seed + 12_000), &mut s)?;
     }
-    if !plain && seed % 3 != 2 {
-        marks::loops(&mut Dice::new(seed + 21_000), &mut s)?;
-    }
-    Ok(s)
+    Ok((s, plain))
 }
 /// Sides of the crossfader, what is cued, what is deactivated, and actions
 /// that follow.
@@ -690,8 +697,14 @@ fn wired(d: &mut Dice) -> Result<modular::Patch> {
 /// which some follow another track or are patches, and modules and devices of
 /// every kind.
 pub(crate) fn newer(seed: u64) -> Result<Session> {
+    let (mut s, plain) = new(seed)?;
+    marks::last(seed, plain, &mut s)?;
+    Ok(s)
+}
+/// The same as `early` is.
+fn new(seed: u64) -> Result<(Session, bool)> {
     use session::{key::Key as Tonic, notefx::Program};
-    let mut s = song(seed)?;
+    let (mut s, plain) = early(seed)?;
     let d = &mut Dice::new(seed + 7_000);
     s.tonal.set(0, Some(Tonic::new(d.of(12) as u8, 0)));
     for i in 1..1 + d.of(4) as u64 {
@@ -736,7 +749,8 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
             let mut kinds = sound::Kind::ALL.to_vec();
             kinds.retain(|k| new.contains(&(*k as usize)));
             let mut m = sound::Module::new(d.pick(&kinds));
-            for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+            let known = marks::known(m.kind);
+            for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).take(known) {
                 if d.one(2) {
                     *v = spec.land(d.real());
                 }
@@ -746,7 +760,7 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
         }
     }
     // Curves and modulators for settings that are gone do nothing.
-    Ok(s)
+    Ok((s, plain))
 }
 /// Any project whose tracks also have the devices of the collection's second
 /// part, and older ones with whatever was added to them.
@@ -762,7 +776,7 @@ pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
             let mut m = sound::Module::new(kinds[*turn % kinds.len()]);
             let first = m.kind.first();
             // The newest ones come from dice of their own, below.
-            let count = m.kind.specs().len() - marks::newest(m.kind);
+            let count = marks::known(m.kind);
             let known = m.params.iter_mut().zip(m.kind.specs()).take(count);
             for (n, (v, spec)) in known.enumerate() {
                 if d.one(if n < first { 4 } else { 2 }) {
@@ -788,7 +802,7 @@ pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
 }
 /// Whether a kind got settings after its first build and before the last round.
 fn later(k: sound::Kind) -> bool {
-    k.specs().len() - marks::newest(k) > k.first()
+    marks::known(k) > k.first()
 }
 /// Which kinds of modulator a project has, and whether one of its followers
 /// listens to another track.

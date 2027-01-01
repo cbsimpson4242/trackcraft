@@ -55,6 +55,26 @@ pub(super) fn newest(k: sound::Kind) -> usize {
         k => usize::from(rounds::loops(k)),
     }
 }
+/// How many settings it had before.
+pub(in crate::audio) fn known(k: sound::Kind) -> usize {
+    k.specs().len() - newest(k)
+}
+/// What can be moved there, without what came in the last round.
+pub(super) fn list(s: &Session, owner: Owner) -> Vec<automation::Param> {
+    let mut all = automation::list(s, owner);
+    all.retain(|p| match p.inmost() {
+        automation::Param::Module { kind, param, .. } => (*param as usize) < known(*kind),
+        _ => true,
+    });
+    all
+}
+/// What came in the last round, for most songs with buses.
+pub(super) fn last(seed: u64, plain: bool, s: &mut Session) -> Result<()> {
+    if plain || seed % 3 == 2 {
+        return Ok(());
+    }
+    loops(&mut Dice::new(seed + 21_000), s)
+}
 /// Sweeps that go by the song, by its bars or by themselves, wherever there is
 /// one, and in one more device that comes last on some track.
 pub(super) fn sweeps(d: &mut Dice, s: &mut Session) -> Result<()> {
@@ -68,7 +88,7 @@ pub(super) fn sweeps(d: &mut Dice, s: &mut Session) -> Result<()> {
     let tracks = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
     let buses = s.routing.buses.iter_mut().map(|b| &mut b.effects);
     for m in tracks.chain(buses).flat_map(|p| &mut p.modules) {
-        let count = m.kind.specs().len() - newest(m.kind);
+        let count = known(m.kind);
         if sweeps(m.kind) {
             for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).skip(count) {
                 *v = spec.land(d.real());
@@ -77,7 +97,20 @@ pub(super) fn sweeps(d: &mut Dice, s: &mut Session) -> Result<()> {
             m.params[sync.context("no Sync")?] = f32::from(!d.one(3));
         }
     }
-    Ok(())
+    // One of them moves as well.
+    let owner = Owner::Track(i);
+    let mut all = automation::list(s, owner);
+    all.retain(|p| match p {
+        automation::Param::Module { kind, param, .. } => {
+            sweeps(*kind) && *param as usize >= known(*kind)
+        }
+        _ => false,
+    });
+    let param = d.pick(&all);
+    let points = (0..4)
+        .map(|k| Point::new(k * 7_001, d.real(), Shape::Linear))
+        .collect();
+    automation::store(s, owner, &param, points)
 }
 
 /// One more track: a kit with sounds behind its first 64 pads, some of which
@@ -202,7 +235,7 @@ pub(super) fn circles(d: &mut Dice, s: &mut Session) -> Result<()> {
     let mut owners: Vec<Owner> = (0..s.tracks.len()).map(Owner::Track).collect();
     owners.extend(s.routing.buses.iter().map(|b| Owner::Bus(b.id)));
     for owner in owners {
-        let mut round = automation::list(s, owner);
+        let mut round = list(s, owner);
         round.retain(|p| {
             modulation::round::meets(p) && modulation::refusal(s, owner, p).is_none()
         });
