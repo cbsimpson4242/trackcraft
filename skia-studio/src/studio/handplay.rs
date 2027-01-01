@@ -21,13 +21,6 @@ use std::time::Duration;
 /// A track that was chosen for so long is meant.
 const RESTED: Duration = Duration::from_millis(400);
 
-/// This is a test program that runs as the whole program, for somebody who
-/// drives it from outside with a card and ports that are not there.
-#[cfg(test)]
-pub(super) fn whole_program() -> bool {
-    std::env::var_os("TRACKCRAFT_TEST_PROGRAM").is_some()
-}
-
 /// The song stands, and only what is played live is heard.
 struct Stand {
     play: Playback,
@@ -162,7 +155,7 @@ impl Studio {
     pub(super) fn hand_tick(&mut self) -> Result<()> {
         // Most tests have no device at all.
         #[cfg(test)]
-        if self.live.desk.is_none() && !whole_program() {
+        if self.live.desk.is_none() {
             return Ok(());
         }
         let tracks = self.hand_tracks();
@@ -284,11 +277,13 @@ impl Studio {
     }
     fn hand_open(&mut self, s: &Session, roll: Roll) -> Result<Playback> {
         #[cfg(test)]
-        if let Some(desk) = &mut self.live.desk {
+        {
+            let desk = self.live.desk.as_mut().context("No device in this test")?;
             let (play, out) = Playback::simulated_roll(s, 0, false, RATE, None, roll)?;
             desk.push(out);
-            return Ok(play);
+            Ok(play)
         }
+        #[cfg(not(test))]
         Playback::on(&self.rig(), s, 0, false, None, roll).context("Check the audio output")
     }
     /// In tests, the device is that of the playback that came last.

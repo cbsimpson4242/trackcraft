@@ -1727,8 +1727,7 @@ impl Studio {
     /// this program has itself.
     pub(super) fn notes_ready(&mut self) -> Result<()> {
         let own = self.playing.on || self.playing.panel;
-        #[cfg(test)]
-        if own && !handplay::whole_program() {
+        if own && cfg!(test) {
             // Tests must not open ports.
             return Ok(());
         }
