@@ -1495,6 +1495,10 @@ impl Studio {
     /// The parameter that was last turned in a plug-in's own window.
     pub(super) fn hosted_touched(&self) -> Option<(Owner, Param)> {
         let (uid, id) = self.hosted.last?;
+        self.hosted_setting(uid, id)
+    }
+    /// A setting of a plug-in by the plug-in's lasting number.
+    pub(super) fn hosted_setting(&self, uid: u64, id: u32) -> Option<(Owner, Param)> {
         let seat = self.now.session.seat_of(uid)?;
         let p = self.now.session.plugin(seat)?;
         Some((seat.owner, address(seat, p, id)))
