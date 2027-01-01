@@ -1706,7 +1706,9 @@ impl Playback {
         // Gear cannot be asked to play sooner once it plays, so a plug-in that
         // gets later under it needs time that is there already.
         let shifts = desk.bound() && !s.awake().seats().is_empty();
+        // The engine still runs at the rate of files, whatever a project says.
         let own = s.rate;
+        let s = &*s.at_rate(own);
         let spare = if shifts { io::bay::SPARE * own.fold() } else { 0 };
         let mut graph = Graph::leading(s, start, cycle, (0, spare))?;
         drop((on_stage, bay));
@@ -2020,7 +2022,7 @@ impl Playback {
         }
         let on_stage = plugins::live::Stage::enter(self.tenant);
         let bay = self.desk.enter();
-        let next = Graph::leading(s, 0, cycle, (self.lead.get(), 0))?;
+        let next = Graph::leading(&s.at_rate(s.rate), 0, cycle, (self.lead.get(), 0))?;
         drop((on_stage, bay));
         if self.desk.bound() && next.lead() != self.lead.get() {
             // The hardware is that far ahead already.

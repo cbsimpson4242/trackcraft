@@ -19,6 +19,7 @@ pub mod bank;
 pub mod bounce;
 pub mod catalog;
 pub mod carried;
+mod cast;
 pub mod clips;
 pub mod control;
 pub mod decode;
@@ -84,7 +85,7 @@ pub(crate) mod wave;
 #[cfg(test)]
 pub use edits::pattern;
 pub use media::{Frames, Reader};
-pub use rate::{Kept, Rate};
+pub use rate::{Grid, Kept, Rate};
 pub use tempo::{Bpm, Section};
 pub use timing::Marker;
 mod studio;
@@ -214,6 +215,14 @@ pub struct Clip {
     /// What it has as one of the events of a clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<Box<events::Tag>>,
+    /// How the engine counts the frames of its source. Those of a project are
+    /// the ones of files. See `session/cast.rs`.
+    #[serde(skip)]
+    pub grid: Grid,
+    /// Its start, offset and length in the project, where the engine counts in
+    /// other frames. Whether two clips meet or play the same is asked of these.
+    #[serde(skip)]
+    pub told: Option<(u64, u64, u64)>,
     /// Frames that its fades and envelope are ahead of its source, for one of
     /// the stretches that a clip was laid out in. Never kept.
     #[serde(skip)]
@@ -225,6 +234,10 @@ pub struct Clip {
 impl Clip {
     pub fn end(&self) -> u64 {
         self.start + self.len
+    }
+    /// Start, offset and length as the project has them.
+    pub fn placed(&self) -> (u64, u64, u64) {
+        self.told.unwrap_or((self.start, self.offset, self.len))
     }
 }
 
@@ -373,6 +386,9 @@ pub struct Track {
     /// Its notes have another tempo than the audio kept of them, which had this
     /// many frames. Only while a change of tempo is under way.
     pub stale: Option<u64>,
+    /// In the copy for an engine at another rate: the clips as `laid` has them
+    /// in the project, if that is not how they are kept. See `session/cast.rs`.
+    pub(crate) laid: Option<Arc<[Clip]>>,
 }
 
 #[derive(Clone)]
@@ -394,6 +410,9 @@ pub struct Session {
     /// Named places, in order of time.
     pub cues: Vec<range::Flag>,
     pub info: Box<range::Info>,
+    /// The rate that it is played and exported at. All of its frames count at
+    /// that of files all the same, see `session/cast.rs`.
+    pub chosen: Rate,
     /// What its frames are counted at. Belongs to the running program: files and
     /// the editor count at the rate of files, the engine at its own.
     pub rate: Rate,
@@ -475,6 +494,13 @@ struct Manifest {
     stretching: Option<stretch::Mode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outside: Vec<(u16, String)>,
+    /// The rate that it plays at, if that is not the one of files. An earlier
+    /// version would play it at another one, and does not open it.
+    #[serde(default, skip_serializing_if = "is_file")]
+    rate: Rate,
+}
+fn is_file(rate: &Rate) -> bool {
+    *rate == Rate::FILE
 }
 
 impl Lane {
@@ -557,6 +583,7 @@ impl Track {
             tape: None,
             bank: vec![],
             stale: None,
+            laid: None,
         }
     }
 
@@ -715,6 +742,7 @@ impl Default for Session {
             folders: vec![],
             cues: vec![],
             info: Default::default(),
+            chosen: Rate::FILE,
             rate: Rate::FILE,
             cycle: None,
             mappings: vec![],
@@ -807,6 +835,7 @@ impl Session {
         let Self {
             // What is edited and saved counts at the rate of files.
             rate: _,
+            chosen,
             play,
             launcher,
             routing,
@@ -863,6 +892,7 @@ impl Session {
             stems: stems.clone(),
             stretching: *stretching,
             outside: outside.clone(),
+            rate: *chosen,
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -977,6 +1007,7 @@ impl Session {
             folders: m.folders,
             cues: m.cues,
             info: m.info,
+            chosen: m.rate,
             rate: Rate::FILE,
             cycle: None,
             mappings: m.mappings,
@@ -1093,6 +1124,7 @@ impl Session {
                 tape: None,
                 bank: vec![],
                 stale: None,
+                laid: None,
             });
         }
         mixed::read(&m.tapes, &mut input, &mut session.tracks)?;

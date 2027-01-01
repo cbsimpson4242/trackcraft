@@ -48,7 +48,7 @@ fn neither_takes_memory_while_it_runs() -> Result<()> {
         let sections: Arc<[session::Section]> = s.sections().into();
         for t in &s.tracks[..2] {
             let plan = Plan::always(&s, t, sections.clone())?;
-            let part = &Plan::parts(&t.laid(), Rate::FILE)[0];
+            let part = &Plan::parts(&t.laid())[0];
             let mut pass = plan.pass_over(part.span(0), part.flow(), part.rings());
             let mut count = 0;
             for block in 1..800u64 {

@@ -31,7 +31,7 @@ use crate::{
     },
     session::{
         carried::{Carry, Place, MAX_SETTINGS, MAX_TRACES},
-        tempo, Lane, Section, Session,
+        tempo, Lane, Rate, Section, Session,
     },
 };
 use std::borrow::Cow;
@@ -150,9 +150,9 @@ pub struct Coming {
 }
 impl Coming {
     /// Its curves from where they are when it is struck.
-    pub fn whole(&self) -> Carry {
+    pub fn whole(&self, rate: Rate) -> Carry {
         let beats = (self.beats.max(0.) * tempo::QUARTER as f64).round() as u64;
-        self.carry.later(beats, self.gone)
+        self.carry.later(beats, rate.back(self.gone))
     }
     /// Find out how many beats of it have passed, if it is struck late.
     pub fn count(&mut self, base: u64, shift: u64, map: &[Section]) {
@@ -182,6 +182,9 @@ const MOST: usize = 256;
 
 /// Adds up what the notes and events of a track carry.
 pub(super) struct Choir {
+    /// How many times as many frames there are as at the rate of files, at which
+    /// curves in seconds count.
+    fold: f64,
     /// The number of the setting of each unit, and its place in the plan.
     units: Vec<(u32, u16)>,
     sums: Vec<f32>,
@@ -207,6 +210,7 @@ impl Choir {
             _ => 0,
         };
         Some(Box::new(Self {
+            fold: plan.rate.times(),
             sums: vec![0.; units.len()],
             units,
             notes: Vec::with_capacity(MOST),
@@ -269,7 +273,7 @@ impl Choir {
         self.notes.push(Note {
             key,
             carry: c.carry,
-            since: at as f64 - c.gone as f64 - begun.frames,
+            since: at as f64 - c.gone as f64 - begun.frames * self.fold,
             beat: beat - c.beats - begun.beats,
             until: None,
             to: self.places(&c.carry),
@@ -289,7 +293,7 @@ impl Choir {
         for n in &self.notes {
             let at = Place {
                 beats: beat - n.beat,
-                frames: frame as f64 - n.since,
+                frames: (frame as f64 - n.since) / self.fold,
             };
             for (t, to) in n.carry.traces().iter().zip(n.to) {
                 if to != NONE {
@@ -307,7 +311,7 @@ impl Choir {
             };
             let at = Place {
                 beats: beats + begun.beats,
-                frames: gone + begun.frames,
+                frames: gone / self.fold + begun.frames,
             };
             let to = self.places(&e.carry);
             for (t, to) in e.carry.traces().iter().zip(to) {

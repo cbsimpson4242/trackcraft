@@ -152,7 +152,7 @@ pub(in crate::audio) fn held(s: &Session, b: Beat, to: Param) -> Option<Line> {
     let mut last = 0;
     let ends = |l: &Line| l.data.points.last().map_or(0, |p| p.at);
     line.each_data(&mut |l| last = ends(l).max(last));
-    let sections = s.sections();
+    let (sections, rate) = (s.sections(), s.rate);
     let step = lilt.lines.iter().filter(|l| l.0 == Beat::Step);
     step.for_each(|l| last = last.max(ends(&l.1)));
     let frame = |beat: f64| crate::session::tempo::frame(&sections, beat);
@@ -168,24 +168,24 @@ pub(in crate::audio) fn held(s: &Session, b: Beat, to: Param) -> Option<Line> {
         if b == Beat::Step {
             continue;
         }
-        let step = lilt.at(Beat::Step, at + Groove::NEAR, Pass::FIRST);
+        let step = lilt.at(Beat::Step, at + Groove::near(rate), Pass::FIRST);
         let step = step.unwrap_or(s.play.groove.setting(Beat::Step));
         let pair = Groove::STEPS[step as usize].0 * 2;
         times.extend((1..960 / pair).map(|k| frame(begin + (k * pair) as f64 / 480.)));
     }
     line.each_data(&mut |l| {
         if !l.data.points.is_empty() {
-            l.data.points = stairs(&l.data.points, &times);
+            l.data.points = stairs(&l.data.points, &times, rate);
         }
     });
     line.param = to;
     Some(line)
 }
 /// The curve as somebody sees it who only looks at some moments.
-fn stairs(points: &[Point], times: &[u64]) -> Vec<Point> {
+fn stairs(points: &[Point], times: &[u64], rate: Rate) -> Vec<Point> {
     let mut out: Vec<Point> = vec![];
     for &at in times {
-        let look = at + Groove::NEAR;
+        let look = at + Groove::near(rate);
         let i = points.partition_point(|p| p.at <= look);
         // The point there, or one that is cut between its neighbours.
         let near = &points[i.saturating_sub(1)..(i + 1).min(points.len())];

@@ -211,7 +211,7 @@ impl Plan {
     /// Every change of the notes a track holds along the timeline. A track that
     /// is muted still says its chords, so a guide need not be heard.
     pub fn held(s: &Session, t: &Track, sections: &Arc<[Section]>) -> Chords {
-        let (rate, ahead) = (s.rate, s.rate.u64() * 600);
+        let ahead = s.rate.u64() * 600;
         let Ok(mut seq) = t.sequence() else {
             return Arc::new([]);
         };
@@ -241,7 +241,7 @@ impl Plan {
             }
         }
         let mut moves: Vec<(u64, i8, u8)> = vec![];
-        for part in Self::parts(clips, rate).iter().filter(|p| !p.silent) {
+        for part in Self::parts(clips).iter().filter(|p| !p.silent) {
             let span = part.span(ahead);
             let (begin, end) = (part.begin + ahead, part.end + ahead);
             let last = if part.rings() { u64::MAX } else { end };

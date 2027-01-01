@@ -422,7 +422,7 @@ pub(super) fn fill(seq: &mut Sequence, p: &Phrase, notes: impl IntoIterator<Item
 fn placed<'a>(seq: &'a Sequence, c: &'a Clip, swing: u8) -> Option<(&'a Phrase, &'a View)> {
     let v = c.notes.as_deref()?;
     let p = seq.phrase(v.phrase)?;
-    let axis = Axis::of(seq.bpm, c.flow.as_ref());
+    let axis = Axis::on(seq.bpm, c);
     let first = axis.whole(c.offset, swing);
     // A clip may show a little more than there is, by rounding.
     let starts = first >= p.start() as f64 - 1.;
@@ -438,7 +438,7 @@ fn settle(seq: &mut Sequence, c: &mut Clip, swing: u8) -> Result<()> {
     if placed(seq, c, swing).is_some() {
         return Ok(());
     }
-    let axis = Axis::of(seq.bpm, c.flow.as_ref());
+    let axis = Axis::on(seq.bpm, c);
     let first = axis.whole(c.offset, swing);
     let last = axis.whole(c.offset + c.len, swing);
     let bar = BAR as f64;
@@ -518,8 +518,8 @@ impl Clip {
         let mut c = self.shifted(by, seq, swing);
         if still != 0 && !self.curves.is_empty() {
             let (old, new) = (
-                Axis::of(seq, self.flow.as_ref()),
-                Axis::of(seq, c.flow.as_ref()),
+                Axis::on(seq, self),
+                Axis::on(seq, &c),
             );
             let by = (by - still) as f64;
             let mut curves = self.curves.clone();
