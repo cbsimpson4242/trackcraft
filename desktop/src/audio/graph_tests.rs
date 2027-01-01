@@ -263,7 +263,8 @@ fn movers(
         };
         *turn += 1;
         let mut m = Modulator::new(Mover::ALL[*turn % Mover::ALL.len()], home);
-        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+        let had = marks::had(m.kind);
+        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).take(had) {
             if d.one(2) {
                 *v = spec.land(d.real());
             }

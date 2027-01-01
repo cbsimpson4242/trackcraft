@@ -83,7 +83,7 @@ pub(super) fn newest(k: sound::Kind) -> usize {
     use sound::{rounds, Kind::*};
     match k {
         Chorus | Flanger => 3,
-        Phaser | Tremolo => 1,
+        Phaser | Tremolo | Convolver => 1,
         k => usize::from(rounds::loops(k)),
     }
 }
@@ -91,16 +91,18 @@ pub(super) fn newest(k: sound::Kind) -> usize {
 pub(in crate::audio) fn known(k: sound::Kind) -> usize {
     k.specs().len() - newest(k)
 }
+/// The same for a modulator.
+pub(super) fn had(k: Mover) -> usize {
+    k.specs().len() - if k == Mover::Lfo { 2 } else { 0 }
+}
 /// What can be moved there, without what came in the last round. The parts of
 /// older projects are still drawn, so that the rest of each song stays as it
 /// was, and whoever draws one leaves it out.
 pub(super) fn list(s: &Session, owner: Owner) -> Vec<automation::Param> {
-    let mut all = match std::env::var_os("DRIFT") {
-        Some(_) => automation::list(s, owner),
-        None => automation::every(s, owner),
-    };
+    let mut all = automation::every(s, owner);
     all.retain(|p| match p.inmost() {
         automation::Param::Module { kind, param, .. } => (*param as usize) < known(*kind),
+        automation::Param::Modulator { kind, param, .. } => (*param as usize) < had(*kind),
         _ => true,
     });
     all
@@ -110,13 +112,34 @@ pub(super) fn last(seed: u64, plain: bool, s: &mut Session) -> Result<()> {
     if plain || seed % 3 == 2 {
         return Ok(());
     }
-    loops(&mut Dice::new(seed + 21_000), s)
+    loops(&mut Dice::new(seed + 21_000), s)?;
+    waves(&mut Dice::new(seed + 22_000), s);
+    Ok(())
+}
+/// Waves that are worked out for every frame, have a length of their own or only
+/// turn down, and spaces that are added to the sound.
+fn waves(d: &mut Dice, s: &mut Session) {
+    use modulation::fine;
+    let tracks = s.tracks.iter_mut().map(|t| (&mut t.lane.modulation, &mut t.lane.sound));
+    let buses = s.routing.buses.iter_mut().map(|b| (&mut b.modulation, &mut b.effects));
+    for (all, sound) in tracks.chain(buses) {
+        for m in all.list.iter_mut().filter(|m| m.kind == Mover::Lfo) {
+            m.params[fine::EVERY] = f32::from(d.one(2));
+            m.params[fine::OWN] = if d.one(3) { 0.1 + d.real() } else { 0. };
+            for r in m.routes.iter_mut().filter(|r| fine::meets(Mover::Lfo, &r.to)) {
+                r.down = d.one(2);
+            }
+        }
+        for m in sound.modules.iter_mut().filter(|m| m.kind == sound::Kind::Convolver) {
+            m.params[sound::impulse::KEEP] = f32::from(d.one(2));
+        }
+    }
 }
 /// Sweeps that go by the song, by its bars or by themselves, wherever there is
 /// one, and in one more device that comes last on some track.
 pub(super) fn sweeps(d: &mut Dice, s: &mut Session) -> Result<()> {
     use sound::{rounds, Kind, Module};
-    let sweeps = |k: Kind| newest(k) > 0 && !rounds::loops(k);
+    let sweeps = |k: Kind| newest(k) > 0 && !rounds::loops(k) && k != Kind::Convolver;
     let kinds: Vec<_> = Kind::ALL.into_iter().filter(|k| sweeps(*k)).collect();
     let i = d.of(s.tracks.len());
     let own = &mut s.tracks[i].lane.sound;
