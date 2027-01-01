@@ -9,7 +9,7 @@ use crate::audio::{
     click, io::desk::Strands, levels, phones, resample::Resampler, routing, takes, Frame, Graph,
     BLOCK,
 };
-use crate::session::Rate;
+use crate::session::{launcher::road::Gauge, Rate};
 use rtrb::Producer;
 use std::sync::{
     atomic::{AtomicU32, Ordering::Relaxed},
@@ -20,11 +20,14 @@ use std::sync::{
 pub(in crate::audio) struct Ears {
     /// The rate of the mix.
     pub own: Rate,
+    /// How its frames go together with those of the project.
+    pub gauge: Gauge,
     pub taps: Vec<takes::Tap>,
     pub peaks: Arc<[AtomicU32]>,
     pub routes: Arc<routing::Meters>,
     pub levels: levels::Tap,
-    /// Performance frame of the next one that is handed on.
+    /// Performance frame of the next one that is handed on, as the engine
+    /// counts.
     pub made: u64,
 }
 impl Ears {
@@ -43,8 +46,9 @@ impl Ears {
     /// The same for a graph whose mix goes on to another one.
     pub fn aside(&mut self, graph: &mut Graph, n: usize) {
         let none = [[0.; 2]; BLOCK];
+        let at = (self.gauge.back(self.made), self.made);
         for tap in &mut self.taps {
-            tap.hear(graph, self.made, &none[..n]);
+            tap.hear(graph, at, &none[..n]);
         }
         if n > 0 {
             self.strips(graph, n);
@@ -83,8 +87,9 @@ impl Tail {
     /// A part of the mix, which comes out of here as it is heard.
     pub fn hear(&mut self, graph: &mut Graph, buf: &mut [Frame]) {
         let (made, n) = (self.ears.made, buf.len());
+        let at = (self.ears.gauge.back(made), made);
         for tap in self.ears.taps.iter_mut().chain(&mut self.mix) {
-            tap.hear(graph, made, buf);
+            tap.hear(graph, at, buf);
         }
         self.heard.beats(&self.click, made, buf);
         if n > 0 {

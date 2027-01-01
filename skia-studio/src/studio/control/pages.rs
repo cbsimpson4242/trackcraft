@@ -909,7 +909,7 @@ impl Studio {
         let (_, only) = self.return_config()?;
         let picks = only.map_or(vec![0, 1], |c| vec![c]);
         let rig = self.rig();
-        let mut line = audio::takes::Line::through(&rig, picks[picks.len() - 1] + 1, self.now.session.rate)?;
+        let mut line = audio::takes::Line::through(&rig, picks[picks.len() - 1] + 1)?;
         let mut plain = crate::session::import_rest()?;
         plain.lane.volume = 1.;
         let s = Session {

@@ -332,7 +332,7 @@ fn machine(s: &Seen) -> [Line; 3] {
     [power, clock, timer]
 }
 
-fn device(s: &Seen, io: &AudioConfig, r: &Report) -> [Line; 3] {
+fn device(s: &Seen, io: &AudioConfig, r: &Report) -> [Line; 4] {
     let server = io.system == Kind::Jack;
     let closed = |label| {
         let says = "The device is not open. Look at the device part of this page";
@@ -416,7 +416,31 @@ fn device(s: &Seen, io: &AudioConfig, r: &Report) -> [Line; 3] {
             },
         ),
     };
-    [rate, block, others]
+    let own = audio::khz(io.near.hz());
+    let project = match r.output.filter(|o| o.rate != io.near.hz()) {
+        None => line(
+            DEVICE,
+            "Project rate",
+            own,
+            false,
+            "Everything is worked out at this rate, and nothing is resampled for the device",
+        ),
+        Some(_) => line(
+            DEVICE,
+            "Project rate",
+            format!("{own}, converted"),
+            // It sounds right all the same, and costs little.
+            false,
+            match io.rate {
+                0 => "The device does not run at the rate of the project, so what it plays and \
+                      records is resampled. Files are exported without that",
+                _ => "The device is set to another rate than the project has, so what it plays \
+                      and records is resampled. With its sample rate on Auto it follows the \
+                      project if it can",
+            },
+        ),
+    };
+    [project, rate, block, others]
 }
 
 impl Studio {

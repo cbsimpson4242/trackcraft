@@ -64,17 +64,24 @@ enum Read<'a> {
     /// their ranges are thrown on.
     Points(&'a [Point], i64, Pass),
 }
-#[derive(Default)]
 pub(super) struct Cover {
     spans: VecDeque<Span>,
     /// All of them are kept, for a print.
     whole: bool,
     /// The seed of the project, for points with a range.
     seed: u32,
+    /// That of whoever counts the performance.
+    rate: Rate,
+}
+impl Default for Cover {
+    fn default() -> Self {
+        Self::new(0, Rate::FILE)
+    }
 }
 impl Cover {
-    fn new(seed: u32) -> Self {
+    fn new(seed: u32, rate: Rate) -> Self {
         Self {
+            rate,
             spans: VecDeque::with_capacity(RUNS),
             whole: false,
             seed,
@@ -121,7 +128,7 @@ impl Cover {
         if motion.at(*entry, age).is_none() {
             let from = (*began + clip.len.saturating_sub(*entry)).max(s.from);
             let last = || {
-                let t = self.throw(Pass::time(*began));
+                let t = self.throw(Pass::heard(*began, self.rate));
                 dice::value_on(points, clip.offset + clip.len - 1, t).unwrap_or(s.origin)
             };
             return match clip.cue().end {
@@ -132,7 +139,7 @@ impl Cover {
         }
         let round = motion.turn((*entry, *entry, 0), age);
         // As for clips with music: every launch and every round throws anew.
-        let pass = Pass::time(*began).and(Pass::turn(round.cycle as u64));
+        let pass = Pass::heard(*began, self.rate).and(Pass::turn(round.cycle as u64));
         let start = began + age - round.since;
         let to = start + round.to - round.from;
         let (first, frame, last) = if at < to {
@@ -235,7 +242,7 @@ impl Shown {
         Self {
             owner,
             param,
-            cover: Cover::new(seed),
+            cover: Cover::new(seed, Rate::FILE),
         }
     }
     /// The project has other dice from now on.
@@ -303,7 +310,7 @@ impl Line {
     /// Room for what clips of the launcher do to it, whose ranges are thrown
     /// with a seed.
     pub(super) fn covered(mut self, seed: Option<u32>) -> Self {
-        self.cover = seed.map(|seed| Box::new(Cover::new(seed)));
+        self.cover = seed.map(|seed| Box::new(Cover::new(seed, self.rate)));
         self
     }
     /// The value at a performance frame, a hand aside.

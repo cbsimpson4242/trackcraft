@@ -4,6 +4,7 @@
 //! clip. Everything here is plain data and arithmetic: the engine, the editor
 //! and the printed arrangement share it, so they agree on every frame.
 use super::takes::rounds::{Plays, Rounds};
+use self::road::Gauge;
 use super::{
     mixed::Kind,
     notefx::{Part, Plan, Song, Turn},
@@ -17,6 +18,7 @@ use std::{
     borrow::Cow,
 };
 
+pub mod road;
 pub mod rounds;
 pub mod sweeps;
 pub use sweeps::{Ending, Rail, Sweep};
@@ -227,6 +229,9 @@ pub struct Cue {
     /// say whether it is a whole number of sixteenths. Else zero.
     #[serde(skip)]
     pub round: u64,
+    /// The clip of the project that this one is for the engine at another rate.
+    #[serde(skip)]
+    pub kept: Option<Arc<Clip>>,
 }
 impl Cue {
     const PLAIN: Self = Self {
@@ -248,6 +253,7 @@ impl Cue {
         grid: false,
         end: Ending::Lane,
         round: 0,
+        kept: None,
     };
     fn valid(&self) -> bool {
         self.name.chars().count() <= MAX_NAME
@@ -698,16 +704,6 @@ pub fn boundary(map: &[Section], at: u64, q: Quantum) -> u64 {
     }
     tempo::next_line(map, at, |s| q.quarters(s))
 }
-/// The sixteenth within two frames of `at`, or `at`. Clip lengths are rounded
-/// to frames, and a chain of next actions must not add those up.
-pub fn settle(map: &[Section], at: u64) -> u64 {
-    let near = boundary(map, at.saturating_sub(3), Quantum::Sixteenth);
-    if near.abs_diff(at) <= 2 {
-        near
-    } else {
-        at
-    }
-}
 
 /// A copy of `old` up to frame `keep`, continued by what `fill` writes. `keep`
 /// is the end of `old` or the start of a peak window.
@@ -760,9 +756,10 @@ pub(super) fn splice(
         frames,
         bytes,
         peaks: peaks.into(),
-        layout: Default::default(),
+        layout: media::Layout::from(old, keep),
         _scratch: Some(temp.into_temp_path()),
         loaded: Default::default(),
+        turned: Default::default(),
     })
 }
 
@@ -950,7 +947,11 @@ impl Track {
             }
             Ok(())
         })?;
-        Ok(self.with_appended(media))
+        let mut out = self.with_appended(media);
+        let range = (c.offset, c.offset + c.len);
+        let media = Arc::get_mut(&mut out.media).context("This audio is in use")?;
+        media.bring(&from.media, range, self.media.frames);
+        Ok(out)
     }
 }
 
@@ -1222,6 +1223,8 @@ struct Ground<'a> {
     sections: Vec<Section>,
     /// The loop that the timeline ran in.
     lap: Option<Lap>,
+    /// How the engine counted.
+    gauge: Gauge,
 }
 impl Ground<'_> {
     /// Clips of the arrangement, each in the pass that was heard.
@@ -1478,9 +1481,9 @@ impl Heard {
                     }
                     // Its dice fall as they did in that round of that launch.
                     let round = motion.turn((from.0, from.0, 0), part.start - since);
-                    let pass = Pass::time(since).and(Pass::turn(round.cycle as u64));
+                    let pass = ground.gauge.launched(since).and(Pass::turn(round.cycle as u64));
                     dice::curves_on(&mut part.curves, pass);
-                    add(part, place.map(|p| p.on(Pass::time(*first))))
+                    add(part, place.map(|p| p.on(ground.gauge.launched(*first))))
                 };
                 let keys = keys && !c.audio;
                 pieces(c, motion, *from, a, a - since, b - a, keys, Some((ground, *bpm)), &mut add)
@@ -1529,7 +1532,9 @@ impl Session {
             }
             automation::unroll(&mut next, lap, laps, end, written)?;
         }
+        let gauge = Gauge::new(self.chosen, cycle.then_some(lap));
         let ground = Ground {
+            gauge,
             s: self,
             sections: self.sections(),
             lap: (laps > 1).then_some(lap),
@@ -1599,10 +1604,10 @@ impl Session {
                             let begin = if k == 0 { 0 } else { lap.from };
                             let mut c = c.slice(begin, lap.to)?;
                             c.start += k * lap.len();
-                            dice::curves_on(&mut c.curves, Pass::time(k * lap.len()));
+                            dice::curves_on(&mut c.curves, gauge.passed(k * lap.len()));
                             let place = place.map(|p| Place {
                                 start: p.start + (k * lap.len()) as i64,
-                                ..p.on(Pass::time(k * lap.len()))
+                                ..p.on(gauge.passed(k * lap.len()))
                             });
                             Some((c.slice(0, end)?, place))
                         })
@@ -1669,7 +1674,7 @@ impl Session {
                     (&state, &mut score, e.joins && !matches!(&state, Heard::Clip(c, ..) if c.audio))
                 {
                     let by = Place::of_round(c, motion.turn(*from, 0), e.frame);
-                    let by = by.on(Pass::time(e.first));
+                    let by = by.on(gauge.launched(e.first));
                     score.replaced(e.frame, &by);
                 }
                 let hard = e.hard || e.frame == 0;

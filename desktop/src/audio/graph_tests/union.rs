@@ -429,7 +429,7 @@ fn at_one_latency(s: &Session) -> Session {
     for t in &mut s.tracks {
         let l = &mut t.lane;
         let late = l.sound.modules.iter().filter(|m| {
-            let own = m.hosted.as_ref().map_or(0, |p| p.latency());
+            let own = m.hosted.as_ref().map_or(0, |p| p.latency(Rate::FILE));
             own > 0
         });
         let late: Vec<u16> = late.map(|m| m.id).collect();
@@ -490,7 +490,7 @@ pub(in crate::audio) fn heard_live(s: &Session, n: usize) -> Result<()> {
             .position(|(a, b)| a.to_bits() != b.to_bits())
     };
     assert_eq!(apart(&one, &eight), None, "song {n}");
-    let mut g = Graph::new(s, 0, false)?;
+    let mut g = Graph::new(&s.at_own(), 0, false)?;
     let (mut mix, mut buf) = (vec![], [[0.; 2]; BLOCK]);
     while mix.len() < one.len() {
         let k = g.block(&mut buf)?;
