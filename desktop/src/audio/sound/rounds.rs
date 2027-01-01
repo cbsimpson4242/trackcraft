@@ -66,7 +66,7 @@ impl Module {
     }
     /// The loop has a limiter at its end.
     pub fn held(&self) -> bool {
-        Trip::of(self, Rate::FILE).is_some()
+        in_halves(self).is_some()
     }
     /// The shortest round that the devices in its loop allow, in milliseconds.
     /// None without any, and none for the loops of older projects.
@@ -98,6 +98,15 @@ impl Module {
     }
 }
 
+/// Whether the loop is gone through in two halves, and then whether a device in
+/// it works on whole blocks.
+fn in_halves(m: &Module) -> Option<bool> {
+    let chain = m.chains.first().filter(|_| loops(m.kind))?;
+    let mut on = chain.iter().filter(|m| m.on).peekable();
+    on.peek()?;
+    let blocks = on.any(Module::hosts);
+    (blocks || m.in_time()).then_some(blocks)
+}
 /// How a loop with devices in it goes round.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Trip {
@@ -110,13 +119,10 @@ pub(super) struct Trip {
 impl Trip {
     /// None if there is nothing in the loop, or if it is one of an older build.
     pub fn of(m: &Module, rate: Rate) -> Option<Self> {
-        let chain = m.chains.first().filter(|_| loops(m.kind))?;
-        let mut on = chain.iter().filter(|m| m.on).peekable();
-        on.peek()?;
-        let blocks = on.any(Module::hosts);
-        let early = m.in_time().then(|| latency(chain, rate));
-        (blocks || early.is_some()).then(|| Self {
-            early: early.unwrap_or(0),
+        let blocks = in_halves(m)?;
+        let chain = m.chains.first().filter(|_| m.in_time());
+        Some(Self {
+            early: chain.map_or(0, |c| latency(c, rate)),
             room: if blocks { crate::audio::BLOCK } else { TICK },
             rate,
         })
