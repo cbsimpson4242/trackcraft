@@ -1320,7 +1320,7 @@ fn patch(
     std::fs::copy(&old.path, temp.path())?;
     let mut out = BufWriter::new(File::options().write(true).open(temp.path())?);
     out.seek(SeekFrom::Start(data + from * 8))?;
-    let mut peaks = old.peaks.clone();
+    let mut peaks = old.peaks.to_vec();
     const { assert!(BLOCK.is_multiple_of(PEAK as u64)) };
     let (mut at, mut peak) = (from as usize * 2, 0f32);
     now.run((from, to), |x| {
@@ -1348,7 +1348,7 @@ fn patch(
         bytes: path.metadata()?.len(),
         path,
         frames: old.frames,
-        peaks,
+        peaks: peaks.into(),
         layout: Default::default(),
         _scratch: Some(temp.into_temp_path()),
         loaded: Default::default(),

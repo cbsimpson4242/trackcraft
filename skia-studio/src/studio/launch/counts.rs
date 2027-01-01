@@ -49,9 +49,10 @@ impl Turn {
                 from: e.from,
                 passed: 0,
                 since: e.frame,
+                before: e.on.map_or(0, |on| on.before),
             },
             open: e.open,
-            due: None,
+            due: e.on.and_then(|on| on.due),
             gone: 0,
         }
     }
@@ -80,6 +81,10 @@ impl Live {
             return;
         };
         let mut t = Turn::of(e, slot, clip);
+        if e.on.is_some() {
+            self.turns.insert(e.track, t);
+            return;
+        }
         // Other notes since the start of a round. The plays are counted on.
         let on = old.as_ref().filter(|old| {
             let bounds = |t: &Turn| (t.slot, t.clip.offset, t.clip.len);
@@ -162,8 +167,9 @@ impl Live {
         for (&i, t) in &mut self.turns {
             // A chance may have been missed more than once while nothing was
             // drawn, but not forever.
+            // What happens with the frame that is next has not been told as heard.
             for _ in 0..64 {
-                let Some(due) = t.due.filter(|due| *due <= self.now) else {
+                let Some(due) = t.due.filter(|due| *due < self.now) else {
                     break;
                 };
                 let ways = Self::ways(&self.ground, base, i);
@@ -171,6 +177,18 @@ impl Live {
                 t.gone = 0;
             }
         }
+    }
+    /// Another playback goes on with all that plays, at another tempo.
+    pub(in crate::studio) fn turn_over(&mut self, play: &Playback, s: &Session) {
+        self.turns_end();
+        self.heard.clear();
+        self.left_at.clear();
+        self.base = Some(s.clone());
+        self.listen(play);
+        for e in play.resumed() {
+            self.hear(e);
+        }
+        self.announced = play.queued();
     }
     pub(super) fn turns_end(&mut self) {
         self.turns.clear();

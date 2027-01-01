@@ -112,7 +112,7 @@ pub(super) fn events(r: &mut Rows) {
     r.add("events.fade-out-shorter", &["Ctrl+Shift+["], "Shorter event fade out", "Fade the chosen events out over 5 ms less", E(Key::Fade(true, -1)));
     r.add("events.fade-in-shape", &["Alt+F"], "Shape of event fade in", "Take the next shape for the fade in", E(Key::FadeShape(false)));
     r.add("events.fade-out-shape", &["Alt+Shift+F"], "Shape of event fade out", "Take the next shape for the fade out", E(Key::FadeShape(true)));
-    r.add("events.lane-next", &["E"], "Next curve of events", "Show events, gain, pan, pitch, formants or onsets", E(Key::Lane(1)));
+    r.add("events.lane-next", &["E"], "Next curve of events", "Show events, gain, pan, pitch, formants, a setting of the stretch mode or onsets", E(Key::Lane(1)));
     r.add("events.lane-previous", &["Shift+E"], "Previous curve of events", "Go through the curves of events the other way", E(Key::Lane(-1)));
     r.add("events.add", &["Enter", "Keypad Enter"], "Add point or onset at cursor", "Add a point to the curve on show without changing it, or an onset", E(Key::Add));
     r.add("events.bend", &["Shift+Enter", "Shift+Keypad Enter"], "Shape behind point", "Hold, go straight, bend or make an S from the chosen point to the next", E(Key::Bend));

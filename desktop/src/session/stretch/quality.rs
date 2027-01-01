@@ -9,6 +9,9 @@ use crate::session::{
     tempo::{Meter, Point as Place},
 };
 
+#[path = "curved_tests.rs"]
+mod curved;
+
 const NEW: [Mode; 5] = [Mode::Mix, Mode::Voice, Mode::Light, Mode::Cycle, Mode::Hits];
 /// Half speed, 80, 125 and 200 percent, as lengths of four seconds.
 const LENGTHS: [u64; 4] = [384_000, 240_000, 153_600, 96_000];
@@ -51,8 +54,17 @@ fn made(s: &Session, mode: Mode, edits: &[Edit]) -> Result<Session> {
     let all: Vec<_> = std::iter::once(Edit::Mode(mode))
         .chain(edits.iter().cloned())
         .collect();
+    let mut live = s.clone();
     let done = s.warped(0, 0, &all, &Progress::default())?;
     s.adopt(done)?;
+    // So whatever is measured here holds for the sound made in play as well.
+    if mode != Mode::Mix {
+        let _hold = Hold::new();
+        live.adopt(live.warped(0, 0, &all, &Progress::later())?)?;
+        let end = live.tracks[0].lane.clips[0].len;
+        let played = live::tests::heard(&live, (0, end), &[256], &Haste::default())?;
+        assert!(played == both(&s)?, "{mode:?} plays as it is written");
+    }
     Ok(s)
 }
 /// Every speed, then every shift.

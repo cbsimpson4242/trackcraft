@@ -375,12 +375,13 @@ pub struct Tempo {
     pub certainty: f32,
 }
 impl Analysis {
-    fn threshold(sense: u8) -> f32 {
+    /// The least strength that counts at a sensitivity from 0 to 100.
+    pub(super) fn threshold(sense: f32) -> f32 {
         // From only the hardest hits to nearly every change.
-        0.6 * 10f32.xpowf(-(sense.min(100) as f32) / 100. * 1.6)
+        0.6 * 10f32.xpowf(-(sense.min(100.)) / 100. * 1.6)
     }
     pub fn found(&self, sense: u8) -> impl Iterator<Item = &Onset> {
-        let least = Self::threshold(sense);
+        let least = Self::threshold(sense.into());
         self.onsets.iter().filter(move |o| o.strength >= least)
     }
     /// The same with how strong each is.
@@ -533,7 +534,7 @@ impl Analysis {
 
     /// Put beats on the attacks they stand for and fit one tempo to them.
     fn settle(&self, path: Vec<usize>, guess: f64, meter: usize, certainty: f32) -> Option<Tempo> {
-        let least = Self::threshold(65);
+        let least = Self::threshold(65.);
         let strong: Vec<&Onset> = self.onsets.iter().filter(|o| o.strength >= least).collect();
         let period = RATE as f64 * 60. / guess;
         let close = (period * 0.12).min(RATE as f64 * 0.045);

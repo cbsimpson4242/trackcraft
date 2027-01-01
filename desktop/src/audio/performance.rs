@@ -26,6 +26,8 @@ const TAPPED: usize = 4 * crate::session::MAX_TRACKS;
 pub(super) struct Feedback {
     rx: mpsc::Receiver<Launch>,
     pending: RefCell<Waiting>,
+    /// The last one of every track that was heard.
+    pub last: RefCell<super::carry::Heard>,
     /// Tracks that got new slots since somebody asked.
     pub banked: RefCell<Vec<usize>>,
 }
@@ -56,13 +58,23 @@ impl Feedback {
         Self {
             rx,
             pending: RefCell::default(),
+            last: RefCell::default(),
             banked: RefCell::default(),
         }
     }
     fn heard(&self, at: u64) -> Vec<Launch> {
+        let all: Vec<_> = self.waiting().take(at).collect();
+        let mut last = self.last.borrow_mut();
+        for e in &all {
+            last.insert(e.track, e.clone());
+        }
+        all
+    }
+    /// What has been told and not heard yet.
+    pub fn waiting(&self) -> std::cell::RefMut<'_, Waiting> {
         let mut pending = self.pending.borrow_mut();
         self.rx.try_iter().for_each(|e| pending.push(e));
-        pending.take(at).collect()
+        pending
     }
 }
 
@@ -71,6 +83,8 @@ impl Feedback {
 pub struct Board {
     /// Performance frame up to which audio is rendered.
     horizon: AtomicU64,
+    /// The scene that was launched last, if one was, with its frame.
+    scene: AtomicU64,
     /// Rendering ends, also while a device or a test still holds the queue.
     pub(super) halted: AtomicBool,
     tap: Mutex<VecDeque<Launch>>,
@@ -83,9 +97,12 @@ pub struct Board {
     pub recording: AtomicBool,
 }
 impl Board {
-    #[cfg(test)]
     pub fn horizon(&self) -> u64 {
         self.horizon.load(Relaxed)
+    }
+    /// The scene that was launched last, and the frame that it began on.
+    pub(super) fn scene(&self) -> Option<(usize, u64)> {
+        super::scenes::Scenes::heard(self.scene.load(Relaxed))
     }
     /// Pass on what the last block announced.
     pub(super) fn publish(
@@ -95,6 +112,7 @@ impl Board {
         tx: &mpsc::Sender<Launch>,
     ) {
         self.horizon.store(graph.now, Relaxed);
+        self.scene.store(graph.scenes.told(), Relaxed);
         let mut fresh: Vec<_> = news.try_iter().collect();
         if graph.pool.is_some() {
             // Tracks that mix at the same time announce in any order.
@@ -140,6 +158,24 @@ pub struct Bank {
     later: bool,
 }
 impl Bank {
+    pub(super) fn play_live(&mut self, haste: &session::stretch::Haste) -> Result<()> {
+        if let Some(reel) = &mut self.reel {
+            reel.play_live(haste)?;
+        }
+        self.inner.iter_mut().try_for_each(|b| b.play_live(haste))
+    }
+    /// See `carry.rs`.
+    pub(super) fn prepare(
+        &mut self,
+        place: Option<super::carry::Place>,
+        until: std::time::Instant,
+    ) -> Result<()> {
+        if let (Some(reel), Some(place)) = (&mut self.reel, place) {
+            deck::prepare(place, (&self.slots, &self.clips), reel, until)?;
+        }
+        let mut inner = self.inner.iter_mut();
+        inner.try_for_each(|b| b.prepare(place, until))
+    }
     /// Its notes come from elsewhere, on every level.
     pub(super) fn open(&mut self) {
         self.notes.iter_mut().for_each(|n| n.open());
@@ -429,7 +465,8 @@ impl Playback {
         bank.take = Some(Take::raw(tape.file()?, slot, clip.offset, skip));
         self.install(track, t, bank)
     }
-    fn install(&self, track: usize, t: &session::Track, bank: Bank) -> Result<()> {
+    fn install(&self, track: usize, t: &session::Track, mut bank: Bank) -> Result<()> {
+        self.prepare_bank(track, &mut bank)?;
         let filled = filled_slots(&t.lane);
         *self
             .slots
@@ -438,6 +475,11 @@ impl Playback {
             .context("Choose a track")? = filled;
         self.feedback.banked.borrow_mut().push(track);
         self.command(Command::Bank(Box::new(bank)))
+    }
+    /// What goes on from another playback. It is told once, as it was heard
+    /// before.
+    pub fn resumed(&self) -> Vec<Launch> {
+        self.feedback.heard(self.start + 1)
     }
     pub fn drain_launches(&self) -> Vec<Launch> {
         self.feedback.heard(self.performed())
@@ -1169,6 +1211,7 @@ impl Source {
             )?;
             at = to;
         }
+        self.deck.look_ahead(end + shift, &self.clips, &mut self.reel)?;
         if let Some(outside) = &self.outside {
             let all = dst.iter_mut().zip(outside.as_flattened());
             all.for_each(|(y, x)| *y += x);

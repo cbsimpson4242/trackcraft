@@ -25,6 +25,9 @@ pub(super) struct Engine {
     page: usize,
     /// As last read. They stay after playback has ended.
     last: Reading,
+    /// Frames of stretched clips that something plainer stood in for when the
+    /// counts began.
+    plain: u64,
     tracks: Vec<f32>,
     buses: Vec<f32>,
 }
@@ -34,6 +37,11 @@ impl Engine {
     pub fn pass_on(&mut self, next: &mut Self) {
         next.cores = self.cores;
         next.path = self.path.take();
+        next.plain = self.plain;
+    }
+    /// Seconds of clips for which that was so, all of them added up.
+    fn stood_in(&self) -> f64 {
+        session::stretch::strained().saturating_sub(self.plain) as f64 / RATE as f64
     }
     fn total(&self) -> f32 {
         self.tracks.iter().chain(&self.buses).sum()
@@ -68,6 +76,10 @@ fn urgency(mix: Option<bool>, guests: Option<bool>) -> &'static str {
             " • with real-time priority, which this system does not allow for plug-ins"
         }
     }
+}
+/// Rounded up, so that what there was never reads as nothing.
+fn hundredths(x: f64) -> String {
+    format!("{:.2}", (x * 100.).ceil() / 100.)
 }
 pub(super) fn percent(x: f32) -> String {
     format!("{:.0}%", x * 100.)
@@ -131,7 +143,8 @@ impl Studio {
             p.load().reset();
         }
         (self.engine.last.peak, self.engine.last.late) = (self.engine.last.now, 0);
-        self.status = "Peak load and late blocks start again".into();
+        self.engine.plain = session::stretch::strained();
+        self.status = "Peak load, late blocks and simple stretch start again".into();
         Ok(())
     }
     pub(super) fn open_engine(&mut self) -> Result<()> {
@@ -182,6 +195,12 @@ impl Studio {
         let turn = format!("{} of {}", page + 1, self.engine_pages());
         let mut all = vec![tool("Engine", "Page", turn, false)];
         all.extend(self.engine_rows("Engine"));
+        let plain = e.stood_in();
+        let text = match plain > 0. {
+            true => format!("{} s", hundredths(plain)),
+            false => "None".into(),
+        };
+        all.push(tool("Engine", "Simple stretch", text, plain > 0.));
         all.push(tool(
             "Engine",
             "Back to session",
@@ -251,8 +270,9 @@ impl Studio {
                 Ok(())
             }
             1..=3 => self.engine_row(k - 1, d),
-            4 => self.action(Tab(Tab::Tools(0))),
-            k if k - 5 < shown => self.show_track(page * TRACKS + k - 5),
+            4 => self.forget_load(),
+            5 => self.action(Tab(Tab::Tools(0))),
+            k if k - 6 < shown => self.show_track(page * TRACKS + k - 6),
             _ => self.open_routing(),
         }
     }
@@ -396,6 +416,11 @@ mod tests {
         out.play(512, Instant::now());
         a.adjust(at(&a, "Late blocks"), 1)?;
         assert_eq!(a.engine.last.late, 0);
+        // Other tests may have clips stood in for at the same time.
+        a.engine.plain = 0;
+        let before = session::stretch::strained();
+        a.adjust(at(&a, "Simple stretch"), 1)?;
+        assert!(a.engine.plain >= before);
         a.play.take().unwrap().stop()?;
         a.tick()?;
         a.refresh_tools(740.);

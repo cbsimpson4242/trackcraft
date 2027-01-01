@@ -97,13 +97,21 @@ Select a clip and open the page with <stretch.page>. The mode counts for the who
 - Gaps is what Slice does with the time after a piece: silence, or the end of the piece looped.
 - Tail and Kept shape the pieces of Hits. Keep little and fade it out for a tight, gated beat.
 - The cycle has a length in milliseconds or a note in its place, a crossfade, and a switch for whether higher pitches have a shorter window.
+## Settings that change while the clip plays
+Every setting can have an event curve. Mark it on the page and press <stretch.curve>, or go to it with <events.lane-next> in the audio editor, and click for a point. The curve takes the place of the setting until <events.reset> takes it away. It lies on the sound, so it stays there when the clip is moved, cut, stretched or reversed, and it is no [page.lanes|automation curve].
+- A piece of Slice or Hits, and a round of Cycle, has the value from where it begins.
+- Attacks are kept in place where they are strong enough for the sensitivity at that moment.
+- Formants can be held in part, anywhere between staying in place and moving with the pitch.
+- The length of a cycle and its note stand for each other, so only one of them has a curve. The note glides, also between two keys.
+- In a mode without the setting a curve does nothing, and is there again when you come back.
 ## Good to know
-The audio is worked out in the background, and the title of the clip says how far it is. Until then the clip plays as it did, and then it fades over to the new sound. An export waits until all of it is ready.
-A stretch setting cannot have an automation curve, because the sound is made before it plays. Curves for pitch and formants inside an [page.events|event] do work, in the modes that have pitch and formants.
+A change is heard at once, while the song plays: the sound is made as it plays, and it is written to the project in the background, which the title of the clip shows. Both are the same sound, to the bit. Where a clip is new to the program it is listened to for its attacks first, which takes a moment for a long recording.
+Mix is the one way that is too much work to make while it plays. Until it is written the clip sounds as in the mode Stretch, and then it goes over to Mix.
+An export waits until all of it is written.
 Only audio clips are stretched. A sampler or a drum pad plays its files at their own speed. To use a stretched sound there, print the events with <events.print> and take the result into a sampler with <events.sampler>.
 ! stretch.page
 ## On the page
-! stretch.down stretch.up stretch.raise stretch.lower stretch.use stretch.close
+! stretch.down stretch.up stretch.raise stretch.lower stretch.use stretch.curve stretch.close
 ## Modes
 ! stretch.mode-*
 ## Each setting
@@ -141,6 +149,7 @@ title: Event curves
 see: page.automation, page.modulation, page.events, page.piano, page.event-operators
 A curve that a note or an audio event carries for one setting of its track. It moves the setting while that note or event sounds, and goes wherever it goes: a filter that opens on one note, an echo on the last word of a line.
 An event curve is not an [page.lanes|automation curve], which belongs to a place in the song, and not a [panel.curves|drawn curve], which a modulator repeats. It counts as modulation: it moves the setting up or down from where the knob and the automation have it.
+The gain, pan and pitch of an audio event, and the settings of its [page.stretch-modes|stretch mode], have event curves beside these. <events.lane-next> goes through them.
 In the audio editor <events.curves> opens the curves of the chosen events, and for the notes of the piano roll <curves.open> does. <curves.choose> opens a list of everything on the track that can be moved. <curves.learn> takes the next control that you touch, on any page.
 ## Drawing
 Click for a point, drag it to move it, and right-click to remove it. <curves.add> puts one halfway to the next. Drag with Ctrl held to draw by hand, with Shift to choose several points, and with Alt to bend the line between two. <curves.figure> puts a ready-made shape in place of the points.

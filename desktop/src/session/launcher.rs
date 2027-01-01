@@ -697,6 +697,7 @@ pub(super) fn splice(
     let temp = NamedTempFile::new()?;
     let mut out = wave::Writer::new(temp.reopen()?, keep)?;
     old.copy(keep, &mut out)?;
+    old.settle()?;
     let mut peaks = old.peaks[..(keep / PEAK as u64) as usize].to_vec();
     let mut at = keep as usize * 2;
     // The last window of a finished file already covers its shorter rest.
@@ -731,7 +732,7 @@ pub(super) fn splice(
         rate: Rate::FILE,
         frames,
         bytes,
-        peaks,
+        peaks: peaks.into(),
         layout: Default::default(),
         _scratch: Some(temp.into_temp_path()),
         loaded: Default::default(),
