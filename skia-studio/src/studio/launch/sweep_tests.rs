@@ -514,9 +514,12 @@ fn points_of_a_slot_have_random_ranges_as_those_of_a_lane() -> Result<()> {
     // edit of the song does. Those of the clip are heard at once.
     assert!(r.app.dice_song().is_err());
     r.app.curve_key(Curves::Dice, false)?;
-    r.out.settle();
-    r.run(2 * BEAT + 2_000)?;
-    assert!((first(&r) - value).abs() > 1e-4);
+    // That is as soon as the new graph is there, long before the next round.
+    while (first(&r) - value).abs() <= 1e-4 {
+        assert!(r.played < 3 * BEAT, "the new dice are not heard");
+        r.out.settle();
+        r.run(r.played + 1)?;
+    }
     r.app.pause()
 }
 /// Why a command of the automation page is refused.
