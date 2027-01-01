@@ -22,5 +22,12 @@ midly = { version = "0.5.3", default-features = false, features = ["std"] }
 [profile.release]
 strip = true
 
+# The wrapper of the sound system reads what a card tells into memory that it
+# has promised not to change. An optimized build takes it at its word, and the
+# delay of every card is zero. Everything in it is a single call, so nothing is
+# lost. `a_card_tells_its_delay_and_takes_make_up_for_it` looks after this.
+[profile.release.package.alsa]
+opt-level = 0
+
 [profile.dev]
 debug = 0
