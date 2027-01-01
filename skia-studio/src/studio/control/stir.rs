@@ -2,7 +2,7 @@
 //! When the windows are drawn for what comes from outside.
 //!
 //! An open port, a script or the network may bring something at any moment, so
-//! the program looks after them many times a second (`listening`). That alone
+//! the program looks after them many times a second (`attends`). That alone
 //! is nothing to draw. Only what came, or what the program did by itself, is,
 //! and then for a little longer, until whatever it set going has come to rest.
 use super::*;
@@ -30,12 +30,12 @@ impl Studio {
         self.control.stir.lasts(Instant::now())
     }
     /// Something may come at any moment, and has to be looked for.
-    pub fn listening(&self) -> bool {
+    pub fn attends(&self) -> bool {
         let c = &self.control;
         c.ports.active() || c.stations.busy() || c.net.busy()
     }
     /// The pages of scripts and of the network tell what passes, as it does.
-    pub(in crate::studio) fn listening_on_show(&self) -> bool {
+    pub(in crate::studio) fn attends_on_show(&self) -> bool {
         let c = &self.control;
         c.page.open.is_some() && (c.stations.busy() || c.net.busy())
     }
@@ -66,16 +66,16 @@ mod tests {
     #[test]
     fn a_port_in_use_is_drawn_for_only_when_something_comes() -> Result<()> {
         let mut r = Rig::new(Studio::new(None)?, &[("dev", "Device")])?;
-        assert!(!r.listening());
+        assert!(!r.attends());
         let setup = r.control.ports.setup_mut("dev");
         (setup.roles.notes, setup.roles.clock_in) = (true, true);
         r.tick()?;
         assert!(r.status.contains("connected"), "{}", r.status);
-        assert!(r.animating() && r.listening(), "nobody would see that");
+        assert!(r.animating() && r.attends(), "nobody would see that");
         rests(&mut r, "it is drawn for a port alone");
         for _ in 0..50 {
             r.tick()?;
-            assert!(r.listening() && !r.animating());
+            assert!(r.attends() && !r.animating());
         }
         // A key that goes down, a knob and a device that starts the song.
         for bytes in [&[0x90, 60, 100][..], &[0x80, 60, 0], &[0xb0, 20, 64], &[0xfc]] {
@@ -96,7 +96,7 @@ mod tests {
         r.control.ports.refresh();
         r.tick()?;
         assert!(r.status.contains("disconnected"), "{}", r.status);
-        assert!(r.animating() && !r.listening());
+        assert!(r.animating() && !r.attends());
         Ok(())
     }
 }

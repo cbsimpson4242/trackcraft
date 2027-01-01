@@ -265,7 +265,7 @@ fn run(path: Option<PathBuf>) -> Result<()> {
         let mut events = Vec::new();
         if !redraw && !app.animating() {
             let often = app.busy() || app.in_session();
-            let most = match app.listening() {
+            let most = match app.attends() {
                 true => studio::control::stir::OFTEN,
                 false if often => 50,
                 false => 350,

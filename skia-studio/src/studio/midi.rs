@@ -329,7 +329,7 @@ impl Studio {
     /// be seen.
     pub(super) fn midi_active(&self) -> bool {
         self.stirred()
-            || self.listening_on_show()
+            || self.attends_on_show()
             || self.midi.take.is_some()
             || self.notice().is_some()
             || self.midi.rebuild_at.is_some()
