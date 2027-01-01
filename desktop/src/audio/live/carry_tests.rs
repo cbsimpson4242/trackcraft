@@ -290,6 +290,22 @@ fn a_song_begins_as_ever_when_nothing_sounds() -> Result<()> {
     }
     Ok(())
 }
+/// A song may end in the middle of a block, and whoever plays is heard on.
+#[test]
+fn a_held_note_sounds_on_behind_the_end_of_the_song() -> Result<()> {
+    for frames in [1, 30 * 256 - 77, 30 * 256] {
+        let mut s = song("Organ", vec![])?;
+        s.tracks[0].lane.clips[0].len = frames;
+        let acts = [(10, Act::On(60)), (20, Act::Start(0)), (90, Act::Off(60))];
+        let p = Player::new(&s, 256)?.play(400, &acts)?;
+        let loud = |all: &[Frame]| all.iter().fold(0f32, |m, f| m.max(f[0].abs()));
+        let held = &p.heard[14 * 256..88 * 256];
+        let least = held.chunks_exact(480).map(loud).fold(f32::MAX, f32::min);
+        assert!(least > 0.01, "{frames}: a gap, {least}");
+        assert!(loud(&p.heard[390 * 256..]) < 1e-4, "{frames}: it hangs");
+    }
+    Ok(())
+}
 #[test]
 fn keys_come_up_when_more_tracks_are_played_by_then() -> Result<()> {
     for name in NAMES {
