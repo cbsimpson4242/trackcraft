@@ -111,7 +111,7 @@ impl Take {
 }
 
 pub(super) struct MidiState {
-    monitor: bool,
+    pub(super) monitor: bool,
     pub(super) idle_cue: Option<audio::audition::Cue>,
     pub(in crate::studio) expression: bool,
     selected: usize,
@@ -128,7 +128,7 @@ pub(super) struct MidiState {
     voiced: Option<u8>,
     until: Option<Instant>,
     /// Last preview, so an idle output is closed again.
-    heard: Option<Instant>,
+    pub(super) heard: Option<Instant>,
     /// Last pointer position over the panel.
     pointer: (f32, f32),
     /// Last tick of a drag that scrolls the roll.
@@ -967,15 +967,17 @@ impl Studio {
                     self.status = "MIDI cue off".into();
                 } else {
                     self.midi_ready()?;
-                    if self.play.is_none() {
-                        self.midi.idle_cue = Some(audio::audition::Cue::through(&self.rig(), self.now.session.rate)?);
-                    }
                     self.midi.monitor = true;
-                    let own = self.midi_arm();
+                    if !self.hand_answers() && self.cue().is_none() {
+                        let cue = audio::audition::Cue::through(&self.rig(), self.now.session.rate);
+                        self.midi.monitor = cue.is_ok();
+                        self.midi.idle_cue = Some(cue?);
+                    }
+                    let own = self.hand_lives() || self.midi_arm();
                     self.status = if own {
                         "MIDI cue on   •   Plays the selected track   •   Right-click to turn off"
                     } else {
-                        "MIDI cue on   •   Plain tone, only the mix can play this track   •   Right-click to turn off"
+                        "MIDI cue on   •   Plain tone, nothing on this track plays notes   •   Right-click to turn off"
                     }
                     .into();
                 }
@@ -1635,7 +1637,8 @@ impl Studio {
     pub(super) fn midi_arm(&mut self) -> bool {
         let s = &self.now.session;
         let track = s.tracks.get(self.now.track);
-        let cue = self.play.as_mut().map(|p| &mut p.cue);
+        let stand = self.handplay.stand_cue();
+        let cue = self.play.as_mut().map(|p| &mut p.cue).or(stand);
         let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) else {
             return false;
         };
@@ -1656,7 +1659,11 @@ impl Studio {
         if key == self.midi.voiced && (key.is_none() || self.midi.until.is_none()) {
             return;
         }
-        if key.is_some() && self.play.is_none() && self.midi.idle_cue.is_none() {
+        if key.is_some() {
+            self.midi.listened();
+        }
+        let live = key.is_some() && self.hand_answers();
+        if key.is_some() && !live && self.cue().is_none() {
             match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
@@ -1667,7 +1674,7 @@ impl Studio {
                 }
             }
         }
-        let own = self.midi_arm();
+        let own = live || self.midi_arm();
         let track = self.now.session.tracks.get(self.now.track);
         let drums = track
             .and_then(|t| t.lane.sequence.as_ref())
@@ -1676,10 +1683,6 @@ impl Studio {
         let key = key.filter(|_| own || !drums);
         let old = std::mem::replace(&mut self.midi.voiced, key);
         self.midi.heard = Some(Instant::now());
-        let cue = self.play.as_mut().map(|p| &mut p.cue);
-        let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) else {
-            return;
-        };
         let channel = 15;
         let off = old.map(|key| LiveMidi::Off { channel, key });
         let on = key.map(|key| LiveMidi::On {
@@ -1688,6 +1691,10 @@ impl Studio {
             velocity,
         });
         for message in off.into_iter().chain(on) {
+            if self.hand_play(None, message, Instant::now()) {
+                continue;
+            }
+            let Some(cue) = self.cue() else { return };
             if let Err(e) = cue.send(message) {
                 self.status = e.to_string();
             }
@@ -1736,8 +1743,8 @@ impl Studio {
     }
     /// Let go of whatever the monitor holds, but go on listening.
     pub(super) fn midi_hush(&mut self) {
-        let cue = self.play.as_ref().map(|p| &p.cue);
-        if let Some(cue) = cue.or(self.midi.idle_cue.as_ref()) {
+        self.hand_hush();
+        if let Some(cue) = self.cue() {
             cue.silence();
         }
     }
@@ -1756,11 +1763,9 @@ impl Studio {
     }
     // Open the first port, or the one after the current port.
     fn midi_silence(&mut self) {
+        self.midi_hush();
         self.midi.monitor = false;
-        self.midi.idle_cue = None;
-        if let Some(play) = &self.play {
-            play.cue.silence();
-        }
+        self.hand_close();
     }
     fn midi_open(&mut self) -> Result<()> {
         let ports = &mut self.control.ports;
@@ -1841,7 +1846,7 @@ impl Studio {
             return Ok(());
         };
         self.looping |= take.looping;
-        for (at, message, slot) in events {
+        for (at, message, slot, _) in events {
             if !self.hears(self.now.track, slot, message) {
                 continue;
             }
@@ -2284,10 +2289,12 @@ impl Studio {
         if lost || !connected {
             self.playing.unheard();
         }
-        if lost || self.midi.idle_cue.as_ref().is_some_and(|c| c.failed()) {
+        let broken = self.midi.idle_cue.as_ref().is_some_and(|c| c.failed());
+        if lost || broken || self.hand_broken() {
             self.midi_silence();
         }
-        if self.midi.monitor && self.play.is_none() && self.midi.idle_cue.is_none() {
+        self.hand_tick()?;
+        if self.midi.monitor && !self.hand_lives() && self.cue().is_none() {
             match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
                 Ok(c) => self.midi.idle_cue = Some(c),
                 Err(e) => {
@@ -2296,11 +2303,13 @@ impl Studio {
                 }
             }
         }
+        // A track that is heard live needs no voices beside it.
+        let plain = !self.hand_lives();
         let own = !events.is_empty() || self.playing.holding();
-        if self.midi.monitor || self.midi.voiced.is_some() || own {
+        if plain && (self.midi.monitor || self.midi.voiced.is_some() || own) {
             self.midi_arm();
         }
-        if self.midi.monitor || own {
+        if plain && (self.midi.monitor || own) {
             let s = &self.now.session;
             let seq = s
                 .tracks
@@ -2316,7 +2325,7 @@ impl Studio {
             }
             self.fx_board();
         }
-        for (at, message, slot) in events {
+        for (at, message, slot, struck) in events {
             self.playing.watch(message, slot);
             if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
             {
@@ -2331,6 +2340,10 @@ impl Studio {
             let mine = self.hears(self.now.track, slot, message);
             let take = self.midi.take.as_ref().map(|t| t.frame(at));
             let raw = message;
+            // The board knows which key went down for this one.
+            let port = (slot != piano::SLOT).then(|| self.control.ports.id_of(slot));
+            let heard = self.midi.monitor || slot == piano::SLOT;
+            let struck = struck || heard && self.hand_play(port, raw, at);
             let message = self.live_correct(take.unwrap_or(self.cursor), raw);
             if mine {
                 if let Err(e) = self.live_note(message) {
@@ -2350,14 +2363,10 @@ impl Studio {
             }
             if (self.midi.monitor || slot == piano::SLOT) && mine {
                 self.control.external.thru(self.now.track, message);
-                if self.hosted_play(message) {
-                    // Heard from the plug-in, along with the song.
-                } else if let Some(cue) = self
-                    .play
-                    .as_mut()
-                    .map(|p| &mut p.cue)
-                    .or(self.midi.idle_cue.as_mut())
-                {
+                if struck || self.hosted_play(message) {
+                    // Heard through its track, or from the plug-in, along with
+                    // the song.
+                } else if let Some(cue) = self.cue() {
                     if let Err(e) = cue.play(message) {
                         self.status = e.to_string();
                     }

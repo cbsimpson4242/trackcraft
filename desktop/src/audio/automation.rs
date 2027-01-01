@@ -4233,6 +4233,12 @@ impl Inserts {
         });
         Some(Self(list.collect()))
     }
+    /// What others still hold sounds on in these.
+    pub fn follow(&mut self, old: &mut Self) {
+        for (new, old) in self.0.iter_mut().zip(&mut old.0) {
+            new.effect.follow(&mut old.effect);
+        }
+    }
     pub fn visit(&mut self, f: Visit) {
         for i in &mut self.0 {
             i.knobs.iter_mut().for_each(&mut *f);

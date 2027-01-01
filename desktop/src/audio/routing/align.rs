@@ -185,10 +185,18 @@ impl Router {
         // How late each node takes its input and gives its output.
         let mut input = vec![0usize; self.nodes.len()];
         let mut output = vec![0usize; self.nodes.len()];
+        for (n, input) in self.nodes.iter().zip(&mut input).skip(self.tracks) {
+            let known = self.floor.iter().find(|f| f.0 == n.id);
+            *input = known.map_or(0, |f| f.1);
+        }
         let mut last = None;
         for &i in &self.order {
             if let Some(j) = last.replace(i) {
                 self.pass_on(j, output[j], &mut input);
+            }
+            if self.nodes[i].away {
+                // It is taken from where it is made as early as it is needed.
+                continue;
             }
             let key = self.nodes[i].links.key;
             let late = key.map_or(0, |k| output[k]);
@@ -234,8 +242,12 @@ impl Router {
             input[i] = input[i].max(late.saturating_sub(before));
             output[i] = input[i] + latency;
         }
+        self.into.copy_from_slice(&input);
         let direct = (0..self.nodes.len()).filter(|&i| self.direct(i) || self.port(i).is_some());
         let lead = direct.map(|i| output[i]).max().unwrap_or(0);
+        // What is on its way to another graph has to get there in the end.
+        let away = (0..self.nodes.len()).filter(|&i| self.nodes[i].away);
+        let lead = away.map(|i| input[i]).fold(lead, usize::max);
         self.lead = (lead.next_multiple_of(BLOCK) + self.spare).max(ahead);
         if self.lead == 0 && output.iter().all(|v| *v == 0) {
             return holds;
@@ -243,12 +255,14 @@ impl Router {
         for i in 0..self.nodes.len() {
             let own = output[i];
             let to = match self.nodes[i].links.out {
-                Out::Node(to) => input[to] - own,
+                Out::Node(to) if !self.nodes[i].away => input[to] - own,
                 _ => 0,
             };
             let sends = self.nodes[i].links.sends.iter();
             let sends = sends.map(|s| Wait::new(input[s.0] - own)).collect();
             let late = self.nodes[i].links.key.map_or(own, |k| output[k]);
+            // Nothing waits where nothing is worked out.
+            let late = if self.nodes[i].away { own } else { late };
             // A track's keys arrive for its next block, and are held for the
             // latest of them. A bus has them in step with its input.
             let ears = self.nodes[i].links.ears.iter().map(|e| output[e.1]);
@@ -380,13 +394,14 @@ pub(in crate::audio) struct Ahead {
 impl Ahead {
     /// At the end of the song, a clock that goes on for one more block, and how
     /// many of its frames still belong to the song. The cursor stops there.
-    pub fn run_on(&mut self, cursor: &mut Transport) -> Option<(Transport, usize)> {
+    /// `most` is the length of a step.
+    pub fn run_on(&mut self, cursor: &mut Transport, most: usize) -> Option<(Transport, usize)> {
         if self.blocks.is_empty() {
             return None;
         }
         let from = cursor.position();
         let mut probe = cursor.clone();
-        let mut left = BLOCK;
+        let mut left = most;
         while let Some(span) = probe.next_span(left) {
             left -= (span.end - span.start) as usize;
         }
@@ -396,9 +411,9 @@ impl Ahead {
         let at = from + self.past;
         self.past += left as i64;
         *cursor = probe;
-        let mut clock = Transport::new(0..at + BLOCK as i64).ok()?;
+        let mut clock = Transport::new(0..at + most as i64).ok()?;
         clock.seek(at).ok()?;
-        Some((clock, BLOCK - left))
+        Some((clock, most - left))
     }
 }
 impl Ahead {
@@ -411,6 +426,24 @@ impl Ahead {
             }
         }
         std::mem::take(&mut self.past)
+    }
+}
+impl Ahead {
+    /// They have been run by somebody else.
+    pub fn filled(&mut self) {
+        self.blocks.iter_mut().for_each(|b| *b = Some(BLOCK));
+    }
+    /// Not all of the blocks that the mix is behind have been run.
+    pub fn empty(&self) -> bool {
+        self.blocks.iter().any(|b| b.is_none())
+    }
+    /// As `due`, for a step of some frames that begins `at` frames into a block.
+    /// `now` of them are those that the cursor has gone on by.
+    pub fn part(&self, at: usize, frames: usize, now: usize) -> Option<usize> {
+        match self.blocks.get(self.at) {
+            Some(slot) => slot.map(|n| n.saturating_sub(at).min(frames)),
+            None => Some(now),
+        }
     }
 }
 impl Graph {
@@ -461,13 +494,18 @@ impl Graph {
     /// The same for the mix. None while the mix is still behind the start.
     pub(in crate::audio) fn stride(&mut self, out: &mut [Frame; BLOCK]) -> Result<Option<usize>> {
         let frames = self.turn(out)?;
+        Ok(self.due(frames))
+    }
+    /// How much of the block that was just finished belongs to the song, as
+    /// late as the mix is. `frames` are those that the cursor has gone on by.
+    pub(in crate::audio) fn due(&mut self, frames: usize) -> Option<usize> {
         let Ahead { blocks, at, .. } = &mut self.ahead;
         let count = blocks.len();
         let Some(slot) = blocks.get_mut(*at) else {
-            return Ok(Some(frames));
+            return Some(frames);
         };
         *at = (*at + 1) % count;
-        Ok(slot.replace(frames))
+        slot.replace(frames)
     }
     /// Go on from another graph at the same cursor. Blocks it had run ahead
     /// need not be run again.

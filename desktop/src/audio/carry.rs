@@ -108,7 +108,7 @@ impl Playback {
 }
 impl Graph {
     /// Go on with them from the first frame on.
-    pub(super) fn carry_on(&mut self, c: &Carried, tx: &mpsc::Sender<Launch>) {
+    pub(super) fn carry_on(&mut self, c: &Carried, tx: &live::report::Report) {
         let old = deck::Before {
             map: &c.map,
             lap: c.lap,
@@ -133,7 +133,11 @@ impl Graph {
             let Some(s) = self.sources.get_mut(e.track) else {
                 continue;
             };
-            s.deck.report = Some(tx.clone());
+            if s.away && s.scout.is_none() {
+                continue;
+            }
+            // The other part tells what its tracks do.
+            s.deck.report = Some(tx.clone()).filter(|_| !s.away);
             s.all(&mut |s| go(&mut s.deck));
             self.copies(e.track, &mut |s| go(&mut s.deck));
         }
