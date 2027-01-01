@@ -833,6 +833,7 @@ impl Graph {
         let mut marks = rest::Marks::of(s);
         before::mark(s, &mut marks);
         let s = &*s.awake();
+        let _begun = plugins::begin::Begun::at(s, start);
         let end = s.end();
         let tail = hosted::longest(s, cycle);
         let own = part.map(|p| p.split.part(s, p.side));

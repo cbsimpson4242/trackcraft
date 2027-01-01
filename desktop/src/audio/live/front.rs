@@ -839,6 +839,11 @@ impl Front {
         let quiet = self.next.is_none() && self.due.is_empty() && self.ends.news.is_empty();
         quiet && self.hands.iter().map(|h| h.1.track).eq(tracks.iter().copied())
     }
+    /// These are played, or the next callback finds something to do about it.
+    pub fn told(&self, tracks: &[u16]) -> bool {
+        let comes = self.next.is_some() || !self.due.is_empty() || !self.ends.news.is_empty();
+        comes || tracks.iter().all(|t| self.hands.iter().any(|h| h.1.track == *t))
+    }
     /// A live part with so many tracks is there, or begins in time.
     pub fn joined(&self, tracks: usize) -> bool {
         let turns = |d: &(u64, Due)| matches!(d.1, Due::Take(_));
