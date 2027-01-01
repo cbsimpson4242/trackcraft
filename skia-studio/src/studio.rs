@@ -136,6 +136,9 @@ pub mod templates;
 #[path = "studio/ears_tests.rs"]
 mod ears_tests;
 #[cfg(test)]
+#[path = "studio/first_tests.rs"]
+mod first_tests;
+#[cfg(test)]
 #[path = "studio/note_tools_tests.rs"]
 mod note_tools_tests;
 #[path = "studio/notelook.rs"]
@@ -505,7 +508,7 @@ impl Studio {
             timeline: Default::default(),
             tempo: Default::default(),
             sync: Default::default(),
-            sound: Default::default(),
+            sound: sound::Editor::first(),
             hosted: Default::default(),
             viewer: Default::default(),
             browser: Default::default(),
@@ -819,9 +822,9 @@ impl Studio {
         }
     }
     fn tidy(&mut self) {
+        self.cursor = self.cursor.min(self.song());
         let s = &self.now.session;
         self.peaks.resize(s.tracks.len(), 0.);
-        self.cursor = self.cursor.min(s.end());
         self.start = self.start.min(s.end().saturating_sub(self.span));
         self.grid_tidy();
         self.lanes_tidy();
@@ -907,7 +910,7 @@ impl Studio {
             return self.cursor;
         };
         self.grid(self.start as f64 + ((x - h.x) / h.w).clamp(0., 1.) as f64 * self.span as f64)
-            .min(self.now.session.end())
+            .min(self.song())
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;

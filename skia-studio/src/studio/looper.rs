@@ -626,6 +626,7 @@ impl Studio {
         if take.device {
             let line = self.tape.line_ref().context("The input was lost")?;
             take.watch.look(&clock, line, now);
+            take.watch.lag(line, take.output);
             ensure!(!line.failed(), "Input interrupted while recording a slot");
         }
         ensure!(

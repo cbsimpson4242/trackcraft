@@ -1287,7 +1287,7 @@ impl Row {
         let count = weights.len();
         let gaps = left + 24. + GAP * count.saturating_sub(1) as f32;
         let unit = ((w - gaps) / weights.iter().sum::<f32>()).min(190.);
-        let scrolls = unit < 84.;
+        let scrolls = count > 0 && unit < 84.;
         let unit = if scrolls { 108. } else { unit };
         let (from, to) = if scrolls {
             (left + 40., w - 40.)

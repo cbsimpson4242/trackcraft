@@ -59,7 +59,7 @@ This is one way from an empty project to a file. The order is up to you, and eve
 - Open the MIDI page with <go.midi> and choose “New sequence”. This adds a track with an empty sequence and an instrument.
 - Press <go.notes> for the [page.piano|piano roll]. Drag on the grid to draw notes. <transport.play> plays and pauses.
 - Choose another instrument or sound with <go.instrument>.
-- Add an effect with <go.sound> and “Add or remove” under Chain.
+- Add an effect with <go.sound> and “Add or remove”.
 - Balance the tracks in the mixer with <view.mix>, then go back with <view.arrange>.
 - Save with <file.save>, and write an audio file with <file.export>.
 
