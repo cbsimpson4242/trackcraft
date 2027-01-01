@@ -269,6 +269,42 @@ fn what_plays_is_what_is_written() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn notes_that_a_plugin_changes_are_told() -> Result<()> {
+    let mut s = Session::default();
+    let mut q = Sequence::new(120, 2);
+    q.notes = vec![note(0, 60, 480, 100)];
+    s.tracks
+        .push(sequence_track("Up".into(), q, Voice::Saw, 0, &[])?);
+    let told = |s: &Session, effects: bool| -> Result<usize> {
+        let mut report = Report::default();
+        bytes(s, "T", None, effects, &mut report)?;
+        Ok(report.0.iter().filter(|l| l.1.contains("plug-ins")).count())
+    };
+    assert_eq!(told(&s, true)?, 0);
+    s.tracks[0].lane.players.push(player()?);
+    assert_eq!(told(&s, true)?, 1);
+    assert_eq!(told(&s, false)?, 0, "they are as written then");
+    s.tracks[0].lane.players[0].on = false;
+    assert_eq!(told(&s, true)?, 0, "it changes nothing");
+    Ok(())
+}
+/// A plug-in that is not there, ahead of an instrument.
+fn player() -> Result<crate::session::hosted::Player> {
+    let plugin = crate::audio::plugins::Plugin::received(
+        "/path/to/octave.clap".into(),
+        "org.example.octave".into(),
+        "Octave".into(),
+        vec![],
+        &[],
+        true,
+    )?;
+    Ok(crate::session::hosted::Player {
+        plugin,
+        on: true,
+        off: false,
+    })
+}
 
 /// A file from single events: a delta, then the bytes of the message.
 fn file(format: u8, ppq: u16, tracks: &[&[(u32, &[u8])]]) -> Vec<u8> {

@@ -618,6 +618,27 @@ fn a_long_list_tells_its_length_and_the_rows_around_the_chosen_one() {
 }
 
 #[test]
+fn the_questions_about_a_shortcut_are_told() {
+    let mut s = stage();
+    s.run("help.shortcuts");
+    s.types("Duplicate track");
+    let said = s.press("Enter").join(" ");
+    assert!(
+        said.contains("Press the new keys for Duplicate track"),
+        "{said}"
+    );
+    let said = s.press("F10").join(" ");
+    for part in ["F10 already runs ", "Swap keys"] {
+        assert!(said.contains(part), "{said}");
+    }
+    let asks = s
+        .all()
+        .into_iter()
+        .find(|t| t.name.starts_with("F10 already runs "));
+    assert!(asks.unwrap().about.contains("gives Alt+D to the other"));
+}
+
+#[test]
 fn the_browser_tells_its_results_and_uses_one() {
     let mut s = stage();
     let said = s.run("file.library");
