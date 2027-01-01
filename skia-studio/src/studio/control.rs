@@ -675,6 +675,9 @@ impl Studio {
     /// Where a parameter is, whatever moves it: a setting that waits to be
     /// rendered, its curve while that plays, or the control itself.
     pub(super) fn param_now(&self, owner: Owner, param: &Param) -> Option<f32> {
+        if let Some(m) = self.now.session.successor(owner, param) {
+            return Some(m.back(self.param_now(owner, &m.to)?));
+        }
         if let Some(v) = self.midi.pending(owner, param) {
             return Some(v);
         }

@@ -122,6 +122,22 @@ impl Dice {
     pub fn some(&self) -> bool {
         *self != Self::None
     }
+    /// The same dice for a setting whose range is so much of the one before.
+    pub(crate) fn scaled(self, by: f32) -> Self {
+        match self {
+            Self::None => self,
+            Self::Own(spread, number) => Self::Own(spread * by, number),
+            Self::Way(a, b) => Self::Way(a.scaled(by), b.scaled(by)),
+        }
+    }
+    /// How far a point may land from its value. What is on the way between two
+    /// others never leaves the range.
+    pub(crate) fn reach(self) -> f32 {
+        match self {
+            Self::Own(spread, _) => spread,
+            _ => 0.,
+        }
+    }
     pub(crate) fn valid(&self) -> bool {
         match self {
             Self::None => true,

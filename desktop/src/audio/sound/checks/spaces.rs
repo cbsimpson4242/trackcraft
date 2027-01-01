@@ -43,7 +43,9 @@ fn further_spaces_are_each_their_own() {
         ("Canyon", 4.5..7.),
         ("Cut hall", 0.2..3.),
     ];
-    assert_eq!(times.len() + 1, SPACES.len());
+    // The last one keeps the level that it had in older projects, where
+    // `older_tests` compares it.
+    assert_eq!(times.len() + 2, SPACES.len());
     let mut all: Vec<Vec<f32>> = vec![];
     for (name, want) in times {
         let from = std::time::Instant::now();
