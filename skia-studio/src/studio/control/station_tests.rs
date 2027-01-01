@@ -997,7 +997,7 @@ fn another_project_takes_over_without_stuck_keys_or_fingers() -> Result<()> {
         std::thread::sleep(Duration::from_millis(1));
     }
     let later = r.control_messages();
-    let up = |m: &(Instant, LiveMidi, usize)| matches!(m.1, LiveMidi::Off { key: 60, .. });
+    let up = |m: &(Instant, LiveMidi, usize, bool)| matches!(m.1, LiveMidi::Off { key: 60, .. });
     assert!(off.iter().chain(&later).any(up), "{off:?} {later:?}");
     // The new one is moved, and the old one is as it was.
     let t = Studio::new(None)?.now.session.tracks[0].clone();
@@ -1045,6 +1045,7 @@ fn a_script_moves_things_when_a_learned_control_would() -> Result<()> {
         let rest = at(r, 0, &Param::Balance);
         // A message that waited for a tenth of a second.
         let h = Heard {
+            struck: false,
             at: Instant::now() - Duration::from_millis(100),
             slot: r.control.ports.slot_of("dev").unwrap(),
             message: LiveMidi::Control {

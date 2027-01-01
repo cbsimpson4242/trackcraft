@@ -17,7 +17,7 @@ use std::{
     ptr::null_mut,
     sync::{
         atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::*},
-        Mutex, Once,
+        Mutex,
     },
 };
 
@@ -54,6 +54,8 @@ fn ask(size: usize) {
     }
 }
 static BASES: [AtomicPtr<u8>; PARTS] = [const { AtomicPtr::new(null_mut()) }; PARTS];
+/// How much of the region has been cut into blocks. Those stay as they are.
+static CUT: AtomicUsize = AtomicUsize::new(0);
 static HELD: AtomicBool = AtomicBool::new(false);
 /// Blocks given back by other threads.
 static BACK: [AtomicPtr<u8>; SIZES] = [const { AtomicPtr::new(null_mut()) }; SIZES];
@@ -141,8 +143,10 @@ impl Drop for Aside {
         }
     }
 }
-/// Set so many bytes aside, before a live part that needs them runs. What is
-/// there already stays.
+/// Have so many bytes ready that are in no block yet, before a live part that
+/// needs them runs. Blocks that are free by then are for other sizes, maybe, so
+/// they do not count. After a few changes of what is played there are enough of
+/// them of each size, and nothing more is cut.
 pub(in crate::audio) fn prepare(bytes: usize) {
     static THERE: Mutex<usize> = Mutex::new(0);
     let Ok(mut there) = THERE.lock() else { return };
@@ -154,7 +158,8 @@ pub(in crate::audio) fn prepare(bytes: usize) {
     let Ok(layout) = Layout::from_size_align(PART, 4096) else {
         return;
     };
-    while *there < bytes.div_ceil(PART).clamp(1, PARTS) {
+    let cut = CUT.load(Relaxed);
+    while *there < (cut + bytes).div_ceil(PART).clamp(1, PARTS) {
         // SAFETY: the size is not zero. All of it is written once, so that the
         // callback is never the first to touch a page.
         unsafe {
@@ -215,6 +220,7 @@ unsafe fn take(k: usize) -> *mut u8 {
         }
         if free.at + long <= PART {
             free.at += long;
+            CUT.store(free.part * PART + free.at, Relaxed);
             return base.add(free.at - long);
         }
         if free.part + 1 == PARTS || BASES[free.part + 1].load(Acquire).is_null() {

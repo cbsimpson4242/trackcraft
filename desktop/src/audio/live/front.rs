@@ -38,7 +38,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         Arc,
     },
     time::Instant,
@@ -84,6 +84,7 @@ pub(in crate::audio) enum Word {
 /// What the callback is done with.
 #[allow(dead_code)] // Only kept to be dropped elsewhere.
 pub(in crate::audio) enum Spent {
+    Front(Box<Front>),
     Graph(Box<Graph>),
     Media(Arc<Session>),
 }
@@ -94,6 +95,8 @@ pub(in crate::audio) struct Bond {
     pub over: AtomicBool,
     /// Something is launched in the live part, or waits to be.
     pub busy: AtomicBool,
+    /// How many parcels there are.
+    pub parcels: AtomicUsize,
 }
 /// The ends of all queues that the callback has.
 pub(in crate::audio) struct Ends {
@@ -110,6 +113,17 @@ pub(in crate::audio) struct Ends {
 const CALLS: usize = 8;
 /// Keys that wait for their moment.
 const WAITING: usize = 1024;
+/// Frames of the device for which a key waits for a track that is only now
+/// made ready to be played.
+const PATIENCE: u64 = 24_000;
+/// A key that waits, and the frame of the device that it is for. That is so much
+/// later than it was meant, since its track was not there.
+#[derive(Clone, Copy)]
+pub(super) struct Waits {
+    due: u64,
+    late: u64,
+    key: Key,
+}
 /// Keys on their way to the callback.
 pub(in crate::audio) const KEYS: usize = 1024;
 
@@ -129,7 +143,7 @@ pub(in crate::audio) struct Front {
     shelf: Shelf,
     hands: Vec<(usize, Hand)>,
     /// Keys, and the frame of the device at which they are heard.
-    waiting: VecDeque<(u64, Key)>,
+    waiting: VecDeque<Waits>,
     calls: [usize; CALLS],
     call: usize,
     /// Frames of the engine for one of the device.
@@ -145,6 +159,15 @@ pub(in crate::audio) struct Front {
     over: bool,
     /// Somebody else mixes along. Without, there is silence in its place.
     fed: bool,
+    /// What plays until this one begins, and hands its sound on to it.
+    before: Option<Box<Front>>,
+    /// The blocks that are late in it are only run once it begins.
+    cold: bool,
+    joins: bool,
+    /// So many frames of the song are still to be heard.
+    left: Option<usize>,
+    /// How loud this block and the last one are.
+    loud: [f32; 2],
 }
 impl Front {
     #[allow(clippy::too_many_arguments)]
@@ -181,6 +204,11 @@ impl Front {
             dead: Some(RingBuffer::new(1).0),
             over: false,
             fed,
+            before: None,
+            cold: false,
+            joins: false,
+            left: None,
+            loud: [0.; 2],
         }
     }
     /// Steps that are only there to get what is late in time, before anything
@@ -211,8 +239,11 @@ impl Front {
             let Ok(key) = self.ends.keys.pop() else { break };
             let since = at.saturating_duration_since(key.at).as_secs_f64();
             let wait = (block - since * rate).round().max(0.) as u64;
-            let due = self.waiting.back().map_or(0, |w| w.0).max(sat + wait);
-            self.waiting.push_back((due, key));
+            // What a track gets stays in order.
+            let before = self.waiting.iter().rfind(|w| w.key.track == key.track);
+            let (last, late) = before.map_or((0, 0), |w| (w.due, w.late));
+            let due = last.max(sat + wait + late);
+            self.waiting.push_back(Waits { due, late, key });
         }
     }
     /// Work out something for the next `left` frames of the device, of which
@@ -233,14 +264,22 @@ impl Front {
             let tail = &mut self.tail;
             let n = tail.click.count(tail.ears.made, self.counting, &mut buf[..most]);
             self.counting -= n as u64;
-            tail.count(&mut self.graph, &mut buf[..n]);
+            match &mut self.before {
+                Some(before) => {
+                    let mut own = [[0.; 2]; BLOCK];
+                    before.along(n, sat, &mut self.waiting, &mut own);
+                    tail.lead_in(&mut before.graph, &own[..n], &mut buf[..n]);
+                }
+                None => tail.count(&mut self.graph, &mut buf[..n]),
+            }
             tail.send(&buf[..n]);
             return true;
         }
+        self.begin();
         self.news();
         self.parcels();
         let n = self.graph.joint.as_ref().map_or(BLOCK, |j| BLOCK - j.beat.at);
-        let n = n.min(wanted);
+        let n = n.min(wanted).min(self.until_end());
         if !self.there(n) {
             return false;
         }
@@ -251,10 +290,128 @@ impl Front {
         };
         self.tail.hear(&mut self.graph, &mut buf[..valid]);
         self.tail.send(&buf[..valid]);
+        if let Some(left) = self.left.as_mut().filter(|l| **l > 0) {
+            *left = left.saturating_sub(valid);
+            if *left == 0 {
+                // The song is over, and whoever plays goes on.
+                self.graph.settle();
+                self.ends.bond.over.store(true, Relaxed);
+            }
+        }
         if valid < stepped || stepped == 0 {
             self.end();
         }
         true
+    }
+    /// How far the next step may go, which ends where the song does.
+    fn until_end(&mut self) -> usize {
+        let begins = self.graph.joint.as_ref().is_some_and(|j| j.beat.begins());
+        if self.left.is_none() && begins {
+            self.left = self.graph.ending().map(|n| n.max(1));
+        }
+        self.left.filter(|l| *l > 0).unwrap_or(BLOCK)
+    }
+    /// The song was played to its end.
+    pub fn ended(&self) -> bool {
+        self.over || self.left == Some(0)
+    }
+    /// The song stops here, and what is played goes on.
+    fn rest(&mut self) {
+        if self.left != Some(0) {
+            self.left = Some(0);
+            self.graph.settle();
+        }
+    }
+    /// Play on before another one that is not there yet, whose keys these are.
+    fn along(
+        &mut self,
+        n: usize,
+        sat: u64,
+        keys: &mut VecDeque<Waits>,
+        out: &mut [Frame; BLOCK],
+    ) {
+        let (mut done, mut buf) = (0, [[0.; 2]; BLOCK]);
+        while done < n && !self.over {
+            let room = self.graph.joint.as_ref().map_or(BLOCK, |j| BLOCK - j.beat.at);
+            let step = (n - done).min(room);
+            std::mem::swap(&mut self.waiting, keys);
+            self.strike(step, sat + (done as f64 / self.ratio) as u64);
+            std::mem::swap(&mut self.waiting, keys);
+            let (stepped, valid) = self.turn(step, &mut buf);
+            let valid = valid.unwrap_or(0);
+            out[done..done + valid].copy_from_slice(&buf[..valid]);
+            if stepped == 0 {
+                break;
+            }
+            done += stepped;
+        }
+    }
+    /// The first frame of the song is next: go on with what played until now.
+    fn begin(&mut self) {
+        let Some(mut before) = self.before.take() else {
+            return self.heat();
+        };
+        for (i, hand) in &mut self.hands {
+            let mut all = before.hands.iter_mut();
+            if let Some((_, old)) = all.find(|h| h.0 == *i) {
+                hand.follow(old, true);
+                hand.anew();
+            }
+        }
+        if before.sounds() {
+            self.graph.carry(&mut before.graph);
+            self.cold = false;
+        } else {
+            self.graph.take_wheels(&mut before.graph);
+            self.heat();
+        }
+        let at = (before.graph.now, self.graph.now);
+        let joints = self.graph.joint.as_mut().zip(before.graph.joint.as_mut());
+        if let Some((new, old)) = joints.filter(|_| before.fed) {
+            new.haunt(old, at);
+        }
+        let _ = self.ends.used.push(Spent::Front(before));
+    }
+    fn heat(&mut self) {
+        if std::mem::take(&mut self.cold) {
+            self.warm();
+        }
+    }
+    /// Whether anything of it can be heard, or is held by a hand.
+    fn sounds(&self) -> bool {
+        self.loud.iter().any(|x| *x > super::carry::FAINT)
+            || self.hands.iter().any(|h| !h.1.idle())
+            || self.graph.held_by_hand()
+    }
+    /// This one takes the place of another one on the same device, whose queue
+    /// is at `rx`, from the next frame on.
+    pub fn follow(&mut self, mut old: Box<Front>, rx: &mut Consumer<Frame>) {
+        // Keys come in where they always did.
+        std::mem::swap(&mut self.ends.keys, &mut old.ends.keys);
+        std::mem::swap(&mut self.waiting, &mut old.waiting);
+        (self.calls, self.call) = (old.calls, old.call);
+        // So does what the filter still holds.
+        if self.ratio == old.ratio {
+            std::mem::swap(&mut self.tail.convert, &mut old.tail.convert);
+        }
+        while let Ok(frame) = rx.pop() {
+            let _ = self.tail.tx.push(frame);
+        }
+        old.parcels();
+        if let Some(older) = old.before.take() {
+            // That one had not even begun.
+            let _ = self.ends.used.push(Spent::Front(old));
+            old = older;
+        }
+        self.before = Some(old);
+    }
+    /// It is made while another one plays with the same plug-ins.
+    pub fn wait(&mut self) {
+        (self.cold, self.joins) = (true, true);
+    }
+    /// It takes the place of the one before it, instead of fading in over it.
+    pub fn joins(&self) -> bool {
+        self.joins
     }
     /// One step of so many frames at most. Returns how far it got, and how much
     /// of that belongs to the song.
@@ -282,6 +439,11 @@ impl Front {
         };
         let stepped = graph.stepped;
         let valid = graph.ahead.part(at, stepped, now);
+        if at == 0 {
+            self.loud = [0., self.loud[0]];
+        }
+        let all = buf[..stepped].as_flattened().iter();
+        self.loud[0] = all.fold(self.loud[0], |m, x| m.max(x.abs()));
         self.done += now;
         if at + stepped >= BLOCK {
             graph.due(std::mem::take(&mut self.done));
@@ -309,6 +471,9 @@ impl Front {
         let Some(joint) = self.graph.joint.as_ref().filter(|_| self.fed) else {
             return true;
         };
+        if joint.window.silent(self.graph.now) {
+            return true;
+        }
         let need = self.graph.now as i64 + joint.reach().1 + frames as i64;
         joint.window.end().is_some_and(|e| e as i64 >= need)
     }
@@ -344,17 +509,23 @@ impl Front {
                 News::Now(Update::Dress(style)) => self.tail.click.dress(style),
                 News::Now(Update::Taps(new)) => self.tail.ears.taps = new,
                 News::Now(Update::Mix(new)) => self.tail.mix = new,
+                News::Now(Update::Rest) => self.rest(),
                 News::Now(other) => self.heed(other),
                 News::At(at, due) => self.due.push_back((at, due)),
             }
         }
         let now = self.graph.now;
+        // Another part begins with a block, and the one before it ends with one.
+        if self.graph.joint.as_ref().is_some_and(|j| !j.beat.begins()) {
+            return;
+        }
         while self.due.front().is_some_and(|d| d.0 <= now) {
             match self.due.pop_front().map(|d| d.1) {
                 Some(Due::Command(command)) => self.graph.command(command, &self.report),
                 Some(Due::Turn(mut next)) => {
                     self.graph.finish(&mut next.graph);
                     self.next = Some(next);
+                    break;
                 }
                 Some(Due::Take(rest)) => self.take(rest),
                 None => {}
@@ -416,12 +587,28 @@ impl Front {
     /// Keys for the next `n` frames of the engine.
     fn strike(&mut self, n: usize, sat: u64) {
         let now = self.graph.now;
-        while let Some((due, key)) = self.waiting.front().copied() {
+        let mut next = 0;
+        while let Some(Waits { due, key, .. }) = self.waiting.get(next).copied() {
             let at = (due.saturating_sub(sat) as f64 * self.ratio).round() as usize;
             if at >= n && due > sat {
-                break;
+                next += 1;
+                continue;
             }
-            self.waiting.pop_front();
+            if self.hands.iter().all(|h| h.1.track != key.track) && due + PATIENCE > sat {
+                // The part with this track is still on its way.
+                next += 1;
+                continue;
+            }
+            self.waiting.remove(next);
+            if due < sat {
+                // A track that was waited for plays it late, and what has come
+                // for it since then goes on waiting, or a short note would end
+                // where it begins.
+                let more = self.waiting.iter_mut().filter(|w| w.key.track == key.track);
+                more.for_each(|w| {
+                    (w.due, w.late) = (w.due + sat - due, w.late + sat - due);
+                });
+            }
             for (i, hand) in self.hands.iter_mut().filter(|h| h.1.track == key.track) {
                 if let Some(s) = self.graph.sources.get_mut(*i) {
                     let at = now + at as u64 + s.foremost();
@@ -448,9 +635,11 @@ impl crate::audio::Playback {
     /// A note or a movement by hand, for a track by its number in the project,
     /// at the moment at which it came. False if nothing is played live here.
     pub fn strike(&self, track: u16, message: LiveMidi, at: Instant) -> bool {
-        let mut keys = self.keys.borrow_mut();
-        let keys = keys.as_mut();
-        keys.map(|k| k.play(track, message, at)).is_some()
+        self.keys.strike(track, message, at)
+    }
+    /// Where keys go in, for `board::Board`.
+    pub fn keys(&self) -> super::board::Line {
+        self.keys.clone()
     }
 }
 #[cfg(test)]
@@ -467,12 +656,20 @@ impl Front {
         let there = joint.window.end().unwrap_or(self.graph.now);
         let there = there as usize + self.ends.full.slots() * BLOCK;
         let wanted = (frames as f64 * self.ratio).ceil() as usize + BLOCK;
-        there >= self.graph.now as usize + joint.reach().1 as usize + wanted
+        self.ends.full.is_abandoned() || there >= self.graph.now as usize + joint.reach().1 as usize + wanted
+    }
+    /// A live part with so many tracks is there, or begins in time.
+    pub fn joined(&self, tracks: usize) -> bool {
+        let turns = |d: &(u64, Due)| matches!(d.1, Due::Take(_));
+        // Its two messages, of which the first may have been read.
+        let comes = self.ends.news.slots() + usize::from(self.next.is_some()) > 1;
+        let comes = comes || self.due.iter().any(turns);
+        comes || self.hands.len() >= tracks
     }
     /// Whether the thread behind has nothing to do.
     pub fn settled(&self) -> bool {
         let held = self.graph.joint.as_ref().map_or(0, |j| j.window.len());
-        let all = self.ends.full.buffer().capacity();
-        self.over || !self.fed || self.ends.full.slots() + held >= all
+        let all = self.ends.bond.parcels.load(Relaxed);
+        self.over || self.ends.full.is_abandoned() || !self.fed || self.ends.full.slots() + held >= all
     }
 }

@@ -316,6 +316,33 @@ impl Notes {
             live.hands.push(*m);
         }
     }
+    /// A hand holds something, or did so right before the performance began
+    /// anew, so that what sounds must not be cut off by a jump.
+    pub fn holds(&self) -> bool {
+        let live = self.live.as_ref();
+        live.is_some_and(|l| l.wheels.is_some() && (l.carried || !l.downs.is_empty()))
+    }
+    /// The next frame is played in place of a jump to it, see `Live::move_on`.
+    /// The frames before it ended at `was`.
+    pub fn move_on(&mut self, was: u64, now: u64) {
+        self.flush(now, true);
+        if let Some(live) = &mut self.live {
+            live.shift = self.shift;
+            live.move_on(was, now);
+        }
+    }
+    /// The wheels stand as they do there.
+    pub fn take_wheels(&mut self, old: &Self) {
+        let old = old.live.as_ref().and_then(|l| l.wheels.as_ref());
+        let new = self.live.as_mut().and_then(|l| l.wheels.as_mut());
+        if let Some((new, old)) = new.zip(old) {
+            **new = **old;
+        }
+    }
+    /// What sounds goes on with the next jump, whether it is held or not.
+    pub fn carry(&mut self) {
+        self.live.iter_mut().for_each(|l| l.carried = true);
+    }
     /// A hand plays into these.
     pub fn by_hand(&self) -> bool {
         self.live.as_ref().is_some_and(|l| l.wheels.is_some())
@@ -944,6 +971,8 @@ struct Live {
     /// began anew.
     downs: Vec<u64>,
     left: Vec<u64>,
+    /// Voices sound on over the next jump even if nothing is held.
+    carried: bool,
     /// What a hand does in this block, and where its channels stand.
     hands: Vec<Moved>,
     wheels: Option<Box<[[i16; 3]; session::CHANNELS]>>,
@@ -1028,6 +1057,7 @@ impl Live {
             open: plan.receives(),
             downs: vec![],
             left: vec![],
+            carried: false,
             hands: vec![],
             wheels: None,
             plan,
@@ -1191,13 +1221,16 @@ impl Live {
     }
     fn give(&mut self, place: Option<usize>, t: &Told) {
         let frame = t.frame + self.epoch;
-        let left = self.leave_hold(t, frame);
+        let left = self.leave_hold(t);
         let source = if left { Source::Left } else { Source::Open };
         let open = |r: &&mut Running| r.source.is_some_and(|s| s.is(source));
         for r in self.running.iter_mut().filter(open) {
             if let Some(pass) = &mut r.pass {
                 pass.give(place, &Told { frame, ..*t });
             }
+        }
+        if left && self.left.is_empty() {
+            self.leave(frame + 1);
         }
     }
     /// Go on with another version of the notes. What plays now is started
@@ -1249,6 +1282,7 @@ impl Live {
         }
         next.looked |= self.looked;
         next.downs = std::mem::take(&mut self.downs);
+        next.carried = self.carried;
         let mut loose = [false; 128];
         for r in &mut next.running {
             r.old = true;

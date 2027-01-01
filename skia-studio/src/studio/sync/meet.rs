@@ -802,6 +802,7 @@ impl Studio {
         let roll = audio::takes::Roll {
             click: self.control.click,
             beat: self.phones.beat,
+            live: self.hand_tracks(),
             ..Default::default()
         };
         let (start, looping) = ((frame - lead) as u64, self.looping);

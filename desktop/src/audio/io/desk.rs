@@ -32,7 +32,7 @@ pub fn ports(s: &Session) -> Vec<Jack> {
 }
 
 /// Whether any device of a project reaches out of the computer.
-fn wired(s: &Session) -> bool {
+pub fn wired(s: &Session) -> bool {
     !bay::spots(s).is_empty() || !volts::leads(s).is_empty()
 }
 

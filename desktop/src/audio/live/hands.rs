@@ -62,6 +62,10 @@ pub(in crate::audio) enum Move {
 pub(in crate::audio) const MOVES: usize = 1024;
 /// Keys that can be held on one track.
 pub(in crate::audio) const KEYS: usize = 256;
+/// How many notes a source takes at a time, which are more with a hand on it.
+pub(in crate::audio) fn room(usual: usize) -> usize {
+    if Open::now() { usual + 2 * KEYS } else { usual }
+}
 /// The lanes that a channel moves.
 pub(in crate::audio) const LANES: [Lane; 3] = [Lane::Pitch, Lane::Pressure, Lane::Timbre];
 
@@ -70,6 +74,8 @@ struct Down {
     channel: u8,
     key: u8,
     id: u64,
+    /// The frame at which it went down.
+    at: u64,
     /// Up again, but held by the pedal.
     sustained: bool,
 }
@@ -96,10 +102,10 @@ pub(in crate::audio) struct Hand {
 }
 impl Hand {
     /// For a track whose instrument says how far a wheel bends it.
-    pub fn of(t: &crate::session::Track) -> Self {
+    pub fn of(track: u16, t: &crate::session::Track) -> Self {
         let patch = t.lane.sequence.as_ref().and_then(|q| q.patch.as_ref());
         let range = patch.and_then(|p| p.bend_range());
-        Self::new(t.lane.routing.id, range.unwrap_or(2.))
+        Self::new(track, range.unwrap_or(2.))
     }
     pub fn new(track: u16, range: f32) -> Self {
         Self {
@@ -128,9 +134,9 @@ impl Hand {
             std::mem::swap(&mut self.held, &mut old.held);
         }
     }
-    /// Whether a message belongs to a note that is held here.
-    pub fn holds(&self, channel: u8, key: u8) -> bool {
-        self.held.iter().any(|d| (d.channel, d.key) == (channel, key))
+    /// The frames are counted from another one from here on.
+    pub fn anew(&mut self) {
+        self.held.iter_mut().for_each(|d| d.at = 0);
     }
     fn lift(&mut self, at: u64, s: &mut Source, done: impl Fn(&Down) -> bool) {
         let mut i = 0;
@@ -138,7 +144,9 @@ impl Hand {
             if done(&self.held[i]) {
                 let d = self.held.remove(i);
                 s.hand(&Told {
-                    frame: at,
+                    // A note that ends where it begins would be taken to end
+                    // before it, and hang.
+                    frame: at.max(d.at + 1),
                     id: d.id,
                     on: false,
                     key: d.key,
@@ -151,11 +159,6 @@ impl Hand {
                 i += 1;
             }
         }
-    }
-    /// Let go of everything at frame `at`.
-    pub fn release(&mut self, at: u64, s: &mut Source) {
-        self.pedal = 0;
-        self.lift(at, s, |_| true);
     }
     /// Play a message at a frame that the source has not got to yet.
     pub fn play(&mut self, at: u64, s: &mut Source, message: LiveMidi) {
@@ -196,6 +199,7 @@ impl Hand {
                     channel,
                     key,
                     id,
+                    at,
                     sustained: false,
                 });
                 let lanes = self.wheels[channel as usize].lanes;
@@ -300,10 +304,12 @@ impl Hand {
     }
 }
 impl Source {
-    /// A note by hand, on every level of this track that plays notes.
+    /// A note by hand, on every level of this track that plays notes. There is
+    /// always room for the ends of those that were begun.
     fn hand(&mut self, t: &Told) {
+        let spare = if t.on { KEYS } else { 0 };
         self.all(&mut |s| {
-            if s.given.len() < s.given.capacity() {
+            if s.given.len() + spare < s.given.capacity() {
                 s.given.push(*t);
             }
         });

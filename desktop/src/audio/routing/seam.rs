@@ -5,7 +5,7 @@
 //! fed with, what somebody listens to, and what goes to the output by itself.
 //! Both routers know all nodes, with the same ways between them, so that a bus
 //! adds up its inputs in the same order whoever they come from.
-use super::{shared::Ways, Out, Router, BLOCK};
+use super::{shared::Ways, Router, BLOCK};
 use crate::audio::live::{parcel::Window, Part, Side};
 use std::sync::Arc;
 
@@ -179,28 +179,7 @@ impl Router {
         for (k, strand) in seam.strands.iter().enumerate() {
             let now = at as i64;
             let at = now + strand.skip;
-            let to = match &strand.what {
-                What::Gifts(all) => ways.fill(all[0], len),
-                What::Tap {
-                    node,
-                    first,
-                    pre,
-                    aside,
-                } => {
-                    let n = &mut self.nodes[*node];
-                    let own = match (aside, first, pre) {
-                        (true, true, _) => &mut n.past[0][beat * 2..],
-                        (true, _, true) => &mut n.past[1][beat * 2..],
-                        (true, ..) => &mut n.past[2][beat * 2..],
-                        (_, true, _) => &mut n.raw,
-                        (_, _, true) => &mut n.pre,
-                        _ => &mut n.post,
-                    };
-                    &mut own[..len]
-                }
-                What::Stems(all) => &mut self.nodes[all[0]].ghost[..len],
-                What::Cue => &mut *cue,
-            };
+            let to = self.taker(strand, ways, beat, &mut *cue);
             let place = |of: &Arc<Seam>| match Arc::ptr_eq(of, seam) {
                 true => Some(k),
                 false => seam.place(k, of),
@@ -208,17 +187,76 @@ impl Router {
             from.read(place, at, to);
             // Where it goes on at another moment, the one fades into the other.
             let was = old.and_then(|o| Some(now + o.strands[seam.place(k, o)?].skip));
-            let Some(was) = was.filter(|was| *was != at) else {
-                continue;
-            };
+            if let Some(was) = was.filter(|was| *was != at) {
+                let mut before = [0.; WIDE];
+                from.read(place, was, &mut before[..len]);
+                let frames = to.chunks_exact_mut(2).zip(before.chunks_exact(2));
+                for (i, (to, before)) in frames.enumerate() {
+                    let x = (beat + i + 1) as f32 / BLOCK as f32;
+                    for (y, b) in to.iter_mut().zip(before) {
+                        *y = b + (*y - b) * x;
+                    }
+                }
+            }
+            if from.rests.is_some() || from.rises.is_some() {
+                for (i, to) in to.chunks_exact_mut(2).enumerate() {
+                    let level = from.level(now as u64 + i as u64);
+                    to.iter_mut().for_each(|y| *y *= level);
+                }
+            }
+        }
+    }
+    /// Where a strand of the rest goes in a step that begins at `beat`.
+    fn taker<'a>(
+        &'a mut self,
+        strand: &Strand,
+        ways: &'a mut Ways,
+        beat: usize,
+        cue: &'a mut [f32],
+    ) -> &'a mut [f32] {
+        let len = cue.len();
+        match &strand.what {
+            What::Gifts(all) => ways.fill(all[0], len),
+            What::Tap {
+                node,
+                first,
+                pre,
+                aside,
+            } => {
+                let n = &mut self.nodes[*node];
+                let own = match (aside, first, pre) {
+                    (true, true, _) => &mut n.past[0][beat * 2..],
+                    (true, _, true) => &mut n.past[1][beat * 2..],
+                    (true, ..) => &mut n.past[2][beat * 2..],
+                    (_, true, _) => &mut n.raw,
+                    (_, _, true) => &mut n.pre,
+                    _ => &mut n.post,
+                };
+                &mut own[..len]
+            }
+            What::Stems(all) => &mut self.nodes[all[0]].ghost[..len],
+            What::Cue => cue,
+        }
+    }
+    /// Add what another performance still has, from its frame `at` on.
+    pub fn haunt(
+        &mut self,
+        ways: &mut Ways,
+        seam: &Arc<Seam>,
+        from: &Window,
+        (at, beat): (u64, usize),
+        cue: &mut [f32],
+    ) {
+        for (k, strand) in seam.strands.iter().enumerate() {
             let mut before = [0.; WIDE];
-            from.read(place, was, &mut before[..len]);
+            let before = &mut before[..cue.len()];
+            from.read(|of| seam.place(k, of), at as i64 + strand.skip, before);
+            let to = self.taker(strand, ways, beat, &mut *cue);
             let frames = to.chunks_exact_mut(2).zip(before.chunks_exact(2));
             for (i, (to, before)) in frames.enumerate() {
-                let x = (beat + i + 1) as f32 / BLOCK as f32;
-                for (y, b) in to.iter_mut().zip(before) {
-                    *y = b + (*y - b) * x;
-                }
+                let level = from.level(at + i as u64);
+                to[0] += before[0] * level;
+                to[1] += before[1] * level;
             }
         }
     }

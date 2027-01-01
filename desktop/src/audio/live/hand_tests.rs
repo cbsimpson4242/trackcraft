@@ -39,7 +39,7 @@ fn play(s: &Session, track: usize, score: &Score, blocks: usize, steps: Option<u
     Ok(out)
 }
 /// The same from the notes of a clip, in a graph that nobody has cut.
-fn written(s: &Session, blocks: usize) -> Result<Vec<Frame>> {
+pub(super) fn written(s: &Session, blocks: usize) -> Result<Vec<Frame>> {
     let mut g = Graph::new(s, 0, false)?;
     g.seed(1);
     let mut buf = [[0.; 2]; BLOCK];
@@ -81,7 +81,7 @@ fn score(seq: &Sequence, notes: &[Note], rate: Rate) -> Score {
     all.sort_by_key(|(at, m)| (*at, matches!(m, LiveMidi::On { .. })));
     all
 }
-fn put(s: &mut Session, notes: Vec<Note>) -> Result<()> {
+pub(super) fn put(s: &mut Session, notes: Vec<Note>) -> Result<()> {
     let mut seq = s.tracks[0].sequence()?;
     seq.notes = notes;
     let bank = s.tracks[0].bank.clone();

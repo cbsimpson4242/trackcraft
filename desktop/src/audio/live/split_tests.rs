@@ -24,18 +24,21 @@ impl Two {
         let [mut rest, mut live] = Graph::parted(s, start, cycle, played, &Hold::default())?;
         rest.seed(seed);
         live.seed(seed);
+        Ok(Self::of(rest, live))
+    }
+    fn of(rest: Graph, mut live: Graph) -> Self {
         let joint = live.joint.as_mut().unwrap();
         let (back, ahead) = joint.reach();
         let room = (ahead - back) as usize / BLOCK + 4;
         let free = (0..room).map(|_| Parcel::new(joint.strands())).collect();
         joint.window = Window::new(room);
-        Ok(Self {
+        Self {
             rest,
             live,
             free,
             steps: None,
             cue: [[0.; 2]; BLOCK],
-        })
+        }
     }
     pub fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         loop {
@@ -106,17 +109,28 @@ fn compare(
         // The end is heard as well.
         _ => s.end().saturating_sub(5_000),
     };
-    let mut whole = Graph::new(s, start, cycle)?;
-    whole.seed(seed);
+    let mut graph = Graph::new(s, start, cycle)?;
+    graph.seed(seed);
+    let late = graph.lead();
+    // Voices are not to the bit what was stored of them, so steps of any length
+    // are held against whole blocks of the same.
+    let mut blocks_of = match short {
+        true => Some(Two::new(s, start, cycle, seed, played)?),
+        false => None,
+    };
     let mut two = Two::new(s, start, cycle, seed, played)?;
     if std::env::var_os("SPLIT_SEEDS").is_some() {
         println!("seed {seed}, tracks {played:?} of {}", s.tracks.len());
     }
     two.steps = short.then_some(seed);
     let (mut a, mut b) = ([[0.; 2]; BLOCK], [[0.; 2]; BLOCK]);
-    let sooner = two.live.lead() < whole.lead();
+    let sooner = two.live.lead() < late;
     for block in 0..blocks {
-        let (n, m) = (whole.block(&mut a)?, two.block(&mut b)?);
+        let n = match &mut blocks_of {
+            Some(whole) => whole.block(&mut a)?,
+            None => graph.block(&mut a)?,
+        };
+        let m = two.block(&mut b)?;
         assert_eq!(n, m, "seed {seed}, block {block}");
         let apart = (0..n).find(|i| a[*i].map(f32::to_bits) != b[*i].map(f32::to_bits));
         if let Some(i) = apart {
@@ -130,7 +144,8 @@ fn compare(
         }
         // What is cued opens within one step, however long that is.
         let open = if short && block == 0 { n } else { 0 };
-        for (i, (x, y)) in whole.cue[open..n].iter().zip(&two.cue[open..n]).enumerate() {
+        let cue = blocks_of.as_ref().map_or(&*graph.cue, |w| &w.cue);
+        for (i, (x, y)) in cue[open..n].iter().zip(&two.cue[open..n]).enumerate() {
             let far = (x[0] - y[0]).abs().max((x[1] - y[1]).abs());
             assert!(far < 1e-4, "seed {seed}, cue, block {block}, frame {i}");
         }
@@ -173,5 +188,92 @@ fn steps_of_any_length_give_the_same() -> Result<()> {
         let some = seed as usize % s.tracks.len();
         compare(&s, seed, &[some], (120, true))?;
     }
+    Ok(())
+}
+/// A song that is mixed as a whole up to a block and then by another graph, or
+/// by two of them while these tracks are played.
+fn changed(s: &Session, seed: u64, at: usize, played: Option<&[usize]>) -> Result<Vec<Frame>> {
+    let mut whole = Graph::new(s, 0, false)?;
+    whole.seed(seed);
+    let (mut buf, mut all) = ([[0.; 2]; BLOCK], vec![]);
+    for _ in 0..at {
+        let n = whole.block(&mut buf)?;
+        all.extend_from_slice(&buf[..n]);
+    }
+    let hold = Hold::of(&whole, &whole);
+    let played = match played {
+        None => {
+            let mut next = Graph::leading(s, 0, false, (hold.lead[1], 0))?;
+            let turning = next.marks.against(&whole.marks);
+            whole.finish(&mut next);
+            whole.veil(&turning, [1., 0.]);
+            let n = whole.block(&mut buf)?;
+            all.extend_from_slice(&buf[..n]);
+            next.succeed(&mut whole, true)?;
+            next.veil(&turning, [0., 1.]);
+            for _ in at + 1..200 {
+                let n = next.block(&mut buf)?;
+                all.extend_from_slice(&buf[..n]);
+            }
+            return Ok(all);
+        }
+        Some(played) => played,
+    };
+    let [rest, live] = Graph::parted(s, 0, false, played, &hold)?;
+    let mut parts = worker::Parts {
+        rest,
+        live: Box::new(live),
+        media: Arc::new(s.clone()),
+        played: played.to_vec(),
+        keys: None,
+    };
+    let turning = parts.close(&mut whole);
+    let n = whole.block(&mut buf)?;
+    all.extend_from_slice(&buf[..n]);
+    parts.open(&mut whole, &turning)?;
+    parts.live.veil(&turning, [0., 1.]);
+    let mut two = Two::of(parts.rest, *parts.live);
+    for _ in at + 1..200 {
+        let n = two.block(&mut buf)?;
+        all.extend_from_slice(&buf[..n]);
+    }
+    Ok(all)
+}
+/// How far two of them are apart at most.
+pub(super) fn far(a: &[Frame], b: &[Frame]) -> f32 {
+    let apart = |(a, b): (&Frame, &Frame)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+    a.iter().zip(b).map(apart).fold(0., f32::max)
+}
+#[test]
+fn two_parts_go_on_from_a_whole_as_another_whole_would() -> Result<()> {
+    let mut count = 0;
+    for seed in 1..=if cfg!(debug_assertions) { 2 } else { 60 } {
+        let s = song(seed)?;
+        let some = seed as usize % s.tracks.len();
+        let at = 30 + seed as usize % 7;
+        let mut plain = Graph::new(&s, 0, false)?;
+        plain.seed(seed);
+        let (mut own, mut buf) = (vec![], [[0.; 2]; BLOCK]);
+        for _ in 0..200 {
+            let n = plain.block(&mut buf)?;
+            own.extend_from_slice(&buf[..n]);
+        }
+        let a = changed(&s, seed, at, None)?;
+        // Some of what these songs hold begins anew in every graph that takes
+        // over, and says nothing about parts.
+        if far(&own, &a) > 1e-3 {
+            continue;
+        }
+        count += 1;
+        let b = changed(&s, seed, at, Some(&[some]))?;
+        assert_eq!(a.len(), b.len(), "seed {seed}");
+        // A track that goes over from its stored sound to voices begins them in
+        // the state that they would have by then, which is as good as the same
+        // but not to the bit, and fades from the one into the other.
+        let most = far(&a, &b);
+        assert!(most < 1e-3, "seed {seed}, track {some}, after {at} blocks: {most}");
+    }
+    println!("{count} songs go on without a trace");
+    assert!(cfg!(debug_assertions) || count > 10);
     Ok(())
 }

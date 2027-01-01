@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! How long it takes from a key to its first sound.
+use super::{
+    carry_tests::{Act, Player},
+    hand_tests::{put, written},
+    *,
+};
+use crate::{
+    audio::{
+        modular,
+        notes::curve_tests::{all, session, track},
+        plugins::{guest_tests, studio_tests as hosted},
+        sound::{Kind as Sound, Module},
+    },
+    session::{
+        notefx::{self, Chain, Device},
+        rig::{Kind, Rig},
+        Lane, Note, STEP,
+    },
+};
+
+/// Softer than this is not heard yet.
+const SOFT: f32 = 1e-6;
+
+/// Everything that a track can be played with, and a key that it has.
+fn players() -> Result<Vec<(String, Session, u8)>> {
+    let mut all_of_them = vec![];
+    for (name, key) in all() {
+        all_of_them.push((name.clone(), session(track(&name, Default::default())?), key));
+    }
+    let plain = || Ok::<_, anyhow::Error>(session(track("Polysynth", Default::default())?));
+    for preset in [0, 2, 9] {
+        let mut s = plain()?;
+        s.tracks[0].lane.modular = modular::Patch::preset(preset);
+        all_of_them.push((format!("Patch: {}", modular::PRESETS[preset]), s, 57));
+    }
+    for (name, p) in [
+        ("CLAP plug-in", hosted::studio("multi")),
+        ("CLAP plug-in with MIDI", hosted::studio("midi")),
+        ("VST3 plug-in", guest_tests::guest_vst3(1)),
+    ] {
+        let mut s = plain()?;
+        s.tracks[0].lane.plugin = Some(p);
+        s.settle_plugins();
+        all_of_them.push((name.into(), s, 60));
+    }
+    for kind in [Kind::Chain, Kind::Layers, Kind::Selector, Kind::Corners, Kind::Pads] {
+        let base = match kind {
+            Kind::Pads => session(track("Drum machine", Default::default())?),
+            _ => plain()?,
+        };
+        let mut s = base.clone();
+        let mut rig = Rig::new(kind);
+        rig.cells.clear();
+        let count = match kind {
+            Kind::Chain => 1,
+            Kind::Corners => 4,
+            _ => 2,
+        };
+        for other in ["Organ", "FM synth", "Organ", "FM synth"].into_iter().take(count) {
+            let mut sequence = track(other, Default::default())?.lane.sequence;
+            sequence.as_mut().unwrap().notes.clear();
+            rig.add(Lane {
+                sequence,
+                ..Lane::cell(other.into())
+            });
+            let i = rig.cells.len() - 1;
+            rig.cells[i].pad = (kind == Kind::Pads).then_some(i as u8);
+        }
+        anyhow::ensure!(rig.valid(), "{kind:?}");
+        s.tracks[0].lane.rig = Some(Box::new(rig));
+        all_of_them.push((format!("Container: {kind:?}"), s, 36));
+    }
+    for kind in [notefx::Kind::Chord, notefx::Kind::Transpose] {
+        let mut s = plain()?;
+        s.tracks[0].lane.sequence.as_mut().unwrap().fx = Chain(vec![Device::new(kind)]);
+        all_of_them.push((format!("Note effect: {}", kind.name()), s, 57));
+    }
+    for (name, late) in [
+        ("Ahead of a limiter that looks ahead", Module::new(Sound::TruePeak)),
+        ("Ahead of a plug-in that is late", Module::host(hosted::studio("late"))),
+    ] {
+        let mut s = plain()?;
+        s.tracks[0].lane.sound.modules = vec![late];
+        s.tracks[0].lane.sound.enabled = true;
+        s.settle_plugins();
+        all_of_them.push((name.into(), s, 57));
+    }
+    Ok(all_of_them)
+}
+fn first(all: &[Frame]) -> Option<usize> {
+    all.iter().position(|x| x[0].abs().max(x[1].abs()) > SOFT)
+}
+
+#[test]
+fn a_key_is_heard_one_block_later_whatever_plays_it() -> Result<()> {
+    let _setup = crate::audio::plugins::tests::setup();
+    let mut wrong = vec![];
+    for (name, mut s, key) in players()? {
+        // How long the instrument itself takes to be heard.
+        let at = s.tracks[0].sequence()?.frame_at(STEP, 0, s.rate) as usize;
+        let note = Note {
+            tick: STEP,
+            key,
+            len: 8 * STEP,
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        };
+        put(&mut s, vec![note])?;
+        let own = first(&written(&s, 400)?).with_context(|| format!("{name} is silent"))?;
+        let own = own - at;
+        put(&mut s, vec![])?;
+        // What the devices of the track say about themselves is heard.
+        let delay = s.tracks[0].lane.sound.latency_at(s.rate);
+        if name.starts_with("Ahead") {
+            assert!(delay > 0, "{name}");
+        }
+        for block in [64, 256, 1_024] {
+            let calls = 20_480 / block;
+            for playing in [false, true] {
+                let mut acts = vec![(calls / 2, Act::On(key))];
+                if playing {
+                    acts.insert(0, (1, Act::Start(0)));
+                }
+                let p = Player::new(&s, block)?.play(calls, &acts)?;
+                let heard = first(&p.heard);
+                // It came in the middle of the block before.
+                let struck = calls / 2 * block - block / 2;
+                let took = heard.map(|h| h as i64 - struck as i64 - own as i64);
+                if took != Some((block + delay) as i64) {
+                    wrong.push((name.clone(), block, playing, took, delay));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}

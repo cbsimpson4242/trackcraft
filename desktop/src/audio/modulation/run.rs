@@ -1374,6 +1374,29 @@ impl Engine {
             new.follow(old);
         }
     }
+    /// What was worked out up to frame `was` of the performance belongs ahead of
+    /// frame `now` from here on. Of what came before, the last values are kept.
+    pub fn move_on(&mut self, was: u64, now: u64) {
+        let by = |x: u64| (x + now).saturating_sub(was);
+        self.at = by(self.at);
+        self.next = self.next.map(by);
+        let (tide, step) = (&self.tide, TICK as i64);
+        let last = tide.last.load(Relaxed);
+        let tick = (last * step + now as i64 - was as i64).div_euclid(step);
+        for (i, x) in tide.moments[tide.place(last)].iter().enumerate() {
+            tide.moments[tide.place(tick)][i].store(x.load(Relaxed), Relaxed);
+        }
+        for i in 0..tide.width {
+            tide.put(tick, i, tide.get(last, i));
+        }
+        tide.first.store(tick, Relaxed);
+        tide.last.store(tick, Relaxed);
+        // Whoever looks further back finds these values, too.
+        tide.since.store(i64::MIN, Relaxed);
+        if self.plan.lanes > 0 {
+            tide.waves.begin(now as i64);
+        }
+    }
     fn glide(&mut self, at: usize, from: f32) {
         let to = self.cells.bases[at];
         let steps = self

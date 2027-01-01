@@ -61,9 +61,9 @@ const MORE: usize = 1024;
 const SAID: usize = 1 << 18;
 /// What a live part may need in the callback, and what each instrument in it
 /// needs on top: after a jump or a change the voices before sound on, while
-/// others begin.
+/// others begin. Each of the two takes about four million bytes.
 const OWN: usize = 1 << 24;
-const VOICES: usize = 1 << 22;
+const VOICES: usize = 10 << 20;
 /// Blocks of the mix whose loudness has not been measured.
 const LOUD: usize = BLOCK * 128;
 
@@ -77,6 +77,7 @@ pub(in crate::audio) fn join(
     (rate, counting): (u32, u64),
     keys: Consumer<Key>,
     turned: Option<Turning>,
+    fed: bool,
     open: impl FnOnce(&mut Graph, &Report),
 ) -> (Apart, Front) {
     let held = furnish(&mut live);
@@ -94,6 +95,7 @@ pub(in crate::audio) fn join(
     let (launched, launches) = RingBuffer::new(WORDS);
     let (loud, sounds) = RingBuffer::new(LOUD);
     let bond = Arc::new(Bond::default());
+    bond.parcels.store(count, Relaxed);
     let back = Back {
         full,
         empty: emptied,
@@ -149,7 +151,7 @@ pub(in crate::audio) fn join(
         (rate, counting),
         hands,
         turned,
-        true,
+        fed,
     );
     (apart, front)
 }
@@ -166,7 +168,7 @@ fn furnish(live: &mut Graph) -> usize {
 fn hands(s: &Session, played: &[usize]) -> Vec<(usize, Hand)> {
     let all = played.iter().filter_map(|i| {
         let t = s.tracks.get(*i)?;
-        Some((*i, Hand::of(t)))
+        Some((*i, Hand::of(super::board::number(s, *i), t)))
     });
     all.collect()
 }
@@ -274,10 +276,20 @@ pub(in crate::audio) struct Rest {
     pub ready: Option<mpsc::SyncSender<()>>,
     /// Other parts that take over with the next block.
     pub next: Option<(Graph, Arc<Session>, Turning)>,
+    /// The song stands still, and nothing of it is mixed.
+    pub idle: bool,
 }
 impl Rest {
     pub fn run(mut self) -> Result<()> {
         let report = Report::from(&self.events);
+        while self.idle && !self.apart.back.gone() && !self.board.halted.load(Relaxed) {
+            self.attend()?;
+            self.heed(&report)?;
+            if let Some(r) = self.ready.take() {
+                let _ = r.send(());
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
         while !self.apart.back.gone() && !self.board.halted.load(Relaxed) {
             self.attend()?;
             while let Ok(p) = self.apart.back.empty.pop() {
@@ -314,6 +326,8 @@ impl Rest {
                 let _ = self.apart.back.full.push(p);
             }
         }
+        // The song may have been stopped under the hands of somebody.
+        self.send(News::Now(Update::Rest));
         // What the callback still says is heard.
         self.attend()
     }
@@ -352,6 +366,7 @@ impl Rest {
         let more = held.saturating_sub(back.held);
         back.free.extend((0..more).map(|_| Parcel::new(strands)));
         back.held = held.max(back.held);
+        back.bond.parcels.fetch_add(more, Relaxed);
         self.graph.veil(&turning, [1., 0.]);
         for g in [&mut parts.rest, &mut parts.live] {
             g.watch(&self.watched);
@@ -364,7 +379,7 @@ impl Rest {
             hands: hands(&parts.media, &parts.played),
             turning: turning.clone(),
         };
-        self.send(News::At(self.graph.now, Due::Turn(Box::new(next))));
+        self.send(News::At(self.moment(), Due::Turn(Box::new(next))));
         self.next = Some((parts.rest, parts.media, turning));
     }
     fn change(&mut self, mut rest: Graph, media: Arc<Session>, turning: Turning) -> Result<()> {
@@ -373,8 +388,7 @@ impl Rest {
         rest.veil(&turning, [0., 1.]);
         let old = std::mem::replace(&mut self.graph, rest);
         self.media = media;
-        let now = self.graph.now;
-        self.send(News::At(now, Due::Take(Box::new(old))));
+        self.send(News::At(self.moment(), Due::Take(Box::new(old))));
         Ok(())
     }
     fn pass(&mut self, news: Update, split: &Split, report: &Report) {
@@ -386,7 +400,7 @@ impl Rest {
             Update::Look(all) => self.looked = all.clone(),
             _ => {}
         }
-        let now = self.graph.now;
+        let now = self.moment();
         match (news, to) {
             (Update::Taps(all), _) => {
                 let (rest, live) = share(all, split);
@@ -417,6 +431,11 @@ impl Rest {
             (news, To::One(Side::Live)) => self.send(News::Now(news)),
             (news, To::One(Side::Rest)) => self.graph.heed(news, report),
         }
+    }
+    /// The frame that this thread has come to. What it says while the song
+    /// stands is for the next block.
+    fn moment(&self) -> u64 {
+        if self.idle { 0 } else { self.graph.now }
     }
     fn send(&mut self, news: News) {
         let _ = self.apart.back.news.push(news);

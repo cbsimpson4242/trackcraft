@@ -141,6 +141,7 @@ pub mod wavetable;
 pub use deck::Launch;
 pub use handover::{Begin, BLEND};
 pub use hosted::Sent;
+pub use live::board::{number as track_number, Board, Ear};
 pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
 /// The tests hear the engine at the rate of files.
@@ -210,6 +211,8 @@ struct Source {
     next: Option<i64>,
     played: Option<u64>,
     lapped: bool,
+    /// The notes of a hand go on from this frame over a jump.
+    moved_on: Option<u64>,
     sections: Arc<[session::Section]>,
     /// Position in the graph's `groups`.
     group: usize,
@@ -400,6 +403,7 @@ impl Source {
             next: None,
             played: None,
             lapped: false,
+            moved_on: None,
             deck: deck::Deck::new(i, s, when.0, when.1, map.clone()),
             sections: map.clone(),
             group: 0,
@@ -421,7 +425,7 @@ impl Source {
             raw: None,
             away: false,
             scout: None,
-            given: Vec::with_capacity(BLOCK),
+            given: Vec::with_capacity(live::hands::room(BLOCK)),
             moved: Vec::with_capacity(if live::hands::Open::now() { live::hands::MOVES } else { 0 }),
             base: 0,
             prompt: false,
@@ -1387,6 +1391,8 @@ struct Speaker {
     cue: usize,
     /// Tells hardware returns where silence took the place of the queue.
     holes: Vec<io::rig::Holes>,
+    /// Frames of it that are late when it begins.
+    late: usize,
     /// It has to begin at some moment, and others may follow it.
     gate: Option<handover::Gate>,
     relay: Option<Box<handover::Relay>>,
@@ -1410,6 +1416,7 @@ impl Speaker {
             drained: false,
             cue: 0,
             holes: vec![],
+            late: 0,
             gate: None,
             relay: None,
             counter: Default::default(),
@@ -1525,6 +1532,9 @@ impl Speaker {
             self.drained = true;
             return false;
         }
+        if self.front.as_ref().is_some_and(|f| f.ended()) {
+            stats.finished.store(true, Relaxed);
+        }
         // Everything after a gap is heard so much later.
         stats.moved(sat + frames as u64);
         if dry {
@@ -1591,6 +1601,8 @@ enum Update {
     Replace(Box<Graph>, Box<Session>, Option<rest::Turning>),
     /// The same in two parts, of which one is played live.
     Parts(Box<live::worker::Parts>),
+    /// The song stops, and what is played live sounds on.
+    Rest,
     Live(performance::Command),
     Patch(usize, Way, patching::Change),
     Strip(usize, Controls),
@@ -1665,9 +1677,9 @@ pub struct Playback {
     hand: Option<handover::Hand>,
     origin: Option<Arc<Stats>>,
     /// Where notes by hand go in, while tracks are played live.
-    keys: std::cell::RefCell<Option<live::front::Keys>>,
+    keys: live::board::Line,
     /// Those tracks, and what other graphs have to keep of these.
-    live: std::cell::RefCell<Vec<usize>>,
+    live: std::cell::RefCell<Vec<u16>>,
     hold: std::cell::RefCell<live::change::Hold>,
 }
 impl Playback {
@@ -1738,6 +1750,7 @@ impl Playback {
         roll: takes::Roll,
         mut desk: io::desk::Desk,
     ) -> Result<(Self, Speaker)> {
+        let stand = roll.stand;
         let first = if cycle && start >= s.cycle_range().1 {
             s.cycle_range().0
         } else {
@@ -1755,9 +1768,10 @@ impl Playback {
             begin,
             among,
             live: played,
+            tenant: shared_by,
             ..
         } = roll;
-        let tenant = plugins::live::fresh();
+        let tenant = shared_by.unwrap_or_else(plugins::live::fresh);
         let on_stage = plugins::live::Stage::enter(tenant);
         // Whatever takes longer joins in when it is ready.
         let _loaded = hosted::load(&s.awake());
@@ -1833,30 +1847,28 @@ impl Playback {
             },
         };
         let room = tail.block();
-        let hold = live::change::Hold::of(front.iter().chain([&graph]));
+        let hold = live::change::Hold::of(&graph, front.as_ref().unwrap_or(&graph));
         let live_now = front.as_ref().map(|g| g.held(s));
         let hold = live::change::Hold {
             live: live_now.unwrap_or_default(),
             ..hold
         };
         let (struck, keys) = RingBuffer::new(live::front::KEYS);
-        let mut struck = Some(live::front::Keys(struck));
+        let line = live::board::Line::default();
         let (mut fronts, arriving) = RingBuffer::new(1);
         let (apart, mut front) = match front {
             Some(graph) => {
+                line.set(live::front::Keys(struck));
                 let open = |g: &mut Graph, tx: &live::report::Report| match among.zip(opening) {
                     Some((rows, (_, slot))) => g.open_among(rows, slot, tx),
                     None => g.open_with(opening, tx),
                 };
                 let media = (Arc::new(s.clone()), &played[..]);
                 let (apart, front) =
-                    live::worker::join(graph, media, tail, (rate, whole), keys, None, open);
+                    live::worker::join(graph, media, tail, (rate, whole), keys, None, !stand, open);
                 (Ok(apart), Some(front))
             }
-            None => {
-                struck = None;
-                (Err(tail), None)
-            }
+            None => (Err(tail), None),
         };
         // The name is what the check of the system looks for.
         let named = thread::Builder::new().name("playback".into());
@@ -1879,6 +1891,7 @@ impl Playback {
                         watched: vec![],
                         looked: vec![],
                         shown,
+                        idle: stand,
                     };
                     return rest.run();
                 }
@@ -1926,6 +1939,7 @@ impl Playback {
                         (rate, counting),
                         keys,
                         Some(turning),
+                        true,
                         |_, _| {},
                     );
                     let _ = fronts.push(Box::new(front));
@@ -1944,6 +1958,7 @@ impl Playback {
                         watched,
                         looked,
                         shown,
+                        idle: false,
                     };
                     return rest.run();
                 }
@@ -2111,13 +2126,17 @@ impl Playback {
             tenant,
             hand: None,
             origin: None,
-            keys: struck.into(),
+            keys: line,
             hold: hold.into(),
-            live: played.into(),
+            live: live::board::numbers(s, &played).into(),
         };
         let until = std::time::Instant::now() + Duration::from_secs(3);
         let mut ready = primed.recv_timeout(Duration::from_secs(3)).is_ok();
-        if let Some(front) = front.as_mut().filter(|_| ready) {
+        if let Some(front) = front.as_mut().filter(|_| shared_by.is_some()) {
+            // Its plug-ins are still played by the one before.
+            front.wait();
+        }
+        if let Some(front) = front.as_mut().filter(|_| ready && shared_by.is_none()) {
             // The live part catches up with what is late in it.
             while !front.warm() && ready {
                 ready = std::time::Instant::now() < until;
@@ -2140,7 +2159,13 @@ impl Playback {
     }
     /// Replace a prepared render graph on the next block without reopening the device.
     pub fn replace_graph(&self, s: &Session, cycle: bool) -> Result<bool> {
-        self.replace_live(s, cycle, &self.live.borrow())
+        self.replace_live(s, cycle, &self.played(s))
+    }
+    /// Which tracks of this project are played live here.
+    pub fn played(&self, s: &Session) -> Vec<usize> {
+        let (all, live) = (0..s.tracks.len(), self.live.borrow());
+        let mine = |i: &usize| live.contains(&live::board::number(s, *i));
+        all.filter(mine).collect()
     }
     /// The same while these tracks are played live. What was live before stays
     /// so until the song is started again.
@@ -2160,7 +2185,7 @@ impl Playback {
         let bay = self.desk.enter();
         // Both ways are made from the copy at the rate of the engine.
         let own = s.at_rate(s.rate);
-        let apart = self.keys.borrow().is_some() || !played.is_empty() && !self.desk.bound();
+        let apart = self.keys.open() || !played.is_empty() && !self.desk.bound();
         let (next, parts) = match apart {
             true => {
                 let (rest, live) = self.parts(&own, cycle, played)?;
@@ -2168,7 +2193,7 @@ impl Playback {
             }
             false => {
                 let next = Graph::leading(&own, 0, cycle, (self.lead.get(), 0))?;
-                *self.hold.borrow_mut() = live::change::Hold::of([&next]);
+                *self.hold.borrow_mut() = live::change::Hold::of(&next, &next);
                 (next, None)
             }
         };
@@ -2329,15 +2354,20 @@ impl Playback {
             self.stats.underruns.load(Relaxed),
         )
     }
-    pub fn stop(&mut self) -> Result<()> {
-        self.stream.take();
-        self.plug.take();
+    /// The song stops here. What is played live sounds on, until another
+    /// playback takes over from this one.
+    pub fn rest(&mut self) -> Result<()> {
         self.board.halted.store(true, Relaxed);
         if let Some(w) = self.worker.take() {
             w.join().map_err(|_| anyhow!("Playback worker failed"))??;
         }
         ensure!(!self.broken(), "Audio output interrupted");
         Ok(())
+    }
+    pub fn stop(&mut self) -> Result<()> {
+        self.stream.take();
+        self.plug.take();
+        self.rest()
     }
 }
 impl Drop for Playback {

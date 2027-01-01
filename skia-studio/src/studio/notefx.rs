@@ -900,14 +900,7 @@ impl Studio {
     /// Tell the effects of live keys the chord on another track, and where the
     /// song is.
     pub(super) fn fx_board(&mut self) {
-        let Some(cue) = self
-            .play
-            .as_ref()
-            .map(|p| &p.cue)
-            .or(self.midi.idle_cue.as_ref())
-        else {
-            return;
-        };
+        let Some(cue) = self.cue() else { return };
         let board = cue.board.clone();
         let s = &self.now.session;
         let track = s.tracks.get(self.now.track);

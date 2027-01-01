@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the rest hands to the live part, a block at a time. Parcels go round:
 //! whoever has read one gives it back to be filled again.
-use crate::audio::routing::seam::{Seam, WIDE};
+use crate::audio::{
+    routing::seam::{Seam, WIDE},
+    BLOCK,
+};
 use std::{collections::VecDeque, sync::Arc};
 
 /// One block of every strand.
@@ -32,16 +35,32 @@ impl Parcel {
 #[derive(Default)]
 pub(in crate::audio) struct Window {
     all: VecDeque<Box<Parcel>>,
+    /// From this frame of the performance on the rest fades away.
+    pub rests: Option<u64>,
+    /// From this one on it comes in.
+    pub rises: Option<u64>,
 }
 impl Window {
     /// Go on with what another one holds.
     pub fn take(&mut self, old: &mut Self) {
         self.all.extend(old.all.drain(..));
     }
+    /// How loud the rest is at a frame of the performance.
+    #[inline]
+    pub fn level(&self, at: u64) -> f32 {
+        let way = |from: u64| at.saturating_sub(from).min(BLOCK as u64) as f32 / BLOCK as f32;
+        self.rises.map_or(1., way) * (1. - self.rests.map_or(0., way))
+    }
+    /// Nothing of the rest is heard any more.
+    pub fn silent(&self, at: u64) -> bool {
+        self.rests.is_some_and(|r| at >= r + BLOCK as u64)
+    }
     /// With room for this many without asking for more.
     pub fn new(room: usize) -> Self {
         Self {
             all: VecDeque::with_capacity(room),
+            rests: None,
+            rises: None,
         }
     }
     pub fn push(&mut self, p: Box<Parcel>) {

@@ -1509,6 +1509,12 @@ impl Router {
         }
     }
 
+    /// What goes on in the modulators is counted for another performance.
+    pub(super) fn move_on(&mut self, anew: super::live::carry::Anew) {
+        for m in self.nodes.iter_mut().filter_map(|n| n.modulation.as_mut()) {
+            m.move_on(anew.was, anew.now);
+        }
+    }
     /// Work out which outputs and sends are heard while anything is soloed.
     fn solo(&mut self) {
         let any = self.nodes.iter().any(|n| n.controls.solo);

@@ -447,8 +447,8 @@ impl Studio {
     /// Have an output ready for the notes.
     pub(super) fn piano_ready(&mut self) {
         // Tests must not open a sound card.
-        let shut = cfg!(test) || self.playing.mute;
-        if shut || self.play.is_some() || self.midi.idle_cue.is_some() {
+        let shut = cfg!(test) && self.live.desk.is_none() || self.playing.mute;
+        if shut || self.hand_answers() || self.cue().is_some() {
             return;
         }
         match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
@@ -461,7 +461,7 @@ impl Studio {
     }
     /// The monitor belongs to notes played here while there are any.
     pub(super) fn piano_tick(&mut self) {
-        if (self.playing.on || self.playing.panel) && self.midi.idle_cue.is_some() {
+        if (self.playing.on || self.playing.panel) && self.cue().is_some() {
             // An output that is in use is not closed for being idle.
             self.midi.listened();
         }

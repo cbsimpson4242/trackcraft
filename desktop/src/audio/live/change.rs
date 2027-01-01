@@ -32,28 +32,33 @@ use std::sync::Arc;
 /// What the next graphs of a playback have to keep of those before.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::audio) struct Hold {
-    /// Frames that the mix is behind the cursor at least, and how many more.
-    pub lead: usize,
-    /// How late each bus takes its input at least, by its number.
-    pub buses: Vec<(u16, usize)>,
+    /// Frames that the rest and the live part are behind the cursor at least.
+    /// The rest may have to go further ahead for what it hands over, which
+    /// makes nothing later that is played live.
+    pub lead: [usize; 2],
+    /// How late each bus takes its input at least, by its number. The rest may
+    /// have what it gives to a live bus at another moment than that one takes
+    /// it, and sticks to that.
+    pub buses: [Vec<(u16, usize)>; 2],
     /// What is live already: tracks by their place, and buses.
     pub live: (Vec<usize>, Vec<u16>),
 }
 impl Hold {
-    /// As these graphs have it.
-    pub fn of<'a>(graphs: impl IntoIterator<Item = &'a Graph>) -> Self {
-        let mut all = Self::default();
-        for g in graphs {
-            all.lead = all.lead.max(g.lead());
-            let Some(router) = &g.router else { continue };
-            for (id, late) in router.inputs() {
-                match all.buses.iter_mut().find(|b| b.0 == id) {
-                    Some(b) => b.1 = b.1.max(late),
-                    None => all.buses.push((id, late)),
-                }
-            }
+    /// As the rest and the live part have it, which may be one graph.
+    pub fn of(rest: &Graph, live: &Graph) -> Self {
+        let (a, b) = (rest.router.as_ref(), live.router.as_ref());
+        let own = a.map_or(vec![], |r| r.inputs().collect());
+        // A bus that gets live goes on as it was in the rest.
+        let other = |(id, late)| match b {
+            Some(r) if r.gone(id) => own.iter().find(|x| x.0 == id).copied(),
+            _ => Some((id, late)),
+        };
+        let other = b.map_or(vec![], |r| r.inputs().filter_map(other).collect());
+        Self {
+            lead: [rest.lead(), live.lead()],
+            buses: [own, other],
+            ..Self::default()
         }
-        all
     }
 }
 impl Split {
@@ -83,7 +88,7 @@ impl Playback {
         let [rest, live] = Graph::parted(s, 0, cycle, played, &self.hold.borrow())?;
         *self.hold.borrow_mut() = Hold {
             live: live.held(s),
-            ..Hold::of([&rest, &live])
+            ..Hold::of(&rest, &live)
         };
         Ok((rest, live))
     }
@@ -94,13 +99,13 @@ impl Playback {
         [rest, live]: [Graph; 2],
         played: &[usize],
     ) -> Update {
-        let mut keys = self.keys.borrow_mut();
-        let first = keys.is_none().then(|| RingBuffer::new(super::front::KEYS));
-        let struck = first.map(|(to, from)| {
-            *keys = Some(super::front::Keys(to));
+        let first = !self.keys.open();
+        let struck = first.then(|| {
+            let (to, from) = RingBuffer::new(super::front::KEYS);
+            self.keys.set(super::front::Keys(to));
             from
         });
-        *self.live.borrow_mut() = played.to_vec();
+        *self.live.borrow_mut() = super::board::numbers(s, played);
         Update::Parts(Box::new(super::worker::Parts {
             rest,
             live: Box::new(live),
@@ -142,6 +147,18 @@ impl Graph {
             }
         }
         Ok(true)
+    }
+    /// Notes of a hand are held somewhere.
+    pub(in crate::audio) fn held_by_hand(&self) -> bool {
+        self.sources.iter().any(|s| s.notes.as_ref().is_some_and(Notes::holds))
+    }
+    /// Wheels stand where they stood in another graph.
+    pub(in crate::audio) fn take_wheels(&mut self, old: &mut Graph) {
+        for (new, old) in self.sources.iter_mut().zip(&old.sources) {
+            if let Some((new, old)) = new.notes.as_mut().zip(old.notes.as_ref()) {
+                new.take_wheels(old);
+            }
+        }
     }
     /// Launches are told here from now on.
     pub(in crate::audio) fn tell_to(&mut self, report: &Report) {
@@ -281,7 +298,7 @@ impl Source {
     }
     /// Where a hand plays here and did so before, its notes sound on, and
     /// nothing begins anew.
-    pub(in crate::audio) fn keep_hand(&mut self, old: &mut Self) {
+    pub(in crate::audio) fn keep_hand(&mut self, old: &mut Self, anew: Option<super::carry::Anew>) {
         let played = |s: &Self| s.notes.as_ref().is_some_and(Notes::by_hand);
         if !played(self) || !played(old) || self.ahead() != old.ahead() {
             return;
@@ -300,7 +317,16 @@ impl Source {
         }
         self.given.append(&mut old.given);
         self.moved.append(&mut old.moved);
-        (self.next, self.played, self.lapped) = (old.next, old.played, old.lapped);
+        if let Some(anew) = anew {
+            let notes = self.given.iter_mut().map(|t| &mut t.frame);
+            let moves = self.moved.iter_mut().map(|m| &mut m.frame);
+            notes.chain(moves).for_each(|at| *at = anew.at(*at));
+            self.notes.iter_mut().for_each(Notes::carry);
+            // The next frame is a jump, over which it all sounds on.
+            (self.next, self.played) = (None, old.played);
+        } else {
+            (self.next, self.played, self.lapped) = (old.next, old.played, old.lapped);
+        }
         // What its automation follows is known here as well.
         self.told = None;
     }

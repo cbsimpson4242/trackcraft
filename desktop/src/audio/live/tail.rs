@@ -70,6 +70,16 @@ impl Tail {
         self.heard.count(graph, buf);
         self.strands.gather(graph, true, &self.heard, buf.len());
     }
+    /// The same over what is played in the meantime, which is in `own`.
+    pub fn lead_in(&mut self, graph: &mut Graph, own: &[Frame], buf: &mut [Frame]) {
+        for (x, y) in buf.iter_mut().zip(own) {
+            *x = [x[0] + y[0], x[1] + y[1]];
+        }
+        self.ears.strips(graph, buf.len());
+        self.ears.levels.strips(&graph.mixer, graph.router.as_ref(), buf.len());
+        self.heard.count(graph, buf);
+        self.strands.gather(graph, true, &self.heard, buf.len());
+    }
     /// A part of the mix, which comes out of here as it is heard.
     pub fn hear(&mut self, graph: &mut Graph, buf: &mut [Frame]) {
         let (made, n) = (self.ears.made, buf.len());

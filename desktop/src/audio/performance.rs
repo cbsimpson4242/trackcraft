@@ -940,7 +940,7 @@ pub fn automation(points: &[(u64, f32)], frame: u64, stepped: bool) -> f32 {
 
 impl Source {
     /// The same for the decks of every chain inside.
-    fn follow_decks(&mut self, f: &mut dyn FnMut(&mut deck::Deck)) {
+    pub(super) fn follow_decks(&mut self, f: &mut dyn FnMut(&mut deck::Deck)) {
         for c in self.inner() {
             c.source.all(&mut |s| f(&mut s.deck));
         }
@@ -1006,8 +1006,10 @@ impl Source {
         if delay > 0 && !hosted {
             return self.read_on(span, delay as u64, dst);
         }
+        let was = self.played;
         let jump = self.jumps(&span);
-        if jump {
+        let soft = jump && self.softly(was);
+        if jump && !soft {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
             let mut at = span.start;
             let mut scratch = [0f32; BLOCK * 2];
@@ -1024,7 +1026,7 @@ impl Source {
         self.process(
             span.start + delay..span.end + delay,
             dst,
-            jump && delay == 0,
+            jump && delay == 0 && !soft,
         )
     }
     /// As `read` for sound devices with a latency. They hear the timeline just
@@ -1066,12 +1068,26 @@ impl Source {
             rest = tail;
             self.deck.shift = from - at;
             let span = at as i64..(at + n) as i64;
+            let was = self.played;
             let jump = self.jumps(&span);
-            self.process(span, part, jump)?;
+            let soft = jump && self.softly(was);
+            self.process(span, part, jump && !soft)?;
             from += n;
         }
         self.deck.shift = shift;
         Ok(())
+    }
+    /// Whether what a hand holds sounds on over a jump, which then is none for
+    /// whatever plays it. The frames before the jump ended at `was`.
+    fn softly(&mut self, was: Option<u64>) -> bool {
+        let holds = self.notes.as_ref().is_some_and(notes::Notes::holds);
+        let (Some(was), true) = (was, holds) else {
+            return false;
+        };
+        // What counts the frames of the song is still told that they changed.
+        self.lapped = true;
+        self.moved_on = Some(was);
+        true
     }
     /// Whether these frames do not follow the last ones. A launched clip runs
     /// on when the arrangement below it loops.
@@ -1109,6 +1125,9 @@ impl Source {
             }
             if let Some(notes) = &mut self.notes {
                 notes.shift = self.deck.shift;
+                if let Some(was) = self.moved_on.take() {
+                    notes.move_on(was, at as u64 + self.deck.shift);
+                }
                 notes.begin(at as u64 + self.deck.shift, jump && at == span.start);
                 if jump && at == span.start {
                     let taps = self.external.iter_mut().chain(&mut self.outboard);

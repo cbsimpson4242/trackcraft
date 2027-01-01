@@ -358,6 +358,18 @@ impl BlockMixer {
             new.open = old.open;
         }
     }
+    /// What the inserts and the room of a track still hold sounds on in this
+    /// one, where both have them.
+    pub fn follow_sound(&mut self, track: usize, old: &mut Self) {
+        let strips = self.strips.get_mut(track).zip(old.strips.get_mut(track));
+        let Some((new, old)) = strips else { return };
+        new.has_history |= old.has_history;
+        if let (Some(new), Some(old)) = (&mut new.room, &mut old.room) {
+            std::mem::swap(new, old);
+        }
+        let pairs = new.effects.iter_mut().zip(&mut old.effects);
+        pairs.for_each(|(new, old)| new.follow(old));
+    }
     /// Take the next block of a track from one gain to another.
     pub fn veil(&mut self, track: usize, from: f32, to: f32) {
         if let Some(strip) = self.strips.get_mut(track) {

@@ -19,7 +19,6 @@ use std::{
     fs::File,
     io::Result,
     os::unix::fs::FileExt,
-    ptr::null_mut,
     sync::{
         atomic::{AtomicU64, Ordering::Relaxed},
         Arc,

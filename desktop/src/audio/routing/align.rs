@@ -429,6 +429,10 @@ impl Ahead {
     }
 }
 impl Ahead {
+    /// They have been run by somebody else.
+    pub fn filled(&mut self) {
+        self.blocks.iter_mut().for_each(|b| *b = Some(BLOCK));
+    }
     /// Not all of the blocks that the mix is behind have been run.
     pub fn empty(&self) -> bool {
         self.blocks.iter().any(|b| b.is_none())

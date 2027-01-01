@@ -45,6 +45,7 @@ impl Graph {
             | Update::Mix(_)
             | Update::Crew(_)
             | Update::Parts(_)
+            | Update::Rest
             | Update::Replace(..) => {}
         }
     }
@@ -87,7 +88,7 @@ impl Split {
                 None => self.side(s.number()),
             },
             // The last of the mix is made in the live part.
-            Update::Click(_) | Update::Beat(_) | Update::Dress(_) | Update::Mix(_) => {
+            Update::Click(_) | Update::Beat(_) | Update::Dress(_) | Update::Mix(_) | Update::Rest => {
                 To::One(Side::Live)
             }
             Update::Crew(_) => To::One(Side::Rest),
@@ -134,6 +135,7 @@ impl Update {
             Self::Desk(rests) => Self::Desk(rests.clone()),
             Self::Trims(rests) => Self::Trims(rests.clone()),
             Self::Midi(track, message) => Self::Midi(*track, *message),
+            Self::Rest => Self::Rest,
             Self::Taps(_)
             | Self::Mix(_)
             | Self::Crew(_)

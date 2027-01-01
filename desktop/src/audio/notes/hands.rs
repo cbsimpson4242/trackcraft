@@ -17,8 +17,8 @@ impl Live {
         self.wheels = Some(Box::new([[0; 3]; session::CHANNELS]));
     }
     /// Count what is held. True if a note is one of those that were held when
-    /// the performance began anew. `frame` is on the clock of the passes.
-    pub(super) fn leave_hold(&mut self, t: &Told, frame: u64) -> bool {
+    /// the performance began anew.
+    pub(super) fn leave_hold(&mut self, t: &Told) -> bool {
         if self.wheels.is_none() {
             return false;
         }
@@ -33,13 +33,10 @@ impl Live {
             return false;
         };
         self.left.swap_remove(i);
-        if self.left.is_empty() {
-            self.leave(frame + 1);
-        }
         true
     }
     /// What was held before gets nothing more from this frame on.
-    fn leave(&mut self, at: u64) {
+    pub(super) fn leave(&mut self, at: u64) {
         let late = self.late();
         let read = looking(&self.dials, (self.epoch, late));
         let look = (!self.dials.is_empty()).then_some(&read as Look);
@@ -72,7 +69,7 @@ impl Live {
         for s in &mut self.stages {
             s.host.move_to(epoch);
         }
-        (self.jumped, self.turned) = (true, None);
+        (self.jumped, self.turned, self.carried) = (true, None, false);
     }
     /// Pass on what the hand did in a block whose notes are known.
     pub(super) fn follow_hand(

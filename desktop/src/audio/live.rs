@@ -31,9 +31,32 @@
 //! ways that meet again on the live side are lined up with each other as
 //! always.
 //!
+//! Each part keeps every delay that it had for as long as the song goes on. A
+//! rest that has to go further ahead makes nothing later in the live part.
+//!
+//! **When a key sounds.** A key is heard one block of the device after the
+//! moment at which it came, whatever moment within a block that was, so that
+//! the rhythm is that of the fingers and not that of the callback. Then comes
+//! what the track has of a latency of its own.
+//!
+//! **Start and stop.** While the song stands, there is a live part of its own,
+//! with no rest. `carry` says how one takes the place of the other under the
+//! hands of whoever plays. While nobody plays, there is none at all, and the
+//! song is mixed in one as it ever was.
+//!
+//! **The way in.** All keys go over one `board`, which knows who listens to
+//! what and who has which key. The threads that read ports hand theirs to it
+//! by themselves and do not wait for the windows.
+//!
 //! **Cost.** Everything in the live part has to be done within one callback. A
 //! project whose tracks all go through one bus leaves the tracks to the rest,
-//! and has that bus and the master here.
+//! and has that bus and the master here. What the callback needs of memory is
+//! put aside beforehand (`memory`), files are read by others (`pages`), and
+//! only plug-ins in programs of their own are waited for.
+//!
+//! **Limits.** With hardware on a project (inputs and outputs of devices and
+//! patches), which runs in step with the mix far ahead, nothing is played live
+//! in this way.
 use super::{
     automation::Owner,
     hosted,
@@ -53,6 +76,8 @@ use change::Hold;
 use parcel::{Parcel, Window};
 use std::sync::Arc;
 
+pub mod board;
+pub(super) mod carry;
 pub(super) mod change;
 pub(super) mod front;
 pub(super) mod hands;
@@ -66,7 +91,11 @@ pub(super) mod worker;
 #[cfg(test)]
 mod front_tests;
 #[cfg(test)]
+mod carry_tests;
+#[cfg(test)]
 mod hand_tests;
+#[cfg(test)]
+mod reach_tests;
 #[cfg(test)]
 mod split_tests;
 
@@ -299,7 +328,7 @@ impl Part {
             heard: split.heard(s),
             late: split.late(s, side),
             links: links.clone(),
-            floor: hold.buses.clone(),
+            floor: hold.buses[side as usize].clone(),
         }))
     }
     /// Whether notes come to this track from a hand, here.
@@ -335,6 +364,11 @@ pub(super) struct Joint {
     pub delay: u64,
     /// Where the song would end for what is in this part.
     end: u64,
+    /// What was still there of the rest before this performance began, and how
+    /// many frames that one is ahead of it. It fades away under this one.
+    ghost: Option<(Window, i64)>,
+    /// The song is over or stands still, and what is played goes on.
+    pub endless: bool,
 }
 impl Joint {
     /// Before the units of a block.
@@ -353,6 +387,12 @@ impl Joint {
             }
             let seams = (&self.seam, self.before.as_deref());
             router.take_in(ways, seams, &self.window, (at, self.beat.at), cue);
+            if let Some((ghost, ahead)) = &self.ghost {
+                let at = (at as i64 + ahead) as u64;
+                if !ghost.silent(at) {
+                    router.haunt(ways, &self.seam, ghost, (at, self.beat.at), cue);
+                }
+            }
         }
     }
     /// After them.
@@ -375,6 +415,7 @@ impl Joint {
     pub fn agree(&mut self, at: u64, end: u64, busy: bool) -> (u64, bool) {
         self.end = end;
         match self.side {
+            _ if self.endless => (MAX_FRAMES, true),
             Side::Rest => (MAX_FRAMES, true),
             Side::Live => {
                 let other = self.window.song(at);
@@ -386,6 +427,17 @@ impl Joint {
     pub fn follow(&mut self, old: &mut Self) {
         self.window.take(&mut old.window);
         self.turned = Some(old.seam.clone());
+    }
+    /// The same where a performance begins at `now` in which the one before is
+    /// at `was`. The rest of that one fades away, and the new one comes in.
+    pub fn haunt(&mut self, old: &mut Self, (was, now): (u64, u64)) {
+        if old.window.silent(was) || old.window.end().is_none() {
+            return;
+        }
+        let mut ghost = std::mem::take(&mut old.window);
+        ghost.rests = ghost.rests.or(Some(was));
+        self.ghost = Some((ghost, was as i64 - now as i64));
+        self.window.rises = Some(now);
     }
     pub fn strands(&self) -> usize {
         self.seam.len()
@@ -407,7 +459,7 @@ impl Graph {
         hosted::neighbours(s);
         let parts = Part::both(&s.awake(), played, hold)?;
         let [mut rest, mut live] = {
-            let cut = |k: usize| Self::cut(s, start, cycle, (hold.lead, 0), Some(&parts[k]));
+            let cut = |k: usize| Self::cut(s, start, cycle, (hold.lead[k], 0), Some(&parts[k]));
             [cut(0)?, cut(1)?]
         };
         let seam = {

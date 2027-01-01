@@ -791,6 +791,11 @@ pub struct Roll {
     /// Tracks that are played live, which are made in the callback of the
     /// device with everything behind them.
     pub live: Vec<usize>,
+    /// The song stands still, see `Session::still`, and only what is played
+    /// live is heard.
+    pub stand: bool,
+    /// The playback before it, whose plug-ins go on in this one.
+    pub tenant: Option<u64>,
 }
 
 #[cfg(test)]
