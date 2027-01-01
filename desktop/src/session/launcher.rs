@@ -18,7 +18,6 @@ use std::{
     borrow::Cow,
 };
 
-#[allow(dead_code)] // Classic shows no rounds.
 pub mod road;
 pub mod rounds;
 pub mod sweeps;
