@@ -51,6 +51,11 @@ impl Bar {
     pub fn again(kept: &Kept) -> Self {
         let mut kept = kept.clone();
         let mut seen = std::collections::BTreeSet::new();
+        for id in &mut kept.list {
+            if let Some(now) = older::now(id) {
+                *id = now.into();
+            }
+        }
         kept.list.retain(|id| seen.insert(id.clone()));
         kept.list.truncate(MOST);
         Self {

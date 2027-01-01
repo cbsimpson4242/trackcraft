@@ -199,7 +199,7 @@ impl Studio {
             return from;
         }
         let panel = !self.arrange.focus;
-        let slots = matches!(self.tab, Tab::Tools(4 | 9)) && panel;
+        let slots = self.tab == Tab::Tools(9) && panel;
         let filled = |t: &Track| t.lane.slot(self.live.slot).is_some();
         let here = self.now.session.tracks.get(self.now.track);
         let whole = self.live.head && self.live.bus.is_none();
@@ -369,23 +369,6 @@ impl Studio {
         };
         let source = set.source;
         self.bounce_start(order, way, source, name, Then::Done)
-    }
-    /// The slot with the focus, whatever the page says about the source.
-    pub(super) fn bounce_slot(&mut self, way: Way) -> Result<()> {
-        if self.stretch_first(move |a| a.bounce_slot(way))? {
-            return Ok(());
-        }
-        self.bounce_ready()?;
-        let (i, j) = (self.now.track, self.live.slot);
-        let set = self.bouncer();
-        let order = Order {
-            what: What::Slots(vec![(i, j)]),
-            point: set.point,
-            tail: set.tail,
-            returns: false,
-        };
-        let source = set.source;
-        self.bounce_start(order, way, source, format!("slot {}", j + 1), Then::Done)
     }
     /// The whole selected track with all it goes through, whatever the page
     /// says, as this key has always done.

@@ -327,6 +327,7 @@ impl Set {
         let mut places: Vec<(usize, Chord, usize)> = vec![];
         let mut empty: Vec<usize> = vec![];
         let mut unknown: Vec<&str> = vec![];
+        let mut gone: BTreeMap<String, Vec<Chord>> = BTreeMap::new();
         for (n, line) in lines {
             let (n, line) = (n + 1, line.trim());
             if line.is_empty() || line.starts_with('#') {
@@ -347,6 +348,14 @@ impl Set {
             let (id, key) = (id.trim(), key.trim());
             let fine = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-.".contains(c);
             ensure!(!id.is_empty() && id.chars().all(fine), "{}", told());
+            if older::now(id).is_some() {
+                let keys = gone.entry(id.into()).or_default();
+                if !key.is_empty() {
+                    let chord = Chord::parse(key);
+                    keys.push(chord.with_context(|| format!("Line {n}: no such key"))?);
+                }
+                continue;
+            }
             let Some(i) = registry().find(id) else {
                 if !unknown.contains(&id) {
                     unknown.push(id);
@@ -376,7 +385,7 @@ impl Set {
         }
         ensure!(program, "The file does not say which version it is from");
         ensure!(
-            unknown.is_empty() || !own.is_empty(),
+            unknown.is_empty() || !own.is_empty() || !gone.is_empty(),
             "This version knows none of the actions in this file"
         );
         // The keys as they would be in force, with those of the program that the
@@ -403,6 +412,7 @@ impl Set {
                 );
             }
         }
+        older::give(&mut own, gone);
         let stem: String = stem.chars().filter(|c| !c.is_control()).take(LONGEST).collect();
         let stem = name(&stem).unwrap_or("Shortcuts").to_string();
         Ok(Self {

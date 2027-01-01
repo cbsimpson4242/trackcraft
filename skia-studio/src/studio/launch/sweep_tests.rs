@@ -504,7 +504,8 @@ fn points_of_a_slot_have_random_ranges_as_those_of_a_lane() -> Result<()> {
     let mut r = Rig::new(a)?;
     r.app.grid_focus(0, 1);
     r.key(Key::Enter(false))?;
-    r.run(2 * BEAT)?;
+    // At the end of its curve, where nothing is drawn, all throws are alike.
+    r.run(BEAT)?;
     let points = r.app.now.session.sweep(row, 1).unwrap().curves[0].points.clone();
     let first = |r: &Rig| covered(r, row, &Param::Volume).unwrap();
     let value = first(&r);
@@ -513,13 +514,15 @@ fn points_of_a_slot_have_random_ranges_as_those_of_a_lane() -> Result<()> {
     // Those of the whole song wait for the end of the performance, as every
     // edit of the song does. Those of the clip are heard at once.
     assert!(r.app.dice_song().is_err());
-    r.app.curve_key(Curves::Dice, false)?;
-    // That is as soon as the new graph is there, long before the next round.
-    while (first(&r) - value).abs() <= 1e-4 {
-        assert!(r.played < 3 * BEAT, "the new dice are not heard");
+    // One throw in a thousand lands where the last one did, so there are more.
+    let mut other = false;
+    for n in 1..=4 {
+        r.app.curve_key(Curves::Dice, false)?;
         r.out.settle();
-        r.run(r.played + 1)?;
+        r.run(BEAT + n * 2_000)?;
+        other |= (first(&r) - value).abs() > 1e-4;
     }
+    assert!(other);
     r.app.pause()
 }
 /// Why a command of the automation page is refused.

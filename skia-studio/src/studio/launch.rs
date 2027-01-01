@@ -7,7 +7,7 @@
 use super::clips::patterns::Aim;
 use super::looper::{Dub, Take};
 use super::*;
-use crate::{audio::automation as auto, bridge::Tool};
+use crate::audio::automation as auto;
 use audio::Launch;
 use session::{
     follow::{Follow, Then, MAX_BARS, MAX_BEATS},
@@ -260,8 +260,16 @@ pub enum Knob {
     Automate,
     /// The automation of a folder's bus without its tracks.
     Alone,
+    /// What the clips of a track do at their end that do not say it themselves.
+    TrackThen,
+    /// Keys of a MIDI input launch scenes, and whether its clock is followed.
+    Pads,
+    Clock,
     Print,
 }
+/// What `Lane::follow` asks for, as the setting shows it.
+const FOLLOWS: [&str; 3] = ["Go on", "Arrange", "Next"];
+
 /// One setting under the grid.
 pub struct Chip {
     pub knob: Knob,
@@ -951,7 +959,7 @@ impl Studio {
         }
         self.pin(i, j)
     }
-    fn pin(&mut self, i: usize, j: usize) -> Result<()> {
+    pub(super) fn pin(&mut self, i: usize, j: usize) -> Result<()> {
         let clip = self.now.clip;
         ensure!(self.now.track == i, "Select a clip on this track first");
         self.grid_change("Clip pinned", |s| s.set_slot(i, j, Some(clip)))
@@ -1395,6 +1403,10 @@ impl Studio {
         } else {
             add(Knob::PinClip, "Pin clip", "Selected".into(), false, false);
         }
+        if let Some(t) = s.tracks.get(i).filter(|_| !live.head) {
+            let text = FOLLOWS[t.lane.follow.min(2) as usize].into();
+            add(Knob::TrackThen, "Track then", text, t.lane.follow > 0, false);
+        }
         let empty = free && !live.head;
         if empty {
             add(Knob::Pattern, "Pattern", "Choose".into(), false, false);
@@ -1432,12 +1444,20 @@ impl Studio {
         let later = self.edits_wait();
         let text = self.prefs.set.edits.name();
         add(Knob::Edits, "Edits", text.into(), later, true);
+        let text = if live.pads { "36\u{2013}51" } else { "Off" };
+        add(Knob::Pads, "MIDI pads", text.into(), live.pads, true);
+        let sent = self.sync.enabled();
+        let text = match sent {
+            true => "Sent".into(),
+            false => self.follow_text(),
+        };
+        add(Knob::Clock, "Clock", text, sent || self.following(), true);
         let text = if live.capture { "On stop" } else { "Off" };
         add(Knob::Print, "Print", text.into(), live.capture, true);
         out
     }
     /// Raise or lower a setting. `coarse` moves lengths by whole bars.
-    fn knob(&mut self, knob: Knob, d: i32, coarse: bool) -> Result<()> {
+    pub(super) fn knob(&mut self, knob: Knob, d: i32, coarse: bool) -> Result<()> {
         let (i, j) = (self.now.track, self.live.slot);
         let own = self.grid_number();
         if let Some(why) = self.follow_refusal(knob) {
@@ -1547,6 +1567,26 @@ impl Studio {
                 self.edits_turn(d);
                 Ok(())
             }
+            Knob::TrackThen => {
+                ensure!(i < s.tracks.len(), "Choose a slot of a track");
+                self.grid_change("Next action of the track changed", |s| {
+                    let lane = &mut s.tracks[i].lane;
+                    lane.follow = (lane.follow as i32 + d).rem_euclid(3) as u8;
+                    Ok(())
+                })
+            }
+            Knob::Pads => {
+                self.live.pads = !self.live.pads;
+                self.status = match self.live.pads {
+                    true => "The MIDI keys 36 to 51 launch scenes",
+                    false => "MIDI keys only play notes",
+                }
+                .into();
+                Ok(())
+            }
+            // Lowered, the clock goes out instead of in.
+            Knob::Clock if d < 0 => self.sync_toggle(),
+            Knob::Clock => self.follow_toggle(),
             Knob::Print => {
                 self.live.capture = !self.live.capture;
                 if self.live.capture && self.live.running {
@@ -2255,6 +2295,9 @@ impl Studio {
                 let none = self.sweep_here().is_none();
                 return none.then_some("There is no automation clip in this slot");
             }
+            // These belong to the track and to the whole launcher.
+            Knob::TrackThen if self.live.head => return Some(sweeps::WHOLE),
+            Knob::TrackThen | Knob::Pads | Knob::Clock => return None,
             Keeps if self.now.session.launcher.rounds.is_one() => {
                 return Some(ONE_ROUND);
             }
@@ -2382,125 +2425,6 @@ impl Studio {
         Ok(())
     }
 
-    // ----------------------------------------------------------- tool page
-
-    pub(super) fn launch_tools(&self) -> Vec<Tool> {
-        let s = &self.now.session;
-        let Some(t) = s.tracks.get(self.now.track) else {
-            return vec![];
-        };
-        let a = &self.live;
-        let c = t.lane.launched(a.slot);
-        let len = c.as_ref().map_or("Empty".into(), |c| {
-            format!("{:.2} beats", c.len as f64 / s.bpm.beat())
-        });
-        let heard = a.sounding(self.now.track);
-        let mut tools = vec![
-            tool(
-                "Slot",
-                "Scene",
-                format!("{}/{}", a.slot + 1, s.scene_count()),
-                false,
-            ),
-            tool("Slot", "Pin clip", self.now.clip + 1, c.is_some()),
-            tool("Slot", "Clear slot", "Remove", false),
-            tool("Slot", "Length", len, false),
-            tool("Perform", "Launch clip", a.slot + 1, heard == Some(a.slot)),
-            tool(
-                "Perform",
-                "Return track",
-                "Arrange",
-                !a.owns(self.now.track),
-            ),
-            tool("Perform", "Launch scene", a.slot + 1, false),
-            tool("Perform", "Return all", "Arrange", false),
-            tool("Playback", "Grid", s.launch_quantum().name(), false),
-            tool(
-                "Playback",
-                "Print on stop",
-                if a.capture { "Armed" } else { "Off" },
-                a.capture,
-            ),
-            tool(
-                "Playback",
-                "MIDI pads",
-                if self.sync.enabled() {
-                    if a.pads {
-                        "Pads + clock"
-                    } else {
-                        "Clock"
-                    }
-                } else if a.pads {
-                    "36–51"
-                } else {
-                    "Off"
-                },
-                a.pads,
-            ),
-            tool("Playback", "Clock in", self.follow_text(), self.following()),
-            tool(
-                "Playback",
-                "Follow",
-                ["Loop", "Return", "Next"][t.lane.follow as usize],
-                t.lane.follow != 0,
-            ),
-        ];
-        let first = a.slot / 4 * 4;
-        for j in first..(first + 4).min(s.scene_count()) {
-            let n = (0..s.tracks.len()).filter(|i| !s.slot_free(*i, j)).count();
-            tools.push(tool(
-                "Scenes",
-                &format!("Scene {}", j + 1),
-                format!("{n} tracks"),
-                a.heard.values().any(|e| e.slot == Some(j)),
-            ));
-        }
-        let key = |id: &str| self.key_text(id);
-        tools.extend([
-            tool("Bounce", "Slot in place", key("bounce.in-place"), false),
-            tool("Bounce", "Slot to track", key("bounce.new-track"), false),
-        ]);
-        tools
-    }
-    pub(super) fn launch_tool(&mut self, k: usize, d: i32) -> Result<()> {
-        let j = self.live.slot;
-        // Behind the scenes on show.
-        let scenes = (self.now.session.scene_count() - j / 4 * 4).min(4);
-        match k {
-            k if k == 13 + scenes => return self.bounce_slot(bounce::Way::Inside),
-            k if k == 14 + scenes => return self.bounce_slot(bounce::Way::Tracks),
-            0 => {
-                let count = self.now.session.scene_count() as i32;
-                self.live.slot = (j as i32 + d).rem_euclid(count) as usize
-            }
-            1 => self.pin(self.now.track, j)?,
-            2 => {
-                let i = self.now.track;
-                self.grid_change("Slot cleared", |s| s.put_slot(i, j, None))?
-            }
-            3 => self.knob(Knob::Length, d, false)?,
-            8 => self.knob(Knob::Global, d, false)?,
-            9 => self.knob(Knob::Print, d, false)?,
-            10 if d < 0 => self.sync_toggle()?,
-            10 => self.live.pads = !self.live.pads,
-            11 => self.follow_toggle()?,
-            12 => {
-                let i = self.now.track;
-                self.grid_change("Track follow changed", |s| {
-                    let lane = &mut s.tracks[i].lane;
-                    lane.follow = (lane.follow as i32 + d).rem_euclid(3) as u8;
-                    Ok(())
-                })?
-            }
-            4 => self.launch(Some(self.now.track), Some(j))?,
-            5 => self.launch(Some(self.now.track), None)?,
-            6 => self.launch(None, Some(j))?,
-            7 => self.launch(None, None)?,
-            13..=16 => self.launch(None, Some(j / 4 * 4 + k - 13))?,
-            _ => {}
-        }
-        Ok(())
-    }
     /// A pad of the MIDI controller was struck.
     pub(super) fn launch_pad(&mut self, pad: usize) -> Result<()> {
         if pad < self.now.session.scene_count() {

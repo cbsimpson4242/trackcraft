@@ -1004,6 +1004,9 @@ fn about(knob: Knob, live: &Live) -> &'static str {
         Knob::Curves => "Show the automation curves of this clip",
         Knob::Automate => "Put a clip of automation curves into this slot",
         Knob::Alone => "Launch only the automation of the folder, without its tracks",
+        Knob::TrackThen => "What clips of this track do at their end, unless they say it themselves",
+        Knob::Pads => "The keys 36 to 51 of a MIDI input launch the scenes",
+        Knob::Clock => "Follow the clock of a MIDI input. A right click sends the clock instead",
         Knob::Print => "Write the performance into the arrangement when it stops",
     }
 }
