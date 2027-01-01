@@ -228,7 +228,17 @@ fn frames(
     progress: &Progress,
     put: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
-    let mut reader = m.reader()?;
+    frames_at(m, Rate::FILE, (from, len), progress, put)
+}
+/// The same with the frames of a project at some rate.
+fn frames_at(
+    m: &Media,
+    rate: Rate,
+    (from, len): (u64, u64),
+    progress: &Progress,
+    put: &mut dyn FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut reader = m.reader_at(rate)?;
     let mut block = vec![0f32; 1 << 15];
     let mut bytes = Vec::with_capacity(block.len() * 4);
     for at in (0..len).step_by(block.len() / 2) {
