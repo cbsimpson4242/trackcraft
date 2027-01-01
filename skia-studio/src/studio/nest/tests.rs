@@ -11,7 +11,7 @@ use crate::{
     audio::{
         automation::{self as auto, Owner},
         instruments,
-        sound::{Kind as Sound, Patch},
+        sound::{self, Kind as Sound, Patch},
     },
     paint,
     session::{
@@ -1313,5 +1313,30 @@ fn a_value_goes_to_all_layers_in_one_step() -> Result<()> {
     assert!(told.contains("not in a layer"), "{told}");
     // Messages from outside cannot do it, as little as other edits of devices.
     assert!(!crate::studio::control::net::host::allowed("nest.value-layers"));
+    Ok(())
+}
+
+/// The cards stand as the signal goes, which is the order of the list beside
+/// them: an insert plays behind every device of the sound.
+#[test]
+fn cards_stand_in_the_order_of_the_signal() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    let devices = &mut a.now.session.tracks[0].lane.sound;
+    devices.enabled = true;
+    devices.insert(None, sound::Module::new(Sound::Compressor))?;
+    a.tidy();
+    a.action(Action::Tab(Tab::Devices))?;
+    a.tick()?;
+    draw(&mut a, 1440., 900.)?;
+    let left = |a: &Studio, what: Action| {
+        let all = a.hits.iter().filter(|h| h.action == what);
+        all.map(|h| h.x).reduce(f32::min).expect("its card")
+    };
+    let card = left(&a, Action::Device(device::Part::Open(0)));
+    let inserts: Vec<f32> = (0..3).map(|i| left(&a, Action::ToggleFx(i))).collect();
+    assert!(card < inserts[0] && inserts.is_sorted(), "{card} {inserts:?}");
+    let rows = a.tree();
+    let at = |f: fn(&Item) -> bool| rows.iter().position(|r| f(&r.item)).unwrap();
+    assert!(at(|i| matches!(i, Item::Module(_))) < at(|i| matches!(i, Item::Insert(0))));
     Ok(())
 }
