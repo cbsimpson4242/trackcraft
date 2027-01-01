@@ -250,16 +250,23 @@ fn taps_set_the_tempo_in_one_step() -> Result<()> {
     let h = find(&a, tap);
     a.manners.taps = Default::default();
     assert!(h.y < 40. && h.w >= 36.);
+    // How fast these are is measured, as the machine may hold them up.
+    let mut times = vec![];
     for _ in 0..3 {
+        let from = Instant::now();
         a.press(h.x + 9., h.y + 9.)?;
+        times.push((from, Instant::now()));
         a.release()?;
         std::thread::sleep(Duration::from_millis(300));
     }
+    let bpm = |two: Duration| 120. / two.as_secs_f64();
+    let least = bpm(times[2].1 - times[0].0) - 0.01;
+    let most = bpm(times[2].0 - times[0].1) + 0.01;
     let first = a.now.session.section(0).bpm;
     let there = a.now.session.section(192_000).bpm;
     assert!(
-        first != there && (140. ..=210.).contains(&there.f64()),
-        "{there}"
+        first != there && (least..=most).contains(&there.f64()),
+        "{there} is not within {least}..{most}"
     );
     Ok(())
 }

@@ -123,6 +123,16 @@ impl Lane {
 }
 
 impl Track {
+    /// A device sends its notes to an instrument outside of the computer. What
+    /// plays them here is silent then.
+    pub fn gear_plays(&self, rate: Rate) -> bool {
+        use crate::audio::{automation::Owner, io::bay};
+        let all = bay::within(Owner::Track(0), rig::Way::default(), &self.lane.sound, rate);
+        self.sequence().is_ok() && all.iter().any(|s| s.notes.is_some())
+    }
+}
+
+impl Track {
     pub fn kind(&self, c: &Clip) -> Kind {
         self.lane.kind(c)
     }

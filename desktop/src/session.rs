@@ -212,6 +212,10 @@ pub struct Clip {
     /// in behind them.
     #[serde(default, skip_serializing_if = "sequence::is_false")]
     pub past: bool,
+    /// The frame of its source behind which it is the tail of a bounce that
+    /// went on past the end of the song. See `bounce/length.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<u64>,
     /// What it has as one of the events of a clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<Box<events::Tag>>,
@@ -438,6 +442,9 @@ pub struct Session {
     pub outside: Vec<(u16, String)>,
     /// In the copy for an engine at another rate: the project that it is of.
     pub(crate) origin: Option<Arc<cast::Origin>>,
+    /// In a copy that has less of the song: where that ends for whoever follows
+    /// how far it is. Never kept.
+    pub counted: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -761,6 +768,7 @@ impl Default for Session {
             stretching: None,
             outside: vec![],
             origin: None,
+            counted: None,
         }
     }
 }
@@ -869,6 +877,7 @@ impl Session {
             stems,
             stretching,
             outside,
+            counted: _, // Only copies to render have this.
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
@@ -1040,6 +1049,7 @@ impl Session {
             stretching: m.stretching,
             outside: m.outside,
             origin: None,
+            counted: None,
         };
         mixed::check(&m.tapes, &m.tracks)?;
         for (mut lane, bytes) in m.tracks {

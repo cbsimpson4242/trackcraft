@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sounds made of several samples, from and for other programs: SFZ text with
-//! audio files beside it, SoundFont 2, and a file of our own that holds the
+//! audio files beside it, SF2, and a file of our own that holds the
 //! samples with their mapping.
 //!
 //! Files come from elsewhere. Every size they state is checked against what
@@ -40,7 +40,7 @@ pub struct Sound {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Sfz,
-    SoundFont,
+    Sf2,
     Bundle,
 }
 impl Format {
@@ -48,18 +48,18 @@ impl Format {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "sfz" => Some(Self::Sfz),
-            "sf2" => Some(Self::SoundFont),
+            "sf2" => Some(Self::Sf2),
             EXTENSION => Some(Self::Bundle),
             _ => None,
         }
     }
 }
-/// Read a sound. `program` chooses one of a SoundFont, in the order of
+/// Read a sound. `program` chooses one of an SF2 file, in the order of
 /// `programs`.
 pub fn read(path: &Path, program: usize, progress: &Progress) -> Result<Sound> {
     let mut out = match Format::of(path).context("Not a file with several samples")? {
         Format::Sfz => sfz::read(path, progress)?,
-        Format::SoundFont => sf2::read(path, program, progress)?,
+        Format::Sf2 => sf2::read(path, program, progress)?,
         Format::Bundle => bundle::read(path, progress)?,
     };
     out.report.sort();

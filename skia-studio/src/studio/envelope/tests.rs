@@ -729,14 +729,14 @@ fn instrument_settings_follow_clicks_and_controllers() -> Result<()> {
         &media,
         &a.now.session.tracks[track].media
     ));
-    std::thread::sleep(Duration::from_millis(300));
-    a.tick()?;
+    let until = Instant::now() + Duration::from_secs(20);
+    while std::sync::Arc::ptr_eq(&media, &a.now.session.tracks[track].media) {
+        assert!(Instant::now() < until, "never rendered");
+        std::thread::sleep(Duration::from_millis(5));
+        a.tick()?;
+    }
     let v = auto::read(&a.now.session, owner, &release).unwrap();
     near(v, 100. / 127.);
-    assert!(!std::sync::Arc::ptr_eq(
-        &media,
-        &a.now.session.tracks[track].media
-    ));
     assert_eq!(lane(&a, owner, &release).len(), 1);
     Ok(())
 }

@@ -11,7 +11,7 @@ pub(super) fn ways(r: &mut Rows) {
     r.section("Audio clip: events", Context::Audio, 0);
     r.add("audio.events", &["I"], "Edit events in clip", "Show the clip as events that can be split, moved and shaped inside it", Run::Event(Key::Page));
     r.section("Arrangement: events in clips", Context::Arrange, 0);
-    r.add("clips.events", &["Alt+I"], "Give keys to events", "Choose events inside the selected clip of sound with the keys. Esc gives the keys back", Run::Call(|a| a.events_enter()))
+    r.add("clips.events", &["Alt+I"], "Give keys to events", "Choose events inside the selected clip with the keys. Notes are bounced for it. Esc gives the keys back", Run::Call(|a| a.events_enter()))
         .when(|a| a.events_enter_refusal());
     r.add("clips.write-out", &[], "Write out operators in marked time", "Make plain events of what the operators play in the marked stretch, on the chosen tracks", Run::Event(Key::WriteOut(true)))
         .when(|a| a.events_stretch_refusal());
