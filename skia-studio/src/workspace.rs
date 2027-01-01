@@ -503,12 +503,15 @@ pub fn hit_name(t: &Track, key: u8) -> Option<String> {
     }
 }
 /// The instrument from the collection that this track plays.
-fn collected(t: &Track) -> Option<&str> {
+fn collected(t: &Track) -> Option<String> {
     if let Some(r) = t.lane.rigged() {
-        return Some(r.title());
+        return Some(r.title().into());
+    }
+    if let Some(p) = t.lane.instrument() {
+        return Some(p.name());
     }
     let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
-    Some(patch.kind.name())
+    Some(patch.kind.name().into())
 }
 /// What plays this lane's notes. None for a plain audio lane.
 fn instrument(t: &Track) -> Option<Instrument> {
@@ -1757,13 +1760,15 @@ fn clip(
             own.to_string()
         };
         let size = if bar >= 14. { 11. } else { 10. };
+        let played = collected(t).unwrap_or_default();
+        let hosted = t.lane.rigged().is_some() || t.lane.instrument().is_some();
         let tag = match score.map(|s| s.kind) {
             Some(_) if t.lane.mute_keys() => "Notes",
-            Some(_) if t.lane.rigged().is_some() => collected(t).unwrap_or(""),
+            Some(_) if hosted => &played,
             Some(Instrument::Drums) => "Drums",
             Some(Instrument::Sampler) => "Sampler",
             Some(Instrument::Synth) => "Synth",
-            Some(Instrument::Patch) => collected(t).unwrap_or(""),
+            Some(Instrument::Patch) => &played,
             None => "",
         };
         // A low bar has no room below the tail of a letter.

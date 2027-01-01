@@ -595,6 +595,40 @@ fn an_old_insert_moves_into_the_chain() -> Result<()> {
     Ok(())
 }
 
+/// What plays a track is the plug-in and not the synth that the notes had
+/// before, and all places that name it say so.
+#[test]
+fn a_plugin_that_plays_a_track_is_named_wherever_the_track_is() -> Result<()> {
+    use crate::paint::audit;
+    let _dir = setup();
+    let mut a = project(&[])?;
+    a.now.session.tracks.truncate(1);
+    a.now.session.tracks[0] = session::synth(120, vec![(4, 40, 100)], session::Voice::Sine, 0)?;
+    a.now.session.tracks[0].lane.name = "Lead".into();
+    let words = |a: &mut Studio| -> Result<[Vec<String>; 2]> {
+        let mut all = vec![];
+        for page in ["go.notes", "go.clip"] {
+            a.perform(commands::index(page))?;
+            draw(a, 1440., 900.)?;
+            audit::begin();
+            draw(a, 1440., 900.)?;
+            all.extend(audit::end().into_iter().map(|t| t.0));
+        }
+        let with = |w: &str| {
+            let fits = |t: &&String| t.to_lowercase().contains(w);
+            all.iter().filter(fits).cloned().collect()
+        };
+        Ok([with("synth"), with("multi")])
+    };
+    let [synth, _] = words(&mut a)?;
+    assert!(synth.len() >= 4, "{synth:?}");
+    a.plugin_place(Owner::Track(0), plugin("multi"), false)?;
+    let [synth, multi] = words(&mut a)?;
+    assert!(synth.is_empty(), "{synth:?}");
+    assert!(multi.len() >= 4, "{multi:?}");
+    Ok(())
+}
+
 /// Every text of the plug-in pages, and of the modulators below them, can be
 /// read in every theme.
 #[test]
