@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The shortest walks through the program as somebody uses it: the whole of it,
 //! in an empty home, with keys alone and a sound card that is not there.
-use super::tests::{APPROVED, PROGRAM};
+use super::tests::{spot, APPROVED, PROGRAM};
 use crate::{
     audio::{
         automation::{self as auto, Layer, Owner, Param},
@@ -164,6 +164,75 @@ fn as_exported(home: &Path, s: &Session) -> Vec<f32> {
     // Apart from the noise of 24 bits.
     assert!(off.fold(0., f32::max) < 1e-6);
     heard
+}
+/// A recording is cut at its attacks, and a hand that begins slowly pulls one
+/// of the pieces to another place. `pull` gets where to begin and how far to go.
+fn a_first_cut(
+    home: &Path,
+    mut app: Run,
+    mut press: impl FnMut(&[&str]),
+    mut pull: impl FnMut((i32, i32), i32),
+) {
+    let old = render(&Session::open(&home.join("mix.tcs")).unwrap()).unwrap();
+    app.until("CLIP");
+    press(&["grave"]);
+    app.until("STATUS Keys go to the arrangement");
+    press(&["3", "i", "c"]);
+    app.until("STEPS 1");
+    app.until("EVENT");
+    // One of them alone, by a click. A sixteenth is some sixty pixels here.
+    pull(spot(&mut app, "EVENT "), 0);
+    // Longer than a second click may take to make it a double one.
+    std::thread::sleep(Duration::from_millis(600));
+    pull(spot(&mut app, "EVENT "), 64);
+    app.until("STEPS 2");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let heard = as_exported(home, &s);
+    let c = &s.tracks[0].lane.clips[0];
+    let all = c.events().unwrap().iter().map(|e| e.start - c.offset);
+    let (beat, later) = (RATE as usize / 2, RATE as usize / 8);
+    let to = [0, beat + later, 2 * beat, 3 * beat];
+    // An attack is found within a moment of the hit.
+    for (at, to) in all.zip(to) {
+        assert!(at.abs_diff(to as u64) < 480, "{at} {to}");
+    }
+    assert_eq!(c.events().unwrap().len(), 4);
+    // Each of them has the sound that it was cut from.
+    for (k, e) in c.events().unwrap().iter().enumerate() {
+        let (from, to) = (e.offset as usize, (e.start - c.offset) as usize);
+        let (was, is) = (&old[from..][..later], &heard[to..][..later]);
+        let off = was.iter().zip(is).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0., f32::max) < 1e-4, "{k}");
+        assert!(is.iter().fold(0f32, |m, x| m.max(x.abs())) > 0.1, "{k}");
+    }
+    let gone = &heard[beat..][..later - 480];
+    assert!(gone.iter().all(|x| x.abs() < 1e-3));
+}
+/// A hit on each of four beats, silent well before the next one.
+fn hits(home: &Path) -> PathBuf {
+    let track = create("Hits".into(), |w| {
+        for i in 0..2 * RATE {
+            let (k, t) = (i / (RATE / 2), (i % (RATE / 2)) as f32 / RATE as f32);
+            let hz = [180., 260., 220., 300.][k as usize];
+            let x = (std::f32::consts::TAU * hz * t).sin() * (-40. * t).exp() * 0.6;
+            w.write_sample(x)?;
+            w.write_sample(x)?;
+        }
+        Ok(())
+    });
+    let s = Session {
+        tracks: vec![track.unwrap()],
+        ..Session::default()
+    };
+    let path = home.join("mix.tcs");
+    s.save(&path, false).unwrap();
+    path
 }
 /// A clip goes into the launcher, a copy of it is launched, and what was played
 /// is printed into the arrangement.
@@ -391,6 +460,43 @@ fn keys(home: &Path) -> PathBuf {
     path
 }
 
+/// Notes get louder and letters write two more by step input. What is saved,
+/// drawn and exported is the same.
+fn a_first_melody(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("CLIP");
+    press(&["grave"]);
+    app.until("STATUS Keys go to the arrangement");
+    press(&["Down", "3", "ctrl+a", "alt+Up"]);
+    app.until("STEPS 1");
+    // To the fourth beat, and then the letters of the computer keyboard.
+    press(&["Right"; 12]);
+    press(&["d", "shift+d"]);
+    app.until("STATUS Step input");
+    press(&["ctrl+alt+p", "a", "h"]);
+    app.until("STEPS 3");
+    press(&["Escape", "Escape"]);
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let mut s = Session::open(&home.join("mix.tcs")).unwrap();
+    as_exported(home, &s);
+    let notes = s.tracks[1].lane.sequence.as_ref().unwrap().notes.clone();
+    let all: Vec<_> = notes.iter().map(|n| (n.tick, n.key)).collect();
+    assert_eq!(all, [(0, 60), (480, 64), (960, 67), (1440, 60), (1560, 69)]);
+    assert!(notes[..3].iter().all(|n| n.velocity == 98));
+    // Every note begins where it is drawn, and it is silent ahead of it.
+    s.tracks.remove(0);
+    let heard = render(&s).unwrap();
+    for n in &notes[..4] {
+        let at = n.tick as usize * 50;
+        let loud = |x: &[f32]| x.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(loud(&heard[at..at + 2400]) > 0.02, "{}", n.tick);
+        assert!(at == 0 || loud(&heard[at - 480..at]) < 0.01, "{}", n.tick);
+    }
+}
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
     let track = create("Tone".into(), |w| {
@@ -467,6 +573,7 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             "Down" => 108,
             "1" => 2,
             "2" => 3,
+            "3" => 4,
             "Escape" => 1,
             "Tab" => 15,
             "Right" => 106,
@@ -590,6 +697,42 @@ fn a_slot_is_launched_and_printed_on_wayland() {
     a_first_launch(home, app, |keys| by_hand(&mut hand, keys));
 }
 #[test]
+fn a_recording_is_cut_and_a_piece_is_pulled_slowly_on_x11() {
+    let (Some(x), Some((home, _))) = (Xvfb::open("1500x950x24"), home()) else {
+        return;
+    };
+    let home = home.path();
+    let app = on_x(&x, home, Some(&hits(home)));
+    a_first_cut(home, app, |keys| by_x(&x, keys), |(from, y), by| {
+        x.tool(&format!("mousemove {from} {y} sleep 0.1 mousedown 1 sleep 0.1"));
+        let step = "mousemove_relative 1 0 sleep 0.01 ";
+        if by > 0 {
+            x.tool(step.repeat(by as usize).trim_end());
+        }
+        x.tool("mouseup 1");
+    });
+}
+#[test]
+fn a_recording_is_cut_and_a_piece_is_pulled_slowly_on_wayland() {
+    let (Some(mut w), Some((home, _))) = (Sway::sized(1500, 950), home()) else {
+        return;
+    };
+    let home = home.path();
+    let hand = std::cell::RefCell::new(hand(&mut w));
+    let app = on_wayland(&w, home, Some(&hits(home)));
+    a_first_cut(home, app, |keys| by_hand(&mut hand.borrow_mut(), keys), |(from, y), by| {
+        let mut hand = hand.borrow_mut();
+        let mut says = |line: &str| {
+            hand.says(line);
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        says(&format!("move {from} {y}"));
+        says("down");
+        (1..=by).for_each(|n| says(&format!("move {} {y}", from + n)));
+        says("up");
+    });
+}
+#[test]
 fn a_device_is_kept_moved_and_replaced_on_x11() {
     let Some(x) = Xvfb::open("1500x950x24") else {
         return;
@@ -645,6 +788,25 @@ fn a_song_goes_out_and_comes_back_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&song(home.path())));
     a_first_exchange(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_melody_is_changed_and_written_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let app = on_x(&x, home.path(), Some(&song(home.path())));
+    a_first_melody(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_melody_is_changed_and_written_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&song(home.path())));
+    a_first_melody(home.path(), app, |keys| by_hand(&mut hand, keys));
 }
 #[test]
 fn a_key_and_a_button_are_kept_on_x11() {

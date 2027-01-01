@@ -148,6 +148,9 @@ mod first_tests;
 #[cfg(test)]
 #[path = "studio/note_tools_tests.rs"]
 mod note_tools_tests;
+#[cfg(test)]
+#[path = "studio/used_notes_tests.rs"]
+mod used_notes_tests;
 #[path = "studio/notelook.rs"]
 pub mod notelook;
 #[cfg(test)]

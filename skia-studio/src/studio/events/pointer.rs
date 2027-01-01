@@ -164,6 +164,10 @@ pub(in crate::studio) struct Grab {
     picks: Vec<usize>,
     /// The event under the pointer.
     event: usize,
+    /// It went somewhere since it came down.
+    moved: bool,
+    /// The event is one of several that were chosen before.
+    among: bool,
 }
 
 impl super::Events {
@@ -296,6 +300,8 @@ impl Studio {
             shift: at - stage.at(x),
             picks: vec![],
             event: 0,
+            moved: false,
+            among: false,
         };
         let mut changed = false;
         let mut base = self.now.clone();
@@ -394,6 +400,7 @@ impl Studio {
             self.events_say();
             return Ok(None);
         }
+        grab.among = body && self.events.is_picked(k) && self.events.picks.len() > 1;
         if !self.events.is_picked(k) {
             self.events.picks = vec![k];
             self.events.point = None;
@@ -552,9 +559,11 @@ impl Studio {
             return false;
         };
         let moved = d.changed || (x - d.x).abs().max((y - d.y).abs()) >= 2.;
-        let Some(grab) = self.events.grab.take().filter(|_| moved) else {
+        // A hand that begins slowly still holds on.
+        let Some(mut grab) = self.events.grab.take_if(|_| moved) else {
             return true;
         };
+        grab.moved = true;
         let (base, dy, hit) = (d.base.clone(), d.y - y, d.hit);
         let result = self.events_drag(&grab, &base, (x, y), dy, hit);
         self.events.grab = Some(grab);
@@ -724,6 +733,11 @@ impl Studio {
         }
         if matches!(g.hold, Hold::Pin(_)) {
             e.mark = None;
+        }
+        // A plain click keeps only this one of several.
+        if g.among && !g.moved && matches!(g.hold, Hold::Move) {
+            e.picks = vec![g.event];
+            self.events_say();
         }
         matches!(g.hold, Hold::Scrub)
     }
