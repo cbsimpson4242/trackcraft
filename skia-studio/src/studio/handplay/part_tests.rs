@@ -17,7 +17,9 @@ fn who(m: &mut Room, key: u8, velocity: u8) -> Result<Vec<usize>> {
     m.quiet()?;
     m.run(60)?;
     m.send(&[0x90, key, velocity]);
-    m.run(30)?;
+    m.run(20)?;
+    // The windows take the meters with them whenever they look.
+    m.hear(10);
     let p = m.r.a.sounding().context("nothing stands")?;
     let all = (0..m.r.a.now.session.tracks.len()).filter(|i| p.track_peak(*i) > 1e-3);
     let all = all.collect();
@@ -242,7 +244,8 @@ fn what_is_listened_to_sounds_on_its_own_track() -> Result<()> {
         velocity,
     };
     assert!(m.r.a.hand_sample(note(100)));
-    m.run(30)?;
+    m.run(20)?;
+    m.hear(10);
     let p = m.r.a.sounding().context("nothing stands")?;
     assert!(p.track_peak(0) > 1e-3 && p.track_peak(1) < 1e-3);
     assert!(m.r.a.hand_sample(note(0)));

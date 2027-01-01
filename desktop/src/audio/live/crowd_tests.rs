@@ -33,6 +33,8 @@ fn crowd() -> Result<Session> {
             ..Default::default()
         };
     }
+    // One more has notes, so that the song is as long as they are.
+    s.tracks.push(track("Organ", Default::default())?);
     s.routing.buses[0].effects = Patch {
         enabled: true,
         modules: vec![Module::new(Kind::ReverbPlus)],
