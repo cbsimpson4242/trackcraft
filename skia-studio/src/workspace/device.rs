@@ -1264,7 +1264,7 @@ fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, heat: f32) {
 }
 
 /// Widths of all devices of a track, and the first and last whole ones in
-/// view. The inserts come first, then the modules of its sound.
+/// view: the modules of its sound, then the inserts, as the signal goes.
 struct Row {
     widths: Vec<f32>,
     /// Left edge of the first device and right edge of the view.
@@ -1283,7 +1283,8 @@ impl Row {
             Fx::Drive => 2.3,
             _ => 4.2,
         });
-        let weights: Vec<f32> = inserts.chain((0..lane.sound.len()).map(|_| 2.5)).collect();
+        let sound = (0..lane.sound.len()).map(|_| 2.5);
+        let weights: Vec<f32> = sound.chain(inserts).collect();
         let count = weights.len();
         let gaps = left + 24. + GAP * count.saturating_sub(1) as f32;
         let unit = ((w - gaps) / weights.iter().sum::<f32>()).min(190.);
@@ -1370,6 +1371,11 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: 
         .as_ref()
         .filter(|_| v.studio.way().path().is_empty());
     let chain = own.unwrap_or(&lane.chain);
+    // What stands at a place of the row, if it is one of the inserts.
+    let insert = |i: usize| {
+        let n = i.checked_sub(lane.sound.len())?;
+        Some((n, chain.get(n)?))
+    };
     let r = Row::new(v, left, w);
     let count = r.widths.len();
     if count == 0 {
@@ -1410,20 +1416,17 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: 
             cw = room;
         }
         if i > r.first && w > 1000. && x + cw > r.to + 0.5 {
-            let name = match chain.get(i) {
-                Some(dev) => fx_name(dev.fx).to_string(),
-                None => {
-                    let m = lane.sound.module(i - lane.chain.len());
-                    m.map(device_name).unwrap_or_default()
-                }
+            let name = match insert(i) {
+                Some((_, dev)) => fx_name(dev.fx).to_string(),
+                None => lane.sound.module(i).map(device_name).unwrap_or_default(),
             };
             ahead(d, v, &name, (x, y + 9., r.to - x, h - 18.));
             break;
         }
         let hits = d.hits.len();
-        match chain.get(i) {
-            Some(dev) => device(d, v, i, dev, x, y + 9., cw, h - 18.),
-            None => module_card(d, v, i - lane.chain.len(), x, y + 9., cw, h - 18.),
+        match insert(i) {
+            Some((n, dev)) => device(d, v, n, dev, x, y + 9., cw, h - 18.),
+            None => module_card(d, v, i, x, y + 9., cw, h - 18.),
         }
         if chosen == Some(i) {
             d.rect(x + 2., y + 4., cw - 4., 2., 1., hue(v, v.selected));
