@@ -96,6 +96,27 @@ impl Playback {
 pub(crate) fn render(s: &Session) -> Result<Vec<f32>> {
     excerpt(s, 0, usize::MAX)
 }
+/// So many frames from the start, or fewer if behind the frame `from` nothing
+/// has sounded for half a second.
+pub(crate) fn until_still(s: &Session, from: usize, most: usize) -> Result<Vec<f32>> {
+    let mut graph = Graph::new(s, 0, false)?;
+    let mut pcm = Vec::with_capacity(most * 2);
+    let mut buf = [[0.; 2]; BLOCK];
+    let mut still = 0;
+    while pcm.len() / 2 < most {
+        let n = graph.block(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        pcm.extend(buf[..n].as_flattened());
+        let silent = buf[..n].iter().all(|f| *f == [0.; 2]);
+        still = if silent { still + n } else { 0 };
+        if still > RATE as usize / 2 && pcm.len() / 2 > from + RATE as usize / 2 {
+            break;
+        }
+    }
+    Ok(pcm)
+}
 /// So many frames from a place on, or what there is.
 pub(crate) fn excerpt(s: &Session, from: u64, most: usize) -> Result<Vec<f32>> {
     let mut graph = Graph::new(s, from, false)?;

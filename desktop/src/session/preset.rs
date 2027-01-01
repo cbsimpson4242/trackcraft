@@ -144,6 +144,8 @@ impl Kind {
             "Texture",
             "Effect",
             "Container",
+            "Reed",
+            "Rhythm",
         ];
         const EFFECTS: &[&str] = &[
             "Dynamics",

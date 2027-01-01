@@ -1,0 +1,82 @@
+# Settings of modulators, ready to be mapped. slow, fast, once, smooth, stepped
+# and random are measured.
+== Lfo
+Slow tide | slow smooth | Once up and down in four bars | Clock Beats, Length 4 bars
+Half a breath | slow smooth | One wave for each bar | Clock Beats, Length 1 bar, Shape Triangle
+Singer's shake | fast smooth | Comes in after the note has settled | Rate 5.6, Start With each note, Fade in 700
+Eighth switch | fast stepped | On and off with the beat | Clock Beats, Length 1/8, Shape Square, Range Unipolar
+Quarter ramp | fast | Falls once on every beat, as if something had struck it | Clock Beats, Length 1/4, Shape Saw down, Range Unipolar
+Climb for a bar | slow | Rises for a bar and drops back | Clock Beats, Length 1 bar, Shape Saw up, Range Unipolar
+Triplet wobble | fast smooth | Three waves to every half note | Clock Beats, Length 1/4 T
+Narrow pulse | fast stepped | A short push on each beat and silence after it | Clock Beats, Length 1/4, Shape Square, Width 0.15, Range Unipolar
+Uneven ground | slow smooth random | Wanders slowly and never repeats | Shape Smooth random, Rate 0.5
+Loose dice | fast stepped random | Eight throws in a second | Shape Random steps, Rate 8
+== Adsr
+Short snap | once | Up at once and gone | Attack 0.1, Decay 90, Sustain 0, Release 60
+Long swell | once slow smooth | Takes two seconds to arrive | Attack 2000, Decay 500, Sustain 1, Release 1500
+Strike and hold | once | A bright front on a level body | Attack 1, Decay 250, Sustain 0.35, Release 200
+Late arrival | once | Nothing for half a second, and then it opens | Delay 500, Attack 600, Decay 400, Sustain 0.8, Release 500
+== Ahdsr
+Plateau | once | Stays up for a third of a second before it falls | Attack 2, Hold 330, Decay 150, Sustain 0, Release 100
+Two-step fall | once slow | High, held, and then slowly to half | Attack 5, Hold 200, Decay 1200, Sustain 0.5, Release 600
+== Stages
+Three knocks | once | Up three times, each time lower | Stages 6, 1 Time 5, 1 Level 1, 2 Time 120, 2 Level 0, 3 Time 5, 3 Level 0.7, 4 Time 120, 4 Level 0, 5 Time 5, 5 Level 0.4, 6 Time 200, 6 Level 0
+Round and round while you hold | fast | A loop of three uneven stages | Stages 4, Loop While held, Loop from 1, Loop to 3, 1 Time 120, 1 Level 1, 2 Time 80, 2 Level 0.3, 3 Time 200, 3 Level 0.8, 4 Time 100, 4 Level 0
+== Steps
+Two against three | fast stepped | High, high, low, over and over | Steps 3, Length 1/8, Step 1 1, Step 2 0.8, Step 3 0
+Stairs up | stepped | Eight even steps in a bar | Steps 8, Length 1/8, Step 1 0, Step 2 0.14, Step 3 0.28, Step 4 0.43, Step 5 0.57, Step 6 0.71, Step 7 0.86, Step 8 1
+Off beats only | fast stepped | Silent on the beat and open between | Steps 4, Length 1/16, Step 1 0, Step 2 0.4, Step 3 1, Step 4 0.4, Range Unipolar
+Acid pattern | fast stepped | Sixteen steps with a few sharp peaks | Steps 16, Length 1/16, Step 1 0.9, Step 2 0.2, Step 3 0.3, Step 4 1, Step 5 0.1, Step 6 0.2, Step 7 0.8, Step 8 0.1, Step 9 0.5, Step 10 0.2, Step 11 1, Step 12 0.3, Step 13 0.1, Step 14 0.7, Step 15 0.2, Step 16 0.4, Range Unipolar
+Sliding stones | smooth | The same idea with soft ways between the steps | Steps 5, Length 1/4, Glide 0.9, Step 1 0.1, Step 2 0.8, Step 3 0.4, Step 4 1, Step 5 0.3
+Seven to the bar and a bit | fast stepped | Seven steps that drift across the bar line | Steps 7, Length 1/16, Step 1 1, Step 2 0, Step 3 0.6, Step 4 0, Step 5 0.3, Step 6 0.8, Step 7 0
+== Random
+Weather | slow smooth random | New each bar, and never sudden | Clock Beats, Length 1 bar, Smooth 1, Seed 3
+Sparks | fast stepped random | A new value on every thirty-second | Clock Beats, Length 1/32, Seed 9
+Another colour each time | stepped random | One throw for each half note | Clock Beats, Length 1/2, Seed 14
+== Drawn
+Heartbeat | fast | Two beats close together and a pause | Points 7, Clock Beats, Length 1/2, Range Unipolar, 1 Place 0, 1 Level 0, 2 Place 0.05, 2 Level 1, 3 Place 0.15, 3 Level 0.1, 4 Place 0.25, 4 Level 0.1, 5 Place 0.3, 5 Level 0.7, 6 Place 0.45, 6 Level 0, 7 Place 1, 7 Level 0
+Shark fin | slow | Slowly up and quickly down, once in two beats | Points 3, Clock Beats, Length 1/2, Range Unipolar, 1 Level 0, 1 Bend 0.5, 2 Place 0.8, 2 Level 1, 2 Bend -0.5, 3 Level 0
+Dip on the beat | fast | Down when the kick comes and back up before the next | Points 3, Clock Beats, Length 1/4, Range Unipolar, 1 Level 0, 1 Bend -0.4, 2 Place 0.7, 2 Level 1, 3 Level 1
+Once and stay | once slow | Runs through its curve a single time | Points 3, Rate 0.4, Start With each note, Play Once, Range Unipolar, 1 Level 0, 2 Place 0.3, 2 Level 1, 3 Level 0.5
+== Path
+Bouncing ball | once | Each hop lower and shorter | Segments 8, 1 Time 1, 1 Level 1, 2 Time 260, 2 Level 0, 3 Time 110, 3 Level 0.6, 4 Time 110, 4 Level 0, 5 Time 70, 5 Level 0.35, 6 Time 70, 6 Level 0, 7 Time 40, 7 Level 0.15, 8 Time 40, 8 Level 0
+Long way home | once slow | Five segments in four seconds | Segments 5, 1 Time 900, 1 Level 0.7, 2 Time 600, 2 Level 0.4, 3 Time 1200, 3 Level 1, 4 Time 800, 4 Level 0.6, 5 Time 500, 5 Level 0
+== Scan
+Folding wave | smooth | A sine that bends back on itself | Set Folded sine, Position 0.7, Clock Beats, Length 1/2
+Bouncing shape | fast | A ball on a table, twice in a bar | Set Bounces, Position 0.6, Clock Beats, Length 1/2, Range Unipolar
+Staircase wave | stepped | Goes up and down in few steps | Set Stairs, Position 0.5, Clock Beats, Length 1 bar
+Leaning saw | fast | Between a saw and a triangle | Set Leaning saws, Position 0.4, Clock Beats, Length 1/8
+== Vibrato
+Violin hand | fast smooth | Waits, and then shakes gently | Rate 5.8, Delay 400, Fade in 500, Depth 0.5
+Old amplifier tremble | fast | A tremble from the first moment | Style Tremolo, Rate 5, Delay 0.1, Fade in 0.1, Shape Triangle
+Goat | fast | Much too fast, and at once | Rate 11, Delay 50, Fade in 50, Shape Square, Depth 0.6
+== Swung
+Swung eighths | fast | The second half of each beat comes late | Length 1/4, Repeats 2, Shape Saw down, Swing 0.5, Range Unipolar
+Shuffled square | fast stepped | Four switches to the beat with a limp | Length 1/4, Repeats 4, Shape Square, Swing 0.45, Swung 1/16
+== After
+Last word | once | A short peak when the key comes up | Attack 1, Hold 30, Decay 250
+Slow goodbye | once slow | Opens as the hand leaves | Attack 700, Hold 100, Decay 1500
+== Ramp
+Rise over four bars | once slow smooth | For the way to a new part | Start With the song, Count in Beats, Length 4 bars
+Fall within a beat | once | From the top to the bottom as a note begins | Start With each note, Direction Down, Time 500, Bend -0.5
+Again each two bars | slow | Climbs for two bars and begins again | Start With the song, Count in Beats, Length 2 bars, Play Over and over
+== Gate
+Soft switch | once | On with the key, with rounded edges | Rise 80, Fall 250
+Slow door | once slow | Takes its time both ways | Rise 900, Fall 1400
+== Velocity
+Only the loud ones | once | Does nothing until a key is struck hard | Curve -0.8
+Even the soft ones | once | Close to full after the first touch | Curve 0.8
+In the middle of the touch | once | Strongest for a key that is struck neither softly nor hard | Curve 0.3
+== Key
+Low to high | once | Nothing at the bottom and everything at the top | Centre 60, Span 36
+Only the top octave | once | Turns up above the middle of the keys | Value from Drawn curve, Points 3, 1 Level 0, 2 Place 0.45, 2 Level 0, 3 Place 0.55, 3 Level 1
+== Count
+Every fourth note | stepped | Three notes plain and one that is not | Steps 4, Values Drawn, Step 1 0, Step 2 0, Step 3 0, Step 4 1
+Eight notes up | stepped | One step higher with every note, and back after eight | Steps 8, Values Even
+There and back in five | stepped | Counts up and then down again | Steps 5, Values Even, Direction There and back
+== Toggle
+Every other note | stepped | On for one and off for the next | Every 1
+Two on, two off | stepped | Changes with every second note, without a click | Every 2, Rise 15, Fall 15
+== Voice
+Fan | once | Spreads a chord evenly from one end to the other | Voices 4, Spread Both sides
+Alternate | stepped | One note this way and the next one that way | Counts Notes in turn, Voices 2, Spread Halves

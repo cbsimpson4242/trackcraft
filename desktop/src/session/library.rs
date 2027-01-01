@@ -22,6 +22,8 @@ pub mod query;
 pub mod scan;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub mod supplied;
 pub use book::{Book, Collection, Mark};
 #[cfg(test)]
 pub use query::{Facet, Filter, Found, Order};

@@ -1,0 +1,322 @@
+# Sounds of Parts: one oscillator, a further one, seven filters and envelopes of several forms.
+== Bass
+* voice.mode 1, filter.track 50, env filter_env 0 250 15 90, env amp_env 1 350 75 90, filter_env.hold 0, amp_env.hold 0
+* wheel filter.cutoff 0.22, filter.drive 0.2
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, more.detune Second, amp_env.release Release
+Ladder to the cellar | round warm song | A saw down a ladder filter, one rung at a time
+  osc.type 2, filter.type 1, filter.cutoff 260, filter.resonance 25, filter.envelope 2, sub.level 30
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, osc.level Saw, amp_env.release Release
+  level -7
+Rust belt | rough dirty club | The ladder is driven until it gives way
+  osc.type 3, wave.width 40, filter.type 3, tone.warmth 90, filter.drive 24, filter.cutoff 320, filter.resonance 35, filter.envelope 1.8, sub.level 40
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, wave.width Width, amp_env.release Release
+  level -18.7
+Swarm below | thick wide club | Seven saws underneath, with a sine that keeps them together
+  osc.type 2, osc.level 30, more.type 1, more.detune 22, more.spread 40, filter.type 0, filter.cutoff 500, filter.envelope 1.4, sub.level 60
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, filter_env.decay Length, sub.level Depth, osc.level First, more.detune Second, amp_env.release Release
+  level -9.5
+Screech owl | nasal rough club | Resonance that tips over into a howl
+  osc.type 2, filter.type 4, tone.model 1, tone.clips 1, filter.cutoff 300, filter.resonance 78, filter.drive 12, filter.envelope 3.2, voice.mode 2, voice.glide 50
+  knobs filter.cutoff Cutoff, filter_env.sustain Hold, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, osc.fine Tune, amp_env.release Release
+  level -20.3
+Plain truth | soft round song | Triangle and sine and no tricks
+  osc.type 1, filter.type 2, tone.poles 0, filter.cutoff 900, filter.resonance 0, filter.envelope 0.5, sub.level 55, env amp_env 4 700 85 120
+  mod Timbre | | filter.drive 0.07
+  knobs filter.cutoff Cutoff, osc.level Triangle, osc.tune Tune, noise.level Noise, sub.level Depth, filter.resonance Edge, amp_env.sustain Hold, amp_env.release Release
+  level -12
+Table leg | wooden hard beat | A short thud with a hollow knock
+  osc.type 6, wave.table 4, wave.position 20, filter.type 0, filter.cutoff 350, filter.envelope 3.4, env filter_env 0 70 0 60, sub.level 50, sub.octave 0, env amp_env 0 260 25 50
+  mod Pressure | | wave.position 0.07
+  mod Timbre | | sub.level 0.29
+  knobs filter.cutoff Cutoff, amp_env.sustain Sustain, osc.tune Tune, amp_env.decay Decay, sub.level Depth, osc.level First, wave.position Wood, amp_env.release Release
+  level -6
+Vowel movement | nasal rough club | Two peaks slide past each other like a mouth
+  osc.type 2, filter.type 6, tone.moves 0, filter.cutoff 500, filter.resonance 60, filter.envelope 1.5, env filter_env 60 350 20 100, sub.level 55, voice.mode 2, voice.glide 40
+  knobs filter.cutoff Vowel, osc.tune Tune, filter.envelope Mouth, filter_env.decay Length, filter_env.attack Swell, tone.bright Bright, osc.level Saw, amp_env.release Release
+  level -13.2
+== Lead
+* voice.mode 1, voice.glide 30, env filter_env 2 600 35 200, env amp_env 3 500 88 140, filter_env.hold 0, amp_env.hold 0, filter.track 60
+* wheel filter.cutoff 0.15, osc.fine 0.05
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, more.detune Second, amp_env.release Release
+Night parade | wide hard club | Nine saws that have waited for this moment
+  voice.mode 0, voice.glide 0, osc.type 2, osc.level 20, more.type 1, more.saws 9, more.detune 35, more.spread 90, filter.cutoff 7000, filter.envelope 0.8, env amp_env 2 500 88 280
+  mod Timbre | | sub.level 0.16
+  mod Pressure | | noise.level 0.06
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, noise.level Noise, sub.level Depth, amp_env.sustain Sustain, more.detune Second, amp_env.release Release
+  level -9.9
+Torn velvet | rough warm solo | One oscillator tears the other, and a ladder catches both
+  osc.level 80, more.type 2, cross.a_shape 2, cross.b_shape 2, cross.offset 7, cross.sync 1, levels.a_level 20, levels.b_level 70, filter.type 1, filter.cutoff 1800, filter.resonance 20, filter.envelope 1.2
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, osc.tune Tune, amp_env.release Release
+  level -12.1
+Bent nail | metallic hard solo | One oscillator bends the other fast enough to ring
+  osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 0, cross.offset 12, cross.bend 1.2, levels.a_level 70, levels.b_level 0, filter.cutoff 5000, filter.envelope 0.5
+  mod Pressure | | sub.level 0.06
+  knobs osc.tune Tune, levels.b_level Third, levels.times Ring, noise.level Noise, sub.level Depth, amp_env.sustain Sustain, amp_env.release Release
+  level -15.5
+Warm pencil | soft warm solo | Drawn with one soft line
+  osc.type 4, wave.saw 30, wave.triangle 70, wave.pulse 0, filter.type 3, filter.cutoff 1100, filter.resonance 10, filter.envelope 1, voice.mode 2, voice.glide 80
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, wave.saw Saw, amp_env.release Release
+  level -5.5
+Kite string | thin clean solo | High-passed until only the line is left
+  osc.type 3, wave.width 20, filter.type 0, tone.pass 2, filter.cutoff 700, filter.envelope 0, filter.resonance 20
+  knobs filter.cutoff Cutoff, osc.tune Tune, wave.width Width, filter.envelope Bite, amp_env.sustain Sustain, amp_env.release Release, noise.level Noise
+  level -15.7
+Talking head | nasal strange solo | Says the same vowel in every key
+  osc.type 2, filter.type 6, tone.moves 1, tone.peaks 1, filter.cutoff 900, filter.resonance 65, filter.track 20, filter.envelope 1, env filter_env 120 700 40 200, voice.mode 2, voice.glide 60
+  knobs filter.cutoff Vowel, osc.tune Tune, filter.envelope Mouth, filter_env.decay Length, sub.level Depth, noise.level Noise, tone.bright Bright, amp_env.release Release
+  level -14.2
+Overpass | rough dirty solo | Distortion first, melody second
+  osc.type 2, filter.type 5, filter.drive 30, filter.cutoff 2000, filter.resonance 30, filter.envelope 0.8, more.type 1, more.saws 3, more.detune 12, more.spread 0
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, more.detune Second, amp_env.release Release
+  level -34.7
+Twin sirens | hollow cold solo | Two pulses a fifth apart, nailed together
+  osc.level 80, more.type 2, cross.a_shape 3, cross.b_shape 3, cross.offset 7, levels.a_level 60, levels.b_level 50, filter.type 2, tone.poles 1, filter.cutoff 2500, filter.envelope 0.5
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, osc.tune Tune, sub.level Depth, filter.drive Drive, cross.offset Interval, amp_env.release Release
+  level -16.4
+== Pad
+* env filter_env 900 2500 60 1500, env amp_env 500 1500 88 1500, filter.resonance 8, filter.envelope 0.8
+* wheel filter.cutoff 0.16, more.spread 0.3, amp_env.sustain -0.3
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Swell, more.detune Detune, sub.level Depth, noise.level Air, amp_env.attack Attack, amp_env.release Release
+Silver lining | wide clean film | A large soft swarm with light above it
+  osc.level 20, more.type 1, more.detune 28, more.spread 95, filter.type 2, tone.poles 1, filter.cutoff 2200
+  level -7.4
+Attic window | soft cold film | Dusty light, pink noise and a triangle
+  osc.type 1, more.type 1, more.saws 3, more.detune 18, levels.a_level 20, noise.colour 1, noise.level 14, filter.cutoff 1100, filter.envelope 0.5, env amp_env 900 1500 90 2400
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Swell, osc.level First, sub.level Depth, noise.level Air, amp_env.attack Attack, amp_env.release Release
+  level -17.6
+Warm engine | thick warm chords | A machine room with the lights dimmed
+  osc.type 3, wave.width 35, more.type 1, more.saws 5, more.detune 20, more.spread 80, filter.type 1, filter.cutoff 700, filter.resonance 15, sub.level 20
+  level -15.9
+Slow opening | wide warm film | The ladder climbs for five seconds
+  osc.type 2, osc.level 30, more.type 1, more.saws 7, more.detune 24, more.spread 90, filter.type 1, filter.cutoff 300, filter.envelope 3.2, env filter_env 5000 3000 80 2000, env amp_env 350 1500 92 2000
+  level -9.2
+Two lamps | hollow clean chords | Two pulses an octave apart, perfectly still
+  osc.level 80, more.type 2, cross.a_shape 3, cross.b_shape 1, cross.offset 12, levels.a_level 55, levels.b_level 50, filter.type 2, tone.poles 0, filter.cutoff 1100, unison.voices 2, unison.detune 9
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Swell, osc.tune Tune, sub.level Depth, noise.level Air, amp_env.attack Attack, amp_env.release Release
+  level -22.2
+Pale vowels | soft nasal film | Slow mouths behind glass
+  osc.level 20, more.type 1, more.saws 5, more.detune 20, more.spread 85, filter.type 6, filter.cutoff 750, filter.resonance 45, filter.envelope 0.8, env filter_env 2500 3000 40 2000, filter.track 20
+  level -11.6
+== Keys
+* env filter_env 0 500 10 200, env amp_env 1 1700 0 220, filter_env.hold 0, amp_env.hold 0, filter.track 50, filter.envelope 2, filter.resonance 8
+* wheel filter.cutoff 0.12, filter.drive 0.1
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Hammer, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, filter.drive Drive, amp_env.release Release
+Parlour upright | wooden warm song | Felt, wood and a little wire
+  osc.type 4, wave.saw 40, wave.triangle 60, wave.pulse 0, filter.type 2, tone.poles 1, filter.cutoff 800, filter.envelope 2.2, noise.colour 2, noise.level 6
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Hammer, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, osc.tune Tune, amp_env.release Release
+  level -7.5
+Stab memory | thick warm club | A chord that was played once and kept
+  osc.type 2, more.type 1, more.saws 5, more.detune 20, more.spread 70, filter.type 1, filter.cutoff 500, filter.envelope 2.8, env filter_env 0 240 5 150, env amp_env 0 600 10 180
+  level -9.6
+Bell-hop | clean round chords | Goes up and down between bell and keyboard
+  osc.type 6, wave.table 5, wave.position 15, filter.cutoff 2500, filter.envelope 1, sub.level 15, env amp_env 0 2300 0 400
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Hammer, wave.position Table, amp_env.decay Decay, sub.level Depth, noise.level Noise, amp_env.release Release
+  level -19.8
+Post office | cold hard arpeggio | Square keys, stamped one after another
+  osc.type 3, wave.width 50, filter.type 4, tone.model 1, filter.cutoff 1300, filter.envelope 1.8, env filter_env 0 110 15 60, env amp_env 0 500 30 60
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Hammer, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, amp_env.sustain Sustain, amp_env.release Release
+  level -19.6
+Double manual | hollow nasal song | Plucked on two keyboards at once
+  osc.level 80, more.type 2, cross.a_shape 3, cross.b_shape 2, cross.offset 12, levels.a_level 60, levels.b_level 45, filter.type 2, tone.poles 5, filter.cutoff 350, filter.envelope 0.5, env amp_env 0 1100 0 60
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Hammer, cross.offset Interval, cross.bend Bend, sub.level Depth, filter.drive Drive, amp_env.release Release
+  level -17.4
+Rented room | soft round chords | Quiet keys with thin walls
+  osc.type 0, more.type 2, cross.a_shape 1, cross.b_shape 0, cross.offset 12, levels.a_level 45, levels.b_level 25, filter.type 3, filter.cutoff 1400, filter.envelope 1, env amp_env 3 2800 0 500
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Hammer, osc.tune Tune, amp_env.decay Decay, sub.level Depth, levels.b_level Second, amp_env.release Release
+  level -11.3
+== Organ
+* env amp_env 3 10 100 50, amp_env.hold 0, filter.envelope 0, filter.track 60, filter.resonance 0
+* wheel filter.cutoff 0.15, amp_env.sustain -0.3
+* knobs filter.cutoff Cutoff, filter.resonance Edge, wave.position Stops, sub.level Pedal, more.detune Second, filter.drive Drive, noise.level Wind, amp_env.release Release
+Table organ | clean round chords | The built-in organ table with a soft pedal
+  osc.type 6, wave.table 4, wave.position 35, sub.level 25, filter.cutoff 4000, more.type 1, more.saws 2, more.detune 8, levels.a_level 10
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, sub.level Pedal, more.detune Second, osc.level First, noise.level Wind, amp_env.release Release
+  level -19.4
+Reed chest | nasal warm song | Reeds in a box, pumped with the foot
+  osc.type 6, wave.table 2, wave.position 60, more.type 1, more.saws 3, more.detune 16, more.spread 60, filter.cutoff 2400, env amp_env 45 10 100 110
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, sub.level Pedal, more.detune Second, amp_env.attack Attack, noise.level Wind, amp_env.release Release
+  level -18.5
+Last evening organ | rough warm song | An organ amplifier on its last evening
+  osc.type 6, wave.table 4, wave.position 60, filter.type 3, tone.warmth 80, filter.drive 20, filter.cutoff 2200, sub.level 30, more.type 1, more.saws 3, more.detune 8
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, sub.level Pedal, more.detune Second, filter.drive Drive, noise.level Wind, amp_env.release Release
+  level -29.7
+== Bell
+* env amp_env 0 4000 0 2400, amp_env.hold 0, env filter_env 0 1500 0 1200, filter_env.hold 0, filter.track 80, filter.cutoff 6000, filter.envelope 1, filter.resonance 0
+* wheel filter.cutoff 0.12, amp_env.decay -0.2
+* knobs filter.cutoff Cutoff, filter.envelope Strike, cross.offset Alloy, cross.bend Metal, levels.a_level First, levels.b_level Second, amp_env.decay Decay, amp_env.release Release
+Cupboard bell | clean metallic song | The bell that called the kitchen
+  osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 0, cross.offset 17, cross.bend 0.25, levels.a_level 65, levels.b_level 15, env amp_env 0 2600 0 1500
+  mod Pressure | | sub.level 0.10
+  knobs osc.tune Tune, noise.level Noise, cross.offset Alloy, cross.bend Metal, sub.level Depth, levels.b_level Second, amp_env.decay Decay, amp_env.release Release
+  level -20
+Ring around | metallic rough film | Two tones multiplied until neither is left
+  osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 1, cross.offset 8.4, levels.a_level 30, levels.b_level 35, levels.times 60, env amp_env 0 4500 0 2600
+  mod Pressure | | cross.bend 0.06
+  level -19.1
+Snow globe | glassy soft arpeggio | Shake it and it starts again
+  osc.type 6, wave.table 5, wave.position 40, osc.tune 12, osc.level 35, more.type 2, cross.a_shape 0, cross.b_shape 0, cross.offset 31, cross.bend 0.1, levels.a_level 40, levels.b_level 0, env amp_env 0 1700 0 1100
+  mod Pressure | | sub.level 0.06
+  knobs osc.tune Tune, sub.level Depth, noise.level Noise, levels.b_level Third, levels.times Ring, amp_env.sustain Sustain, amp_env.decay Decay, amp_env.release Release
+  level -7.9
+== Pluck
+* env filter_env 0 180 0 150, env amp_env 0 900 0 250, filter_env.hold 0, amp_env.hold 0, filter.track 60, filter.envelope 2.6
+* wheel filter.cutoff 0.18, filter_env.decay 0.2
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, filter.drive Drive, amp_env.release Release
+Ladder drops | round clean arpeggio | Each note falls down the same ladder
+  osc.type 2, filter.type 1, filter.cutoff 500, filter.resonance 30, env amp_env 0 600 0 200
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, filter.drive Drive, osc.tune Tune
+  level -10.9
+Fence wire | thin metallic arpeggio | A wire that is plucked from the road
+  osc.type 3, wave.width 10, filter.type 4, tone.model 4, filter.cutoff 1500, filter.resonance 35, filter.envelope 1.6, env amp_env 0 800 0 400
+  knobs filter.cutoff Cutoff, osc.tune Tune, amp_env.sustain Sustain, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, wave.width Width, amp_env.attack Attack
+  level -17.1
+Festival gate | wide hard club | The pluck before the drop
+  osc.level 20, more.type 1, more.saws 7, more.detune 30, more.spread 95, filter.type 0, filter.cutoff 1200, filter.envelope 3, env filter_env 0 220 0 200, env amp_env 0 650 0 400
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, noise.level Noise, amp_env.sustain Sustain
+  level -4.8
+Wooden spoon | wooden hard beat | A bowl, a spoon and no soup
+  osc.type 1, filter.type 2, tone.poles 3, filter.cutoff 700, filter.resonance 20, filter.envelope 3, env filter_env 0 35 0 40, env amp_env 0 200 0 100, noise.level 10, noise.colour 2
+  knobs filter.cutoff Cutoff, filter.resonance Edge, osc.tune Tune, filter_env.decay Length, amp_env.attack Attack, sub.level Depth, amp_env.sustain Sustain, noise.level Noise
+  level -4.2
+Slow guitar | warm soft song | Strings that are old and have been played a lot
+  osc.type 2, filter.type 3, filter.cutoff 450, filter.resonance 10, filter.envelope 2.8, env filter_env 0 320 0 200, env amp_env 1 1700 0 300, noise.colour 1, noise.level 4
+  level -13.9
+Bent string | nasal metallic beat | Pulled sideways and let go
+  osc.level 20, more.type 2, cross.a_shape 2, cross.b_shape 0, cross.offset 19, cross.bend 0.7, levels.a_level 60, levels.b_level 0, filter.type 0, filter.cutoff 1100, env amp_env 0 700 0 150
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, noise.level Noise, amp_env.sustain Sustain, sub.level Depth
+  level -2.8
+== Strings
+* env filter_env 220 900 70 500, env amp_env 160 900 90 450, filter_env.hold 0, amp_env.hold 0, filter.resonance 3, filter.envelope 0.7
+* wheel filter.cutoff 0.15, amp_env.sustain -0.3
+* knobs filter.cutoff Cutoff, filter.envelope Swell, more.detune Players, levels.a_level Section, noise.level Hair, sub.level Depth, amp_env.attack Bow, amp_env.release Release
+Nine desks | wide warm chords | Nine players with nine opinions about the tuning
+  osc.type 2, osc.level 15, more.type 1, more.saws 9, more.detune 26, more.spread 85, filter.type 2, tone.poles 1, filter.cutoff 2000
+  knobs filter.cutoff Cutoff, filter.envelope Swell, more.detune Players, osc.tune Tune, noise.level Hair, sub.level Depth, amp_env.attack Bow, amp_env.release Release
+  level -6
+Village quartet | thin nasal song | Four players, one of them new
+  osc.type 4, wave.saw 60, wave.pulse 30, osc.level 30, more.type 1, more.saws 4, more.detune 20, more.spread 50, filter.type 2, tone.poles 8, filter.cutoff 1500, filter.envelope 0.3, env amp_env 90 900 90 250
+  knobs filter.cutoff Cutoff, filter.envelope Swell, more.detune Players, osc.tune Tune, noise.level Hair, sub.level Depth, amp_env.attack Bow, amp_env.release Release
+  level -9.9
+Cellos in fog | round warm film | Low strings, far off
+  osc.type 2, osc.tune -12, osc.level 40, more.type 1, more.saws 5, more.detune 18, more.spread 70, filter.type 1, filter.cutoff 800, env amp_env 260 900 90 800, sub.level 10
+  knobs filter.cutoff Cutoff, filter.envelope Swell, more.detune Players, osc.tune Tune, noise.level Hair, sub.level Depth, amp_env.attack Bow, amp_env.release Release
+  level -14.6
+Marching bows | hard rough film | Down, down, down, up
+  osc.type 2, more.type 1, more.saws 5, more.detune 10, more.spread 70, filter.type 3, filter.drive 9, filter.cutoff 1100, filter.envelope 1.8, env filter_env 8 220 30 90, env amp_env 30 400 65 120, noise.level 5
+  knobs filter.cutoff Cutoff, filter.envelope Swell, more.detune Players, osc.tune Tune, noise.level Hair, sub.level Depth, amp_env.attack Bow, amp_env.release Release
+  level -20.6
+== Brass
+* env filter_env 50 500 60 150, env amp_env 18 600 88 150, filter_env.hold 0, amp_env.hold 0, filter.envelope 2, filter.resonance 5
+* wheel filter.cutoff 0.15, filter.drive 0.15
+* knobs filter.cutoff Cutoff, filter.envelope Blow, filter_env.attack Lip, filter_env.sustain Hold, sub.level Depth, filter.drive Growl, more.detune Section, amp_env.release Release
+Brass ladder | thick warm song | Four horns climb in step
+  osc.type 2, more.type 1, more.saws 4, more.detune 16, more.spread 50, filter.type 1, filter.cutoff 550, filter.envelope 2.4
+  level -15.3
+Harbour trumpets | hard clean song | Bright and across the water
+  osc.type 3, wave.width 25, more.type 1, more.saws 3, more.detune 10, more.spread 40, filter.type 0, filter.cutoff 1100, env filter_env 22 300 50 90, env amp_env 8 600 88 90
+  knobs filter.cutoff Cutoff, filter.envelope Blow, filter_env.attack Lip, filter_env.sustain Hold, sub.level Depth, osc.tune Tune, more.detune Section, amp_env.release Release
+  level -18
+Old bugle | nasal rough solo | Dented, and proud of it
+  voice.mode 2, voice.glide 20, osc.type 5, wave.way 1, wave.warp 70, filter.type 5, filter.drive 16, filter.cutoff 1300, filter.resonance 25, filter.envelope 1
+  knobs filter.cutoff Cutoff, filter.envelope Blow, osc.tune Tune, noise.level Noise, sub.level Depth, filter.drive Growl, wave.warp Warp, amp_env.release Release
+  level -30.7
+Slow fanfare | wide round film | For the end of the film, not the beginning
+  osc.type 2, osc.level 25, more.type 1, more.saws 7, more.detune 22, more.spread 90, filter.type 3, filter.cutoff 380, filter.envelope 2.8, env filter_env 260 1200 65 400, env amp_env 110 900 90 500, sub.level 20
+  knobs filter.cutoff Cutoff, filter.envelope Blow, filter_env.attack Lip, osc.tune Tune, sub.level Depth, filter.drive Growl, more.detune Section, amp_env.release Release
+  level -14
+== Reed
+* voice.mode 2, voice.glide 15, env filter_env 40 400 80 90, env amp_env 28 300 92 90, filter_env.hold 0, amp_env.hold 0, filter.envelope 0.5
+* wheel filter.cutoff 0.14, noise.level 0.15
+* knobs filter.cutoff Cutoff, filter.resonance Mouth, filter.envelope Lip, filter.drive Growl, noise.level Breath, sub.level Depth, amp_env.attack Attack, amp_env.release Release
+Cork and cane | hollow soft solo | Dark wood, warmed up
+  osc.type 3, wave.width 50, filter.type 2, tone.poles 1, filter.cutoff 1000, filter.resonance 15, noise.level 3
+  knobs filter.cutoff Cutoff, filter.resonance Mouth, filter.envelope Lip, osc.tune Tune, noise.level Breath, sub.level Depth, amp_env.attack Attack, amp_env.release Release
+  level -14.3
+Market reed | nasal hard solo | Meant to be heard over a crowd
+  osc.type 3, wave.width 10, filter.type 6, filter.cutoff 1100, filter.resonance 50, filter.envelope 0.4, noise.level 2
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Lip, wave.width Width, noise.level Breath, sub.level Depth, amp_env.attack Attack, amp_env.release Release
+  level -16.8
+Blue corner | rough warm solo | A tenor with a cold
+  osc.type 4, wave.saw 70, wave.pulse 40, filter.type 3, filter.drive 18, tone.warmth 70, filter.cutoff 900, filter.resonance 25, noise.colour 1, noise.level 12, env amp_env 45 300 92 110
+  level -17.9
+== Choir
+* env filter_env 300 900 80 600, env amp_env 200 900 92 650, filter.type 6, filter.track 15, filter.envelope 0.3, filter.resonance 50, osc.level 20, more.type 1, more.saws 5, more.detune 18, more.spread 85
+* wheel filter.cutoff 0.12, noise.level 0.2
+* knobs filter.cutoff Vowel, filter.resonance Throat, filter.envelope Mouth, more.detune Singers, noise.level Breath, levels.a_level Section, amp_env.attack Attack, amp_env.release Release
+Peaks and people | warm nasal film | A filter of peaks sings better than it should
+  filter.cutoff 900, noise.level 3
+  knobs filter.cutoff Vowel, osc.tune Tune, filter.envelope Mouth, more.detune Singers, noise.level Breath, osc.level First, amp_env.attack Attack, amp_env.release Release
+  level -11.9
+Hooded figures | round deep film | Walk slowly and hum
+  osc.tune -12, filter.cutoff 480, tone.moves 1, env amp_env 300 900 92 900
+  knobs filter.cutoff Vowel, filter.resonance Throat, filter.envelope Mouth, more.detune Singers, noise.level Breath, osc.tune Tune, amp_env.attack Attack, amp_env.release Release
+  level -9.8
+Paper choir | breathy thin film | More breath than voice
+  more.saws 3, noise.colour 1, noise.level 30, filter.cutoff 1300, filter.resonance 65, env amp_env 420 900 92 1300
+  knobs filter.cutoff Vowel, tone.bright Bright, filter.envelope Mouth, osc.tune Tune, noise.level Breath, amp_env.attack Attack, amp_env.release Release, filter.drive Drive
+  level -18
+== Percussion
+* voice.mode 1, env filter_env 0 60 0 60, env amp_env 0 220 0 120, filter_env.hold 0, amp_env.hold 0, filter.track 50, filter.envelope 2
+* wheel filter.cutoff 0.18, noise.level 0.3
+* knobs filter.cutoff Cutoff, filter.resonance Ring, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, noise.level Noise, filter.drive Drive, amp_env.hold Hold
+Shoe box | round dirty beat | A lid, a box and a flat hand
+  osc.type 1, osc.tune -12, noise.colour 2, noise.level 40, filter.type 1, filter.cutoff 500, filter.resonance 25, env amp_env 0 280 0 140
+  knobs filter.cutoff Cutoff, filter.resonance Ring, amp_env.sustain Sustain, filter_env.decay Length, amp_env.attack Attack, noise.level Noise, filter.drive Drive, osc.tune Tune
+  level -2.6
+Ring pull | metallic hard beat | Opens with a crack
+  osc.level 80, more.type 2, cross.a_shape 3, cross.b_shape 3, cross.offset 10.6, levels.a_level 0, levels.b_level 0, levels.times 80, noise.level 25, filter.type 0, tone.pass 1, filter.cutoff 3000, filter.envelope 0.5, env amp_env 0 300 0 150
+  knobs filter.cutoff Cutoff, filter.resonance Ring, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, noise.level Noise, amp_env.sustain Sustain, amp_env.attack Attack
+  level -5.1
+Sand paper | breathy rough beat | One stroke, against the grain
+  osc.level 0, noise.colour 3, noise.level 70, filter.type 4, tone.model 5, filter.cutoff 3500, filter.resonance 20, env filter_env 20 120 0 60, env amp_env 15 170 0 90
+  knobs filter.cutoff Cutoff, amp_env.attack Attack, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, filter_env.attack Swell, filter_env.sustain Hold
+  level -9.1
+== Effect
+* voice.mode 1, env amp_env 2 1000 85 500, amp_env.hold 0, filter.resonance 30
+* wheel filter.cutoff 0.25, filter.drive 0.2
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Sweep, filter_env.attack Time, filter_env.decay Fall, noise.level Noise, filter.drive Drive, amp_env.release Release
+Pressure valve | breathy hard transition | Lets go of everything at once and then slowly stops
+  osc.level 0, noise.level 80, filter.type 4, tone.model 5, filter.cutoff 800, filter.resonance 35, filter.envelope 3.5, env filter_env 0 1800 0 600, env amp_env 0 2200 0 600
+  knobs filter.cutoff Cutoff, amp_env.decay Decay, filter.envelope Sweep, filter_env.attack Time, filter_env.decay Fall, filter_env.sustain Hold, amp_env.sustain Sustain, amp_env.release Release
+  level -19.3
+Swarm takes off | wide rough transition | Nine saws climb out of the ground
+  osc.level 70, more.type 1, more.saws 9, more.detune 70, more.spread 95, filter.type 1, filter.cutoff 200, filter.envelope 5, env filter_env 2800 500 100 400, env amp_env 900 500 100 400
+  mod Pressure | | sub.level 0.06
+  mod Timbre | | noise.level 0.06
+  level 12
+Ringing off | metallic strange transition | A line that was cut in the middle
+  osc.level 80, more.type 2, cross.a_shape 2, cross.b_shape 2, cross.offset 15.3, levels.a_level 0, levels.b_level 0, levels.times 90, cross.bend 0.5, filter.type 0, tone.pass 1, filter.cutoff 1500, filter.envelope 2, env filter_env 600 600 0 300, filter_form.repeat 1
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Sweep, filter_env.attack Time, filter_env.decay Fall, noise.level Noise, osc.tune Tune, amp_env.release Release
+  level -5.2
+== Rhythm
+* env amp_env 2 300 95 130, env filter_env 1 160 0 60, filter_env.hold 0, filter_form.repeat 1, filter.envelope 3, filter.resonance 25
+* wheel filter.cutoff 0.18, filter.resonance 0.2
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Depth, filter_env.decay Speed, more.detune Detune, filter.drive Drive, sub.level Depths, amp_env.release Release
+Self winding | clean warm club | The filter starts over by itself as long as the key is down
+  osc.level 25, more.type 1, more.saws 5, more.detune 22, more.spread 80, filter.type 1, filter.cutoff 500, env filter_env 1 249 0 60
+  level -8.4
+Typing pool | hard nasal club | Quick, even and a little angry
+  osc.type 3, wave.width 30, more.type 1, more.saws 2, more.detune 10, filter.type 4, tone.model 1, filter.cutoff 450, filter.resonance 45, env filter_env 1 124 0 30
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Depth, filter_env.decay Speed, more.detune Detune, noise.level Noise, sub.level Depths, amp_env.release Release
+  level -16.4
+Steam hammer | rough thick club | Four blows to the bar
+  osc.type 2, osc.tune -12, more.type 1, more.saws 3, more.detune 16, filter.type 3, filter.drive 20, filter.cutoff 220, filter.envelope 3.6, env filter_env 2 498 0 80, sub.level 20
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Depth, filter_env.decay Speed, more.detune Detune, filter.drive Drive, sub.level Depths, amp_env.release Release
+  level -25.6
+== Texture
+* env amp_env 1200 2000 95 2600, env filter_env 3000 3000 30 2600, filter.envelope 1, filter.resonance 15
+* wheel filter.cutoff 0.18, noise.level 0.2
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Movement, filter_env.attack Speed, more.detune Swarm, noise.level Air, amp_env.attack Attack, amp_env.release Release
+Low tide | breathy soft film | Water far out, and something in it that hums
+  osc.type 0, osc.tune -12, osc.level 45, noise.colour 1, noise.level 45, filter.type 0, filter.cutoff 500, filter.envelope 2, more.type 1, more.saws 3, more.detune 20, levels.a_level 20
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Movement, filter_env.attack Speed, osc.level First, noise.level Air, amp_env.attack Attack, amp_env.release Release
+  level -17.7
+Hive | rough wide film | Nine saws that were never friends
+  osc.level 70, more.type 1, more.saws 9, more.detune 90, more.spread 100, filter.type 5, filter.cutoff 1100, filter.drive 9
+  mod Pressure | | sub.level 0.06
+  level 12
+Magnet room | metallic cold film | Everything in here is a little charged
+  osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 1, cross.offset -5.6, levels.a_level 10, levels.b_level 0, levels.times 80, unison.voices 2, unison.detune 9, unison.spread 90, filter.cutoff 1800
+  mod Pressure | | sub.level 0.13
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Movement, cross.offset Interval, cross.bend Bend, noise.level Air, amp_env.attack Attack, amp_env.release Release
+  level -18.4

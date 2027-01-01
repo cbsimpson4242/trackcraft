@@ -1,0 +1,349 @@
+# Sounds of FM. Operator 1 is heard unless a sound says otherwise, the others bend it.
+** feel.pressure_depth 50, feel.timbre_depth 80, extra.key 40
+== Bass
+* voice.mode 1, filter.mode 1, env op1_env 1 700 60 80
+* wheel to1.from2 0.15, lfo1_to.pitch 0.006
+* knobs to1.from2 Growl, op2.ratio Colour, op2_env.decay Length, to2.from2 Dirt, op3.out Depth, filter.cutoff Cutoff, op1_env.sustain Hold, op1_env.release Release
+Drain pipe | hollow round song | One wave bent by one other, dark at once and never sharp
+  env op1_env 2 900 70 90
+  op2.ratio 2, to1.from2 30, op2_env.decay 260, op2_env.sustain 45, op3.ratio 0.5, op3.out 55, env op3_env 2 900 80 90, filter.cutoff 3000
+  mod Timbre | | to1.from2 0.16
+  knobs to1.from2 Growl, op2.ratio Colour, op2_env.decay Length, op3.ratio Alloy, op3.out Depth, lfo1_to.pitch Wobble, op1_env.sustain Hold, op1_env.release Release
+  level -10.9
+Solid slab | hard clean club | A short hard front on a plain low sine
+  env op1_env 0 380 55 50
+  op2.ratio 5, to1.from2 30, op2_env.decay 120, op2_env.sustain 6, op3.ratio 0.5, op3.out 20, env op3_env 0 380 55 50, filter.cutoff 6000
+  mod Timbre | | filter.drive 0.15
+  knobs to1.from2 Growl, op2.ratio Colour, op2_env.decay Length, op3.ratio Alloy, op3.out Depth, lfo1_to.pitch Wobble, op1_env.sustain Hold, op1_env.release Release
+  level -8.8
+Slap tin | metallic hard song | The string hits the fret, then hums
+  env op1_env 0 900 35 70
+  op2.ratio 1, to1.from2 34, env op2_env 0 220 20 90, op4.ratio 9, to1.from4 22, env op4_env 0 45 0 60, op3.ratio 0.5, op3.out 20, env op3_env 1 700 30 70, filter.cutoff 9000
+  knobs to1.from2 Growl, op2.ratio Colour, op2_env.decay Length, lfo1_to.pitch Wobble, op3.out Depth, op3.ratio Alloy, op1_env.sustain Hold, op1_env.release Release
+  level -8.3
+Grinder | rough dirty club | Bent by itself until it is almost noise
+  op2.ratio 1, to1.from2 40, to2.from2 45, env op2_env 1 600 70 90, op3.ratio 0.5, op3.out 40, env op3_env 1 700 90 90, filter.cutoff 2200, filter.resonance 20
+  knobs to1.from2 Growl, op2.ratio Colour, op2_env.decay Length, to2.from2 Dirt, op3.out Depth, op3.ratio Alloy, op1_env.sustain Hold, op1_env.release Release
+  level -9.8
+Monorail | cold nasal club | Even and a little electric, for lines that do not stop
+  op2.ratio 2, to1.from2 34, env op2_env 1 1200 60 90, op3.ratio 0.5, op3.out 25, env op3_env 1 700 90 60, filter.cutoff 1500, filter.resonance 30, filter.envelope 1.5, filter_env.decay 200, env op1_env 1 700 85 60
+  knobs to1.from2 Growl, op2.ratio Colour, lfo1_to.pitch Wobble, op3.ratio Alloy, op3.out Depth, to1.from3 Third bend, op1_env.sustain Hold, op1_env.release Release
+  level -13.6
+Deep well | soft round film | Nothing but depth, with a slow swell inside
+  op2.ratio 0.5, to1.from2 20, env op2_env 400 2000 60 300, op3.ratio 0.5, op3.out 60, env op3_env 20 2000 95 300, env op1_env 20 2000 90 300, filter.cutoff 1200
+  knobs to1.from2 Growl, op2.ratio Colour, op3.ratio Alloy, lfo1_to.pitch Wobble, op3.out Depth, filter.drive Drive, to1.from3 Third bend, op1_env.release Release
+  level -12.6
+Wobble board | rough nasal club | The bend goes round in eighths with the song
+  op2.ratio 1, to1.from2 38, env op2_env 1 600 90 90, op3.ratio 0.5, op3.out 40, env op3_env 1 600 95 90, lfo1.clock 6, lfo1_to.depth 75, filter.cutoff 4000, env op1_env 1 700 90 80
+  knobs to1.from2 Growl, op2.ratio Colour, op3.ratio Alloy, lfo1_to.pitch Wobble, op3.out Depth, to1.from3 Third bend, op1_env.sustain Hold, op1_env.release Release
+  level -11.4
+== Lead
+* voice.mode 1, voice.glide 30, env op1_env 4 600 85 140, lfo1.rate 5.5, lfo1.fade 350
+* wheel lfo1_to.pitch 0.01, to1.from2 0.12
+* knobs to1.from2 Bend, op2.ratio Colour, op2_env.decay Length, to2.from2 Dirt, op3.out Second, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+Blue neon | cold clean solo | A glassy line above everything
+  op2.ratio 4, to1.from2 20, env op2_env 2 900 60 200, op3.ratio 1, op3.out 40, env op3_env 4 600 80 140
+  knobs to1.from2 Bend, op2.ratio Colour, lfo1_to.pitch Wobble, op3.ratio Alloy, op3.out Second, filter.drive Drive, op1_env.attack Attack, op1_env.release Release
+  level -15.1
+Angle iron | hard rough solo | Edges that open when the key is struck hard
+  op2.ratio 1, to1.from2 52, to2.from2 30, env op2_env 1 500 60 140, op3.ratio 0.5, op3.out 20, env op3_env 1 600 80 140, filter.cutoff 7000
+  knobs to1.from2 Bend, op2.ratio Colour, op2_env.decay Length, to2.from2 Dirt, lfo1_to.pitch Wobble, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -14.2
+Ghost flute | soft hollow film | Hardly bent, with air in front
+  env op1_env 45 600 92 200
+  op2.ratio 2, to1.from2 9, env op2_env 40 600 80 200, extra.noise 14, extra.noise_tilt 20, extra.noise_decay 120, extra.noise_hold 12, lfo1_to.pitch 0.12, filter.cutoff 6000
+  mod Timbre | | to1.from2 0.07
+  knobs to1.from2 Bend, op2.ratio Colour, lfo1_to.pitch Wobble, op2.out Second, to1.from1 Edge, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -14.6
+Telegram | nasal thin club | Narrow and busy, made for short notes
+  env op1_env 1 300 70 60
+  op2.ratio 3, to1.from2 30, op3.ratio 6, op3.out 10, env op2_env 1 300 50 60, env op3_env 1 300 50 60, filter.mode 2, filter.cutoff 2200, filter.resonance 20
+  knobs to1.from2 Bend, op2.ratio Colour, op2_env.decay Length, lfo1_to.pitch Wobble, op3.out Second, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -1.4
+Long signal | wide metallic film | Two lines a hair apart that beat against each other
+  voice.mode 0, voice.glide 0, env op1_env 30 900 90 700
+  op2.ratio 1, op2.fine 6, to1.from2 25, env op2_env 60 900 80 700, op3.ratio 2, op3.fine -8, op3.out 40, to3.from2 15, env op3_env 30 900 90 700
+  knobs to1.from2 Bend, op2.ratio Colour, lfo1_to.pitch Wobble, op3.ratio Alloy, op3.out Second, filter.drive Drive, op1_env.attack Attack, op1_env.release Release
+  level -21.2
+Electric eel | rough warm solo | Snarls at the front and calms down
+  op2.ratio 1, to1.from2 60, to2.from2 20, env op2_env 1 350 25 150, op3.ratio 0.5, op3.out 35, env op3_env 1 600 80 140, filter.cutoff 5000
+  knobs to1.from2 Bend, op2.ratio Colour, op2_env.decay Length, lfo1_to.pitch Wobble, op3.out Second, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -14
+== Pad
+* env op1_env 500 1500 88 1500, env op2_env 900 2500 70 1500, env op3_env 600 1500 88 1500, env op4_env 900 2500 70 1500, lfo1.restart 0, lfo1.rate 0.3
+* wheel to1.from2 0.12, lfo1_to.level 0.3
+* knobs to1.from2 Bend, to3.from4 Shine, op3.out Second, lfo1_to.depth Movement, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release, op2_env.attack Swell
+Porcelain | glassy soft film | Clear and still, with a fine edge on top
+  op2.ratio 1, to1.from2 12, op3.ratio 2, op3.fine 5, op3.out 35, op4.ratio 2, to3.from4 12, lfo1_to.depth 30
+  mod Timbre | | to1.from3 0.11
+  knobs to1.from2 Bend, to3.from4 Shine, op3.out Second, lfo1_to.pitch Wobble, op3.ratio Alloy, op1_env.attack Attack, op1_env.release Release, to1.from3 Third bend
+  level -21.2
+Undertow | warm thick film | Moves slowly from dark to less dark and back
+  op2.ratio 1, to1.from2 28, op3.ratio 0.5, op3.fine 6, op3.out 60, op4.ratio 0.5, to3.from4 22, lfo1.rate 0.14, lfo1_to.depth 85
+  knobs to1.from2 Bend, to3.from4 Shine, op3.out Second, lfo1_to.pitch Wobble, op3.ratio Alloy, op1_env.attack Attack, op1_env.release Release, op2_env.attack Swell
+  level -21.4
+Cold store | cold metallic film | Partials that do not belong to the chord, far away
+  op2.ratio 3.5, to1.from2 12, op3.ratio 1, op3.fine 9, op3.out 60, op4.ratio 5.5, to3.from4 9, lfo1_to.depth 50, filter.cutoff 5500
+  knobs to1.from2 Bend, to3.from4 Shine, op3.out Second, lfo1_to.depth Movement, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release, op2_env.attack Swell
+  level -22.9
+Evening choir hall | soft round chords | Voices without words in a wooden room
+  op2.ratio 2, to1.from2 14, to2.from2 10, op3.ratio 1, op3.fine 8, op3.out 70, op4.ratio 1, to3.from4 16, filter.cutoff 1600, env op1_env 300 1500 90 900, env op3_env 300 1500 90 900
+  level -23.6
+Slow sunrise | wide warm film | Begins as a sine and grows for four seconds
+  op2.ratio 1, to1.from2 48, env op2_env 4000 3000 90 2500, op3.ratio 1, op3.fine -9, op3.out 65, op4.ratio 2, to3.from4 25, env op4_env 3500 3000 90 2500, env op1_env 250 1500 92 2500, env op3_env 250 1500 92 2500
+  knobs to1.from2 Bend, to3.from4 Shine, op3.out Second, lfo1_to.depth Movement, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release, op2_env.attack Swell
+  level -23.3
+== Keys
+* env op1_env 0 1800 0 220, extra.noise_decay 25
+* wheel lfo1_to.level 0.5, to1.from2 0.05
+* knobs to1.from2 Bark, to1.from4 Tine, op1_env.decay Decay, op3.out Second, op2_env.decay Length, filter.cutoff Cutoff, op4.ratio Metal, op1_env.release Release
+Stage tines | round clean chords | A tine and a bar, struck softly or hard
+  op2.ratio 1, to1.from2 22, env op2_env 0 900 10 200, op4.ratio 14, to1.from4 8, env op4_env 0 180 0 100, op3.ratio 1, op3.fine 4, op3.out 40, env op3_env 0 2400 0 220, env op1_env 0 2600 0 260
+  knobs to1.from2 Bark, to1.from4 Tine, op1_env.decay Decay, op3.out Second, op2_env.decay Length, lfo1_to.pitch Wobble, op4.ratio Metal, op1_env.release Release
+  level -20.5
+Reed keys | nasal warm song | A reed that barks when the hand is heavy
+  op2.ratio 1, to1.from2 38, to2.from2 18, env op2_env 0 1300 25 200, op4.ratio 5, to1.from4 9, env op4_env 0 90 0 60, op3.ratio 2, op3.out 15, env op3_env 0 900 0 200, filter.cutoff 4500
+  knobs to1.from2 Bark, lfo1_to.pitch Wobble, op1_env.decay Decay, op2.ratio Colour, op2_env.decay Length, op3.ratio Alloy, op4.ratio Metal, op1_env.release Release
+  level -16.8
+Clockwork clavier | hard thin song | Plucked wire under small hammers
+  op2.ratio 3, to1.from2 36, env op2_env 0 500 20 80, op4.ratio 8, to1.from4 24, env op4_env 0 60 0 60, op3.ratio 4, op3.out 14, env op3_env 0 300 0 80, env op1_env 0 1100 0 70
+  knobs to1.from2 Bark, lfo1_to.pitch Wobble, op1_env.decay Decay, op2.ratio Colour, op2_env.decay Length, op1_env.sustain Sustain, op4.ratio Metal, op2.out Second
+  level -15.6
+Dust cover | soft wooden song | A small old piano with the lid closed
+  op2.ratio 2, to1.from2 20, env op2_env 0 320 10 200, op4.ratio 5, to1.from4 12, env op4_env 0 40 0 60, op3.ratio 1, op3.fine 7, op3.out 50, env op3_env 0 1700 0 220, filter.cutoff 1800, extra.noise 10, extra.noise_tilt -40
+  mod Timbre | | op2.out 0.17
+  knobs to1.from2 Bark, lfo1_to.pitch Wobble, op1_env.decay Decay, op3.out Second, op2_env.decay Length, filter.cutoff Cutoff, op4.ratio Metal, op1_env.release Release
+  level -19.7
+Glass keys | glassy cold layer | Made to lie on top of another keyboard
+  op2.ratio 4, to1.from2 13, env op2_env 0 1500 10 400, op4.ratio 11, to1.from4 10, env op4_env 0 400 0 300, op3.ratio 2, op3.out 45, env op3_env 0 2600 0 500, env op1_env 0 2800 0 500
+  knobs to1.from2 Bark, to1.from4 Tine, op1_env.decay Decay, op3.out Second, op2_env.decay Length, lfo1_to.pitch Wobble, op4.ratio Metal, op1_env.release Release
+  level -19.4
+Talking plate | nasal hard beat | Short chords with a vowel in them
+  op2.ratio 1, to1.from2 50, env op2_env 0 160 15 60, op4.ratio 3, to1.from4 20, env op4_env 0 90 0 60, op3.ratio 1, op3.out 15, env op3_env 0 500 0 60, env op1_env 0 700 15 60, filter.mode 2, filter.cutoff 1200, filter.resonance 25
+  knobs to1.from2 Bark, lfo1_to.pitch Wobble, op1_env.decay Decay, op2.ratio Colour, op2_env.decay Length, filter.cutoff Cutoff, op4.ratio Metal, op1_env.release Release
+  level -5.2
+== Organ
+* env op1_env 3 10 100 50, env op2_env 3 10 100 50, env op3_env 3 10 100 50, env op4_env 3 10 100 50
+* wheel lfo1_to.pitch 0.008, lfo1_to.level 0.5
+* knobs op1.out Root, op2.out Octave, op3.out Twelfth, op4.out Top, to1.from2 Growl, filter.cutoff Cutoff, to4.from4 Edge, op1_env.release Release
+Four pipes | clean hollow chords | Each operator is one pipe, none bends another
+  op1.out 60, op2.out 40, op2.ratio 2, op3.out 25, op3.ratio 3, op4.out 18, op4.ratio 4, to1.from2 0, env op1_env 20 10 100 120, env op2_env 20 10 100 120, env op3_env 20 10 100 120, env op4_env 20 10 100 120
+  mod Pressure | | op2.out 0.3
+  mod Timbre | | op4.out 0.3
+  level -21.5
+Knock and hum | round hard club | A low organ with a knock, for the left hand or for a house
+  op1.out 65, op2.out 30, op2.ratio 2, op3.out 30, op3.ratio 3, to1.from2 6, op4.ratio 5, to1.from4 20, env op4_env 0 40 0 30, op4.out 0
+  mod Timbre | | to1.from3 0.10
+  knobs op1.out Root, op2.out Octave, op3.out Twelfth, lfo1_to.pitch Wobble, to1.from2 Growl, op2.ratio Colour, op4_env.decay Length, op1_env.release Release
+  level -21.4
+Overblown | rough warm song | Too much wind, and the pipes begin to growl
+  op1.out 60, op2.out 35, op2.ratio 2, op3.out 30, op3.ratio 4, op4.out 22, op4.ratio 6, to1.from2 20, to4.from4 20, to3.from1 15, lfo1.rate 6.2, lfo1_to.pitch 0.07
+  knobs op1.out Root, op2.out Octave, op3.out Twelfth, op4.out Top, to1.from2 Growl, lfo1_to.pitch Wobble, to4.from4 Edge, op1_env.release Release
+  level -22.1
+== Bell
+* env op1_env 0 4500 0 2800, env op2_env 0 3000 0 2000, env op3_env 0 3000 0 2400, env op4_env 0 1500 0 1200
+* wheel lfo1_to.level 0.5, to1.from2 0.06
+* knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op3.out Second, to3.from4 Shine, op1_env.decay Decay, filter.cutoff Cutoff, op1_env.release Release
+Village tower | metallic deep film | Large, cast long ago, heard across fields
+  op2.ratio 3.5, to1.from2 26, op3.ratio 0.5, op3.out 30, op4.ratio 2.4, to3.from4 16, op3.fine 6, env op1_env 0 6500 0 4000, env op3_env 0 7500 0 4500
+  knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op3.out Second, to3.from4 Shine, op1_env.decay Decay, lfo1_to.pitch Wobble, to1.from3 Third bend
+  level -20.3
+Reception desk | clean thin song | One small bell and somebody comes
+  op2.ratio 5.4, to1.from2 14, env op2_env 0 1200 0 900, op3.ratio 4.2, op3.out 15, op4.ratio 3, to3.from4 6, env op1_env 0 2200 0 1500, env op3_env 0 900 0 700
+  mod Timbre | | to1.from2 0.11
+  knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op3.out Second, to3.from4 Shine, op1_env.decay Decay, lfo1_to.pitch Wobble, op1_env.release Release
+  level -17.7
+Glass harp | glassy soft film | Rubbed rather than struck
+  env op1_env 60 5000 20 2500, env op3_env 90 5000 20 2500
+  op2.ratio 2, to1.from2 7, op3.ratio 4, op3.out 22, op4.ratio 1, to3.from4 10
+  mod Timbre | | to1.from2 0.12
+  knobs to1.from2 Metal, lfo1_to.pitch Wobble, op3.ratio Alloy, op3.out Second, to3.from4 Shine, op1_env.decay Decay, to1.from3 Third bend, op1_env.release Release
+  level -20
+Tubes | metallic round film | Hanging brass pipes and a soft mallet
+  op2.ratio 2.76, to1.from2 20, env op2_env 0 2400 0 1800, op3.ratio 5.4, op3.out 20, env op3_env 0 1600 0 1200, op4.ratio 1, to3.from4 8, filter.cutoff 6000
+  level -19.4
+Broken chandelier | glassy rough transition | Every key gives other splinters
+  op2.ratio 7.1, to1.from2 30, op3.ratio 5.3, op3.out 50, op4.ratio 9.7, to3.from4 30, to2.from4 15, env op1_env 0 2500 0 1600, env op3_env 0 1700 0 1200
+  level -20.2
+Toy carillon | thin clean arpeggio | Little plates in a row, one octave higher than they look
+  op1.ratio 2, op2.ratio 7, to1.from2 12, env op2_env 0 500 0 400, op3.ratio 1, op3.out 25, op4.ratio 2, to3.from4 5, env op1_env 0 1500 0 900, env op3_env 0 700 0 500
+  mod Timbre | | to1.from2 0.14
+  knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op3.out Second, to3.from4 Shine, op1_env.decay Decay, lfo1_to.pitch Wobble, op1_env.release Release
+  level -16.8
+== Pluck
+* env op1_env 0 900 0 250, env op2_env 0 220 0 200, env op3_env 0 700 0 250
+* wheel to1.from2 0.12, lfo1_to.level 0.4
+* knobs to1.from2 Snap, op2.ratio Colour, op2_env.decay Length, op3.out Second, to2.from2 Dirt, op1_env.decay Decay, filter.cutoff Cutoff, op1_env.release Release
+Wire harp | metallic clean arpeggio | Thin steel strings with a long ring
+  op2.ratio 3, to1.from2 26, env op2_env 0 400 8 300, op3.ratio 2, op3.out 30, env op3_env 0 1500 0 900, env op1_env 0 2200 0 1200
+  mod Timbre | | op2.out 0.18
+  knobs to1.from2 Snap, op2.ratio Colour, op2_env.decay Length, op3.out Second, lfo1_to.pitch Wobble, op1_env.decay Decay, op3.ratio Alloy, op1_env.release Release
+  level -18.2
+Thumb piano | wooden warm song | Metal tongues on a box, played with both thumbs
+  op2.ratio 5.4, to1.from2 30, env op2_env 0 90 0 80, op3.ratio 2, op3.out 32, env op3_env 0 400 0 200, env op1_env 0 700 0 300, filter.cutoff 2600
+  mod Timbre | | filter.drive 0.19
+  knobs to1.from2 Snap, op2.ratio Colour, op2_env.decay Length, lfo1_to.pitch Wobble, op1_env.sustain Sustain, op1_env.decay Decay, op1_env.attack Attack, op3.ratio Alloy
+  level -14.8
+Gut string | warm soft song | A short soft string under the finger
+  op2.ratio 1, to1.from2 34, to2.from2 10, env op2_env 0 260 5 120, op3.ratio 2, op3.out 12, env op3_env 0 300 0 120, env op1_env 0 1100 0 160, filter.cutoff 3500
+  mod Timbre | | filter.drive 0.20
+  knobs to1.from2 Snap, op2.ratio Colour, op2_env.decay Length, lfo1_to.pitch Wobble, op1_env.sustain Sustain, op1_env.decay Decay, op1_env.attack Attack, op1_env.release Release
+  level -15.1
+Zither alley | nasal metallic film | Two strings for each note, never quite together
+  op2.ratio 1, op2.fine 0, to1.from2 44, env op2_env 0 420 10 300, op3.ratio 1, op3.fine 12, op3.out 70, to3.from2 40, env op3_env 0 1400 0 500, env op1_env 0 1400 0 500
+  knobs to1.from2 Snap, op2.ratio Colour, op2_env.decay Length, op3.out Second, lfo1_to.pitch Wobble, op1_env.decay Decay, op3.ratio Alloy, op1_env.release Release
+  level -18.5
+Dew | soft glassy arpeggio | Falls in drops, without any edge
+  op2.ratio 4, to1.from2 14, env op2_env 0 150 0 150, op3.ratio 5, op3.out 22, env op3_env 0 300 0 300, env op1_env 2 700 0 600
+  mod Timbre | | filter.drive 0.22
+  knobs to1.from2 Snap, lfo1_to.pitch Wobble, op2_env.decay Length, op3.out Second, op1_env.sustain Sustain, op1_env.decay Decay, op1_env.attack Attack, op3.ratio Alloy
+  level -13.2
+Marimba lane | wooden round beat | Bars of wood with tubes below
+  op2.ratio 4, to1.from2 22, env op2_env 0 45 0 50, op3.ratio 4, op3.out 16, env op3_env 0 130 0 80, env op1_env 0 480 0 220, filter.cutoff 7000
+  mod Timbre | | to1.from4 0.19
+  knobs op1_env.sustain Sustain, lfo1_to.pitch Wobble, op2_env.decay Length, op1_env.attack Attack, op2_env.attack Swell, op1_env.decay Decay, op2_env.sustain Hold, to1.from4 Strike
+  level -11.7
+== Strings
+* env op1_env 140 900 90 400, env op2_env 220 900 80 400, env op3_env 170 900 90 400, env op4_env 220 900 80 400, lfo1.rate 5.3, lfo1.fade 500, lfo1_to.pitch 0.07
+* wheel lfo1_to.pitch 0.006, to1.from2 0.1
+* knobs to1.from2 Rosin, to2.from2 Edge, op3.out Second, to3.from4 Body, filter.cutoff Cutoff, op1_env.attack Bow, op1_env.release Release, op3.fine Players
+Cold section | cold clean film | A section drawn with a ruler
+  op2.ratio 1, to1.from2 34, to2.from2 20, op3.ratio 1, op3.fine 4, op3.out 45, op4.ratio 1, to3.from4 32, filter.cutoff 6000
+  knobs to1.from2 Rosin, to2.from2 Edge, op3.out Second, to3.from4 Body, lfo1_to.pitch Wobble, op1_env.attack Bow, op1_env.release Release, op3.fine Players
+  level -23.2
+Saw bow | rough nasal solo | One string, close, and not polite
+  voice.mode 2, voice.glide 60, op2.ratio 1, to1.from2 52, to2.from2 36, env op2_env 50 900 85 200, env op1_env 50 900 92 180, op3.ratio 2, op3.out 15, op4.ratio 1, to3.from4 20, filter.cutoff 4500
+  level -13.7
+Felted strings | soft warm chords | Bowed with cloth between hair and string
+  op2.ratio 1, to1.from2 20, to2.from2 5, op3.ratio 1, op3.fine -7, op3.out 70, op4.ratio 2, to3.from4 10, filter.cutoff 1500, env op1_env 220 900 90 600, env op3_env 260 900 90 600
+  knobs to1.from2 Rosin, lfo1_to.pitch Wobble, op3.out Second, to3.from4 Body, filter.cutoff Cutoff, op1_env.attack Bow, op1_env.release Release, op3.fine Players
+  level -23.2
+== Brass
+* env op1_env 18 600 85 130, env op2_env 50 700 65 130, env op3_env 25 600 85 130, env op4_env 60 700 65 130, lfo1.rate 5.2, lfo1.fade 500
+* wheel lfo1_to.pitch 0.006, to1.from2 0.1
+* knobs to1.from2 Blare, to2.from2 Rasp, op2_env.attack Lip, op2_env.sustain Hold, op3.out Second, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+Tin soldiers | hard nasal song | Small horns in a straight row
+  op2.ratio 1, to1.from2 46, to2.from2 10, op3.ratio 1, op3.fine 7, op3.out 70, op4.ratio 1, to3.from4 40, env op2_env 25 400 55 90
+  knobs to1.from2 Blare, to2.from2 Rasp, op2_env.attack Lip, op2_env.sustain Hold, op3.out Second, op3.ratio Alloy, op1_env.attack Attack, op1_env.release Release
+  level -21.8
+Low cloud | round warm film | Tubas that take their time
+  op2.ratio 1, to1.from2 30, env op2_env 130 900 65 250, op3.ratio 0.5, op3.out 50, op4.ratio 0.5, to3.from4 26, env op1_env 70 600 90 250, env op3_env 80 600 90 250, filter.cutoff 2500
+  knobs to1.from2 Blare, lfo1_to.pitch Wobble, op2_env.attack Lip, op3.ratio Alloy, op3.out Second, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -21.8
+Cornet | clean warm solo | One player who means it
+  voice.mode 2, voice.glide 18, op2.ratio 1, to1.from2 38, env op2_env 45 500 70 120, op3.ratio 2, op3.out 12, lfo1_to.pitch 0.12, extra.noise 6, extra.noise_decay 35
+  knobs to1.from2 Blare, lfo1_to.pitch Wobble, op2_env.attack Lip, op2_env.sustain Hold, op2.ratio Colour, to1.from4 Strike, op1_env.attack Attack, op1_env.release Release
+  level -13.8
+== Reed
+* voice.mode 2, voice.glide 15, env op1_env 28 400 92 90, env op2_env 35 500 80 90, env op3_env 30 400 90 90, lfo1.rate 5, lfo1.fade 450
+* wheel lfo1_to.pitch 0.008, to1.from2 0.1
+* knobs to1.from2 Reed, op2.ratio Bore, to2.from2 Rasp, extra.noise_hold Breath, op3.out Second, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+Liquorice stick | hollow clean solo | Only odd partials, smooth over the whole range
+  op2.ratio 2, to1.from2 30, lfo1_to.pitch 0.05, extra.noise 12, extra.noise_hold 10
+  knobs to1.from2 Reed, op2.ratio Bore, lfo1_to.pitch Wobble, extra.noise_hold Breath, to1.from3 Third bend, to1.from1 Edge, op1_env.attack Attack, op1_env.release Release
+  level -15.8
+Shawm | nasal hard solo | Loud, narrow and made for outdoors
+  op1.ratio 1, op2.ratio 3, to1.from2 44, to2.from2 12, op3.ratio 3, op3.out 25, lfo1_to.pitch 0.1, extra.noise 8, extra.noise_hold 10
+  knobs to1.from2 Reed, op2.ratio Bore, to2.from2 Rasp, extra.noise_hold Breath, op3.out Second, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release
+  level -15.6
+Mouth organ | nasal warm song | Breath in, breath out, several reeds at once
+  voice.mode 0, voice.glide 0, op2.ratio 1, to1.from2 44, to2.from2 14, op3.ratio 1, op3.fine 5, op3.out 35, to3.from2 30, extra.noise 14, extra.noise_hold 20, env op1_env 50 400 92 110, env op3_env 50 400 92 110, op2.velocity 60
+  knobs to1.from2 Reed, op2.ratio Bore, to2.from2 Rasp, extra.noise_hold Breath, lfo1_to.pitch Wobble, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -21.6
+== Choir
+* env op1_env 180 800 92 600, env op2_env 220 900 85 600, env op3_env 200 800 92 600, env op4_env 240 900 85 600, lfo1.rate 4.9, lfo1.fade 500, lfo1_to.pitch 0.08
+* wheel lfo1_to.pitch 0.006, to1.from2 0.1
+* knobs to1.from2 Vowel, op3.ratio Mouth, op3.out Formant, to3.from4 Throat, extra.noise_hold Breath, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+Glass boys | cold clean film | High voices from the far gallery
+  op2.ratio 1, to1.from2 14, op3.ratio 2, op3.fine 5, op3.out 40, op4.ratio 1, to3.from4 20, extra.noise 10, extra.noise_hold 15, extra.noise_tilt 20, filter.cutoff 9000
+  mod Timbre | | to1.from3 0.15
+  knobs to1.from2 Vowel, op3.ratio Mouth, op3.out Formant, to3.from4 Throat, extra.noise_hold Breath, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release
+  level -21
+Basement singers | round warm film | Low voices, humming
+  op2.ratio 1, to1.from2 26, op3.ratio 0.5, op3.fine -6, op3.out 35, op4.ratio 1, to3.from4 26, filter.cutoff 1000, filter.resonance 30
+  knobs to1.from2 Vowel, op3.ratio Mouth, op3.out Formant, to3.from4 Throat, lfo1_to.pitch Wobble, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -22.1
+Robots at prayer | cold nasal film | Nobody breathes here
+  op2.ratio 1, to1.from2 36, op3.ratio 4, op3.out 45, op4.ratio 1, to3.from4 34, lfo1_to.pitch 0, env op1_env 90 800 92 350, env op3_env 90 800 92 350
+  knobs to1.from2 Vowel, op3.ratio Mouth, op3.out Formant, to3.from4 Throat, lfo1_to.pitch Wobble, op2.ratio Colour, op1_env.attack Attack, op1_env.release Release
+  level -21.6
+== Percussion
+* voice.mode 1, env op1_env 0 260 0 120, env op2_env 0 120 0 100, env op3_env 0 200 0 120, env op4_env 0 60 0 60, extra.key 20
+* wheel to1.from2 0.15, extra.noise 0.3
+* knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op1_env.decay Decay, extra.noise Noise, op3.out Second, filter.cutoff Cutoff, extra.noise_decay Sweep
+Wood chip | wooden clean beat | Two small blocks at once
+  op2.ratio 2.4, to1.from2 30, env op2_env 0 30 0 30, op3.ratio 1.47, op3.out 50, env op3_env 0 60 0 50, env op1_env 0 90 0 60, extra.noise 10, extra.noise_decay 10
+  mod Timbre | | to1.from3 0.13
+  mod Pressure | | op3.ratio 0.12
+  wheel to1.from2 0.25, op3.ratio 0.1
+  knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op1_env.decay Decay, op1_env.sustain Sustain, lfo1_to.pitch Wobble, op1_env.attack Attack, extra.noise_decay Sweep
+  level -1.4
+Anvil | metallic hard beat | Iron on iron, with a long hum
+  op2.ratio 7.3, to1.from2 46, env op2_env 0 500 0 300, op3.ratio 4.6, op3.out 60, op4.ratio 11, to3.from4 30, env op3_env 0 600 0 300, env op1_env 0 800 0 400, extra.noise 20, extra.noise_decay 15
+  knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op1_env.decay Decay, lfo1_to.pitch Wobble, op1_env.sustain Sustain, extra.noise_hold Breath, extra.noise_decay Sweep
+  level -12.2
+Boxed tom | round dirty beat | A drum that somebody stuffed with a pillow
+  op1.ratio 0.5, op2.ratio 1.6, to1.from2 26, env op2_env 0 60 0 50, op3.ratio 0.79, op3.out 30, extra.noise 30, extra.noise_tilt -40, extra.noise_decay 50, filter.cutoff 2500, env op1_env 0 330 0 150
+  mod Timbre | | to1.from3 0.18
+  mod Pressure | | to1.from2 0.4
+  wheel to1.from2 0.3, op1_env.decay 0.12
+  knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op1_env.decay Decay, op1_env.sustain Sustain, op3.out Second, lfo1_to.pitch Wobble, extra.noise_decay Sweep
+  level -5.3
+Radio tick | thin rough beat | A click with a colour
+  op2.ratio 9, to1.from2 60, to2.from2 60, env op2_env 0 25 0 20, op1.ratio 6, env op1_env 0 40 0 30, extra.noise 40, extra.noise_tilt 40, extra.noise_decay 20, op3.ratio 11, op3.out 20, env op3_env 0 30 0 20
+  knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op1_env.decay Decay, extra.noise Noise, extra.noise_hold Breath, filter.cutoff Cutoff, extra.noise_decay Sweep
+  level 0.5
+Scrap bin | rough dirty beat | Something falls into something else
+  op2.ratio 1.41, to1.from2 70, to2.from2 40, op3.ratio 5.7, op3.out 50, to3.from2 50, env op2_env 0 160 0 80, extra.noise 45, extra.noise_decay 110, env op1_env 0 220 0 100, env op3_env 0 160 0 80
+  knobs to1.from2 Metal, op2.ratio Alloy, op2_env.decay Length, op1_env.decay Decay, extra.noise Noise, extra.noise_hold Breath, filter.cutoff Cutoff, extra.noise_decay Sweep
+  level -5.8
+== Effect
+* voice.mode 1, env op1_env 2 2000 70 500, env op2_env 2 2000 70 500, env op3_env 2 2000 70 500, env op4_env 2 2000 70 500
+* wheel to1.from2 0.2, lfo1.rate 0.2
+* knobs to1.from2 Bend, op2.ratio Colour, to2.from2 Dirt, lfo1.rate Speed, lfo1_to.pitch Wobble, op3.out Second, filter.cutoff Cutoff, op1_env.release Release
+Fax line | hard nasal transition | Two machines that want to talk
+  op2.ratio 2.5, to1.from2 50, op3.ratio 5, op3.out 30, lfo1.shape 5, lfo1.rate 12, lfo1_to.pitch 7, env op1_env 1 100 100 60, env op3_env 1 100 100 60
+  knobs to1.from2 Bend, op2.ratio Colour, filter.drive Drive, lfo1.rate Speed, lfo1_to.pitch Wobble, to1.from4 Strike, op3.ratio Alloy, op1_env.release Release
+  level -16.3
+Meteor | metallic wide transition | Falls and burns up
+  op2.ratio 3.3, to1.from2 60, to2.from2 30, env op2_env 10 2500 0 800, lfo1.shape 3, lfo1.rate 0.3, lfo1_to.pitch 12, op3.ratio 0.5, op3.out 30, extra.noise 40, extra.noise_decay 2500, extra.noise_hold 10, op2.velocity 60
+  mod Timbre | | extra.noise 0.13
+  knobs to1.from2 Bend, op2.ratio Colour, extra.noise Noise, lfo1.rate Speed, lfo1_to.pitch Wobble, op3.ratio Alloy, filter.cutoff Cutoff, op1_env.release Release
+  level -16.6
+Hatch | metallic cold transition | A heavy door far below the deck
+  op1.ratio 0.5, op2.ratio 3.7, to1.from2 46, env op2_env 0 900 0 900, op3.ratio 1.3, op3.out 50, op4.ratio 5.1, to3.from4 30, env op1_env 0 3200 0 1800, env op3_env 0 2000 0 1500, env op4_env 0 400 0 300, lfo1_to.pitch 0.1, lfo1.rate 2, extra.noise 30, extra.noise_decay 80
+  knobs to1.from2 Bend, op2.ratio Colour, op1_env.decay Decay, lfo1.rate Speed, lfo1_to.pitch Wobble, op3.out Second, op3.ratio Alloy, op1_env.release Release
+  level -13.5
+== Rhythm
+* env op1_env 2 300 92 120, env op2_env 2 300 90 120, env op3_env 2 300 92 120, lfo1.restart 1
+* wheel to1.from2 0.15, lfo1_to.pitch 0.01
+* knobs to1.from2 Bend, op2.ratio Colour, lfo1_to.depth Depth, lfo1_to.level Gate, op3.out Second, to2.from2 Dirt, filter.cutoff Cutoff, op1_env.release Release
+Morse chords | clean cold club | Sixteenths, cut clean
+  op2.ratio 3, to1.from2 20, op3.ratio 2, op3.out 30, lfo1.clock 8, lfo1.shape 4, lfo1_to.level 95, lfo1_to.depth 40
+  mod Timbre | | to1.from2 0.08
+  knobs to1.from2 Bend, op2.ratio Colour, lfo1_to.pitch Wobble, lfo1_to.level Gate, op3.out Second, op3.ratio Alloy, to1.from3 Third bend, op1_env.release Release
+  level -18.6
+Loom | metallic warm arpeggio | The bend falls back with every eighth
+  op2.ratio 1, to1.from2 44, op3.ratio 2, op3.fine 6, op3.out 35, to3.from2 20, lfo1.clock 6, lfo1.shape 3, lfo1_to.depth 90, lfo1_to.level 55
+  knobs to1.from2 Bend, op2.ratio Colour, lfo1_to.depth Depth, lfo1_to.level Gate, lfo1_to.pitch Wobble, op3.ratio Alloy, to1.from3 Third bend, op1_env.release Release
+  level -18.6
+Turnstile | nasal rough club | Another colour with every step
+  op2.ratio 1.5, to1.from2 40, op3.ratio 0.5, op3.out 35, lfo1.clock 8, lfo1.shape 5, lfo1_to.depth 90, lfo1_to.level 40
+  knobs to1.from2 Bend, op2.ratio Colour, lfo1_to.depth Depth, lfo1_to.pitch Wobble, op3.ratio Alloy, to1.from3 Third bend, filter.drive Drive, op1_env.release Release
+  level -21.2
+== Texture
+* env op1_env 1200 3000 95 2600, env op2_env 1500 3000 90 2600, env op3_env 1500 3000 95 2600, env op4_env 2000 3000 90 2600, lfo1.restart 0, lfo1.shape 6, lfo1.rate 0.4
+* wheel to1.from2 0.15, lfo1_to.level 0.4
+* knobs to1.from2 Bend, op2.ratio Colour, to3.from4 Second, lfo1.rate Speed, lfo1_to.depth Movement, op3.out Layer, filter.cutoff Cutoff, op1_env.release Release
+Submarine | metallic deep film | Far below, the hull complains
+  op1.ratio 0.5, op2.ratio 1.4, to1.from2 26, op3.ratio 2.8, op3.out 18, op4.ratio 0.7, to3.from4 26, lfo1_to.depth 80, lfo1_to.pitch 0.15
+  knobs to1.from2 Bend, op2.ratio Colour, to3.from4 Second, lfo1.rate Speed, lfo1_to.pitch Wobble, op3.out Layer, op1_env.attack Attack, op1_env.release Release
+  level -20.7
+Cathedral ice | glassy cold film | Freezes slowly and sings while it does
+  op2.ratio 3.01, to1.from2 12, op3.ratio 5.02, op3.out 22, op4.ratio 7, to3.from4 12, lfo1_to.depth 70
+  knobs to1.from2 Bend, op2.ratio Colour, to3.from4 Second, lfo1_to.pitch Wobble, op3.ratio Alloy, op3.out Layer, op1_env.attack Attack, op1_env.release Release
+  level -21.2
+Transformer | rough dirty film | Current behind a fence
+  op1.ratio 0.5, op2.ratio 1, to1.from2 50, to2.from2 42, op3.ratio 0.5, op3.fine 11, op3.out 70, op4.ratio 1, to3.from4 48, lfo1_to.depth 40, filter.cutoff 2500
+  knobs to1.from2 Bend, op2.ratio Colour, to3.from4 Second, lfo1_to.pitch Wobble, op3.ratio Alloy, op1_env.attack Attack, filter.cutoff Cutoff, op1_env.release Release
+  level -24.1
