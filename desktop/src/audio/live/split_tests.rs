@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Both parts of a project together are the project, bit by bit.
+use super::*;
+use crate::audio::{graph_tests::song, BLOCK};
+use std::collections::VecDeque;
+
+/// Two parts that go on one after the other, the rest some blocks ahead.
+struct Two {
+    rest: Graph,
+    live: Graph,
+    free: VecDeque<Box<Parcel>>,
+    /// Steps of any length, or whole blocks.
+    steps: Option<u64>,
+    cue: [Frame; BLOCK],
+}
+impl Two {
+    fn new(s: &Session, start: u64, cycle: bool, seed: u64, played: &[usize]) -> Result<Self> {
+        let [mut rest, mut live] = Graph::parted(s, start, cycle, [(0, 0); 2], played)?;
+        rest.seed(seed);
+        live.seed(seed);
+        let joint = live.joint.as_mut().unwrap();
+        let (back, ahead) = joint.reach();
+        let room = (ahead - back) as usize / BLOCK + 4;
+        let free = (0..room).map(|_| Parcel::new(joint.strands())).collect();
+        joint.window = Window::new(room);
+        Ok(Self {
+            rest,
+            live,
+            free,
+            steps: None,
+            cue: [[0.; 2]; BLOCK],
+        })
+    }
+    fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
+        loop {
+            let joint = self.live.joint.as_mut().unwrap();
+            let (back, ahead) = joint.reach();
+            let need = self.live.now as i64 + ahead + BLOCK as i64;
+            while joint.window.end().is_none_or(|e| (e as i64) < need) {
+                let mut p = self.free.pop_front().unwrap();
+                (p.at, p.frames) = (self.rest.now, 0);
+                self.rest.joint.as_mut().unwrap().parcel = Some(p);
+                let mut none = [[0.; 2]; BLOCK];
+                self.rest.turn(&mut none)?;
+                let p = self.rest.joint.as_mut().unwrap().parcel.take().unwrap();
+                let over = p.frames == 0;
+                joint.window.push(p);
+                if over {
+                    break;
+                }
+            }
+            let due = match &mut self.steps {
+                None => {
+                    let due = self.live.stride(out)?;
+                    self.cue = *self.live.cue;
+                    due
+                }
+                Some(seed) => {
+                    let (mut done, mut all) = (0, 0);
+                    while done < BLOCK {
+                        *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(7);
+                        let (kind, x) = ((*seed >> 33) as usize % 3, (*seed >> 40) as usize);
+                        let most = 1 + x % [8, 64, BLOCK][kind];
+                        self.live.joint.as_mut().unwrap().beat.most = most;
+                        let (mut part, before) = ([[0.; 2]; BLOCK], self.live.now);
+                        all += self.live.turn(&mut part)?;
+                        let n = (self.live.now - before) as usize;
+                        if n == 0 {
+                            break;
+                        }
+                        out[done..done + n].copy_from_slice(&part[..n]);
+                        self.cue[done..done + n].copy_from_slice(&self.live.cue[..n]);
+                        done += n;
+                    }
+                    self.live.due(all)
+                }
+            };
+            let joint = self.live.joint.as_mut().unwrap();
+            while let Some(p) = joint.window.done(self.live.now as i64 + back) {
+                self.free.push_back(p);
+            }
+            if let Some(n) = due {
+                return Ok(n);
+            }
+        }
+    }
+}
+
+/// How many nodes were live, and whether the live part was less far behind.
+fn compare(
+    s: &Session,
+    seed: u64,
+    played: &[usize],
+    (blocks, short): (usize, bool),
+) -> Result<(usize, bool)> {
+    let cycle = seed.is_multiple_of(3);
+    let start = if seed.is_multiple_of(2) { 0 } else { 7_777 };
+    let mut whole = Graph::new(s, start, cycle)?;
+    whole.seed(seed);
+    let mut two = Two::new(s, start, cycle, seed, played)?;
+    if std::env::var_os("SPLIT_SEEDS").is_some() {
+        println!("seed {seed}, tracks {played:?} of {}", s.tracks.len());
+    }
+    two.steps = short.then_some(seed);
+    let (mut a, mut b) = ([[0.; 2]; BLOCK], [[0.; 2]; BLOCK]);
+    let sooner = two.live.lead() < whole.lead();
+    for block in 0..blocks {
+        let (n, m) = (whole.block(&mut a)?, two.block(&mut b)?);
+        assert_eq!(n, m, "seed {seed}, block {block}");
+        let apart = (0..n).find(|i| a[*i].map(f32::to_bits) != b[*i].map(f32::to_bits));
+        if let Some(i) = apart {
+            let split = &two.live.joint.as_ref().unwrap();
+            panic!(
+                "seed {seed}, tracks {played:?}, block {block}, frame {i}: {:?} {:?}, {} strands",
+                a[i],
+                b[i],
+                split.strands()
+            );
+        }
+        // What is cued opens within one step, however long that is.
+        let open = if short && block == 0 { n } else { 0 };
+        for (i, (x, y)) in whole.cue[open..n].iter().zip(&two.cue[open..n]).enumerate() {
+            let far = (x[0] - y[0]).abs().max((x[1] - y[1]).abs());
+            assert!(far < 1e-4, "seed {seed}, cue, block {block}, frame {i}");
+        }
+        if n < BLOCK {
+            break;
+        }
+    }
+    let net = routing::net(&s.awake())?;
+    let split = Split::new(&s.awake(), &net, played.iter().copied());
+    Ok((split.count(), sooner))
+}
+
+#[test]
+fn two_parts_of_any_project_give_what_the_whole_does() -> Result<()> {
+    let seeds = std::env::var("SPLIT_SEEDS").ok().and_then(|n| n.parse().ok());
+    let seeds = seeds.unwrap_or(if cfg!(debug_assertions) { 3 } else { 24 });
+    let mut sooner = 0;
+    for seed in 1..=seeds {
+        let s = song(seed)?;
+        let some = seed as usize % s.tracks.len();
+        for played in [vec![some], vec![0, some]] {
+            sooner += compare(&s, seed, &played, (60, false))?.1 as usize;
+        }
+    }
+    assert!(cfg!(debug_assertions) || sooner > 0);
+    Ok(())
+}
+
+#[test]
+fn steps_of_any_length_give_the_same() -> Result<()> {
+    let seeds = if cfg!(debug_assertions) { 2 } else { 12 };
+    for seed in 1..=seeds {
+        let mut s = song(seed)?;
+        // The room is worked out in whole blocks, and rounded another way in
+        // shorter ones. The test of it in `native/src/room.rs` says how far.
+        for t in &mut s.tracks {
+            t.lane.send = 0.;
+            t.lane.curves.retain(|c| c.param != crate::audio::automation::Param::Room);
+        }
+        let some = seed as usize % s.tracks.len();
+        compare(&s, seed, &[some], (40, true))?;
+    }
+    Ok(())
+}

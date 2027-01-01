@@ -22,7 +22,7 @@ use super::{
         run::{Engine, Tap},
         Modulators,
     },
-    sound, trim, BLOCK,
+    live, sound, trim, BLOCK,
 };
 use crate::audio::exact::Exact;
 use crate::session::{Bpm, Rate, Section, Session};
@@ -42,9 +42,11 @@ use trackcraft_native::{
 pub(super) mod align;
 #[cfg(test)]
 mod align_tests;
+pub(super) mod beat;
 mod edit;
 mod order;
 pub mod ring;
+pub(super) mod seam;
 pub(super) mod shared;
 use super::{
     cells::Row,
@@ -429,6 +431,21 @@ pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec
     }
     Ok(found)
 }
+/// Every way of a project, and the order in which its channels are worked out.
+pub(super) type Net = (Vec<Links>, Vec<usize>);
+pub(super) fn net(s: &Session) -> Result<Net> {
+    let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
+    plan(&s.routing, &channels, &ears(s), &spouts(s))
+}
+/// For each channel, by position with the tracks first, those that its sound
+/// reaches next: where it goes, where it is sent, and who waits for it as a key.
+pub(super) fn followers((links, _): &Net) -> Vec<Vec<usize>> {
+    let mut after = vec![vec![]; links.len()];
+    for (i, needs) in needs(links).iter().enumerate() {
+        needs.iter().for_each(|&n| after[n].push(i));
+    }
+    after
+}
 /// What the plug-ins of each track listen to.
 fn ears(s: &Session) -> Vec<Vec<Ear>> {
     let all = s.tracks.iter();
@@ -506,7 +523,8 @@ enum Out {
     Off,
     Port(super::io::Jack),
 }
-struct Links {
+#[derive(Clone)]
+pub(super) struct Links {
     out: Out,
     /// Destination, level and pre-fader tap. Behind its own sends come those of
     /// the layers in its instrument, whose levels are in what they bring.
@@ -762,6 +780,12 @@ struct Node {
     modulation: Option<Box<Engine>>,
     /// Deactivated: nothing is worked out, and every signal stays silent.
     asleep: bool,
+    /// Another graph works it out. What those here hear of it comes from there:
+    /// ahead of its devices, of its fader or behind it, a block late, and what
+    /// goes to the output by itself.
+    away: bool,
+    past: [Vec<f32>; 3],
+    ghost: Vec<f32>,
     /// Side of the crossfader, and the output behind it.
     side: Option<Side>,
     faded: Vec<f32>,
@@ -1168,6 +1192,11 @@ pub(super) struct Router {
     /// Where each bus is among them.
     ids: Ids,
     silence: [f32; BLOCK * 2],
+    /// How late each node takes its input.
+    into: Vec<usize>,
+    /// For steps shorter than a block.
+    late: Vec<beat::Late>,
+    keys: beat::Keys,
     /// Frames the mix is behind the cursor.
     pub lead: usize,
     /// Frames of that which nothing needs yet.
@@ -1192,16 +1221,26 @@ impl Router {
     /// None when nothing uses flexible routing, leaving the original mixer
     /// path untouched.
     pub fn new(s: &Session, bpm: Bpm) -> Result<Option<Self>> {
-        Self::wanted(s, bpm, false)
+        Self::wanted(s, bpm, false, None)
     }
-    /// The same, or a router whether or not anything uses one.
-    pub fn wanted(s: &Session, bpm: Bpm, always: bool) -> Result<Option<Self>> {
+    /// The same, or a router whether or not anything uses one. One `part` of a
+    /// project always has one.
+    pub fn wanted(
+        s: &Session,
+        bpm: Bpm,
+        always: bool,
+        part: Option<&live::Part>,
+    ) -> Result<Option<Self>> {
+        let always = always || part.is_some();
         ensure!(
             s.routing.valid() && s.tracks.iter().all(|t| t.lane.routing.valid()),
             "Invalid routing"
         );
         let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
-        let (links, order) = plan(&s.routing, &channels, &ears(s), &spouts(s))?;
+        let (links, order) = match part {
+            Some(p) => p.links.clone(),
+            None => plan(&s.routing, &channels, &ears(s), &spouts(s))?,
+        };
         let tracks = channels.len();
         let mut lines: Vec<_> = (0..tracks)
             .map(Owner::Track)
@@ -1210,7 +1249,8 @@ impl Router {
             .collect();
         let strips = |l: &Vec<Line>| l.iter().any(|l| l.param.strip());
         // Those who hear the block before have no say in the order.
-        let loose = before::all(s);
+        let mut loose = before::all(s);
+        loose.extend(part.iter().flat_map(|p| p.taps()));
         if !always
             && s.routing.buses.is_empty()
             && !channels.iter().any(|c| c.safe || c.side.is_some())
@@ -1294,6 +1334,9 @@ impl Router {
                 .then(|| Box::new(Strip::new(&links, controls, own, &mut kernel, s.rate)));
             nodes.push(Node {
                 rate: s.rate,
+                away: part.is_some_and(|p| !p.split.has(p.side, i)),
+                past: Default::default(),
+                ghost: vec![],
                 strip,
                 id: i.checked_sub(tracks).map_or(0, |b| s.routing.buses[b].id),
                 open: true,
@@ -1334,6 +1377,9 @@ impl Router {
             });
         }
         let mut router = Self {
+            into: vec![0; nodes.len()],
+            late: vec![],
+            keys: Default::default(),
             nodes,
             order,
             tracks,
@@ -1562,6 +1608,9 @@ impl Router {
     }
     /// What someone who hears the block before hears of a node.
     pub(super) fn aside(&self, heard: Heard) -> &[f32] {
+        if let Some(past) = self.past(heard) {
+            return past;
+        }
         match heard {
             Heard::Track(i) => self.track(i),
             Heard::Node(i, tap) => self.nodes[i].heard(tap),
@@ -1745,6 +1794,13 @@ impl Router {
     /// What the node passes to its output: silence when soloed away.
     pub fn stem(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
+        if n.away {
+            // Where another one has it all, this one has none of it.
+            return match n.ghost.is_empty() {
+                true => &self.silence,
+                false => &n.ghost,
+            };
+        }
         match (n.waits.printed.is_empty(), n.open) {
             (false, _) => &n.waits.printed,
             (true, true) => n.given(),

@@ -100,6 +100,7 @@ pub mod exact;
 mod graph;
 mod guests;
 mod handover;
+mod live;
 pub mod hosted;
 pub mod instruments;
 pub mod io;
@@ -583,6 +584,8 @@ pub struct Graph {
     crane: Option<io::bay::Crane>,
     /// Frames of the last step.
     stepped: usize,
+    /// It is one part of a project, and meets the other one here.
+    joint: Option<Box<live::Joint>>,
 }
 
 /// A numbered group's sum over one block, and what it does to ducked tracks.
@@ -807,13 +810,26 @@ impl Graph {
         s: &Session,
         start: u64,
         cycle: bool,
-        (lead, spare): (usize, usize),
+        ahead: (usize, usize),
     ) -> Result<Self> {
         hosted::neighbours(s);
+        Self::cut(s, start, cycle, ahead, None)
+    }
+    /// The same for one part of a project.
+    fn cut(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        (lead, spare): (usize, usize),
+        part: Option<&live::Part>,
+    ) -> Result<Self> {
         let mut marks = rest::Marks::of(s);
         before::mark(s, &mut marks);
         let s = &*s.awake();
         let end = s.end();
+        let tail = hosted::longest(s, cycle);
+        let own = part.map(|p| p.split.part(s, p.side));
+        let s = own.as_ref().unwrap_or(s);
         ensure!(start < end, "Move the cursor inside the arrangement");
         s.check_posts()?;
         allow_open_files();
@@ -941,7 +957,7 @@ impl Graph {
         let fed = |s: &Source| s.feed.is_some();
         // So is a strip with a stem type, for the trim of that type.
         let wanted = lead + spare > 0 || s.typed() || sources.iter().any(|s| tied(s) || fed(s));
-        let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
+        let mut router = routing::Router::wanted(s, s.bpm, wanted, part)?;
         let mut ahead = Default::default();
         if let Some(router) = &mut router {
             router.prepare(&mut mixer);
@@ -959,7 +975,6 @@ impl Graph {
             let host = host + s.tardiness();
             marks.pace(i, [s.rack.delay(), s.rack.ahead(), host]);
         }
-        let tail = hosted::longest(s, cycle);
         if tail > 0 {
             cursor = Transport::new(0..(end + tail) as i64).unwrap();
             cursor.seek(start as i64).unwrap();
@@ -996,6 +1011,7 @@ impl Graph {
             tail,
             crane: None,
             stepped: 0,
+            joint: None,
         };
         graph.plug_in();
         graph.limit += tail;
@@ -1006,7 +1022,7 @@ impl Graph {
 
     /// Render one block at the cursor. `block` lines it up with the song.
     fn step(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
-        if self.pool.is_some() {
+        if self.pool.is_some() || self.joint.is_some() {
             return self.spread(out);
         }
         self.open_end();
@@ -1021,7 +1037,7 @@ impl Graph {
         let costs = self.costs.as_deref();
         let sources = &mut self.sources;
         // Past the end the sources and buses run on until nothing is under way.
-        let mut beyond = self.ahead.run_on(&mut self.cursor);
+        let mut beyond = self.ahead.run_on(&mut self.cursor, BLOCK);
         let cursor = beyond.as_mut().map_or(&mut self.cursor, |b| &mut b.0);
         let clock = cursor.clone();
         let pcm = self
@@ -1687,8 +1703,8 @@ impl Playback {
         };
         let takes::Roll {
             intro,
-            mut taps,
-            mut mix,
+            taps,
+            mix,
             notes,
             phones: mut setup,
             click: beating,
@@ -1714,13 +1730,11 @@ impl Playback {
         graph.seed(s.launcher.seed);
         // Hardware needs the time that the mix is behind, before the start.
         let (wait, whole) = desk.begin(&mut graph, intro);
-        let mut strands = desk.strands(rate);
+        let strands = desk.strands(rate);
         setup.apart = strands.apart();
         let width = desk.feeds.len();
-        let mut convert = Resampler::new(own.hz(), rate);
-        let room = convert.as_ref().map_or(BLOCK, |r| r.most(BLOCK)) * width;
         let queue = desk.room(rate, buffer) * width;
-        let (mut tx, rx) = RingBuffer::new(queue);
+        let (tx, rx) = RingBuffer::new(queue);
         let stats = desk.stats.clone();
         let health = stats.clone();
         let (events, news) = mpsc::channel();
@@ -1738,11 +1752,8 @@ impl Playback {
         let (changes, updates) = mpsc::channel();
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
-        let meters = peaks.clone();
         let routing = Arc::new(routing::Meters::new(s.tracks.len(), s.routing.buses.len()));
-        let routes = routing.clone();
         let levels = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len(), own));
-        let mut tap = levels::Tap::new(levels.clone(), own);
         let scope = Arc::new(modulation::Scope::default());
         let shown = scope.clone();
         graph.show(&shown);
@@ -1752,6 +1763,21 @@ impl Playback {
         // What is told later is too late for all that is made beforehand.
         (click.on, heard.beat) = (beating, beat);
         click.dress(style);
+        let mut tail = live::tail::Tail {
+            own,
+            tx,
+            convert: Resampler::new(own.hz(), rate),
+            strands,
+            click,
+            heard,
+            taps,
+            mix,
+            peaks: peaks.clone(),
+            routes: routing.clone(),
+            levels: levels::Tap::new(levels.clone(), own),
+            made: first,
+        };
+        let room = tail.block();
         // The name is what the check of the system looks for.
         let named = thread::Builder::new().name("playback".into());
         let worker = named.spawn(move || -> Result<()> {
@@ -1760,19 +1786,18 @@ impl Playback {
             let mut startup = Some(ready);
             let mut watched = routing::Watched::new();
             let mut looked = routing::Looked::new();
-            // Performance frame of the next one that is handed on, and what is
-            // left of the count-in.
-            let (mut made, mut counting) = (first, whole);
+            // What is left of the count-in.
+            let mut counting = whole;
             // A graph that takes over once this one has faded out where the two
             // differ.
             let mut next: Option<(Box<Graph>, Box<Session>, rest::Turning)> = None;
-            while !tx.is_abandoned() && !shared.halted.load(Relaxed) {
-                if tx.slots() < room {
+            while !tail.tx.is_abandoned() && !shared.halted.load(Relaxed) {
+                if tail.tx.slots() < room {
                     thread::sleep(Duration::from_millis(1));
                     continue;
                 }
                 if counting <= wait && graph.wanting() {
-                    let low = queue - tx.slots() < io::bay::LOW * speed(rate) * width;
+                    let low = queue - tail.tx.slots() < io::bay::LOW * speed(rate) * width;
                     if !low && !health.failed.load(Relaxed) {
                         thread::sleep(Duration::from_micros(500));
                         continue;
@@ -1816,15 +1841,15 @@ impl Playback {
                             graph.look(&all);
                             looked = all;
                         }
-                        Update::Click(on) => click.on = on,
-                        Update::Beat(beat) => heard.beat = beat,
-                        Update::Dress(style) => click.dress(style),
+                        Update::Click(on) => tail.click.on = on,
+                        Update::Beat(beat) => tail.heard.beat = beat,
+                        Update::Dress(style) => tail.click.dress(style),
                         Update::Cue(tracks, buses) => graph.listen_to(&tracks, &buses),
                         Update::Desk(rests) => graph.desk.rest(rests),
                         Update::Trims(rests) => graph.desk.trims.rest(&rests),
                         Update::Tweak(owner, param, v) => graph.tweak(owner, &param, v),
-                        Update::Taps(new) => taps = new,
-                        Update::Mix(new) => mix = new,
+                        Update::Taps(new) => tail.taps = new,
+                        Update::Mix(new) => tail.mix = new,
                         Update::Midi(track, message) => graph.midi(track, message),
                         Update::Replace(mut replacement, media, faded) => {
                             let turning = match faded {
@@ -1875,7 +1900,7 @@ impl Playback {
                         graph.prime()?;
                     }
                     let most = apart.unwrap_or(counting).min(BLOCK as u64) as usize;
-                    let n = click.count(made, counting, &mut buf[..most]);
+                    let n = tail.click.count(tail.made, counting, &mut buf[..most]);
                     // The hardware has begun, but nobody counts yet.
                     let early = counting.saturating_sub(intro).min(n as u64);
                     buf[..early as usize].fill([0.; 2]);
@@ -1888,65 +1913,27 @@ impl Playback {
                 shared.collect_heard(&mut graph);
                 if count {
                     counting -= n as u64;
-                    heard.count(&graph, &mut buf[..n]);
+                    tail.count(&mut graph, &mut buf[..n]);
                 } else {
-                    for tap in taps.iter_mut().chain(&mut mix) {
-                        tap.hear(&graph, made, &buf[..n]);
-                    }
-                    heard.beats(&click, made, &mut buf[..n]);
+                    tail.hear(&mut graph, &mut buf[..n]);
                 }
-                if n > 0 && !count {
-                    for (i, peak) in meters.iter().enumerate() {
-                        peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
+                tail.send(&buf[..n]);
+                let over = n < BLOCK && !count;
+                // The filter still holds the last moments of the song.
+                while over && tail.convert.is_some() {
+                    while tail.tx.slots() < width && !tail.tx.is_abandoned() {
+                        thread::sleep(Duration::from_millis(1));
                     }
-                    routes.publish(graph.router.as_ref(), own);
-                    tap.hear(&graph.mixer, graph.router.as_ref(), &buf[..n]);
-                    tap.out.within.hear(&mut graph.sources, n, own);
-                    graph.desk.trims.hear(graph.router.as_ref(), &tap.out.types);
-                }
-                if !count {
-                    strands.fold(&graph, &mut buf[..n]);
-                    heard.finish(&graph, &click, made, &mut buf[..n]);
-                    made += n as u64;
-                }
-                // Whatever is not the mix joins here, or goes beside it.
-                strands.gather(&mut graph, count, &heard, n);
-                match &mut convert {
-                    Some(convert) => {
-                        for (i, &frame) in buf[..n].iter().enumerate() {
-                            convert.push(frame);
-                            strands.push(i);
-                            while let Some(frame) = convert.pull() {
-                                tx.push(frame).expect("reserved block");
-                                strands.pull(|x| tx.push(x).expect("reserved block"));
-                            }
-                        }
-                        // The filter still holds the last moments of the song.
-                        if n < BLOCK && !count {
-                            while let Some(frame) = convert.flush() {
-                                while tx.slots() < width && !tx.is_abandoned() {
-                                    thread::sleep(Duration::from_millis(1));
-                                }
-                                let _ = tx.push(frame);
-                                strands.flush(|x| {
-                                    let _ = tx.push(x);
-                                });
-                            }
-                        }
-                    }
-                    None => {
-                        for (i, &frame) in buf[..n].iter().enumerate() {
-                            tx.push(frame).expect("reserved block");
-                            strands.each(i, |x| tx.push(x).expect("reserved block"));
-                        }
+                    if !tail.flush() {
+                        break;
                     }
                 }
-                if tx.slots() <= queue / 2 || n < BLOCK {
+                if tail.tx.slots() <= queue / 2 || n < BLOCK {
                     if let Some(r) = startup.take() {
                         let _ = r.send(());
                     }
                 }
-                if n < BLOCK && !count {
+                if over {
                     break;
                 }
             }
