@@ -758,9 +758,10 @@ pub(super) fn splice(
         frames,
         bytes,
         peaks,
-        layout: Default::default(),
+        layout: media::Layout::from(old, keep),
         _scratch: Some(temp.into_temp_path()),
         loaded: Default::default(),
+        turned: Default::default(),
     })
 }
 
@@ -948,7 +949,11 @@ impl Track {
             }
             Ok(())
         })?;
-        Ok(self.with_appended(media))
+        let mut out = self.with_appended(media);
+        let range = (c.offset, c.offset + c.len);
+        let media = Arc::get_mut(&mut out.media).context("This audio is in use")?;
+        media.bring(&from.media, range, self.media.frames);
+        Ok(out)
     }
 }
 

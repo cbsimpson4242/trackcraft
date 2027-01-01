@@ -674,10 +674,10 @@ fn channels_are_mixed_down_or_split() -> Result<()> {
     assert_eq!(mixed(&quiet)?, want);
     write(10, 0)?;
     assert!(mixed(&quiet)?.iter().all(|x| *x > 0. && x.is_finite()));
-    let (tracks, _) = tracks(&path, Layout::Split, &quiet)?;
+    let (tracks, _) = tracks(&path, Layout::Split, Rate::FILE, &quiet)?;
     assert_eq!(tracks.len(), 10);
     write(6, 0x3F)?;
-    let (tracks, d) = super::tracks(&path, Layout::Split, &quiet)?;
+    let (tracks, d) = super::tracks(&path, Layout::Split, Rate::FILE, &quiet)?;
     let names: Vec<_> = tracks.iter().map(|t| t.lane.name.as_str()).collect();
     assert_eq!(
         names[..4],

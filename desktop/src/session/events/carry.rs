@@ -185,6 +185,7 @@ impl Track {
                 reader.read(a + at, &mut block[..n])?;
                 slot.write(at, &block[..n])?;
             }
+            out.bring(&from.media, (a, b), out.frames() - (b - a));
         }
         let place = |x: u64| {
             let i = places.partition_point(|p| p.0 <= x).max(1) - 1;

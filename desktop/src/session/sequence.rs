@@ -1354,6 +1354,7 @@ fn patch(
         layout: Default::default(),
         _scratch: Some(temp.into_temp_path()),
         loaded: Default::default(),
+        turned: Default::default(),
     }))
 }
 

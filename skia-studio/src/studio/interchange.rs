@@ -258,7 +258,7 @@ fn import(s: &Session, files: &[PathBuf], set: Settings, shared: &Shared) -> Res
                 }
             })
         } else if set.row {
-            let file = decode::decode(path, Layout::Mix, progress);
+            let file = decode::decode_for(path, Layout::Mix, s.chosen, progress);
             file.map(|f| row.push((decode::stem(path), f)))
         } else {
             sound(s, path, set, shared, &mut out)
@@ -296,7 +296,7 @@ fn loops(file: &decode::Decoded) -> bool {
     file.info.hint.beats.is_some() && file.beats().is_some()
 }
 fn sound(s: &Session, path: &Path, set: Settings, shared: &Shared, out: &mut Added) -> Result<()> {
-    let (mut tracks, file) = decode::tracks(path, set.layout, &shared.progress)?;
+    let (mut tracks, file) = decode::tracks(path, set.layout, s.chosen, &shared.progress)?;
     if let Some(beats) = file.beats() {
         let follow = set.follow && loops(&file);
         for t in &mut tracks {
@@ -317,11 +317,12 @@ fn sound(s: &Session, path: &Path, set: Settings, shared: &Shared, out: &mut Add
             info.channels
         ));
     }
-    if info.rate != RATE {
+    if info.rate != s.chosen.hz() {
         out.report.kept(format!(
-            "{}: converted from {} Hz to 48 kHz",
+            "{}: converted from {} Hz to {}",
             short(path),
-            info.rate
+            info.rate,
+            s.chosen.name()
         ));
     }
     out.tracks.extend(tracks);

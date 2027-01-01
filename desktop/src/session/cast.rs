@@ -357,7 +357,18 @@ impl Lane {
         }
     }
 }
+/// Clips for whoever plays them at `rate`, without the rest of the project.
+pub(in crate::session) fn clips_at(all: &[Clip], rate: Rate) -> Vec<Clip> {
+    let mut shared = Shared::default();
+    let cast = all.iter().map(|c| c.cast(Grid::from(rate), &mut shared));
+    cast.collect()
+}
 impl Session {
+    /// Lets the engine work at another rate from here on. Nothing in the project
+    /// moves by that, since its places are frames of files at every rate.
+    pub fn run_at(&mut self, rate: Rate) {
+        self.chosen = rate;
+    }
     /// This project for an engine that runs at `rate`. At the rate of files it
     /// is the project itself.
     pub fn at_rate(&self, rate: Rate) -> Cow<'_, Self> {
