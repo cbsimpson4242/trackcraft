@@ -123,6 +123,11 @@ impl Run {
         writeln!(input, "{line}").unwrap();
         self.until("OK");
     }
+    /// Without a word, as a crash or a power cut does it.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
     pub fn ended(&mut self) -> bool {
         self.child.try_wait().unwrap().is_some()
     }

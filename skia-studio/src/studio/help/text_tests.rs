@@ -612,6 +612,9 @@ fn quoted_names_are_on_the_screen() {
     let mut bad = vec![];
     for t in blocks() {
         for text in texts(t) {
+            // That topic is a list of what has gone, each with what is there now.
+            let gone = t.id == "guide.older-pages";
+            let text = text.split_once(": ").filter(|_| gone).map_or(text, |x| x.1);
             for q in text.split('“').skip(1).filter_map(|q| q.split_once('”')) {
                 let name = q.0.trim_end_matches([',', '.']);
                 let quoted = format!("\"{name}");

@@ -825,7 +825,9 @@ impl Studio {
         self.status = format!("{label}   •   Ctrl+Z to undo");
         Ok(out)
     }
-    /// Frames of the song, or of an empty stretch to begin on.
+    /// Frames of the song, or of an empty stretch to begin on. As far as this
+    /// the playhead goes and time can be marked, so that a first recording can
+    /// begin at any bar and go round in a loop.
     pub(super) fn song(&self) -> u64 {
         match self.now.session.end() {
             0 | 1 => RATE as u64 * 16,
@@ -1175,7 +1177,7 @@ impl Studio {
         let step = self.step_frames(if d < 0 { at.max(1) - 1 } else { at }, false);
         let to = (at as i64 + d as i64 * step as i64).max(0) as f64;
         let to = if self.snap { self.grid(to) } else { to as u64 };
-        to.min(self.now.session.end())
+        to.min(self.song())
     }
     /// Scroll as little as possible to show a frame.
     pub(super) fn show_frame(&mut self, at: u64) {
@@ -1194,7 +1196,7 @@ impl Studio {
         ensure!(!self.capturing(), commands::TAKING);
         let play = self.play.is_some();
         self.pause()?;
-        self.cursor = frame.min(self.now.session.end());
+        self.cursor = frame.min(self.song());
         if play {
             self.start_playing()?;
         }
@@ -2002,7 +2004,7 @@ impl Studio {
         self.arrange.pointer = (x, y);
         let spot = self.spot(x, y);
         let frame = self.at(x);
-        let whole = self.now.session.end();
+        let whole = self.song();
         let Some(h) = &self.arrange.held else { return };
         let began = h.spot.0 as u64;
         let began = if self.snap {

@@ -4,7 +4,10 @@
 //! small file and writes the key list. Only differences from the defaults are
 //! stored, so new defaults reach people who changed something else. Sets of keys
 //! with a name are in `keymap/sets.rs`.
-use super::commands::{registry, Command, Context, Registry};
+use super::{
+    commands::{registry, Command, Context, Registry},
+    older,
+};
 use crate::session;
 use anyhow::{ensure, Context as _, Result};
 use sdl2::keyboard::{Keycode as K, Mod};
@@ -298,6 +301,20 @@ impl Keymap {
         map.settle();
         (map, note)
     }
+    /// The keys that would be in force with these choices. Kept nowhere.
+    pub(super) fn with(own: BTreeMap<String, Vec<Chord>>) -> Self {
+        let mut map = Self {
+            own,
+            ..Self::default()
+        };
+        map.settle();
+        map
+    }
+    /// Whether an action may have a key, and nothing in the same place has it.
+    pub(super) fn free(&self, c: &Command, chord: Chord) -> bool {
+        let barred = refuse(c, chord).or_else(|| muffled(c, chord));
+        barred.is_none() && holder(&self.live, registry(), c.context, chord).is_none()
+    }
     fn read(&mut self) -> Option<String> {
         let path = self.path.as_ref()?;
         let data = match std::fs::metadata(path) {
@@ -331,7 +348,14 @@ impl Keymap {
     /// Take from a file whatever this version can use.
     fn understand(keys: &Map<String, Value>) -> Read {
         let (mut own, mut stale, mut bad) = (BTreeMap::new(), Map::new(), 0);
+        let mut gone = BTreeMap::new();
         for (id, list) in keys {
+            if older::now(id).is_some() {
+                let list = list.as_array().into_iter().flatten();
+                let list = list.filter_map(|t| Chord::parse(t.as_str()?));
+                gone.insert(id.clone(), list.take(MOST).collect());
+                continue;
+            }
             let Some(i) = registry().find(id) else {
                 stale.insert(id.clone(), list.clone());
                 continue;
@@ -354,6 +378,7 @@ impl Keymap {
                 own.insert(id.clone(), chords);
             }
         }
+        older::give(&mut own, gone);
         Read { own, stale, bad }
     }
     /// Work out the keys in force. The user's keys come before defaults, so a
