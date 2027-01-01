@@ -700,7 +700,7 @@ pub fn over_modulators(c: Context) -> bool {
                 | S::TrackMidi
                 | S::Controllers
                 | S::Network
-                | S::Mix
+                | S::Inserts
                 | S::Buses
                 | S::Sound
                 | S::Hosted

@@ -17,7 +17,7 @@ use std::{collections::HashSet, sync::OnceLock};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Thing {
     Device(sound::Kind),
-    /// One of the small effects of the mix page.
+    /// One of the small effects of the inserts page.
     Insert(Fx),
     Modulator(modulation::Kind),
     Module(modular::Kind),

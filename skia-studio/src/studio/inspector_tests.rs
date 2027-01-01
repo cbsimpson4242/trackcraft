@@ -211,16 +211,14 @@ fn tracks_folders_and_devices_have_their_rows() -> Result<()> {
     typed(&mut a, Field::Pan, "20 L")?;
     typed(&mut a, Field::Height, "150")?;
     typed(&mut a, Field::Color, "5")?;
-    typed(&mut a, Field::Group, "3")?;
     let l = |a: &Studio, i: usize| a.now.session.tracks[i].lane.clone();
     for i in 1..4 {
         let l = l(&a, i);
         assert_eq!((l.pan, l.look.percent(), l.look.color), (-0.2, 150, 5));
-        assert_eq!((l.group, l.bus), (2, true));
     }
     assert_eq!(l(&a, 0).pan, -0.09);
-    typed(&mut a, Field::Group, "none")?;
-    assert!(!l(&a, 1).bus);
+    // Groups are there only where an older project has some.
+    assert!(a.inspector.rows.iter().all(|r| r.label != "Older group"));
     typed(&mut a, Field::Arm, "on")?;
     assert!(a.live.armed(1) && a.live.armed(3) && !a.live.armed(0));
     let bus = a.now.session.routing.add("Parallel")?;

@@ -232,6 +232,18 @@ pub fn addresses(s: &Session, owner: Owner) -> Vec<(String, Param)> {
         }
         out.push((at, p));
     }
+    if let Owner::Track(_) = owner {
+        // What older projects had goes on under its name, see `session/older`.
+        for (at, p) in [
+            ("sends/room", Param::Room),
+            ("motion/tremolo", Param::Tremolo),
+            ("motion/auto-pan", Param::AutoPan),
+        ] {
+            if out.iter().all(|x| x.0 != at) {
+                out.push((at.into(), p));
+            }
+        }
+    }
     out
 }
 
@@ -244,7 +256,7 @@ pub struct Book {
     known: Vec<(Owner, Listed)>,
 }
 impl Studio {
-    pub(super) fn addresses(&mut self, owner: Owner) -> Listed {
+    pub(in crate::studio) fn addresses(&mut self, owner: Owner) -> Listed {
         let book = &mut self.control.book;
         if book.version != Some(self.now.id) {
             book.version = Some(self.now.id);

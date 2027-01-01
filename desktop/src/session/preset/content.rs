@@ -971,7 +971,7 @@ impl Session {
         };
         clip.start = at;
         // Curves find the settings they move on this track.
-        let known = automation::list(self, Owner::Track(track));
+        let known = automation::every(self, Owner::Track(track));
         let mut curves: Vec<Curve> = vec![];
         for mut x in std::mem::take(&mut clip.curves) {
             let there = match fresh {
