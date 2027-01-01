@@ -12,7 +12,12 @@ use super::{
     *,
 };
 use crate::{
-    audio::{automation::Owner, routing, tests::render, Playback, BLOCK, RATE},
+    audio::{
+        automation::{self, Owner, Param, Point, Shape},
+        routing,
+        tests::render,
+        Graph, Playback, BLOCK, RATE,
+    },
     session::{self, hosted::Seat, Session},
 };
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
@@ -395,5 +400,47 @@ fn early_notes_and_late_plugins_wait_for_each_other() -> Result<()> {
     let ahead = |i: usize, at: usize| (i * 24_000) as f64 - at as f64;
     let most = found.iter().enumerate().map(|(i, at)| ahead(i, *at)).fold(0., f64::max);
     assert!((4_800. ..=9_600.).contains(&most), "{most}");
+    Ok(())
+}
+
+/// A file is made with the time that a plug-in takes as its curve has it where
+/// the mix begins, and not as the knob behind the curve would have it. What
+/// plays hears of it and is made again, so both are in step.
+#[test]
+fn a_file_is_in_step_with_a_plugin_that_a_curve_makes_late() -> Result<()> {
+    let _dir = setup();
+    let mut s = song(3, 9000)?;
+    let group = s.routing.add("Group")?;
+    s.tracks[1].lane.routing.output = routing::Output::Bus(group);
+    let plain = render(&s)?;
+    let late = studio("late");
+    for (owner, frames) in [(track(0), 3000.), (Owner::Bus(group), 777.)] {
+        let seat = put(&mut s, owner, &late)?;
+        let session::hosted::Spot::Module(module) = seat.spot else {
+            unreachable!("an effect is a device");
+        };
+        let at = Param::Hosted { module, id: 1000 };
+        let line = vec![Point::new(0, frames / 4096., Shape::Hold)];
+        automation::store(&mut s, owner, &at, line)?;
+        // The knob stays where it was.
+        assert_eq!(plugin(&s, seat).latency(), 100);
+    }
+    close(&plain, &render(&s)?, 1e-5);
+    // The same where nothing but a relative curve moves it: that counts once.
+    let mut over = s.clone();
+    let hosted = |p: &Param| matches!(p, Param::Hosted { .. });
+    let all = automation::list(&s, track(0));
+    let at = all.iter().find(|p| hosted(p)).context("no setting")?;
+    automation::store(&mut over, track(0), at, vec![])?;
+    let up = vec![Point::new(0, 0.5 + 500. / 4096., Shape::Hold)];
+    automation::store(&mut over, track(0), &at.kind(Some(automation::Layer::Add)), up)?;
+    close(&plain, &render(&over)?, 1e-5);
+    // And from the middle of the song.
+    let (mut dry, mut wet) = (Graph::new(&song(3, 9000)?, 4000, false)?, Graph::new(&s, 4000, false)?);
+    let (mut a, mut b) = ([[0.; 2]; BLOCK], [[0.; 2]; BLOCK]);
+    for _ in 0..10 {
+        assert_eq!(dry.block(&mut a)?, wet.block(&mut b)?);
+        close(a.as_flattened(), b.as_flattened(), 1e-5);
+    }
     Ok(())
 }
