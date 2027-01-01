@@ -107,6 +107,9 @@ fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
             let mut then = then.iter().peekable();
             while all.len() < 50_000 && !p.done() {
                 if let Some((_, played)) = then.next_if(|t| t.0 <= all.len()) {
+                    // With a full queue it is the same frame each time at
+                    // which the song goes over.
+                    out.settle();
                     assert!(p.replace_live(&s, false, played)?);
                 }
                 let n = next();
