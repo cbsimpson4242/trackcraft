@@ -385,14 +385,21 @@ impl Studio {
         if self.tape.pass.is_none() || self.tape.line.is_none() {
             self.line_ready(most)?;
         }
-        let s = &self.now.session;
-        let there = |p: &&Playback| {
-            let live = p.played(s);
-            p.lives() && want.iter().all(|i| live.contains(i))
+        let keys = |a: &Self| {
+            let there = |p: &&Playback| {
+                let live = p.played(&a.now.session);
+                p.lives() && want.iter().all(|i| live.contains(i))
+            };
+            a.sounding().filter(there).map(Playback::keys)
         };
-        let Some(to) = self.sounding().filter(there).map(Playback::keys) else {
+        if keys(self).is_none() {
+            // Now, and not with the next look.
+            self.hand_tick()?;
+        }
+        let Some(to) = keys(self) else {
             return Ok(());
         };
+        let s = &self.now.session;
         let line = self.tape.line.as_mut().context("No input")?;
         let voice = |i: &usize| Heard {
             track: audio::track_number(s, *i),
