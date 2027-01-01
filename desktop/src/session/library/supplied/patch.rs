@@ -58,6 +58,33 @@ fn told(s: &modular::Spec) -> Told {
     (s.name, (s.min, s.max), names)
 }
 
+/// A name in large letters and what is said about it, above the modules.
+pub(super) fn canvas(name: &str, text: &str) -> Vec<modular::Remark> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let last = lines.last_mut().unwrap();
+        if !last.is_empty() && last.chars().count() + word.chars().count() >= WIDE {
+            lines.push(word.into());
+        } else {
+            last.extend((!last.is_empty()).then_some(' '));
+            last.push_str(word);
+        }
+    }
+    let high = lines.len() as i16 * 2 + 2;
+    vec![
+        modular::Remark {
+            at: [0, -high - 5],
+            text: name.into(),
+            large: true,
+        },
+        modular::Remark {
+            at: [0, -high],
+            text: lines.join("\n"),
+            large: false,
+        },
+    ]
+}
+
 struct Build {
     patch: Patch,
     words: Vec<&'static str>,
@@ -104,29 +131,7 @@ fn patch(s: &Sound) -> Result<Patch> {
 }
 impl Build {
     fn say(&mut self, name: &str, text: &str) {
-        let mut lines = vec![String::new()];
-        for word in text.split(' ') {
-            let last = lines.last_mut().unwrap();
-            if !last.is_empty() && last.chars().count() + word.chars().count() >= WIDE {
-                lines.push(word.into());
-            } else {
-                last.extend((!last.is_empty()).then_some(' '));
-                last.push_str(word);
-            }
-        }
-        let high = lines.len() as i16 * 2 + 2;
-        self.patch.remarks = vec![
-            modular::Remark {
-                at: [0, -high - 5],
-                text: name.into(),
-                large: true,
-            },
-            modular::Remark {
-                at: [0, -high],
-                text: lines.join("\n"),
-                large: false,
-            },
-        ];
+        self.patch.remarks = canvas(name, text);
     }
     /// What counts for the whole patch.
     fn whole(&mut self, text: &str) -> Result<()> {

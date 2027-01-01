@@ -9,25 +9,25 @@ Close and dry | warm even | Near the ear, without any room
   Emphasis | Frequency 170, Gain 5, Octaves 1.5
   CompPlus | Character Smooth, Threshold -34, Ratio 4, Attack 8, Release 180, Make-up 6, Colour 0.4
   Tilt | Tilt -1.5
-Backing voices in a row | wide thinner even | Thin, level and far to both sides
+Backing voices in a row | wide thinner even brighter moving | Thin, level and far to both sides
   EqPlus | 1 Type Low cut, 1 Freq 260, 1 Slope 24 dB, 7 Type High shelf, 7 Freq 8000, 7 Gain 4
   Compressor | Threshold -34, Ratio 5, Attack 5, Release 120, Makeup 7
   Chorus | Mix 0.45, Rate 0.3, Depth 0.25, Delay 20, Voices 3
   Reverb | Mix 0.2, Size 0.6
-Voice down the line | dirty thinner driven | A bad telephone in a worse film
+Voice down the line | dirty thinner driven brighter | A bad telephone in a worse film
   EqPlus | 1 Type Low cut, 1 Freq 450, 1 Slope 36 dB, 8 Type High cut, 8 Freq 3000, 8 Slope 36 dB, 4 Freq 1400, 4 Gain 6
   Saturator | Drive 18, Curve Diode, Output -9
   Crusher | Bits 9, Rate 8000
-Spoken word | clean even quieter | Pauses without a room, sentences without jumps
+Spoken word | clean even quieter brighter | Pauses without a room, sentences without jumps
   Expander | Threshold -42, Ratio 2.5, Range 22, Attack 2, Hold 120, Release 300
   Highpass | Cutoff 80
   UpDown | Down thresh -24, Down ratio 3, Up thresh -36, Up ratio 2, Up range 10
   TruePeak | Ceiling -2
-Thrown into the hall | roomy echoes tail | Every last word flies to the back wall
+Thrown into the hall | roomy echoes tail moving | Every last word flies to the back wall
   CompPlus | Threshold -28, Ratio 3, Attack 10, Release 160, Make-up 4
   DelayPlus | Mix 0.28, Length 1, Feedback 0.35, Ducking 0.7, High cut 3500, Low cut 300
   ReverbPlus | Mix 0.25, Pre-delay 40, Size 1.4, Decay 3.5, Low cut 200
-Two singers out of one | wide shifted | One a little higher and one a little late
+Two singers out of one | wide shifted moving | One a little higher and one a little late
   PitchPlus | Mix 0.45, Pitch 0, Cents 11
   Nudge | Time 13, Side Right
   CompPlus | Threshold -28, Ratio 2.5, Make-up 3
@@ -82,16 +82,16 @@ Kick under the floor | deep fuller darker | For a low drum that should be felt a
   Passive | Low freq 60 Hz, Low boost 9, Low cut -6
   Lowpass | Cutoff 2500
   Clipper | Input 3, Low ceiling -5, Mid ceiling -6, High ceiling -9, Knee Soft
-Percussion in a tin | bright thinner tail | Small, high and metallic
+Percussion in a tin | thinner tail brighter | Small, high and metallic
   Highpass | Cutoff 400
   Resonator | Mix 0.25, Root 67, Model Pipe, Decay 2.5, Output -4
   Transient | Attack 4, Output -2
 == Bass
-Bass, ready for the mix | clean even | Level, tight and in the middle
+Bass, ready for the mix | clean even brighter | Level, tight and in the middle
   CompPlus | Threshold -32, Ratio 4, Attack 20, Release 180, Make-up 5, Detector RMS
   EqPlus | 1 Type Low cut, 1 Freq 32, 3 Freq 250, 3 Gain -3, 4 Freq 900, 4 Gain 3
   Tool | Mono below 160
-Growl without losing the floor | rough driven forward | The heat is above two hundred and the floor stays clean
+Growl without losing the floor | rough driven forward brighter | The heat is above two hundred and the floor stays clean
   Saturator | Mix 0.5, Drive 26, Curve Tube, Tone 0.4, Output -11
   Mids | Dip freq 300 Hz, Dip -4, High freq 1.5 kHz, High boost 6, Output -1
   Compressor | Threshold -26, Ratio 3, Attack 15, Makeup 2
@@ -99,7 +99,7 @@ Picked through an amp | hard driven | A bass player, a cable and one large cone
   Compressor | Threshold -28, Ratio 4, Attack 12, Makeup 4
   Amp | Gain 22, Model Bass, Cabinet 1x15 bass, Pre mid 4, Output -8
   Emphasis | Frequency 1200, Gain 4
-One octave lower | deep fuller shifted | A sine below everything, held level
+One octave lower | deep fuller shifted darker | A sine below everything, held level
   PitchFollower | Mix 0.5, Shape Sine, Octave -1, Output 2
   Limiter | Ceiling -4, Input 3
 Rubber filter | warm moving darker | Opens with every note and closes before the next
@@ -118,25 +118,25 @@ Upright, in the corner | warm darker tail | Wood, a small room and no sharp fing
   Convolver | Mix 0.2, Impulse Room, High cut 4000
   CompPlus | Character Opto, Threshold -30, Ratio 2.5, Make-up 3
 == Guitar
-Clean with a pool | clean wider tail | Shimmer, a spring and a clear front
+Clean with a pool | clean wider tail moving | Shimmer, a spring and a clear front
   Compressor | Threshold -30, Ratio 3, Attack 15, Makeup 4
   Chorus | Mix 0.4, Rate 0.5, Depth 0.35
   Convolver | Mix 0.25, Impulse Spring, Low cut 250
 Crunch in a small room | warm driven tail | An amplifier and the walls behind it
   Amp | Gain 26, Model Crunch, Cabinet 2x12, Output -9
   Convolver | Mix 0.2, Impulse Room
-Solo over the edge | hard driven echoes | Long notes, with an echo that fills the gaps
+Solo over the edge | hard driven echoes brighter | Long notes, with an echo that fills the gaps
   Amp | Gain 40, Model Lead, Cabinet 4x12, Middle 3, Output -14
   DelayPlus | Mix 0.28, Length 0.75, Feedback 0.35, High cut 3500, Ducking 0.4
   Reverb | Mix 0.12, Size 0.6
-Slow hand on the wah | funny moving forward | A band-pass that follows the hand
+Slow hand on the wah | funny moving forward brighter | A band-pass that follows the hand
   Ladder | Mode Band 12 dB, Cutoff 450, Resonance 0.5, Envelope 2.5, Attack 8, Release 220, Output 6
   Drive | Drive 9, Output -5
-Surf | bright tail moving | Spring and tremble, and the sea is not far
+Surf | tail moving brighter | Spring and tremble, and the sea is not far
   Tremolo | Rate 6.5, Depth 0.55
   Convolver | Mix 0.4, Impulse Spring, Low cut 180
   Tilt | Tilt 2
-Two amps, left and right | wide driven | The same hand twice
+Two amps, left and right | wide driven brighter | The same hand twice
   Amp | Gain 24, Model Crunch, Cabinet 1x12 open, Output -9
   Nudge | Time 12, Side Right
   Stereo | Side 3
@@ -148,21 +148,21 @@ Wall of fuzz | rough driven even | Three hands on the same knob
   Amp | Gain 34, Model Lead, Cabinet 4x12, Middle -5, Output -13
   Gate | Threshold -40, Range -40, Hold 60, Release 150
 == Keys
-Electric piano, late set | warm moving driven | A little dirt and a slow turn
+Electric piano, late set | warm moving driven darker | A little dirt and a slow turn
   Saturator | Drive 8, Curve Tube, Output -5
   Phaser | Mix 0.4, Rate 0.3, Depth 0.5, Stages 4
   Reverb | Mix 0.15, Size 0.5
-Organ through the box | rough driven moving | The amplifier first, and then the turning speaker
+Organ through the box | rough driven moving darker | The amplifier first, and then the turning speaker
   Drive | Drive 12, Output -7
   Rotary | Speed Fast, Drive 6, Output -2
 Piano with the lid closed | soft darker even | For songs that are sung quietly
   EqPlus | 2 Freq 160, 2 Gain 3, 7 Type High shelf, 7 Freq 3500, 7 Gain -7
   Transient | Attack -7
   CompPlus | Character Opto, Threshold -32, Ratio 2.5, Make-up 4
-Strings out of a machine | wide moving tail | A chorus of four and a hall with no low end
+Strings out of a machine | wide moving tail brighter | A chorus of four and a hall with no low end
   Chorus | Mix 0.55, Rate 0.45, Depth 0.55, Voices 4, Character Ensemble
   ReverbPlus | Mix 0.3, Size 1.2, Decay 3, Low cut 300
-Plucks in a row | bright echoes wider | Each note answered from the other side
+Plucks in a row | echoes wider brighter | Each note answered from the other side
   PingPong | Mix 0.35, Length 0.75, Feedback 0.4, Low cut 300
   Tilt | Tilt 2, Output -1
 Synth that stands still | clean wider brighter | Everything opened up and nothing moving
@@ -180,17 +180,17 @@ Music steps back for the voice | clean hollow | Makes the place where words live
 Parallel dirt | rough driven | A return that only carries the torn copy
   Saturator | Mix 0.45, Drive 30, Curve Hard, Output -12
   Compressor | Threshold -30, Ratio 6, Makeup 4
-Strings and pads, tidied | soft thinner wider | Out of the bass's way and off the middle
+Strings and pads, tidied | soft thinner wider brighter | Out of the bass's way and off the middle
   Highpass | Cutoff 220
   Stereo | Side 4
   CompPlus | Character Opto, Threshold -32, Ratio 2, Make-up 3
-Choir loft | soft tail wider | Many voices under a high roof
+Choir loft | soft tail wider brighter moving | Many voices under a high roof
   EqPlus | 1 Type Low cut, 1 Freq 180, 7 Type High shelf, 7 Freq 7000, 7 Gain -2
   ReverbPlus | Mix 0.4, Pre-delay 35, Size 1.6, Decay 4.5, Width 1.3, Damping 0.5
 Loud group, still breathing | hard even louder | Dense, but the strokes come through
   Multiband | 1 Threshold -32, 1 Ratio 3, 1 Gain 6, 2 Threshold -34, 2 Ratio 3, 2 Gain 7, 3 Threshold -38, 3 Ratio 3, 3 Gain 7, Mix 0.7
   TruePeak | Ceiling -2, Input 4
-Everything to the sides | wide wider tail | Opens a flat group without touching its middle
+Everything to the sides | wide wider tail brighter | Opens a flat group without touching its middle
   Nudge | Time 9, Side Left
   Stereo | Side 3, Bass mono 1, Crossover 180
   Reverb | Mix 0.2, Size 0.7
@@ -199,12 +199,12 @@ First listen in the car | clean even louder | A plain finish for a mix that is a
   EqPlus | 1 Type Low cut, 1 Freq 25, 1 Slope 24 dB, 7 Type High shelf, 7 Freq 10000, 7 Gain 1.5
   CompPlus | Character Glue, Threshold -22, Ratio 1.8, Attack 40, Release 250, Make-up 2
   TruePeak | Ceiling -1, Input 5, Shape Automatic, Look-ahead 5 ms
-Warm finish | warm even | Tape, a low lift and a soft top
+Warm finish | warm even darker | Tape, a low lift and a soft top
   Passive | Low freq 60 Hz, Low boost 4, High freq 20 kHz, High cut -4
   Saturator | Drive 7, Curve Tape, Output -4, Oversample 8x
   CompPlus | Character Smooth, Threshold -24, Ratio 1.8, Make-up 2
   TruePeak | Ceiling -1, Input 2
-Open and bright | bright brighter wider | For a mix that was made in a dark room
+Open and bright | brighter wider | For a mix that was made in a dark room
   EqPlus | 3 Freq 280, 3 Gain -2.5, 3 Q 0.8, 7 Type High shelf, 7 Freq 8000, 7 Gain 4
   Stereo | Side 2.5, Bass mono 1, Crossover 140
   TruePeak | Ceiling -1, Input 1
@@ -221,75 +221,75 @@ Just a ceiling | clean softer | Nothing but safety
   CompPlus | Threshold -20, Ratio 1.5, Attack 30, Release 300, Make-up 1, Knee 20
   TruePeak | Ceiling -9, Input 2
 == Space
-Small, then large | roomy tail | A room that opens into a hall
+Small, then large | roomy tail moving | A room that opens into a hall
   Convolver | Mix 0.3, Impulse Ambience
   ReverbPlus | Mix 0.28, Pre-delay 60, Size 1.5, Decay 4, Early 0
-Echo that turns to fog | soft echoes tail | The repeats lose their shape in the distance
+Echo that turns to fog | soft echoes tail moving | The repeats lose their shape in the distance
   DelayPlus | Mix 0.4, Length 0.75, Feedback 0.55, High cut 4000, Diffusion 0.5
   ReverbPlus | Mix 0.45, Size 1.4, Decay 5, Damping 0.7
 Backwards room | strange tail | Swells in front of every stroke
   Convolver | Mix 0.45, Impulse Plate, Reverse 1, End 0.6
   Stereo | Side 3
-Glass stairwell | bright tail shifted | Each floor is an octave higher
+Glass stairwell | tail shifted brighter moving | Each floor is an octave higher
   PitchPlus | Mix 0.3, Pitch 12
   ReverbPlus | Mix 0.45, Size 1.3, Decay 5, Damping 0.1, High cut 18000, Low cut 300
-Dark cistern | dark tail darker | A long way down
+Dark cistern | tail darker moving | A long way down
   Lowpass | Cutoff 1800
   ReverbPlus | Mix 0.5, Size 1.8, Decay 7, Bass decay 1.5, Damping 0.8
-Room that squeezes | hard tail even | A reverb pushed down by what it answers
+Room that squeezes | hard tail even moving | A reverb pushed down by what it answers
   ReverbPlus | Mix 0.45, Size 0.8, Decay 2, Pre-delay 5
   CompPlus | Character Punch, Threshold -36, Ratio 8, Attack 2, Release 110, Make-up 8
-Gate on the hall | hard tail | A large space, cut off before it has faded
+Gate on the hall | hard tail moving | A large space, cut off before it has faded
   ReverbPlus | Mix 0.5, Size 1, Decay 3, Pre-delay 0
   Gate | Threshold -34, Range -60, Attack 0.5, Hold 120, Release 60
 Around the head | wide moving wider tail | Turns slowly and never stands in front of you
   Chorus | Mix 0.4, Rate 0.12, Depth 0.5, Voices 4
   DualDelay | Mix 0.3, L length 0.5, R length 0.75, Crossfeed 0.5, Diffusion 0.6
   Stereo | Side 4
-Frozen lake | cold tail moving | Everything that was ever played, far away
+Frozen lake | cold tail moving brighter | Everything that was ever played, far away
   Freeze | Mix 0.5, Blur 0.6, Smear 0.6, Window 8192
   ReverbPlus | Mix 0.5, Size 1.8, Decay 9, Mod depth 0.7
   Tilt | Tilt 2
-Valley with an answer | wide echoes tail wider | One clear echo from each side, and then the hills
+Valley with an answer | wide echoes tail wider moving | One clear echo from each side, and then the hills
   DualDelay | Mix 0.35, L length 1, R length 1.5, L feedback 0.15, R feedback 0.15, High cut 5000
   Convolver | Mix 0.3, Space Canyon
 == Creative
-Fall apart | rough driven moving | Bits, folds and a comb that will not hold still
+Fall apart | rough driven moving darker | Bits, folds and a comb that will not hold still
   Folder | Fold 0.5, Output -9
   Crusher | Mix 0.5, Bits 6, Rate 9000
   Flanger | Mix 0.5, Rate 0.4, Depth 0.8, Feedback 0.7
-Under water | dark darker moving | Closed, swaying and a little short of breath
+Under water | darker moving | Closed, swaying and a little short of breath
   Ladder | Cutoff 500, Resonance 0.4, LFO 0.8, LFO rate 0.4, Output 2
   Chorus | Mix 0.6, Rate 0.5, Depth 0.7, Voices 3
   ReverbPlus | Mix 0.25, Size 0.9, Decay 2.5
-From an old film | dirty thinner moving | Narrow, noisy and never quite at speed
+From an old film | dirty thinner moving brighter | Narrow, noisy and never quite at speed
   EqPlus | 1 Type Low cut, 1 Freq 250, 1 Slope 24 dB, 8 Type High cut, 8 Freq 4500, 8 Slope 24 dB
   Chorus | Mix 1, Rate 0.7, Depth 0.25, Voices 1, Stereo 0
   Saturator | Drive 14, Curve Warm, Output -7
 Chopped to pieces | hard moving wider | Gaps on sixteenths that jump from side to side
   Tremolo | Sync 1, Beats 0.25, Depth 1, Shape 0.9
   PingPong | Mix 0.3, Length 0.375, Feedback 0.3
-Metal shop | metallic shifted tail | Nothing leaves the way it came in
+Metal shop | metallic shifted tail brighter | Nothing leaves the way it came in
   RingMod | Mix 0.5, Frequency 510
   Resonator | Mix 0.4, Root 43, Model Bell, Decay 1.5, Output -6
-Spiral | strange shifted echoes | Echoes that climb until they are gone
+Spiral | strange shifted echoes moving | Echoes that climb until they are gone
   FreqShift | Mix 0.45, Shift 45, Feedback 0.7, Loop delay 160
   Reverb | Mix 0.2, Size 0.7
-Giant in the cellar | dark shifted darker | Five steps down and behind a door
+Giant in the cellar | shifted darker | Five steps down and behind a door
   PitchPlus | Pitch -5
   Lowpass | Cutoff 1500
   Saturator | Drive 12, Output -6
-Talking wires | nasal hollow moving | Two mouths opening in turns
+Talking wires | nasal hollow moving brighter | Two mouths opening in turns
   FilterPair | Parallel 1, 1 Type Band-pass, 1 Cutoff 500, 1 Resonance 0.65, 1 LFO 1, 2 Type Band-pass, 2 Cutoff 1800, 2 Resonance 0.65, 2 LFO -1, LFO rate 0.5, Output 5
   Phaser | Mix 0.4, Rate 0.2, Depth 0.8, Feedback 0.5
-Warp drive | bright moving shifted | Takes off for as long as you let it
+Warp drive | moving shifted | Takes off for as long as you let it
   FreqShift | Mix 0.5, Shift 7, Feedback 0.5, Loop delay 10
   Phaser | Mix 0.5, Rate 0.1, Sweep Rising, Stages 10, Feedback 0.5
   Stereo | Side 3
-Pressed through a speaker | dirty driven thinner | The smallest loudspeaker in the house, at full volume
+Pressed through a speaker | dirty driven thinner brighter | The smallest loudspeaker in the house, at full volume
   Amp | Gain 30, Model Crunch, Cabinet Radio, Output -14
   Clipper | Input 2, Low ceiling -6, Mid ceiling -6, High ceiling -8
-Slow motion | soft tail softer | No beginnings, only what follows from them
+Slow motion | soft tail softer moving | No beginnings, only what follows from them
   Blur | Mix 0.9, Size 130, Density 1, Feedback 0.5
   ReverbPlus | Mix 0.4, Size 1.5, Decay 5
 Tuned storm | wild tail driven | Noise goes in and a chord comes out
@@ -298,10 +298,10 @@ Tuned storm | wild tail driven | Noise goes in and a chord comes out
 Side door | wide hollow wider | The middle leaves and the sides stay
   Stereo | Mid -10, Side 4
   Chorus | Mix 0.3, Rate 0.3, Depth 0.3
-Breathing with the beat | soft moving | One swell on every beat, with a dark filter in front
+Breathing with the beat | soft moving darker | One swell on every beat, with a dark filter in front
   Ladder | Cutoff 1400, Resonance 0.15, LFO 1.2, LFO sync 1, LFO beats 1
   Tremolo | Sync 1, Beats 1, Depth 0.7
-Crowded telephone box | nasal moving shifted | Several small voices that talk about you
+Crowded telephone box | nasal moving shifted brighter | Several small voices that talk about you
   Bandpass | Mix 0.9, Cutoff 900, Q 0.8
   Pitch | Mix 0.5, Pitch 4, Window 40
   Chorus | Mix 0.5, Rate 1.2, Depth 0.5, Voices 4

@@ -49,6 +49,7 @@ Ten columns that narrow the list: Collection, Kind, Category, Tag, Creator, Devi
 <browse.side> goes from the results to the columns and back, and <browse.left> and <browse.right> go from one column to the next. <browse.use> chooses the marked value, and chooses it again to let go of it. In the panel one column at a time takes the place of the results; the window shows them all.
 - Of several values in one column, one is enough: Bass and Pad shows both.
 - Tags are different. A result needs all the tags that you choose.
+- Instruments and sounds of patches that come with the program have a tag for how bright they are, dark, mellow or bright against others of their category, and one for what a held key does: short, fading, moving or still. Drum kits are dark, mellow or bright and dry, roomy or ringing. Effects are brighter, darker or moving where they make a sound so. These words were measured.
 - A rating shows results with at least that many stars.
 - Place tells your own library from other folders, the factory and what plug-ins offer.
 <browse.wipe> clears the search and all filters.

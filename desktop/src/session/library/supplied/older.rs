@@ -2,7 +2,8 @@
 //! Tags and a line for the sounds that the library had before the texts here.
 //! Their settings stand with their devices; this finds only what is said about
 //! them, by the address that they have in the library.
-use super::text;
+use super::{patch::canvas, text};
+use crate::audio::modular;
 use std::{collections::HashMap, sync::OnceLock};
 
 /// What is said about a sound.
@@ -32,4 +33,11 @@ pub fn all() -> &'static HashMap<String, Said> {
         }
         out
     })
+}
+/// What stands on the canvas of a patch that was there before, which the
+/// library adds to it: how it works.
+pub fn canvas_of(name: &str) -> Vec<modular::Remark> {
+    let text = text("first-patches", include_str!("text/first-patches.txt"));
+    let mut all = text.lines().filter_map(|l| l.split_once(" | "));
+    all.find(|l| l.0 == name).map_or(vec![], |l| canvas(name, l.1))
 }

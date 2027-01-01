@@ -108,6 +108,12 @@ impl Thing {
         out.extend((0..supplied::all().len()).map(Self::Sound));
         out
     }
+    /// One of the first patches, with a text that says how it works.
+    fn patch(i: usize) -> modular::Patch {
+        let mut p = modular::Patch::preset(i);
+        p.remarks = supplied::older::canvas_of(modular::PRESETS[i]);
+        p
+    }
     /// Ready to be put into a project.
     pub fn content(self) -> Result<Content> {
         let mut rack = Rack::default();
@@ -176,12 +182,12 @@ impl Thing {
             }
             Self::Patch(i) if modular::preset_is_notes(i) => {
                 let mut d = notefx::Device::new(notefx::Kind::Patch);
-                d.patch = Some(notefx::Program::new(modular::Patch::preset(i))?);
+                d.patch = Some(notefx::Program::new(Self::patch(i))?);
                 rack.notes.0.push(d);
                 Kind::Notes
             }
             Self::Patch(i) => {
-                rack.modular = modular::Patch::preset(i);
+                rack.modular = Self::patch(i);
                 Kind::Patch
             }
             Self::Modulator(kind) => {

@@ -4,7 +4,8 @@
 //! some of their words are promises that are held to: `brighter` has to move the
 //! weight of the spectrum up, `echoes` has to answer a click more than once.
 use super::{
-    aims::{Span, EVER, HARD},
+    aims::{Span, EVER, HARD, KIT_BRIGHT, KIT_RINGS},
+    manner::*,
     measure::*,
     sheet::Sheet,
     *,
@@ -395,8 +396,8 @@ pub fn kept(w: &Worth, word: &str) -> Option<(f64, f64)> {
         (a, b) => a.or(b),
     };
     match word {
-        "brighter" => least(w.weight, 0.1),
-        "darker" => most(w.weight, -0.1),
+        "brighter" | "bright" => least(w.weight, 0.1),
+        "darker" | "dark" => most(w.weight, -0.1),
         "fuller" => least(w.low, 0.5),
         "thinner" => most(w.low, -1.),
         "forward" => least(w.middle, 1.),
@@ -441,6 +442,9 @@ pub fn judged(s: &Sound, w: &Worth) -> Sheet {
     out.want(!words.is_empty(), "promises nothing".into());
     for (word, (left, x)) in words {
         out.least(left, 0., 1., format!("{word} {x:.2}"));
+    }
+    for word in owed(w) {
+        out.want(s.tags.contains(&word), format!("is {word} and does not say so"));
     }
     out
 }
@@ -894,13 +898,15 @@ pub fn beaten(s: &Sound, k: &Kitted) -> Sheet {
     out.want(k.cost <= KIT_COST, format!("cost {:.3}", k.cost));
     for word in &s.tags {
         let (x, span) = match *word {
-            "dry" => (k.ring, (0., 400.)),
-            "roomy" => (k.ring, (450., EVER)),
-            "bright" => (k.weight, (1_200., EVER)),
-            "dark" => (k.weight, (0., 1_100.)),
+            "dry" => (k.ring, (0., KIT_RINGS)),
+            "roomy" | "ringing" => (k.ring, (KIT_RINGS, EVER)),
             _ => continue,
         };
         out.ratio(x, span, format!("{word} {x:.0}"));
     }
+    says(&mut out, &s.tags, &BRIGHTNESS, brightness(k.weight, KIT_BRIGHT));
+    let told = ["dry", "roomy", "ringing"].into_iter();
+    let told = told.filter(|t| s.tags.contains(t)).count();
+    out.want(told == 1, "does not say how long it rings".into());
     out
 }

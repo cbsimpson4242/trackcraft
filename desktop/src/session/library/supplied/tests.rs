@@ -2,13 +2,13 @@
 //! Every sound is measured and held to the aims of its category.
 //!
 //! Whoever makes or changes one lets this say what it is like, without a new
-//! build for each change of the texts:
+//! build for each change of the texts. An empty `ONLY` is all of them:
 //!
 //! ```text
 //! SUPPLIED=/path/to/supplied/text ONLY=polysynth cargo test --release what_the_sounds_are_like -- --ignored --nocapture
 //! ```
-use super::{aims::*, measure::*, sheet::Sheet, worth::*, *};
-use crate::audio::automation::Param;
+use super::{aims::*, manner::*, measure::*, sheet::Sheet, worth::*, *};
+use crate::audio::{automation::Param, modular};
 use query::{Facet, Filter};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +20,7 @@ use std::{
 };
 
 mod ears;
+mod first;
 
 /// What was found of one sound.
 #[derive(Clone, Debug, Default)]
@@ -36,6 +37,8 @@ struct Found {
     end: f64,
     weight: f64,
     motion: f64,
+    /// The same only for as long as it sounds.
+    stirs: f64,
     wide: f64,
     lost: f64,
     /// What velocity, the wheel, pressure and a slide change.
@@ -48,6 +51,33 @@ struct Found {
     cost: f64,
     /// Levels of thirds of octaves, when it begins and later on.
     shape: Vec<f64>,
+}
+impl Found {
+    /// What one note tells that is held and then let go of.
+    fn held(&mut self, pcm: &[f32]) -> Vec<Bands> {
+        let f = self;
+        let env = envelope(pcm);
+        let (held, most) = (
+            (HELD * 100.) as usize,
+            env.iter().fold(-180f64, |m, x| m.max(*x)),
+        );
+        let at = |x: f64| env.iter().position(|e| *e >= most + x).unwrap_or(0);
+        f.rise = at(-6.) as f64 * 10.;
+        let second = &env[95..105];
+        f.fall = second.iter().sum::<f64>() / 10. - most;
+        let last = |env: &[f64]| env.iter().rposition(|e| *e > most - 40.).unwrap_or(0);
+        f.ring = match last(&env[..held]) {
+            i if i + 2 >= held => EVER,
+            i => i as f64 * 10.,
+        };
+        let last = last(&env);
+        f.end = (last + 1).saturating_sub(held) as f64 * 10.;
+        let pics = pictures(&pcm[..(HELD * (RATE * 2) as f64) as usize]);
+        f.weight = weight(&mean(&pics));
+        f.motion = motion(&pics[12..]);
+        f.stirs = stirs(&pcm[..(HELD * (RATE * 2) as f64) as usize], &pics, f.fall, f.ring);
+        pics
+    }
 }
 /// Calls a function for each of so many things on all cores, and gives back
 /// what came of it in their order.
@@ -99,25 +129,7 @@ fn measured(s: &Sound, aim: &Aim) -> Result<Found> {
     let (pcm, took) = hear(&stage(&rack, &note, all)?, HELD, all)?;
     f.cost = took.as_secs_f64() / (pcm.len() as f64 / (RATE * 2) as f64);
     f.rest = rest(&pcm)? - HELD;
-    let env = envelope(&pcm);
-    let (held, most) = (
-        (HELD * 100.) as usize,
-        env.iter().fold(-180f64, |m, x| m.max(*x)),
-    );
-    let at = |x: f64| env.iter().position(|e| *e >= most + x).unwrap_or(0);
-    f.rise = at(-6.) as f64 * 10.;
-    let second = &env[95..105];
-    f.fall = second.iter().sum::<f64>() / 10. - most;
-    let last = |env: &[f64]| env.iter().rposition(|e| *e > most - 40.).unwrap_or(0);
-    f.ring = match last(&env[..held]) {
-        i if i + 2 >= held => EVER,
-        i => i as f64 * 10.,
-    };
-    let last = last(&env);
-    f.end = (last + 1).saturating_sub(held) as f64 * 10.;
-    let pics = pictures(&pcm[..(HELD * (RATE * 2) as f64) as usize]);
-    f.weight = weight(&mean(&pics));
-    f.motion = motion(&pics[12..]);
+    let pics = f.held(&pcm);
     (f.wide, f.lost) = width(&pcm);
     let (early, late) = (mean(&pics[..4]), mean(&pics[20..40]));
     let thirds = |b: &Bands| -> Vec<f64> {
@@ -333,6 +345,8 @@ fn faults(s: &Sound, f: &Found, a: &Aim) -> Sheet {
     out.ratio(f.ring, a.ring, format!("ring {:.0}", f.ring));
     out.ratio(f.end, a.end, format!("end {:.0}", f.end));
     out.ratio(f.weight, a.weight, format!("weight {:.0}", f.weight));
+    says(&mut out, &s.tags, &BRIGHTNESS, brightness(f.weight, a.bright));
+    says(&mut out, &s.tags, &MOVEMENT, movement(f.stirs, f.fall, f.ring));
     out.most(f.lost, a.mono, 1., format!("mono {:.1}", f.lost));
     out.least(f.struck, STRUCK, 1.5, format!("velocity {:.1}", f.struck));
     let mut felt = f.touched;
@@ -368,30 +382,54 @@ fn apart(a: &Found, b: &Found) -> f64 {
         + (a.wide.max(-30.) - b.wide.max(-30.)).abs() / 20.
 }
 
-/// The instruments that were there before, as if they stood in a text.
-fn first() -> Vec<Sound> {
-    let all = factory::all().into_iter();
-    let all = all.filter_map(|i| match i.origin {
-        Origin::Factory(factory::Thing::Instrument(kind, Some(n))) => Some((i, kind, n)),
-        _ => None,
-    });
-    let word = |x: String| -> &'static str { Box::leak(x.into_boxed_str()) };
-    all.map(|(i, kind, _)| Sound {
-        sort: Sort::Instrument(kind),
-        name: word(format!("first: {}", i.about.name)),
-        category: match i.about.category.as_str() {
-            "" | "Electronic" => "Texture",
-            _ => word(i.about.category.clone()),
-        },
-        tags: vec![],
-        about: "",
-        lines: vec![word(i.id.clone())],
-    })
-    .collect()
+/// What was there before, as if it stood in a text. The plain devices are left
+/// out, and the sounds of single pads, which are parts of kits.
+fn first() -> &'static [Sound] {
+    use factory::Thing as T;
+    static ALL: OnceLock<Vec<Sound>> = OnceLock::new();
+    let word = |x: &str| -> &'static str { Box::leak(x.to_string().into_boxed_str()) };
+    let one = |i: Item| -> Option<Sound> {
+        let Origin::Factory(thing) = i.origin else {
+            return None;
+        };
+        let sort = match thing {
+            T::Instrument(instruments::Kind::Drums, Some(_)) => Sort::Kit,
+            T::Instrument(kind, Some(_)) => Sort::Instrument(kind),
+            T::Module(kind, Some(_)) => Sort::Effect(kind),
+            T::Row(_) => Sort::Row,
+            T::NoteRow(_) => Sort::Notes,
+            T::Patch(n) if modular::preset_is_notes(n) => Sort::Patch(Role::Notes),
+            T::Patch(n) if modular::preset_is_effect(n) => Sort::Patch(Role::Effect),
+            T::Patch(_) => Sort::Patch(Role::Instrument),
+            _ => return None,
+        };
+        let category = match (sort, i.about.category.as_str()) {
+            (Sort::Instrument(instruments::Kind::Drum), _) => "Percussion",
+            (Sort::Instrument(_) | Sort::Patch(Role::Instrument), c) if aim(c).is_none() => {
+                match c {
+                    "Drums" => "Percussion",
+                    _ => "Texture",
+                }
+            }
+            (_, c) => word(c),
+        };
+        Some(Sound {
+            sort,
+            name: word(&format!("first: {}", i.about.name)),
+            category,
+            tags: i.about.tags.iter().map(|t| word(t)).collect(),
+            about: word(&i.about.comment),
+            lines: vec![word(&i.id)],
+        })
+    };
+    ALL.get_or_init(|| factory::all().into_iter().filter_map(one).collect())
 }
 #[test]
 #[ignore = "writes every setting that there is, for whoever makes sounds"]
 fn what_can_be_set() {
+    let Some(path) = std::env::var_os("SETTINGS") else {
+        return;
+    };
     let mut text = String::new();
     for kind in instruments::Kind::ALL {
         writeln!(text, "== {kind:?}").unwrap();
@@ -402,18 +440,19 @@ fn what_can_be_set() {
             writeln!(text, "{} {ends:?} {:?}", l.id(i), p.unit).unwrap();
         }
     }
-    std::fs::write(std::env::var("SETTINGS").unwrap(), text).unwrap();
+    std::fs::write(path, text).unwrap();
 }
 
 #[test]
 #[ignore = "tells whoever makes sounds what they are like"]
 fn what_the_sounds_are_like() {
-    let only = std::env::var("ONLY").unwrap_or_default();
+    let Ok(only) = std::env::var("ONLY") else {
+        return;
+    };
     let named = |s: &Sound| {
         matches!(s.sort, Sort::Instrument(_) | Sort::Patch(Role::Instrument)) && wanted(s, &only)
     };
-    let old = first();
-    let old = old.iter().filter(|_| std::env::var_os("FIRST").is_some());
+    let old = first().iter().filter(|_| std::env::var_os("FIRST").is_some());
     let chosen: Vec<&Sound> = all().iter().chain(old).filter(|s| named(s)).collect();
     let begun = std::time::Instant::now();
     let found = each(chosen.len(), |i| {
@@ -436,9 +475,9 @@ fn what_the_sounds_are_like() {
             Err::<_, anyhow::Error>(e) => writeln!(text, "{}: BROKEN {e:#}", s.name),
             Ok((f, a)) => writeln!(
                 text,
-                "{} [{}] loud {:.1} peak {:.1} cents {:?} own {:.2?} rise {:.0} fall {:.1} ring {:.0} end {:.0} weight {:.0} move {:.1} wide {:.0}/{:.1} vel {:.1} touch {:.1?} rest {:.1} cost {:.3}\n    WRONG {}",
+                "{} [{}] loud {:.1} peak {:.1} cents {:?} own {:.2?} rise {:.0} fall {:.1} ring {:.0} end {:.0} weight {:.0} move {:.1} stirs {:.2} wide {:.0}/{:.1} vel {:.1} touch {:.1?} rest {:.1} cost {:.3}\n    WRONG {}",
                 s.name, s.category, f.loud, f.peak, f.cents, f.own, f.rise, f.fall, f.ring, f.end, f.weight,
-                f.motion, f.wide, f.lost, f.struck, f.touched, f.rest, f.cost,
+                f.motion, f.stirs, f.wide, f.lost, f.struck, f.touched, f.rest, f.cost,
                 faults(s, f, a).wrong.join("; "),
             ),
         }
@@ -467,7 +506,9 @@ fn wanted(s: &Sound, only: &str) -> bool {
 #[test]
 #[ignore = "tells whoever makes them what effects, kits, note effects and modulators are like"]
 fn what_the_others_are_like() {
-    let only = std::env::var("ONLY").unwrap_or_default();
+    let Ok(only) = std::env::var("ONLY") else {
+        return;
+    };
     let chosen: Vec<&Sound> = all().iter().filter(|s| wanted(s, &only)).collect();
     let begun = std::time::Instant::now();
     let plain = counted(&played(&notefx_plain()).unwrap());
@@ -861,9 +902,12 @@ fn what_is_said_of_the_effects_that_were_there_before_is_true() {
             Origin::Factory(t @ (factory::Thing::Module(..) | factory::Thing::Row(_))) => {
                 Some((t, i))
             }
+            Origin::Factory(t @ factory::Thing::Patch(n)) if modular::preset_is_effect(n) => {
+                Some((t, i))
+            }
             _ => None,
         })
-        .filter(|(_, i)| show || i.about.tags.iter().any(|t| told(t)))
+        .filter(|(t, i)| show || !t.plain() || i.about.tags.iter().any(|t| told(t)))
         .collect();
     assert!(effects.len() > 130, "{}", effects.len());
     let found: Vec<Result<Vec<String>>> = each(effects.len(), |n| {
@@ -871,10 +915,14 @@ fn what_is_said_of_the_effects_that_were_there_before_is_true() {
         let w = worth(thing.content()?.rack().context("no devices")?)?;
         let words = i.about.tags.iter();
         let words = words.filter_map(|t| Some((t, worth::kept(&w, t)?)));
-        let wrong: Vec<_> = words
+        let mut wrong: Vec<_> = words
             .filter(|(_, (left, _))| *left < 0.)
             .map(|(word, (_, x))| format!("{} is not {word}: {x:.2}", i.id))
             .collect();
+        // A tool for outside or for the eye can leave the sound out altogether.
+        let owed = owed(&w).into_iter();
+        let owed = owed.filter(|o| !thing.plain() && !i.about.tags.iter().any(|t| t == o || t == "tool"));
+        wrong.extend(owed.map(|o| format!("{} is {o} and does not say so", i.id)));
         if show {
             let all = "brighter darker fuller thinner forward hollow wider narrower even punchy \
                        softer louder quieter tail echoes moving driven shifted";
@@ -889,6 +937,9 @@ fn what_is_said_of_the_effects_that_were_there_before_is_true() {
     for (f, (_, i)) in found.into_iter().zip(&effects) {
         match f {
             Ok(w) => wrong.extend(w),
+            // A tone and a filter that whistles go on for ever, as they have to.
+            // Nothing is promised of these.
+            Err(_) if !i.about.tags.iter().any(|t| told(t)) => {}
             Err(e) => wrong.push(format!("{} cannot be measured: {e:#}", i.id)),
         }
     }

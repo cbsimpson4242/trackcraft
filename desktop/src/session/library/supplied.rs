@@ -278,6 +278,8 @@ mod aims;
 #[cfg(test)]
 pub(crate) mod kept;
 #[cfg(test)]
+mod manner;
+#[cfg(test)]
 mod measure;
 #[cfg(test)]
 mod sheet;

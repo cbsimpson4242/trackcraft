@@ -3,39 +3,39 @@
 * voice.mode 1, filter.track 50, env filter_env 0 300 20 100, env amp_env 1 300 80 90, filter.resonance 10
 * wheel filter.cutoff 0.2, osc1.position 0.3
 * knobs filter.cutoff Cutoff, osc1.position Table, filter.envelope Bite, filter_env.decay Length, mix.sub Depth, filter.drive Drive, osc2.level Second, amp_env.release Release
-Throat clear | nasal rough club | Says something low and impolite with every note
+Throat clear | nasal rough club dark still | Says something low and impolite with every note
   wave 1 Growl
   osc1.position 25, unison.env_shape 55, filter.cutoff 700, filter.envelope 2, mix.sub 45, env filter_env 20 350 20 100
   level -2.3
-Folded map | rough hard club | A sine folded until it has corners
+Folded map | rough hard club bright still | A sine folded until it has corners
   wave 1 Sine folds
   osc1.position 30, unison.env_shape 40, filter.cutoff 900, filter.envelope 1.5, mix.sub 30
   level -8.6
-Copper pipe | hollow metallic song | Struck at one end, heard at the other
+Copper pipe | hollow metallic song mellow still | Struck at one end, heard at the other
   wave 1 Pipe struck
   osc1.position 20, filter.cutoff 500, filter.envelope 2.5, mix.sub 35, env amp_env 0 700 45 90
   level -5.7
-Night shift | warm round song | A saw that leans over and back again
+Night shift | warm round song mellow still | A saw that leans over and back again
   wave 1 Leans on itself
   osc1.position 45, filter.cutoff 420, filter.envelope 1, mix.sub 40, env amp_env 5 500 85 120
   mod Timbre | | lfo1_to.cutoff 0.10
   knobs filter.cutoff Cutoff, osc1.position Table, filter.envelope Bite, lfo1_to.pitch Wobble, mix.sub Depth, filter.drive Drive, osc2.level Second, amp_env.release Release
   level -10
-Square root | hollow clean club | An opening square above a plain low sine
+Square root | hollow clean club mellow still | An opening square above a plain low sine
   wave 1 Square opens up
   osc1.position 20, unison.env_shape 60, env filter_env 0 140 5 80, filter.cutoff 1200, filter.envelope 0.5, mix.sub 20, env amp_env 1 300 60 60
   mod Timbre | | osc1.position 0.09
   knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.pitch Wobble, filter_env.decay Length, mix.sub Depth, filter.drive Drive, osc2.level Second, amp_env.release Release
   level -9.2
-Zip line | thin nasal club | Pulled from a wide pulse to a needle
+Zip line | thin nasal club bright still | Pulled from a wide pulse to a needle
   wave 1 Pulse to needle
   osc1.position 10, unison.env_shape 70, env filter_env 150 400 25 100, filter.cutoff 1800, filter.envelope 0.5, filter.resonance 25, mix.sub 45, voice.mode 2, voice.glide 60
   level -6.5
-Two lifts | thick rough club | Two starts of the same saw against each other
+Two lifts | thick rough club bright moving | Two starts of the same saw against each other
   wave 1 Saw over saw, near
   osc1.position 20, lfo1.clock 6, lfo1_to.shape 35, filter.cutoff 900, filter.drive 40, filter.envelope 1, mix.sub 40
   level -9.7
-Basement hum | soft deep film | Dust on a very low note
+Basement hum | soft deep film dark still | Dust on a very low note
   wave 1 Rumble
   osc1.position 20, osc1.level 60, mix.sub 70, filter.cutoff 300, filter.envelope 0.5, env amp_env 30 800 90 300
   knobs filter.cutoff Cutoff, osc1.position Table, filter.envelope Bite, lfo1_to.cutoff Motion, lfo1_to.pitch Wobble, filter.drive Drive, amp_env.attack Attack, amp_env.release Release
@@ -44,42 +44,42 @@ Basement hum | soft deep film | Dust on a very low note
 * voice.mode 1, voice.glide 30, env amp_env 3 500 85 140, filter.cutoff 6000, filter.envelope 0.8, env filter_env 2 700 30 200, lfo2.rate 5.6, lfo2.fade 350, filter.resonance 10
 * wheel lfo2_to.pitch 0.01, osc1.position 0.4
 * knobs filter.cutoff Cutoff, osc1.position Table, filter.envelope Bite, unison.env_shape Sweep, osc2.level Second, filter.drive Drive, mix.sub Depth, amp_env.release Release
-Torn sail | hard rough solo | A saw that starts over before it is done
+Torn sail | hard rough solo bright still | A saw that starts over before it is done
   wave 1 Saw over saw, far
   osc1.position 20, unison.env_shape 45, filter.cutoff 5000
   level -9.5
-One climbs | clean cold solo | A single overtone climbs while the note stays
+One climbs | clean cold solo bright moving | A single overtone climbs while the note stays
   wave 1 One climbs the row
   osc1.position 15, unison.env_shape 60, env filter_env 300 1500 30 300
   mod Timbre | | osc1.position 0.06
   level -11.9
-Small voice | nasal soft solo | Nearly a word, somewhere between two vowels
+Small voice | nasal soft solo bright moving | Nearly a word, somewhere between two vowels
   wave 1 O to E
   osc1.position 30, lfo1.rate 0.7, lfo1_to.shape 30, filter.cutoff 4000, voice.mode 2, voice.glide 70
   knobs lfo1_to.pitch Wobble, osc1.position Table, filter.envelope Bite, unison.env_shape Sweep, osc2.level Second, filter.drive Drive, mix.sub Depth, amp_env.release Release
   level -11.2
-Crowd surfer | wide hard club | Many overtones at once across the whole width
+Crowd surfer | wide hard club bright still | Many overtones at once across the whole width
   wave 1 A crowd climbs
   voice.mode 0, voice.glide 0, osc1.position 35, unison.voices 5, unison.detune 18, unison.spread 90, filter.cutoff 7500, env amp_env 3 500 85 280
   mod Pressure | | osc1.position 0.06
   knobs lfo1_to.pitch Wobble, osc1.position Table, filter.envelope Bite, unison.env_shape Sweep, osc2.level Second, filter.drive Drive, mix.sub Depth, amp_env.release Release
   level -13.1
-Warm wire | warm round solo | An old valve tone that never was one
+Warm wire | warm round solo dark still | An old valve tone that never was one
   wave 1 Pressed flat
   osc1.position 50, filter.cutoff 2200, filter.envelope 1, lfo2_to.pitch 0.12, osc2.table 0, osc2.level 20, osc2.tune -12
   mod Timbre | | filter.cutoff 0.34
   mod Pressure | | osc2.level 0.25
   level -14.6
-Paper cut | thin cold club | So narrow that nothing gets in its way
+Paper cut | thin cold club bright moving | So narrow that nothing gets in its way
   wave 1 Two pulses
   osc1.position 15, filter.mode 3, filter.cutoff 600, filter.envelope 0, lfo1.rate 0.9, lfo1_to.shape 25
   level -9.9
-Third rail | hollow rough solo | Every third overtone and a good deal of current
+Third rail | hollow rough solo mellow still | Every third overtone and a good deal of current
   wave 1 Every third
   osc1.position 60, filter.drive 60, filter.cutoff 2600, filter.envelope 1
   knobs filter.cutoff Cutoff, osc1.position Table, filter.envelope Bite, unison.env_shape Sweep, lfo1_to.pitch Wobble, filter.drive Drive, mix.sub Depth, amp_env.release Release
   level -12
-Lowered flag | nasal warm song | A reed that swells when it is held
+Lowered flag | nasal warm song mellow still | A reed that swells when it is held
   wave 1 Reed swells
   osc1.position 25, unison.env_shape 40, env filter_env 120 900 60 200, filter.cutoff 3500, voice.mode 2, voice.glide 45, lfo2_to.pitch 0.1
   mod Timbre | | osc1.position 0.06
@@ -88,40 +88,40 @@ Lowered flag | nasal warm song | A reed that swells when it is held
 * env amp_env 500 1500 88 1500, env filter_env 1200 3000 55 1500, unison.voices 3, unison.detune 10, unison.spread 85, filter.resonance 6, filter.envelope 0.5, lfo1.restart 0, lfo1.rate 0.25
 * wheel filter.cutoff 0.15, osc1.position 0.3
 * knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.shape Movement, filter.envelope Swell, osc2.level Second, mix.noise Air, amp_env.attack Attack, amp_env.release Release
-Opening mouth | warm soft film | One long vowel for the whole chord
+Opening mouth | warm soft film bright moving | One long vowel for the whole chord
   wave 1 Mouth opens
   osc1.position 20, lfo1_to.shape 35, filter.cutoff 2200
   level -14.9
-Stacked octaves | clean wide chords | Octaves that come in one after the other
+Stacked octaves | clean wide chords mellow moving | Octaves that come in one after the other
   wave 1 Octaves stack up
   osc1.position 20, unison.env_shape 60, env filter_env 2500 3000 70 1800, filter.cutoff 4000, filter.envelope 0
   mod Pressure | | osc1.position 0.08
   knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.shape Movement, lfo1_to.pitch Wobble, osc2.level Second, mix.noise Air, amp_env.attack Attack, amp_env.release Release
   level -18.3
-Gap year | hollow cold film | Holes wander through the chord
+Gap year | hollow cold film bright moving | Holes wander through the chord
   wave 1 Gaps wander
   osc1.position 30, lfo1_to.shape 60, lfo1.rate 0.12, filter.cutoff 3500
   level -10
-Paper sky | thin soft film | Two saws that drift apart and meet again
+Paper sky | thin soft film bright moving | Two saws that drift apart and meet again
   wave 1 Two saws apart
   osc1.position 30, lfo1_to.shape 50, filter.mode 3, filter.cutoff 450, filter.envelope 0, env amp_env 900 1500 90 2200
   level -14.6
-Cellar light | warm round chords | Dark, close and even
+Cellar light | warm round chords dark moving | Dark and close, and never quite the same
   wave 1 Saw opens up
   osc1.position 12, unison.env_shape 20, filter.cutoff 900, osc2.table 0, osc2.level 40, osc2.fine 9, env amp_env 250 1500 90 900
   knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.shape Movement, filter.envelope Swell, lfo1_to.pitch Wobble, mix.noise Air, amp_env.attack Attack, amp_env.release Release
   level -18.1
-Sea glass | glassy wide film | Bells without the strike
+Sea glass | glassy wide film bright moving | Bells without the strike
   wave 1 Glass
   osc1.position 30, lfo1_to.shape 30, filter.cutoff 5000, env amp_env 700 1500 90 2600
   mod Timbre | | osc1.position 0.08
   level -18.4
-Breathing room | breathy soft layer | Half air, half chord
+Breathing room | breathy soft layer dark moving | Half air, half chord
   wave 1 Wind over a pipe
   osc1.position 25, lfo1_to.shape 35, osc2.table 0, osc2.level 40, filter.cutoff 2400, mix.noise 12, mix.noise_tilt -20
   knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.shape Movement, filter.envelope Swell, lfo1_to.pitch Wobble, mix.noise Air, amp_env.attack Attack, amp_env.release Release
   level -20.6
-Brass monkey | thick warm chords | Brass that swells very slowly, for a winter scene
+Brass monkey | thick warm chords mellow moving | Brass that swells very slowly, for a winter scene
   wave 1 Brass swells
   osc1.position 15, unison.env_shape 60, env filter_env 1600 2500 60 1500, filter.cutoff 1800, filter.envelope 1
   mod Pressure | | osc1.position 0.06
@@ -130,38 +130,38 @@ Brass monkey | thick warm chords | Brass that swells very slowly, for a winter s
 * env amp_env 1 1800 0 220, env filter_env 0 600 10 200, filter.track 50, filter.resonance 5
 * wheel lfo1_to.level 0.5, osc1.position 0.2
 * knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Hammer, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, amp_env.release Release
-Electric parlour | round soft chords | Tines under felt
+Electric parlour | round soft chords dark fading | Tines under felt
   wave 1 Electric keys
   osc1.position 15, unison.env_shape 40, filter.cutoff 2500, filter.envelope 1, env amp_env 1 2600 0 260
   level -15.6
-Folding piano | hard clean song | A keyboard that folds its tone at the strike
+Folding piano | hard clean song mellow fading | A keyboard that folds its tone at the strike
   wave 1 Round folds
   osc1.position 10, unison.env_shape 55, env filter_env 0 260 5 200, filter.cutoff 3500
   mod Timbre | | osc1.position 0.06
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Hammer, lfo1_to.pitch Wobble, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, amp_env.release Release
   level -16.3
-Tack board | thin hard song | Pins in the hammers
+Tack board | thin hard song mellow fading | Pins in the hammers
   wave 1 Arch to spike
   osc1.position 45, unison.env_shape 40, env filter_env 0 180 10 100, filter.cutoff 4500, env amp_env 0 1100 0 90
   mod Pressure | | osc1.position 0.14
   knobs lfo1_to.pitch Wobble, osc1.position Table, unison.env_shape Hammer, env3_to.pitch Drop, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, amp_env.release Release
   level -8.3
-Steady hands | warm clean chords | Stays while it is held
+Steady hands | warm clean chords mellow moving | Stays while it is held
   wave 1 Triangle to square
   osc1.position 30, unison.env_shape 30, filter.cutoff 1800, filter.envelope 1, env amp_env 2 900 60 180, osc2.table 0, osc2.level 30, osc2.fine 7
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Hammer, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, lfo1_to.pitch Wobble, amp_env.release Release
   level -19.8
-Bit of a piano | cold rough song | Too few bits for the job
+Bit of a piano | cold rough song dark fading | Too few bits for the job
   wave 1 Fewer bits
   osc1.position 55, filter.cutoff 3800, filter.envelope 0.5, env amp_env 0 1400 0 120
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Hammer, filter.envelope Bite, lfo1_to.pitch Wobble, amp_env.decay Decay, osc2.level Second, amp_env.release Release
   level -14.4
-Nasal clavier | nasal hard beat | Through the nose, short and proud
+Nasal clavier | nasal hard beat bright fading | Through the nose, short and proud
   wave 1 Through the nose
   osc1.position 30, unison.env_shape 45, env filter_env 0 160 10 80, filter.cutoff 2600, filter.envelope 1.5, env amp_env 0 800 10 70
   knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.pitch Wobble, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, amp_env.release Release
   level -9.1
-Wide parlour | wide soft layer | The same instrument twice, left and right
+Wide parlour | wide soft layer mellow moving | The same instrument twice, left and right
   wave 1 Electric keys
   wave 2 Octaves and fifths
   osc1.position 35, osc2.level 40, osc2.position 20, unison.voices 2, unison.detune 9, unison.spread 95, filter.cutoff 3000, env amp_env 3 3400 15 600
@@ -172,19 +172,19 @@ Wide parlour | wide soft layer | The same instrument twice, left and right
 * env amp_env 4 10 100 60, filter.envelope 0, filter.track 60, filter.resonance 0
 * wheel lfo1_to.pitch 0.008, lfo1_to.level 0.5
 * knobs filter.cutoff Cutoff, osc1.position Stops, osc2.level Second, osc2.position Mixture, mix.sub Pedal, filter.drive Drive, mix.noise Wind, amp_env.release Release
-Pulled stops | clean hard chords | One more pipe with every turn of the table
+Pulled stops | clean hard chords bright still | One more pipe with every turn of the table
   wave 1 All one by one
   osc1.position 45, filter.cutoff 7000, env amp_env 15 10 100 130
   mod Pressure | | osc1.position 0.06
   knobs lfo1_to.pitch Wobble, osc1.position Stops, osc2.level Second, unison.env_shape Sweep, mix.sub Pedal, filter.drive Drive, mix.noise Wind, amp_env.release Release
   level -14.2
-Cathedral fifths | hollow cold film | Octaves and fifths in a large stone room
+Cathedral fifths | hollow cold film mellow still | Octaves and fifths in a large stone room
   wave 1 Octaves and fifths
   osc1.position 45, mix.sub 35, filter.cutoff 5000, env amp_env 55 10 100 800, unison.voices 2, unison.detune 5, unison.spread 90
   mod Pressure | | osc1.position 0.17
   knobs filter.cutoff Cutoff, osc1.position Stops, osc2.level Second, lfo1_to.pitch Wobble, mix.sub Pedal, filter.drive Drive, mix.noise Wind, amp_env.release Release
   level -18.1
-Closed pipes | hollow soft song | Stopped wood, only the odd ones
+Closed pipes | hollow soft song bright still | Stopped wood, only the odd ones
   wave 1 Odd one by one
   osc1.position 15, filter.cutoff 2500, env amp_env 30 10 100 150, mix.noise 3
   knobs filter.cutoff Cutoff, osc1.position Stops, osc2.level Second, lfo1_to.pitch Wobble, mix.sub Pedal, filter.drive Drive, mix.noise Wind, amp_env.release Release
@@ -193,30 +193,30 @@ Closed pipes | hollow soft song | Stopped wood, only the odd ones
 * env amp_env 0 4000 0 2400, filter.cutoff 9000, filter.envelope 0.5, env filter_env 0 1500 0 1200, filter.resonance 0
 * wheel lfo1_to.level 0.5, osc1.position 0.3
 * knobs filter.cutoff Cutoff, osc1.position Alloy, unison.env_shape Strike, filter_env.decay Length, osc2.level Second, pair.balance Balance, amp_env.decay Decay, amp_env.release Release
-Handbell row | clean metallic song | Small bells in gloved hands
+Handbell row | clean metallic song bright fading | Small bells in gloved hands
   wave 1 Small bell
   osc1.position 20, unison.env_shape 45, env amp_env 0 3000 0 1800
   mod Timbre | | osc1.position 0.08
   knobs filter.cutoff Cutoff, osc1.position Alloy, unison.env_shape Strike, mix.noise Air, osc2.level Second, lfo1_to.pitch Wobble, amp_env.decay Decay, amp_env.release Release
   level -15.9
-Town clock | metallic deep film | Strikes the hour and hangs in the air
+Town clock | metallic deep film mellow still | Strikes the hour and hangs in the air
   wave 1 Large bell
   osc1.position 15, unison.env_shape 50, osc1.tune -12, osc2.table 4, osc2.level 40, osc2.position 20, env amp_env 0 7000 0 4000, filter.cutoff 5000
   level -17.3
-Wine glass | glassy soft film | A finger on the rim
+Wine glass | glassy soft film bright still | A finger on the rim
   wave 1 Glass
   osc1.position 20, unison.env_shape 20, env amp_env 25 5000 10 2600
   mod Pressure | | osc1.position 0.08
   mod Timbre | | mix.sub 0.3
   knobs lfo1_to.pitch Wobble, osc1.position Alloy, unison.env_shape Strike, filter_env.decay Length, osc2.level Second, mix.noise Air, amp_env.decay Decay, amp_env.release Release
   level -17.1
-Sheet metal | metallic rough beat | A bent sheet in a cold workshop
+Sheet metal | metallic rough beat bright fading | A bent sheet in a cold workshop
   wave 1 Sheet of metal
   osc1.position 40, unison.env_shape 40, osc2.table 4, osc2.level 50, osc2.tune 7, osc2.fine 40, pair.how 1, pair.balance -20, env amp_env 0 1800 0 900
   mod Pressure | | osc1.position 0.11
   knobs lfo1_to.pitch Wobble, osc1.position Alloy, unison.env_shape Strike, filter_env.decay Length, osc2.level Second, pair.balance Balance, amp_env.decay Decay, amp_env.release Release
   level -15.7
-Gong in the hall | metallic wide transition | Opens after the strike instead of closing
+Gong in the hall | metallic wide transition bright moving | Opens after the strike instead of closing
   wave 1 Gong
   osc1.position 10, unison.env_shape 60, env filter_env 500 3500 10 2500, unison.voices 3, unison.detune 14, unison.spread 90, env amp_env 2 6500 0 4000
   mod Timbre | | osc1.position 0.09
@@ -226,39 +226,39 @@ Gong in the hall | metallic wide transition | Opens after the strike instead of 
 * env amp_env 0 900 0 250, env filter_env 0 220 0 200, filter.track 60, filter.cutoff 1500, filter.envelope 2
 * wheel filter.cutoff 0.18, osc1.position 0.3
 * knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, amp_env.release Release
-Saw tooth fairy | clean soft arpeggio | A light pluck that closes at once
+Saw tooth fairy | clean soft arpeggio mellow fading | A light pluck that closes at once
   wave 1 Saw opens up
   osc1.position 5, unison.env_shape 60, filter.cutoff 3000, filter.envelope 0.5, env amp_env 0 1100 0 800
   mod Timbre | | osc1.position 0.07
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, lfo1_to.pitch Wobble
   level -12.9
-Combed strings | hollow metallic arpeggio | Strings with holes in them
+Combed strings | hollow metallic arpeggio bright fading | Strings with holes in them
   wave 1 Gaps wander
   osc1.position 20, unison.env_shape 60, env filter_env 0 400 0 300, filter.cutoff 2500, env amp_env 0 1300 0 600
   level -7.3
-Prime time | glassy strange arpeggio | Overtones that share nothing with each other
+Prime time | glassy strange arpeggio bright fading | Overtones that share nothing with each other
   wave 1 Primes come in
   osc1.position 20, unison.env_shape 50, filter.cutoff 3500, env amp_env 0 1000 0 500
   mod Timbre | | osc1.position 0.06
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, lfo1_to.pitch Wobble, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, amp_env.release Release
   level -11.6
-Wrapped wire | rough hard beat | Wound steel with a hard plectrum
+Wrapped wire | rough hard beat bright short | Wound steel with a hard plectrum
   wave 1 Wraps round
   osc1.position 15, unison.env_shape 45, env filter_env 0 120 0 100, filter.cutoff 3500, filter.drive 30, env amp_env 0 500 0 110
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, lfo1_to.pitch Wobble
   level -11.6
-Pebble | wooden round arpeggio | A small smooth thing that falls into water
+Pebble | wooden round arpeggio bright short | A small smooth thing that falls into water
   wave 1 Sine squeezed
   osc1.position 20, unison.env_shape 60, env filter_env 0 50 0 60, filter.cutoff 2000, env amp_env 0 200 0 90, osc2.level 75, osc2.tune 19
   mod Timbre | | filter.cutoff 0.11
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, amp_env.sustain Sustain, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, env3_to.pitch Drop
   level -8.5
-Stair runner | cold digital arpeggio | Steps up and down a staircase of its own
+Stair runner | cold digital arpeggio mellow short | Steps up and down a staircase of its own
   wave 1 Steps of a stair
   osc1.position 15, unison.env_shape 50, filter.cutoff 1800, env amp_env 0 450 0 120, osc2.table 0, osc2.tune 7, osc2.level 45
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, env3_to.pitch Drop
   level -10.6
-Wide harpist | wide warm film | Two hands on two harps
+Wide harpist | wide warm film mellow moving | Two hands on two harps
   wave 1 Three saws apart
   osc1.position 20, unison.voices 3, unison.detune 9, unison.spread 90, filter.cutoff 900, filter.envelope 2.6, env filter_env 0 450 0 300, env amp_env 0 1800 0 800
   level -12.7
@@ -266,20 +266,20 @@ Wide harpist | wide warm film | Two hands on two harps
 * env amp_env 160 900 90 450, env filter_env 220 900 70 500, unison.voices 3, unison.detune 13, unison.spread 80, filter.cutoff 2600, filter.envelope 0.6, filter.resonance 3, lfo1.rate 5.2, lfo1.fade 600
 * wheel lfo1_to.pitch 0.006, filter.cutoff 0.14
 * knobs filter.cutoff Cutoff, osc1.position Rosin, filter.envelope Swell, unison.detune Players, osc2.level Second, mix.noise Hair, amp_env.attack Bow, amp_env.release Release
-Three desks | warm wide chords | Six players, two to a stand
+Three desks | warm wide chords mellow moving | Six players, two to a stand
   wave 1 Three saws apart
   osc1.position 40, lfo1_to.pitch 0.06
   level -15.4
-Thin ice strings | cold thin film | High, held and nervous
+Thin ice strings | cold thin film bright still | High, held and nervous
   wave 1 Pulse to needle
   osc1.position 50, osc1.tune 12, filter.mode 2, filter.cutoff 3200, filter.envelope 0.2, env amp_env 420 900 90 1100, lfo1_to.pitch 0.05
   level -10.1
-Rosin | rough nasal solo | One player and a lot of arm
+Rosin | rough nasal solo mellow moving | One player and a lot of arm
   wave 1 Triangle leans over
   voice.mode 2, voice.glide 80, unison.voices 1, osc1.position 75, lfo1_to.pitch 0.22, mix.noise 6, filter.cutoff 2400, filter.resonance 20, env amp_env 90 900 92 220, osc2.table 0, osc2.position 60, osc2.level 30
   knobs filter.cutoff Cutoff, osc1.position Rosin, filter.envelope Swell, lfo1_to.pitch Wobble, osc2.level Second, mix.noise Hair, amp_env.attack Bow, amp_env.release Release
   level -14.6
-Short strokes | hard warm film | Detached, for a marching figure
+Short strokes | hard warm film mellow moving | Detached, for a marching figure
   wave 1 Saw to square
   osc1.position 20, env amp_env 22 320 55 110, env filter_env 10 260 35 100, filter.cutoff 1600, filter.envelope 1.5
   knobs filter.cutoff Cutoff, osc1.position Rosin, filter.envelope Swell, unison.detune Players, lfo1_to.pitch Wobble, mix.noise Hair, amp_env.attack Bow, amp_env.release Release
@@ -288,18 +288,18 @@ Short strokes | hard warm film | Detached, for a marching figure
 * env amp_env 20 600 88 150, env filter_env 50 500 60 150, filter.cutoff 2200, filter.envelope 1, filter.resonance 4, lfo1.rate 5.2, lfo1.fade 500
 * wheel lfo1_to.pitch 0.006, filter.cutoff 0.14
 * knobs filter.cutoff Cutoff, osc1.position Blare, unison.env_shape Blow, filter_env.attack Lip, filter_env.sustain Hold, osc2.level Second, filter.drive Growl, amp_env.release Release
-Section A | hard warm song | Three horns in a tight line
+Section A | hard warm song bright moving | Three horns in a tight line
   wave 1 Brass swells
   osc1.position 10, unison.env_shape 70, unison.voices 3, unison.detune 9
   mod Pressure | | osc1.position 0.06
   level -20.1
-Long tuba | round warm film | Takes its time and a lot of air
+Long tuba | round warm film dark still | Takes its time and a lot of air
   wave 1 Brass swells
   osc1.position 0, unison.env_shape 45, osc1.tune -12, env amp_env 80 600 90 260, env filter_env 150 800 70 250, filter.cutoff 1200, mix.sub 20
   mod Timbre | | osc1.position 0.09
   mod Pressure | | osc2.level 0.16
   level -18.9
-Saw brass | wide hard club | Not one horn among them
+Saw brass | wide hard club mellow moving | Not one horn among them
   wave 1 Two saws apart
   osc1.position 30, unison.voices 4, unison.detune 15, unison.spread 85, filter.cutoff 900, filter.envelope 2.2, env filter_env 35 450 60 150
   level -15.2
@@ -307,15 +307,15 @@ Saw brass | wide hard club | Not one horn among them
 * voice.mode 2, voice.glide 15, env amp_env 28 300 92 90, env filter_env 40 400 80 90, filter.cutoff 4000, filter.envelope 0.3, lfo1.rate 5, lfo1.fade 450
 * wheel lfo1_to.pitch 0.008, osc1.position 0.3
 * knobs filter.cutoff Cutoff, osc1.position Reed, unison.env_shape Mouth, mix.noise Breath, osc2.level Second, filter.drive Growl, amp_env.attack Attack, amp_env.release Release
-Bass clarinet walk | hollow soft solo | Walks slowly and stays low
+Bass clarinet walk | hollow soft solo bright still | Walks slowly and stays low
   wave 1 Reed swells
   osc1.position 15, unison.env_shape 55, filter.cutoff 1800, mix.noise 4
   level -15.5
-Cane | nasal thin solo | Dry cane between the lips
+Cane | nasal thin solo bright still | Dry cane between the lips
   wave 1 Through the nose
   osc1.position 60, lfo1_to.pitch 0.12, mix.noise 3
   level -8.8
-Street corner | rough warm solo | A horn with a hoarse throat after midnight
+Street corner | rough warm solo bright moving | A horn with a hoarse throat after midnight
   wave 1 Throat
   osc1.position 40, unison.env_shape 20, filter.drive 45, filter.cutoff 2200, mix.noise 10, lfo1_to.pitch 0.14, env amp_env 45 300 92 110
   level -8.4
@@ -323,27 +323,27 @@ Street corner | rough warm solo | A horn with a hoarse throat after midnight
 * env amp_env 200 900 92 650, env filter_env 300 900 80 600, unison.voices 3, unison.detune 11, unison.spread 80, filter.cutoff 5000, filter.envelope 0.2, filter.resonance 0, lfo1.rate 4.8, lfo1.fade 500, lfo1_to.pitch 0.06
 * wheel lfo1_to.pitch 0.006, osc1.position 0.3
 * knobs filter.cutoff Cutoff, osc1.position Vowel, unison.env_shape Mouth, mix.noise Breath, osc2.level Second, unison.detune Singers, amp_env.attack Attack, amp_env.release Release
-Evensong | warm soft film | A choir that has sung this for two hundred years
+Evensong | warm soft film mellow moving | A choir that has sung this for two hundred years
   wave 1 All five, high
   osc1.position 40, unison.env_shape -15
   knobs lfo1_to.pitch Wobble, osc1.position Vowel, unison.env_shape Mouth, mix.noise Breath, osc2.level Second, unison.detune Singers, amp_env.attack Attack, amp_env.release Release
   level -16.3
-Low voices | round deep film | Four men in a stairwell
+Low voices | round deep film bright moving | Four men in a stairwell
   wave 1 All five, low
   osc1.position 75, filter.cutoff 1800, env amp_env 260 900 92 800
   knobs filter.envelope Bite, osc1.position Vowel, unison.env_shape Mouth, mix.noise Breath, osc2.level Second, unison.detune Singers, amp_env.attack Attack, amp_env.release Release
   level -7.9
-Yes and no | nasal strange song | The vowel turns over in the middle of the note
+Yes and no | nasal strange song bright moving | The vowel turns over in the middle of the note
   wave 1 I to U
   osc1.position 20, unison.env_shape 55, env filter_env 900 1500 80 600, env amp_env 90 900 92 350
   knobs lfo1_to.pitch Wobble, osc1.position Vowel, unison.env_shape Mouth, mix.noise Breath, osc2.level Second, unison.detune Singers, amp_env.attack Attack, amp_env.release Release
   level -15.1
-Cold air | breathy cold film | Singers outdoors in January
+Cold air | breathy cold film bright moving | Singers outdoors in January
   wave 1 A to I
   osc1.position 35, mix.noise 30, mix.noise_tilt 30, filter.cutoff 6500, env amp_env 450 900 92 1300
   knobs filter.cutoff Cutoff, osc1.position Vowel, unison.env_shape Mouth, mix.noise Breath, osc2.level Second, filter.envelope Bite, amp_env.attack Attack, amp_env.release Release
   level -17.9
-Crossed throats | rough strange film | Two singers in one body
+Crossed throats | rough strange film bright moving | Two singers in one body
   wave 1 Two throats cross
   osc1.position 30, unison.voices 2, unison.detune 7, lfo2.rate 0.3, lfo2_to.shape 30, filter.cutoff 3000, osc1.tune -12
   level -15.1
@@ -351,17 +351,17 @@ Crossed throats | rough strange film | Two singers in one body
 * voice.mode 1, env amp_env 0 260 0 120, env filter_env 0 60 0 60, env3.attack 0, filter.cutoff 3000, filter.envelope 1.5
 * wheel env3_to.pitch 0.15, filter.cutoff 0.15
 * knobs filter.cutoff Cutoff, osc1.position Table, env3_to.pitch Drop, env3.decay Fall, amp_env.decay Decay, mix.noise Noise, osc2.level Second, filter.resonance Ring
-Gong drum | metallic round beat | Half drum, half gong
+Gong drum | metallic round beat mellow short | Half drum, half gong
   wave 1 Gong
   osc1.position 30, osc1.tune -12, env3.decay 50, env3_to.pitch 12, env amp_env 0 480 0 250, mix.noise 8
   knobs filter.cutoff Cutoff, osc1.position Table, env3_to.pitch Drop, env3.decay Fall, amp_env.decay Decay, mix.noise Noise, osc2.level Second, amp_env.sustain Sustain
   level -3.3
-Dust storm | breathy rough beat | A short gust with sand in it
+Dust storm | breathy rough beat bright short | A short gust with sand in it
   wave 1 Dust to storm
   osc1.position 50, env amp_env 3 220 0 120, env3.decay 60, env3_to.pitch 12, filter.mode 2, filter.cutoff 2800
   knobs filter.cutoff Cutoff, amp_env.sustain Sustain, env3_to.pitch Drop, env3.decay Fall, amp_env.decay Decay, mix.noise Noise, amp_env.attack Attack, filter.resonance Ring
   level 12
-Domino | wooden hard beat | The sound of bone on a table
+Domino | wooden hard beat mellow short | The sound of bone on a table
   wave 1 Two pulses
   osc1.position 30, osc1.tune 12, env3.decay 10, env3_to.pitch 18, env amp_env 0 80 0 50, mix.noise 20, filter.cutoff 2600
   knobs filter.cutoff Cutoff, osc1.position Table, amp_env.sustain Sustain, env3.decay Fall, amp_env.decay Decay, mix.noise Noise, lfo1_to.pitch Wobble, amp_env.attack Attack
@@ -370,18 +370,18 @@ Domino | wooden hard beat | The sound of bone on a table
 * voice.mode 1, env amp_env 2 1000 85 500, lfo1.restart 1, env3.decay 1500, filter.envelope 0, filter.cutoff 6000
 * wheel osc1.position 0.5, lfo1.rate 0.2
 * knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.shape Movement, lfo1.rate Speed, lfo1_to.pitch Wobble, filter.resonance Edge, mix.noise Noise, amp_env.release Release
-Band climb | breathy clean transition | A narrow band of noise climbs for three seconds
+Band climb | breathy clean transition bright moving | A narrow band of noise climbs for three seconds
   wave 1 Band climbs
   osc1.position 0, unison.env_shape 100, env filter_env 3000 500 100 300, env amp_env 1200 500 100 300
   mod Timbre | | osc1.position 0.06
   knobs lfo1_to.shape Movement, env3_to.pitch Drop, unison.env_shape Climb, filter_env.attack Time, lfo1_to.pitch Wobble, amp_env.attack Attack, mix.noise Noise, amp_env.release Release
   level -11.7
-Robot sneeze | rough strange transition | Gathers itself and then it happens
+Robot sneeze | rough strange transition mellow moving | Gathers itself and then it happens
   wave 1 Folds in folds
   osc1.position 10, lfo1.shape 2, lfo1.rate 1.2, lfo1_to.shape 90, lfo1_to.pitch 6, osc2.table 5, osc2.level 30, mix.noise 15
   knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.shape Movement, lfo1.rate Speed, lfo1_to.pitch Wobble, env3_to.pitch Drop, mix.noise Noise, amp_env.release Release
   level -13.9
-Tape dives | dirty warm transition | Somebody leans on the reel
+Tape dives | dirty warm transition mellow moving | Somebody leans on the reel
   wave 1 Triangle folds
   osc1.position 30, env3.attack 0, env3.sustain 0, env3_to.pitch 24, env3.decay 1800, lfo1.rate 7, lfo1_to.pitch 0.4, lfo1_to.shape 20, filter.cutoff 2500
   knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.shape Movement, lfo1.rate Speed, lfo1_to.pitch Wobble, env3_to.pitch Drop, mix.noise Noise, amp_env.release Release
@@ -390,20 +390,20 @@ Tape dives | dirty warm transition | Somebody leans on the reel
 * env amp_env 2 300 95 130, lfo1.restart 1, filter.cutoff 3500, filter.envelope 0, lfo1.shape 3
 * wheel filter.cutoff 0.15, osc1.position 0.3
 * knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.shape Movement, lfo1_to.level Gate, lfo1_to.cutoff Sweep, osc2.level Second, mix.sub Depth, amp_env.release Release
-Talking eighths | nasal clean club | One syllable with every eighth
+Talking eighths | nasal clean club bright moving | One syllable with every eighth
   wave 1 U to A
   osc1.position 10, lfo1.clock 6, lfo1_to.shape 80, lfo1_to.level 45
   knobs lfo1_to.pitch Wobble, osc1.position Table, lfo1_to.shape Movement, lfo1_to.level Gate, lfo1_to.cutoff Sweep, osc2.level Second, mix.sub Depth, amp_env.release Release
   level -15.7
-Row of overtones | clean cold arpeggio | Plays a little tune of overtones over your chord
+Row of overtones | clean cold arpeggio bright moving | Plays a little tune of overtones over your chord
   wave 1 One climbs the row
   osc1.position 30, lfo1.clock 8, lfo1.shape 5, lfo1_to.shape 60, lfo1_to.level 25
   level -16.4
-Chopped glass | glassy hard club | Sixteenths with splinters
+Chopped glass | glassy hard club bright moving | Sixteenths with splinters
   wave 1 Sine fades out
   osc1.position 30, lfo1.clock 8, lfo1_to.shape 70, lfo1_to.level 60, lfo1_to.cutoff 0.5, osc2.level 30
   level -15.3
-Factory gate | rough dirty club | Opens and shuts twice in a bar
+Factory gate | rough dirty club mellow moving | Opens and shuts twice in a bar
   wave 1 Square starts over
   osc1.position 20, lfo1.clock 5, lfo1_to.shape 80, lfo1_to.level 60, filter.cutoff 1400, filter.drive 45, mix.sub 30
   level -20.6
@@ -411,24 +411,24 @@ Factory gate | rough dirty club | Opens and shuts twice in a bar
 * env amp_env 1200 2000 95 2600, unison.voices 2, unison.detune 11, unison.spread 90, lfo1.restart 0, lfo1.shape 6, lfo1.rate 0.4, filter.envelope 0, filter.cutoff 3500
 * wheel osc1.position 0.4, filter.cutoff 0.12
 * knobs filter.cutoff Cutoff, osc1.position Table, lfo1.rate Speed, lfo1_to.shape Movement, osc2.level Second, mix.noise Air, amp_env.attack Attack, amp_env.release Release
-Under the ice | deep cold film | Something large moves below
+Under the ice | deep cold film dark moving | Something large moves below
   wave 1 Large bell
   osc1.position 40, osc1.tune -12, lfo1_to.shape 50, mix.sub 30, filter.cutoff 900
   level -16.3
-Storm window | breathy wide film | Wind that is kept outside
+Storm window | breathy wide film bright moving | Wind that is kept outside
   wave 1 Two bands cross
   osc1.position 30, lfo1_to.shape 70, lfo1_to.cutoff 0.6, filter.cutoff 2500
   knobs lfo1_to.cutoff Motion, osc1.position Table, lfo1.rate Speed, lfo1_to.shape Movement, osc2.level Second, mix.noise Air, amp_env.attack Attack, amp_env.release Release
   level 2
-Radio static | rough thin film | Between two stations, late
+Radio static | rough thin film bright moving | Between two stations, late
   wave 1 Combed noise
   osc1.position 40, lfo1_to.shape 80, lfo1.rate 1.6, filter.mode 2, filter.cutoff 2600, filter.resonance 15
   level -3.5
-Bees in a jar | nasal rough film | They do not like it in there
+Bees in a jar | nasal rough film bright moving | They do not like it in there
   wave 1 Triangle starts over
   osc1.position 30, unison.voices 6, unison.detune 45, lfo1_to.shape 40, lfo1.rate 1.5, lfo1_to.pitch 0.25, filter.cutoff 2400
   level -20.3
-Deep space laundry | strange metallic film | Goes round and round, far away
+Deep space laundry | strange metallic film mellow moving | Goes round and round, far away
   wave 1 Chain of three
   osc1.position 30, osc1.tune -12, lfo1.shape 0, lfo1.rate 0.5, lfo1_to.shape 50, lfo2.rate 0.07, lfo2_to.cutoff 1.2, filter.cutoff 1800
   level -18.7

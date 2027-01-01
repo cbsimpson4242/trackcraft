@@ -101,7 +101,7 @@ pub fn envelope(pcm: &[f32]) -> Vec<f64> {
 
 /// Frames that one picture of the spectrum takes in, and how far they lie apart.
 const WINDOW: usize = 4096;
-const HOP: usize = 2048;
+pub const HOP: usize = 2048;
 /// Bands in an octave, from 25 Hz on.
 pub const EACH: usize = 6;
 pub const BANDS: usize = EACH * 9 + 2;

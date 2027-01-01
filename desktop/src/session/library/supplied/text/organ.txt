@@ -5,211 +5,211 @@
 ** wheel out.drive 0.3, speaker.vibrato 0.3, out.swell 0.25
 ** knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, percussion.level Strike, out.swell Swell, out.drive Drive
 == Organ
-Sunday morning | warm round chords | The first three bars, a slow speaker and nothing else
+Sunday morning | warm round chords dark still | The first three bars, a slow speaker and nothing else
   low.bar16 8, low.bar5 8, low.bar8 8, speaker.speed 1
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar5 Five, high.bar2 Two, high.bar1 One, keys.release Release, speaker.chorus Chorus, out.drive Drive
   level -17.9
-Corner table | round clean song | Two bars and a struck third, for a small trio
+Corner table | round clean song dark still | Two bars and a struck third, for a small trio
   low.bar16 8, low.bar5 6, low.bar8 8, percussion.on 2, percussion.level 80, percussion.decay 250, speaker.speed 0, speaker.chorus 30
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, percussion.decay Strike length, out.drive Drive
   level -18.1
-Full house | hard warm song | Everything pulled out, the speaker at full speed
+Full house | hard warm song mellow still | Everything pulled out, the speaker at full speed
   low.bar16 7, low.bar5 4, low.bar8 8, low.bar4 7, low.bar2_2 5, high.bar2 6, high.bar1_3 5, high.bar1_1 4, high.bar1 7, speaker.speed 2, out.drive 35
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, speaker.chorus Chorus, out.drive Drive
   level -20.3
-Empty pews | soft cold film | Flutes of an old village church
+Empty pews | soft cold film mellow still | Flutes of an old village church
   low.bar16 0, low.bar8 7, low.bar4 5, high.bar2 2, percussion.click 0, percussion.click_off 0, keys.attack 60, keys.release 450, speaker.speed 0, out.drive 0
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, low.bar2_2 Quint, out.drive Drive
   level -9.1
-Smoke ring | warm rough song | Low bars through a speaker that is turned up too far
+Smoke ring | warm rough song dark still | Low bars through a speaker that is turned up too far
   low.bar16 8, low.bar5 4, low.bar8 7, low.bar4 3, out.drive 75, speaker.speed 1, speaker.depth 70
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, high.bar1_1 High quint, high.bar1_3 Third, out.drive Drive
   level -17.8
-Whistle stop | thin hollow song | Top and bottom with a hole between them
+Whistle stop | thin hollow song mellow still | Top and bottom with a hole between them
   low.bar16 8, low.bar8 0, low.bar4 0, high.bar1_1 4, high.bar1 8, speaker.speed 2, speaker.depth 50
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, low.bar2_2 Quint, out.drive Drive
   level -17.9
-Sharp suit | hard clean club | A short organ with a loud click
+Sharp suit | hard clean club dark still | A short organ with a loud click
   low.bar16 7, low.bar8 8, low.bar4 4, percussion.on 1, percussion.decay 120, percussion.click 80, percussion.click_off 40, speaker.speed 0, keys.release 15
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar2_2 Quint, speaker.chorus Chorus, out.drive Drive
   level -14.6
-Ferris wheel | nasal wide song | Trembles and turns over the fairground
+Ferris wheel | nasal wide song bright moving | Trembles and turns over the fairground
   low.bar16 0, low.bar8 8, low.bar4 7, low.bar2_2 6, high.bar2 7, high.bar1_3 5, speaker.speed 2, speaker.depth 90, speaker.vibrato 60
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, keys.release Release, out.drive Drive
   level -17.4
-Big stone church | cold hard film | All the large pipes at once
+Big stone church | cold hard film mellow still | All the large pipes at once
   low.bar16 8, low.bar5 3, low.bar8 8, low.bar4 8, low.bar2_2 3, high.bar2 7, high.bar1 6, percussion.click 0, percussion.click_off 0, keys.attack 90, keys.release 900, speaker.speed 0, out.drive 0
   knobs low.bar16 Sixteen, keys.release Release, keys.attack Attack, speaker.chorus Chorus, high.bar1_3 Third, high.bar1_1 High quint, out.drive Drive, low.bar8 Eight
   level -17.4
-Soap opera | soft nasal song | Trembling hands over a quiet registration
+Soap opera | soft nasal song dark moving | Trembling hands over a quiet registration
   low.bar16 2, low.bar8 7, low.bar4 3, low.bar2_2 4, speaker.speed 2, speaker.vibrato 60, speaker.vibrato_rate 7.2, speaker.chorus 50, keys.attack 15
   knobs low.bar16 Sixteen, low.bar8 Eight, high.bar1_1 High quint, high.bar2 Two, high.bar1 One, low.bar5 Five, keys.release Release, out.drive Drive
   level -13.1
-Green room | round soft layer | One bar only
+Green room | round soft layer dark still | One bar only
   low.bar16 0, low.bar8 8, low.bar4 1, speaker.speed 1, speaker.depth 80, percussion.click 5
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, low.bar2_2 Quint, out.drive Drive
   level -13.1
-Gravel road | rough dirty song | The same organ after twenty years in a van
+Gravel road | rough dirty song dark still | The same organ after twenty years in a van
   low.bar16 8, low.bar5 7, low.bar8 8, low.bar4 5, high.bar2 3, out.drive 100, speaker.speed 2, speaker.depth 60, percussion.click 60
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, keys.release Release, out.drive Drive
   level -17.9
-Third floor | hollow cold song | Fifths and nothing in between
+Third floor | hollow cold song mellow still | Fifths and nothing in between
   low.bar16 4, low.bar5 8, low.bar8 3, low.bar2_2 8, high.bar1_1 6, speaker.speed 1
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, high.bar1_1 High quint, speaker.chorus Chorus, out.drive Drive
   level -17.5
-Silver spoon | thin clean layer | Only the small bars
+Silver spoon | thin clean layer bright still | Only the small bars
   low.bar16 0, low.bar8 2, low.bar4 4, high.bar2 8, high.bar1_3 5, high.bar1_1 4, high.bar1 7, speaker.speed 1, percussion.click 10
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar5 Five, high.bar2 Two, high.bar1 One, speaker.chorus Chorus, high.bar1_3 Third, out.drive Drive
   level -17.7
-Long service | warm wide chords | For holding four bars without anybody noticing
+Long service | warm wide chords dark moving | For holding four bars without anybody noticing
   low.bar16 6, low.bar5 2, low.bar8 8, low.bar4 6, high.bar2 3, speaker.speed 1, speaker.depth 90, speaker.chorus 90, keys.attack 25, keys.release 120
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, low.bar2_2 Quint, out.drive Drive
   level -17.9
 == Bass
 * keys.count 4, speaker.speed 0
 * knobs low.bar16 Sixteen, low.bar5 Five, low.bar8 Eight, low.bar4 Four, percussion.level Strike, percussion.click Click, out.swell Swell, out.drive Drive
-Pedal board | round warm song | Played with the left foot
+Pedal board | round warm song dark still | Played with the left foot
   low.bar16 8, low.bar8 3, percussion.click 10, keys.attack 8, keys.release 60
   knobs low.bar16 Sixteen, low.bar5 Five, low.bar8 Eight, low.bar4 Four, keys.release Release, low.bar2_2 Quint, high.bar2 Two, out.drive Drive
   level 0.2
-Left hand | round hard song | Two bars and a knock, to walk with
+Left hand | round hard song dark still | Two bars and a knock, to walk with
   low.bar16 8, low.bar5 3, low.bar8 7, percussion.on 1, percussion.decay 90, percussion.level 90, percussion.click 45, keys.release 20
   knobs low.bar16 Sixteen, low.bar5 Five, low.bar8 Eight, low.bar4 Four, keys.release Release, high.bar2 Two, high.bar1_3 Third, out.drive Drive
   level -4
-House floor | hollow hard club | Short, deep and hollow, with the third struck
+House floor | hollow hard club dark still | Short, deep and hollow, with the third struck
   low.bar16 8, low.bar8 0, low.bar5 6, percussion.on 2, percussion.decay 60, percussion.level 100, percussion.click 30, keys.release 15, out.drive 30
   knobs low.bar16 Sixteen, low.bar5 Five, low.bar8 Eight, low.bar4 Four, keys.release Release, high.bar1_1 High quint, high.bar1_3 Third, out.drive Drive
   level -5
-Rumble seat | rough dirty club | The pedal with all that the amplifier has
+Rumble seat | rough dirty club dark still | The pedal with all that the amplifier has
   low.bar16 8, low.bar8 6, low.bar4 3, out.drive 100, speaker.speed 1, percussion.click 35, keys.release 40
   knobs low.bar16 Sixteen, low.bar5 Five, low.bar8 Eight, low.bar4 Four, keys.release Release, high.bar1 One, high.bar1_1 High quint, out.drive Drive
   level -6.2
 == Keys
 * speaker.speed 0
-Toy organ keys | thin nasal song | Small keys that speak at once and stop at once
+Toy organ keys | thin nasal song bright still | Small keys that speak at once and stop at once
   low.bar16 0, low.bar8 8, low.bar2_2 6, high.bar1_3 6, percussion.on 2, percussion.decay 80, keys.release 8
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, keys.release Release, out.drive Drive
   level -15.3
-Glass drawbars | glassy clean layer | High bars with a struck octave, like a keyboard made of cups
+Glass drawbars | glassy clean layer bright fading | High bars with a struck octave, like a keyboard made of cups
   low.bar16 0, low.bar8 4, low.bar4 6, high.bar1 5, percussion.on 1, percussion.decay 700, percussion.level 100, keys.attack 1, keys.release 90, percussion.click 5
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, low.bar2_2 Quint, out.drive Drive
   level -12.9
-Wooden keys | wooden round song | Mostly the knock of the key itself
+Wooden keys | wooden round song dark still | Mostly the knock of the key itself
   low.bar16 0, low.bar8 6, low.bar4 0, percussion.on 2, percussion.decay 50, percussion.level 100, percussion.click 100, percussion.click_off 70, keys.release 20
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, low.bar2_2 Quint, out.drive Drive
   level -7.3
 == Lead
 * keys.count 2
-Solo drawbars | nasal hard solo | The melody of an old evening programme
+Solo drawbars | nasal hard solo mellow still | The melody of an old evening programme
   low.bar16 0, low.bar8 8, low.bar4 8, low.bar2_2 5, high.bar1_3 6, speaker.speed 2, speaker.vibrato 40, keys.release 60
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, high.bar1_3 Third, low.bar5 Five, out.drive Drive
   level -14.1
-Third hand | hollow clean solo | A line on top, one octave higher than it is played
+Third hand | hollow clean solo mellow still | A line on top, one octave higher than it is played
   low.bar16 0, low.bar8 3, low.bar4 8, high.bar1_1 5, percussion.on 2, percussion.decay 300, speaker.speed 1, keys.release 60
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, percussion.decay Strike length, out.drive Drive
   level -11.5
-Burnt toast | rough dirty solo | Close to a guitar once it is pushed
+Burnt toast | rough dirty solo mellow still | Close to a guitar once it is pushed
   low.bar16 2, low.bar8 8, low.bar2_2 8, high.bar1_3 4, out.drive 100, speaker.speed 2, speaker.depth 30, keys.release 60
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar2_2 Quint, high.bar1_1 High quint, out.drive Drive
   level -16.4
 == Pad
 * keys.attack 500, keys.release 1400, percussion.click 0, percussion.click_off 0
-Candle smoke | soft warm chords | The low bars, faded in and out by hand
+Candle smoke | soft warm chords dark still | The low bars, faded in and out by hand
   low.bar16 6, low.bar5 3, low.bar8 8, speaker.speed 1, speaker.depth 90
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.attack Attack, keys.release Release, out.drive Drive
   level -13.6
-Winter light | cold thin film | High bars that arrive slowly
+Winter light | cold thin film bright moving | High bars that arrive slowly
   low.bar16 0, low.bar8 3, low.bar4 5, high.bar2 6, high.bar1_1 3, high.bar1 5, speaker.speed 1, speaker.chorus 80, keys.attack 900, keys.release 2500
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, low.bar2_2 Quint, keys.attack Attack, low.bar5 Five, keys.release Release, out.drive Drive
   level -14.9
-Slow carousel | wide hollow film | Turns while it swells
+Slow carousel | wide hollow film dark moving | Turns while it swells
   low.bar16 7, low.bar5 6, low.bar8 0, low.bar4 5, speaker.speed 2, speaker.depth 100, speaker.chorus 60, keys.attack 700, keys.release 1800
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.attack Attack, keys.release Release, out.drive Drive
   level -15.2
 == Strings
 * keys.attack 160, keys.release 500, percussion.click 0, percussion.click_off 0
-Drawbar strings | wide warm chords | All bars rising like an orchestra on paper
+Drawbar strings | wide warm chords bright moving | All bars rising like an orchestra on paper
   low.bar16 2, low.bar8 5, low.bar4 5, low.bar2_2 5, high.bar2 6, high.bar1_3 6, high.bar1_1 6, high.bar1 8, speaker.speed 0, speaker.chorus 45, speaker.vibrato 4, speaker.depth 8
   knobs low.bar16 Sixteen, keys.attack Attack, keys.release Release, high.bar2 Two, high.bar1 One, speaker.chorus Chorus, high.bar1_3 Third, out.drive Drive
   level -19.7
-Cello stop | warm nasal film | The string register of a large organ
+Cello stop | warm nasal film dark moving | The string register of a large organ
   low.bar16 6, low.bar8 6, low.bar4 6, low.bar2_2 4, high.bar2 4, high.bar1_3 3, speaker.speed 1, speaker.vibrato 45, speaker.vibrato_rate 5.4, keys.attack 220
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, keys.attack Attack, out.drive Drive
   level -13.1
 == Brass
 * percussion.click 0, percussion.click_off 0, keys.attack 35, keys.release 120
-Trumpet stop | hard nasal song | The pipes that stand out at the front
+Trumpet stop | hard nasal song bright still | The pipes that stand out at the front
   low.bar8 8, low.bar16 0, low.bar4 7, low.bar2_2 7, high.bar2 8, high.bar1_3 7, high.bar1_1 5, high.bar1 3, speaker.speed 0, out.drive 30
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, low.bar5 Five, out.drive Drive
   level -19.7
-Trombone stop | rough warm film | The same pipes, an octave lower and older
+Trombone stop | rough warm film dark still | The same pipes, an octave lower and older
   low.bar16 8, low.bar5 7, low.bar8 8, low.bar4 6, low.bar2_2 5, high.bar2 3, speaker.speed 0, out.drive 65, keys.attack 60
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, keys.attack Attack, out.drive Drive
   level -18.8
 == Reed
 * percussion.click 0, percussion.click_off 0, keys.attack 30, keys.release 90
-Clarinet stop | hollow soft solo | Odd harmonics only
+Clarinet stop | hollow soft solo mellow still | Odd harmonics only
   low.bar16 0, low.bar8 8, low.bar2_2 7, high.bar1_3 8, low.bar4 0, speaker.speed 0, speaker.vibrato 20, speaker.vibrato_rate 5
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, low.bar5 Five, out.drive Drive
   level -18
-Parlour pump | nasal warm song | A small organ with a treadle
+Parlour pump | nasal warm song dark moving | A small organ with a treadle
   low.bar16 4, low.bar8 7, low.bar4 7, low.bar2_2 3, high.bar2 5, high.bar1_3 2, high.bar1_1 2, speaker.speed 0, speaker.chorus 70, speaker.vibrato 15, keys.attack 55, out.drive 25
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, speaker.chorus Chorus, out.drive Drive
   level -18.2
 == Choir
 * percussion.click 0, percussion.click_off 0, keys.attack 200, keys.release 700, speaker.chorus 70
-Voices stop | round soft film | The register that is called after people
+Voices stop | round soft film dark moving | The register that is called after people
   low.bar16 2, low.bar8 8, low.bar4 4, speaker.speed 1, speaker.vibrato 70, speaker.vibrato_rate 5.6
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, low.bar5 Five, out.drive Drive
   level -15.8
-Children in row two | thin clean film | An octave up, and a little too loud
+Children in row two | thin clean film mellow moving | An octave up, and a little too loud
   low.bar16 0, low.bar8 3, low.bar4 8, high.bar2 4, high.bar1_3 2, speaker.speed 1, speaker.vibrato 50, speaker.vibrato_rate 6, keys.attack 150
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar2_2 Quint, keys.release Release, out.drive Drive
   level -16.1
 == Pluck
 * percussion.decay 300, keys.release 60, low.bar16 0, low.bar8 1, percussion.level 100
-Struck second | clean round arpeggio | Only the struck harmonic, the bars almost closed
+Struck second | clean round arpeggio mellow short | Only the struck harmonic, the bars almost closed
   percussion.on 1, low.bar16 0, low.bar5 0, low.bar8 0, low.bar4 0, speaker.speed 0, percussion.click 20
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, low.bar2_2 Quint, out.drive Drive
   level -3
-Struck third | wooden clean arpeggio | A short knock on the fifth above the octave
+Struck third | wooden clean arpeggio bright short | A short knock on the fifth above the octave
   low.bar16 0, low.bar5 0, low.bar8 0, low.bar4 0, percussion.on 2, percussion.decay 180, speaker.speed 0, percussion.click 60, out.drive 30
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, low.bar2_2 Quint, out.drive Drive
   level -3
 == Bell
 * percussion.level 100, keys.attack 0
-Altar bells | clean thin film | Top bars, struck and left to fade
+Altar bells | clean thin film bright moving | Top bars, struck and left to fade
   low.bar16 0, low.bar8 0, high.bar1_1 1, high.bar1 1, percussion.on 2, percussion.decay 2500, keys.release 900, percussion.click 0, percussion.click_off 0
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, percussion.level Strike, percussion.decay Strike length, out.drive Drive
   level -12.5
 == Percussion
-Key click | wooden hard beat | The contact of the key and almost nothing else
+Key click | wooden hard beat mellow short | The contact of the key and almost nothing else
   low.bar16 0, low.bar8 0, low.bar4 0, high.bar1_1 0, percussion.click 100, percussion.click_off 100, percussion.on 2, percussion.decay 40, percussion.level 100, keys.release 5, speaker.speed 0
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar2_2 Quint, low.bar5 Five, out.drive Drive
   level -5.9
 == Effect
-Speaker takes off | wide rough transition | The speaker turns so hard that the chord leans
+Speaker takes off | wide rough transition dark moving | The speaker turns so hard that the chord leans
   low.bar16 8, low.bar5 8, low.bar8 8, high.bar1 8, speaker.speed 2, speaker.depth 100, speaker.vibrato 100, speaker.vibrato_rate 12, out.drive 80, keys.release 400
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, keys.release Release, high.bar1 One, low.bar5 Five, speaker.chorus Chorus, out.drive Drive
   level -14.8
 == Rhythm
-Pumping bars | round warm club | Drawbars that are pushed and pulled with the song
+Pumping bars | round warm club dark still | Drawbars that are pushed and pulled with the song
   low.bar16 8, low.bar5 3, low.bar8 8, low.bar4 5, speaker.speed 0, percussion.click 10
   mod Steps | Steps 4, Length 1/16, Range Unipolar, Step 1 1, Step 2 0.2, Step 3 0.6, Step 4 0.2 | out.swell 0.7
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, low.bar5 Five, keys.release Release, out.drive Drive
   level -15.9
-Organ sequencer | nasal clean arpeggio | Another bar with every eighth
+Organ sequencer | nasal clean arpeggio mellow moving | Another bar with every eighth
   low.bar16 0, low.bar8 6, percussion.click 20, speaker.speed 0
   mod Steps | Steps 8, Length 1/16, Range Unipolar, Step 1 0, Step 2 1, Step 3 0, Step 4 0.6, Step 5 0, Step 6 1, Step 7 0.3, Step 8 0.8 | low.bar4 1, high.bar1_3 0.8
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar1_3 Third, low.bar2_2 Quint, speaker.chorus Chorus, low.bar5 Five, out.drive Drive
   level -12.3
 == Texture
 * keys.attack 1200, keys.release 2600, percussion.click 0, percussion.click_off 0
-Blower room | rough deep film | Air, leather and the lowest pipes
+Blower room | rough deep film dark moving | Air, leather and the lowest pipes
   low.bar16 8, low.bar5 8, low.bar8 2, out.drive 90, speaker.speed 1, speaker.depth 100, speaker.vibrato 60, speaker.vibrato_rate 1.5
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.attack Attack, low.bar5 Five, out.drive Drive
   level -18.6
-Cipher | cold thin film | A pipe that will not stop sounding
+Cipher | cold thin film bright moving | A pipe that will not stop sounding
   low.bar16 0, low.bar8 1, low.bar2_2 3, high.bar1_3 8, high.bar1_1 7, speaker.speed 1, speaker.depth 90, speaker.chorus 100, speaker.vibrato 50, speaker.vibrato_rate 2.5
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.attack Attack, low.bar5 Five, out.drive Drive
   level -20.4

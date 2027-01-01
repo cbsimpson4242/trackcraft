@@ -2,183 +2,183 @@
 # Their names and settings stand where they always did; here are only their tags
 # and one line for each. A heading is the part of the address before the name.
 == instrument:Polysynth
-Soft brass | soft round song | Brass players who do not want to wake anybody
-Deep bass | deep round club | A plain floor for a track
-Supersaw | bright wide club | Many saws beside each other, for the line that everybody remembers
-Pluck | clean round arpeggio | Short notes that are gone at once
-Sync lead | bright hard solo | One oscillator is forced to follow the other
-Warm pad | warm soft wide film | Comes up slowly and stays behind everything
-Wind | cold breathy film | Noise through a filter that wanders
+Soft brass | soft round song bright moving | Brass players who do not want to wake anybody
+Deep bass | deep round club mellow moving | A plain floor for a track
+Supersaw | wide club bright moving | Many saws beside each other, for the line that everybody remembers
+Pluck | clean round arpeggio mellow short | Short notes that are gone at once
+Sync lead | hard solo bright still | One oscillator is forced to follow the other
+Warm pad | warm soft wide film mellow moving | Comes up slowly and stays behind everything
+Wind | cold breathy film bright moving | Noise through a filter that wanders
 == instrument:Fm
-Electric piano | clean warm song | Struck tines that fade away
-Glass bell | glassy clean song | Rings on for a long time
-Solid bass | deep hard club | Low notes with a firm front
-Reed organ | nasal even song | Holds its level as long as the key is down
-Metal strike | metallic hard beat | A piece of metal and a hammer
-Slow voice | soft dark film | Something like singing, which takes its time
+Electric piano | clean warm song dark moving | Struck tines that fade away
+Glass bell | glassy clean song mellow fading | Rings on for a long time
+Solid bass | deep hard club dark still | Low notes with a firm front
+Reed organ | nasal even song mellow still | Holds its level as long as the key is down
+Metal strike | metallic hard beat mellow moving | A piece of metal and a hammer
+Slow voice | soft film dark moving | Something like singing, which takes its time
 == instrument:Wavetable
-Moving pad | soft wide moving film | Goes through its table while the chord stands
-Talking bass | rough moving club | The table opens and shuts like a mouth
-Digital keys | bright cold glassy song | Short keys with much above them
-Bell choir | glassy wide film | Between bells and voices
-Comb sweep | hollow moving film | A row of notches that travels
-Reed lead | bright nasal solo | A thin reed in front of the others
+Moving pad | soft wide film mellow moving | Goes through its table while the chord stands
+Talking bass | rough club bright moving | The table opens and shuts like a mouth
+Digital keys | cold glassy song bright fading | Short keys with much above them
+Bell choir | glassy wide film bright moving | Between bells and voices
+Comb sweep | hollow film bright moving | A row of notches that travels
+Reed lead | nasal solo bright moving | A thin reed in front of the others
 == instrument:Phase
-Bright strings | warm moving film | Strings that open after the bow has touched them
-Glass pluck | glassy bright arpeggio | Hard at first and round a moment later
-Hollow lead | hollow even solo | A square tone that stays as it is
-Rubber bass | deep round club | Gives way a little under each note
-Ringing sweep | metallic moving film | A peak that runs through the overtones
+Bright strings | warm film dark moving | Strings that open after the bow has touched them
+Glass pluck | glassy arpeggio bright fading | Hard at first and round a moment later
+Hollow lead | hollow smooth solo dark moving | A square tone with a vibrato that comes in late
+Rubber bass | deep round club dark still | Gives way a little under each note
+Ringing sweep | metallic film bright moving | A peak that runs through the overtones
 == instrument:Organ
-Full drawbars | bright full song | Every drawbar out, and the speaker turning
-Jazz three | dark round jazz | The three lowest drawbars and the knock
-Gospel | warm full song | Low and high with a gap between, and the speaker turning
-Flutes | soft round film | Only the round stops
-Church | even still film | Pipes in rank and file, without a speaker
+Full drawbars | full song bright still | Every drawbar out, and the speaker turning
+Jazz three | round jazz dark still | The three lowest drawbars and the knock
+Gospel | warm full song mellow still | Low and high with a gap between, and the speaker turning
+Flutes | soft round film mellow still | Only the round stops
+Church | even film mellow still | Pipes in rank and file, without a speaker
 == instrument:Sampler
-Plain | clean plain any | Your sample as it is
-Soft keys | soft round any | Takes the edge off the front of a sample
-Slow swell | soft slow any | The sample fades in and out
-Muted | short dark any | A short piece of the sample, under a hand
+Plain | clean plain any mellow moving | Your sample as it is
+Soft keys | soft round any dark moving | Takes the edge off the front of a sample
+Slow swell | soft slow any mellow moving | The sample fades in and out
+Muted | any dark short | A short piece of the sample, under a hand
 == instrument:Parts
-Plain saw | bright plain any | One saw, to begin a sound of your own with
-Rubber bass | deep round club | Low and springy
-Wide strings | wide warm film | Several saws that are spread from side to side
-Plucked glass | glassy clean arpeggio | Something thin that is struck and rings
-Moving table | bright moving film | A wavetable on its way from one end to the other
-Hollow wind | hollow breathy film | Air in an empty tube
+Plain saw | plain any bright still | One saw, to begin a sound of your own with
+Rubber bass | deep round club dark still | Low and springy
+Wide strings | wide warm film mellow moving | Several saws that are spread from side to side
+Plucked glass | glassy clean arpeggio mellow fading | Something thin that is struck and rings
+Moving table | film bright moving | A wavetable behind a filter that opens slowly
+Hollow wind | hollow breathy film bright moving | Air in an empty tube
 == instrument:Drums
-Studio kit | clean round song | Plain drums for a song, as they are heard from the front
-Machine kit | hard dry club | Drums that do not hide that they are calculated
-Copper analogue | round warm beat | The usual voices of an early drum machine
-Club engine | hard bright club | A kick with a click, and room around the clap
-Deep room | deep soft roomy club | Everything a little lower and longer than usual
-Street hammer | hard dirty beat | A driven kick and snare, and a drop below them
-Small hours | soft quiet beat | Short light drums for late in the evening
-Alloy works | metallic cold club | Tubes, plates and bells instead of skins
-Paper toys | thin light beat | High and short, as if from a shoe box
-Wide storm | wide hard film | Long, driven, and spread over the whole width
-Ringing circuits | metallic round beat | Circuits that ring when they are struck
-Bent sines | strange deep beat | Sine waves that are bent by each other
-Classic kit | plain clean any | The kit of the first release
+Studio kit | clean round song mellow dry | Plain drums for a song, as they are heard from the front
+Machine kit | hard club bright dry | Drums that do not hide that they are calculated
+Copper analogue | round warm beat mellow dry | The usual voices of an early drum machine
+Club engine | hard club mellow dry | A kick with a click, and room around the clap
+Deep room | deep soft club dark dry | Everything a little lower and longer than usual
+Street hammer | hard dirty beat mellow dry | A driven kick and snare, and a drop below them
+Small hours | soft quiet beat mellow dry | Short light drums for late in the evening
+Alloy works | metallic cold club mellow dry | Tubes, plates and bells instead of skins
+Paper toys | thin light beat mellow dry | High and short, as if from a shoe box
+Wide storm | wide hard film dark ringing | Long, driven, and spread over the whole width
+Ringing circuits | metallic round beat dark dry | Circuits that ring when they are struck
+Bent sines | strange deep beat dark dry | Sine waves that are bent by each other
+Classic kit | plain clean any dark ringing | The kit of the first release
 == instrument:Drum
-Round kick | round deep beat | A kick whose pitch falls quickly
-Long bridge kick | deep slow club | Rings on below the bass
-Dry snare | dry hard beat | A snare without a room
-Broad clap | wide bright club | Several hands from side to side
-Bright hats | bright clean beat | A short hat that stands on top
-Tuned toms | round tuned beat | Toms that follow the keys
-Played bell | metallic tuned song | A bell to play a tune on
-Tube melody | tuned round song | A struck tube to play a tune on
-Laser line | odd hard game | A falling tone for each key
-Slow riser | slow wide transition | Noise that climbs towards the next part
-Narrow clap | narrow dry beat | A clap that stays in the middle
-Crushed clap | dirty bright beat | A clap with too few steps
-Ringing rim | hard metallic beat | The edge of a snare, with a ring
-Glass rim | glassy short beat | A rim of two sine waves
-Open cowbell | metallic round beat | A bell that nobody holds
-Toy cowbell | thin short game | A small one from a plastic box
-Struck toms | round warm beat | Toms with a stick on the skin
-Sine toms | round clean beat | Nothing but falling sine waves
-Tin tick | thin bright beat | A short tick of tin
-Long rods | bright metallic beat | Thin rods that ring after the stroke
-Glass tick | glassy thin beat | A tick like a finger nail on glass
-Glass hats | glassy bright beat | Open hats without any dirt
-Dark crash | dark slow transition | A crash that stays below the voices
-Beating cymbal | metallic slow beat | Two parts of it beat against each other
-Falling wall | deep slow transition | A low tone that sinks away
+Round kick | round deep beat dark short | A kick whose pitch falls quickly
+Long bridge kick | deep slow club dark fading | Rings on below the bass
+Dry snare | dry hard beat mellow short | A snare without a room
+Broad clap | wide club mellow short | Several hands from side to side
+Bright hats | clean beat bright short | An open hat that the next stroke cuts off
+Tuned toms | round tuned beat dark short | Toms that follow the keys
+Played bell | metallic tuned song dark fading | A bell to play a tune on
+Tube melody | tuned round song dark fading | A struck tube to play a tune on
+Laser line | odd hard game dark short | A falling tone for each key
+Slow riser | slow wide transition mellow moving | Noise that climbs towards the next part
+Narrow clap | narrow dry beat mellow short | A clap that stays in the middle
+Crushed clap | dirty beat bright short | A clap from bent sine waves, and driven
+Ringing rim | hard metallic beat mellow short | The edge of a snare, with a ring
+Glass rim | glassy beat dark short | A rim of two sine waves
+Open cowbell | metallic round beat mellow fading | A bell that nobody holds
+Toy cowbell | thin game mellow short | A small one from a plastic box
+Struck toms | round warm beat dark short | Toms with a stick on the skin
+Sine toms | round clean beat dark short | Nothing but falling sine waves
+Tin tick | thin beat bright short | A short tick of tin
+Long rods | metallic beat bright fading | Thin rods that ring after the stroke
+Glass tick | glassy thin beat bright short | A tick like a finger nail on glass
+Glass hats | glassy beat bright short | Open hats without any dirt
+Dark crash | slow transition mellow fading | A crash that stays below the voices
+Beating cymbal | metallic slow beat bright moving | Two parts of it beat against each other
+Falling wall | deep slow transition dark moving | A low tone that sinks away
 == drum
-Sweep kick | round deep club | A sine wave that falls into the floor
-Bridge kick | round warm beat | A circuit that rings at the pitch of a kick
-FM kick | hard deep club | One sine wave bends another at the front
-Tone snare | clean dry beat | Two tones and the noise of the wires
-Bridge snare | round warm beat | Two rings and a burst of noise
-FM snare | hard metallic beat | Bent sine waves under the noise
-Rimshot | hard short beat | Stick, skin and rim at once
-Burst clap | bright dry beat | A few bursts of noise close together
-Closed hat | bright short beat | Shut before it can ring
-Open hat | bright metallic beat | Rings until the closed one stops it
-Ride | metallic clean beat | The bell and the shimmer of a big cymbal
-Crash | bright wide transition | For the first beat of a new part
-Twin cowbell | metallic hard beat | Two square waves through a narrow filter
-Claves | wooden short beat | Two hard sticks
-Low tom | round deep beat | The largest of three toms
-Mid tom | round warm beat | The one between
-High tom | round clean beat | The smallest of three toms
-Low conga | wooden round beat | The open stroke of the big one
-High conga | wooden clean beat | The open stroke of the small one
-Shaker | bright soft beat | Forth and back
-Tambourine | bright metallic beat | Small plates in a ring
-Zap | odd hard game | A tone that dives
-Alloy bell | metallic glassy song | Overtones that do not fit to each other
-Air sweep | breathy slow transition | Filtered air that goes past
-Struck tube | round tuned song | A tube of wood, glass or metal
-Wood block | wooden short beat | Dry and high
-Two-band clap | bright dry beat | Noise in two places of the spectrum
-FM clap | hard odd beat | Hands made from bent sine waves
-Ring rimshot | metallic short beat | Two tones multiplied with each other
-FM rimshot | glassy short beat | A tick that has a pitch
-Struck cowbell | metallic round beat | Hit by a stick and left to ring
-FM cowbell | metallic cold beat | The same bell from two sine waves
-Bridge tom | round warm beat | A circuit that rings when it is struck
-FM tom | round hard beat | A tom with a hard front
-Rod closed hat | bright thin beat | Small rods that are damped at once
-Rod open hat | bright metallic beat | The same rods, left to ring
-FM closed hat | cold short beat | A hat from bent sine waves
-FM open hat | cold metallic beat | The same, and longer
-Split cymbal | bright metallic beat | The bell and the wash are set apart
-FM cymbal | cold metallic beat | A cymbal that is a little out of this world
-Fold kick | hard dirty club | A kick folded into itself
+Sweep kick | round deep club dark short | A sine wave that falls into the floor
+Bridge kick | round warm beat dark short | A circuit that rings at the pitch of a kick
+FM kick | hard deep club dark short | One sine wave bends another at the front
+Tone snare | clean dry beat mellow short | Two tones and the noise of the wires
+Bridge snare | round warm beat mellow short | Two rings and a burst of noise
+FM snare | hard metallic beat dark short | Bent sine waves under the noise
+Rimshot | hard beat mellow short | Stick, skin and rim at once
+Burst clap | dry beat mellow short | A few bursts of noise close together
+Closed hat | beat bright short | Shut before it can ring
+Open hat | metallic beat bright short | Rings until the closed one stops it
+Ride | metallic clean beat bright fading | The bell and the shimmer of a big cymbal
+Crash | wide transition bright fading | For the first beat of a new part
+Twin cowbell | metallic hard beat mellow short | Two square waves through a narrow filter
+Claves | wooden beat bright short | Two hard sticks
+Low tom | round deep beat dark short | The largest of three toms
+Mid tom | round warm beat dark short | The one between
+High tom | round clean beat dark short | The smallest of three toms
+Low conga | wooden round beat dark short | The open stroke of the big one
+High conga | wooden clean beat dark short | The open stroke of the small one
+Shaker | soft beat bright short | Forth and back
+Tambourine | metallic beat bright short | Small plates in a ring
+Zap | odd hard game dark short | A tone that dives
+Alloy bell | metallic glassy song mellow fading | Overtones that do not fit to each other
+Air sweep | breathy slow transition mellow short | Filtered air that goes past
+Struck tube | round tuned song dark fading | A tube of wood, glass or metal
+Wood block | wooden beat mellow short | Dry and high
+Two-band clap | dry beat mellow short | Noise in two places of the spectrum
+FM clap | hard odd beat bright short | Hands made from bent sine waves
+Ring rimshot | metallic beat mellow short | Two tones multiplied with each other
+FM rimshot | glassy beat dark short | A tick that has a pitch
+Struck cowbell | metallic round beat mellow short | Hit by a stick and left to ring
+FM cowbell | metallic cold beat mellow short | The same bell from two sine waves
+Bridge tom | round warm beat dark short | A circuit that rings when it is struck
+FM tom | round hard beat dark short | A tom with a hard front
+Rod closed hat | thin beat bright short | Small rods that are damped at once
+Rod open hat | metallic beat bright short | The same rods, left to ring
+FM closed hat | cold beat bright short | A hat from bent sine waves
+FM open hat | cold metallic beat bright short | The same, and longer
+Split cymbal | metallic beat bright fading | The bell and the wash are set apart
+FM cymbal | cold metallic beat bright fading | A cymbal that is a little out of this world
+Fold kick | hard dirty club dark short | A kick folded into itself
 == patch
-Poly saw | bright plain song | Two saws out of tune and a filter that closes: a first patch to take apart
-FM keys | clean round song | One oscillator bends another, and how much goes by the touch
-Mono bass | deep hard club | Two oscillators, a filter and a drive in a row
-Soft pad | soft wide moving film | Two oscillators that drift across, with a room inside of the patch
-Filter echo | moving dark film | A filter moves in front of an echo, and one waits behind it
+Poly saw | plain song bright moving | Two saws out of tune and a filter that closes: a first patch to take apart
+FM keys | clean round song mellow fading | One oscillator bends another, and how much goes by the touch
+Mono bass | deep hard club bright still | Two oscillators, a filter and a drive in a row
+Soft pad | soft wide film mellow moving | Two oscillators in a slow wave, with a room inside of the patch
+Filter echo | moving film | A filter moves in front of an echo, and one waits behind it
 Ducked hall | roomy tail song | The room comes up only where you leave a gap
 Auto pan | moving wide song | Goes from side to side
-Fold drive | dirty hard beat | The louder you play, the more it is driven
-Ladder poly | warm round song | Chords through a ladder filter
-FM bell | glassy metallic song | Two sine waves that do not fit to each other
-Plucked string | clean wooden arpeggio | A short noise in a loop that is as long as the note
-Drifting pad | soft moving film | Everything in it wanders a little
-Deep kick | deep round beat | A kick from an oscillator and two envelopes
-Crack snare | hard bright beat | Tone and noise, each with an end of its own
-Closed hat | bright short beat | Noise, and a filter that keeps the top of it
-Step bass | deep moving club | A row of steps plays a figure while you hold a key
-Swarm lead | bright wide solo | Many copies of one voice
-Drawbar organ | even full song | Partials with a fader for each
-Vowel choir | soft moving film | Goes from vowel to vowel
-Phase bass | deep hard club | Bends the phase of a sine wave
-Glass keys | glassy clean song | Thin and high, for quiet places
-Dice melody | random odd arpeggio | Draws a note of the scale with every step
-Ping delay | echoes wide song | The echo changes sides
-Ensemble | wide warm song | Three copies, each a little late and out of tune
-Gated bloom | roomy hard beat | A large room that is cut off
+Fold drive | dirty hard beat darker | The louder you play, the more it is driven
+Ladder poly | warm round song dark moving | Chords through a ladder filter
+FM bell | glassy metallic song bright moving | Two sine waves that do not fit to each other
+Plucked string | clean wooden arpeggio bright fading | A short noise in a loop that is as long as the note
+Drifting pad | soft film bright moving | Everything in it wanders a little
+Deep kick | deep round beat dark short | A kick from an oscillator and two envelopes
+Crack snare | hard beat bright short | Tone and noise, each with an end of its own
+Closed hat | beat bright short | Six square waves and noise, and a filter that keeps the top
+Step bass | deep club bright moving | A row of steps plays a figure while you hold a key
+Swarm lead | wide solo mellow moving | Many copies of one voice
+Drawbar organ | even full song mellow moving | One knob pulls the stops, and the speaker turns
+Vowel choir | soft film mellow moving | Goes from vowel to vowel
+Phase bass | deep hard club dark still | Bends the phase of a sine wave
+Glass keys | glassy clean song dark moving | A sine that is clearer the softer it is struck
+Dice melody | random odd arpeggio dark moving | Draws a note of the scale with every step
+Ping delay | echoes wide song | The echo changes sides and gets darker
+Ensemble | wide warm song moving | Three copies, each a little late and out of tune
+Gated bloom | roomy hard beat moving | A large room that is cut off
 Rhythm gate | moving hard club | Opens and shuts with the beat
 Ring tremolo | moving metallic film | From a tremble to a ring
 Envelope wah | moving nasal song | The filter opens as far as you play loud
-Slow phaser | moving soft song | Notches that go up and down
-Worn tape | moving dark dirty song | Wow, flutter and a top that got lost
+Slow phaser | moving soft song darker | Notches that go up and down
+Worn tape | dirty warm song darker | Wow, flutter and a top that got lost
 Tuned combs | tail metallic film | Resonances in the pitches of a chord
-Drawn glass | glassy strange film | A drawn wave, folded
-Sync growl | rough hard club | One oscillator is forced by another, and the filter speaks
-Struck wood | wooden short song | A bar of wood and a mallet
-Warped keys | odd moving song | Keys from a machine that does not run evenly
-Shifted echo | echoes shifted film | Each repeat lies a little beside the last one
-Three colours | moving wide song | Low, middle and high go ways of their own
-Bar in reverse | strange odd transition | Plays the last moment backwards
-Key wanderer | random odd arpeggio | A melody that stays in the key and goes where it likes
-Rippling keys | fast soft arpeggio | One key becomes a small run
-Moving light | moving soft chords | The voices of a chord get louder in turn
+Drawn glass | glassy soft film mellow moving | A wave and an envelope that were drawn by hand
+Sync growl | rough hard club dark still | One oscillator is forced by another, and the filter speaks
+Struck wood | wooden song dark short | A bar of wood and a mallet
+Warped keys | digital clean song dark fading | A sine that is read unevenly for a moment
+Shifted echo | echoes shifted film moving | Each repeat lies a little beside the last one
+Three colours | wide odd song darker | Low, middle and high go ways of their own
+Bar in reverse | strange odd transition moving | Plays the last moment backwards
+Key wanderer | random odd arpeggio | A melody out of the keys that are held
+Rippling keys | fast soft arpeggio | A held key repeats with its octave and its fifth
+Moving light | moving soft chords | The notes stay, and their colour goes up and down
 == notes
 Rising arp | fast clean arpeggio | The held notes upward through two octaves
 Octave bounce | hard clean arpeggio | Up an octave with every second step
 Strummed triad | soft warm chords | One finger plays a chord, string after string
 Fading echo | soft echoing arpeggio | Each note comes again, softer and softer
-Uneven hats | fast uneven drums | Each stroke becomes a small roll
+Uneven hats | fast uneven drums | A held key becomes five strokes that are spread over eight steps
 Loose hands | loose soft song | Nobody plays this evenly
-Minor wander | random dark song | Some notes go elsewhere, but stay in minor
+Minor wander | random dark song | Every note goes to another one nearby, and all stay in minor
 Held drone | still deep film | Keeps the keys and adds a fifth
 Scoop | sliding soft solo | Comes up to each note from below
 Dropped ball | fast odd any | Repeats that get closer, like a ball that was let go
@@ -203,41 +203,41 @@ Only the middle | thin nasal transition thinner brighter | Neither floor nor top
 Warm blend | warm song darker | Broad bands, a little more below and less above
 Exact bands | clean mix | Three bands that add up again exactly
 == device:Tilt
-Brighter | bright any brighter | Less below and more above
-Darker | dark any darker | More below and less above
-Telephone away | dark soft any darker narrower | Takes back a sound that is too sharp
-Quick turn | bright hard any brighter wider | Like a tilt, but it turns in a narrow place
+Brighter | any brighter | Less below and more above
+Darker | any darker | More below and less above
+Telephone away | soft any darker narrower | Takes back a sound that is too sharp
+Quick turn | hard any brighter wider | Like a tilt, but it turns in a narrow place
 == device:Emphasis
 Presence | voice | Brings words to the front
 Less mud | clean song | Takes out some of what makes a mix thick
 Search | narrow tool | Listen to one narrow place and move it until you find what disturbs
-Air | bright voice brighter | Lifts only the very top
+Air | voice brighter | Lifts only the very top
 == device:Passive
 Deep and tight | deep bass | Lifts the floor and lowers what is right above it
-Silk | bright soft voice brighter | A broad lift of the top
-Smile | bright deep song narrower | More at both ends
-Dark room | dark warm song darker | A heavy floor, and the top is turned down
+Silk | soft voice brighter | A broad lift of the top
+Smile | deep song narrower | More at both ends
+Dark room | warm song darker | A heavy floor, and the top is turned down
 == device:Mids
 Voice to the front | voice song brighter | Less body and more bite
 Room for a voice | soft guitar darker | Steps aside where words are
 Body and bite | hard guitar | Two lifts with a dip between
 == device:Ladder
-Warm and low | warm dark bass darker | Shut far down, with some drive
+Warm and low | warm bass darker | Shut far down, with some drive
 Auto wah | moving nasal guitar darker wider | Opens with each note
 Bar sweep | moving slow club darker | Up and down once in a bar
 Whistle | nasal strange film | So much resonance that it sings by itself
 Folded bass | dirty hard bass darker wider | Folds the sound before it is filtered
 == device:FilterPair
-Teeth between | dirty hard bass thinner wider | Drive between two filters
+Teeth between | dirty hard bass thinner wider brighter | Drive between two filters
 Telephone band | thin nasal film thinner brighter | One filter from above and one from below
-Touch wah | moving nasal guitar thinner wider | Opens as far as you play loud
+Touch wah | moving nasal guitar thinner wider brighter | Opens as far as you play loud
 Slow opposite | moving wide film darker wider | Two filters that go in opposite directions
 Driven comb | metallic hollow film thinner darker | A driven comb behind a closed filter
 == device:Comb
-String | metallic ringing film thinner wider | Everything makes a string sound
+String | metallic ringing film thinner wider brighter | Everything makes a string sound
 Hollow | nasal strange film narrower | Takes out every second overtone
 Notches | hollow thin song brighter wider | A row of gaps without any ring
-Plays along | metallic wide song wider thinner | The string follows the keys
+Plays along | metallic wide song wider thinner brighter | The string follows the keys
 == device:CompPlus
 Gentle bus | soft even mix | Holds a group together without being heard
 Drum smack | hard drums | Lets the stroke through and pulls up what follows
@@ -273,12 +273,12 @@ Concert hall | roomy tail film wider moving | Large, and warm at the end
 Endless | tail slow film wider moving | It takes half a minute until it is still
 == device:Convolver
 In the room | roomy song wider darker | A plain room around the sound
-Bright plate | bright tail voice wider | A sheet of metal without low end
+Bright plate | tail voice wider | A sheet of metal without low end
 Surf spring | metallic tail guitar wider darker | The spring at the bottom of an amplifier
 Into the light | strange tail transition wider | A room that runs backwards
 All around | wide tail film wider darker | A hall that keeps left and right apart
-Slow gate | odd tail drums wider darker | Fades in, and is cut off
-Under the ground | dark tail film wider moving | A place without daylight
+Slow gate | odd tail drums wider darker moving | Fades in, and is cut off
+Under the ground | tail film wider moving | A place without daylight
 Out among trees | natural tail film wider brighter | Trunks that send a little back
 Shut at once | hard tail drums wider moving | A large room that ends suddenly
 == device:Blur
@@ -293,7 +293,7 @@ Clear of the voice | echoes voice driven | Quiet while you sing, and there in th
 Cloud | tail soft film wider moving | The repeats blur into a room
 Backwards | strange echoes transition moving driven | Each repeat runs from its end to its start
 Never ending | dirty slow film | Goes on until you turn it down
-Rising light | tail bright film moving wider | Repeats that blur more each time
+Rising light | tail film moving wider | Each repeat has more of its octave in it
 Wound wire | tail metallic guitar wider driven | Repeats like down a long spring
 == device:DualDelay
 Three against four | echoes wide club wider moving | Left and right count differently
@@ -302,7 +302,7 @@ Woven | echoes wide arpeggio wider driven | The sides hand their repeats to each
 Two clouds | tail wide film wider | A soft trail on each side, of different length
 == device:PingPong
 Eighth bounce | echoes wide club wider driven | Left, right, left
-Dark quarters | echoes dark song wider driven | Slow and dull
+Dark quarters | echoes song wider driven | Slow and dull
 Dotted dub | echoes dirty song wider driven | Goes on for long and loses its ends
 Turned around | echoes strange film wider driven | Backwards from side to side
 == device:FourTap
@@ -323,13 +323,13 @@ Detail forward | driven song wider | Only the quiet parts are driven
 == device:Folder
 One fold | rough bass driven | Just enough to hear it
 West | rough metallic solo wider driven | Folds unevenly, and the top is tamed
-Shards | hard cold film wider brighter | As far as it goes
+Shards | hard cold film wider brighter moving | As far as it goes
 == device:Amp
 Clean combo | clean guitar brighter driven | A small amplifier that is not pushed
 Rhythm stack | hard guitar wider brighter | For short low chords
 Singing lead | warm guitar solo wider brighter | Holds a note for long
 Bass rig | deep bass darker fuller | A large cabinet for low strings
-Kitchen radio | thin nasal film thinner wider | A small speaker at full volume
+Kitchen radio | thin nasal film thinner wider brighter | A small speaker at full volume
 == device:Clipper
 Loud drums | hard loud drums | Three bands, each cut at its own height
 Round bass | deep round bass | Only the low end is cut, and softly
@@ -339,7 +339,7 @@ Torn apart | rough dirty club brighter wider | Far beyond its limit
 In tune | digital odd solo driven | The rate follows the key, so the dirt is in tune
 Clean twelve | digital clean drums driven | The grain of an early sampler
 Broken counter | digital rough drums brighter wider | Bits that count wrongly
-Gated grit | digital dirty drums brighter wider | Few steps, and silence below them
+Gated grit | digital dirty drums brighter wider moving | Few steps, and silence below them
 == device:Chorus
 String machine | wide warm pads wider moving | Several copies that turn slowly
 Old pedal | moving warm guitar wider driven | One copy that wavers
@@ -352,9 +352,9 @@ Falling forever | slow strange film wider brighter | Sinks without an end
 Standing comb | metallic hollow film darker fuller | A flanger that stands still
 == device:Phaser
 Soft keys | moving soft keys wider darker | Slow notches for an electric piano
-Slow lamp | moving dark guitar wider | The uneven turn of a lamp and its sensors
+Slow lamp | moving guitar wider | The uneven turn of a lamp and its sensors
 Climbing | moving strange film wider darker | Goes up and up
-Talking | moving nasal guitar brighter wider | Follows how loud you play
+Talking | moving nasal guitar brighter wider | Notches that go from vowel to vowel
 == device:Rotary
 Church | moving slow keys wider darker | The speaker turns slowly and is heavy
 Full spin | moving fast keys wider darker | The speaker at full speed, with some drive
@@ -367,7 +367,7 @@ Thicken | thick wide voice moving driven | A copy that is a little out of tune
 == device:Vocoder
 Robot | cold odd voice narrower darker | Speaks on one note
 Sing along | odd wide voice narrower driven | Speaks on the notes that you play
-Whisper | breathy odd voice narrower brighter | Only the breath of the words
+Whisper | breathy odd voice narrower brighter moving | Only the breath of the words
 Key as carrier | strange voice narrower brighter | The key gets the mouth of this track
 == device:Freeze
 Hold this | still film narrower brighter | Stands still at once, until you let it go
@@ -383,7 +383,7 @@ Fifth above | odd solo narrower driven | Another player finds the fifth
 Robot ring | metallic odd voice driven moving | The sound rings with a copy of its own pitch
 Slow shadow | slow strange film narrower darker | Slides after the tune
 == device:Contour
-Falling | dark warm any darker narrower | Less and less towards the top
+Falling | warm any darker narrower | Less and less towards the top
 Hole in the middle | hollow strange any darker | Takes a piece out
 Morph to vowels | strange film | Halfway between two drawn curves
 == device:FreqSplit

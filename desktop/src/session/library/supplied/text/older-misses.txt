@@ -1,0 +1,217 @@
+# What the sounds that the library had first miss of the aims in aims.rs and
+# worth.rs, which were written after them. They keep their bits, so this list
+# only says it. A test holds that nothing else comes to it.
+factory:device:Isolator:Exact bands | changes
+factory:device:Emphasis:Search | louder
+factory:device:Ladder:Whistle | it never comes to rest
+factory:device:FilterPair:Touch wah | louder
+factory:device:Comb:String | louder, peak
+factory:device:CompPlus:Level voice | peak
+factory:device:CompPlus:Pump to the key | changes
+factory:device:DeEsser:Soft voice | changes
+factory:device:DeEsser:Cymbals | changes
+factory:device:TruePeak:Streaming | changes
+factory:device:TruePeak:Safety | changes
+factory:device:DelayPlus:Never ending | it never comes to rest
+factory:device:Saturator:Clip the peaks | changes
+factory:device:Saturator:Broken | louder, peak
+factory:device:Amp:Rhythm stack | louder, peak
+factory:device:Amp:Kitchen radio | louder, peak
+factory:device:Clipper:Loud drums | peak
+factory:device:Clipper:Round bass | changes
+factory:device:Clipper:Tame the top | changes
+factory:device:Clipper:Torn apart | louder
+factory:device:Vocoder:Key as carrier | louder
+factory:device:Freeze:Hold this | louder
+factory:device:Freeze:Fog | it never comes to rest
+factory:device:FreqSplit:Bass, body, air | changes
+factory:device:FreqSplit:Sharp fourths | changes
+factory:device:FreqSplit:Gentle | changes
+factory:device:FreqSplit:Sixteen by turns | changes
+factory:device:FreqSplit:Rolling upward | changes
+factory:device:FreqSplit:Eight chains | changes
+factory:device:HarmonicSplit:Voice | changes
+factory:device:HarmonicSplit:Bass notes | changes
+factory:device:HarmonicSplit:First partials | changes
+factory:device:HarmonicSplit:Odd and even | changes
+factory:device:TransientSplit:Drums | changes
+factory:device:TransientSplit:Plucks | changes
+factory:device:TransientSplit:Only the clicks | changes
+factory:device:TransientSplit:Whole drum hits | changes
+factory:device:LoudSplit:Lift the detail | changes
+factory:device:LoudSplit:Hiss apart | changes
+factory:device:LoudSplit:Peaks only | changes
+factory:device:LoudSplit:Three layers | changes
+factory:device:BandSplit:Bass and the rest | changes
+factory:device:BandSplit:Gentle | changes
+factory:device:BandSplit:Exact sum | changes
+factory:device:Chain:Half | changes
+factory:device:Chain:A touch | changes
+factory:device:Chain:Louder | peak
+factory:device:Layers:Half | changes
+factory:device:Layers:A touch | changes
+factory:device:Layers:Louder | peak
+factory:device:Selector:At once | changes
+factory:device:Selector:Slow change | changes
+factory:device:Selector:No tails | changes
+factory:device:Corners:First corner | changes
+factory:device:Corners:Upper edge | changes
+factory:device:Corners:Equal power | peak
+factory:device:TwoWay:Bass apart | changes
+factory:device:TwoWay:Steep | changes
+factory:device:TwoWay:Exact sum | changes
+factory:device:MidSide:Half | changes
+factory:device:MidSide:A touch | changes
+factory:device:MidSide:Louder | peak
+factory:device:LeftRight:Half | changes
+factory:device:LeftRight:A touch | changes
+factory:device:LeftRight:Louder | peak
+factory:device:Tone:Line-up tone | it never comes to rest
+factory:device:Tone:Pink noise | it never comes to rest
+factory:device:Tone:Room sweep | it never comes to rest
+factory:device:Scope:One cycle | changes
+factory:device:Scope:Beat | changes
+factory:device:Scope:Quiet detail | changes
+factory:device:Spectrum:Mix balance | changes
+factory:device:Spectrum:Fast | changes
+factory:device:Spectrum:Find the hum | changes
+factory:device:Vector:Mix width | changes
+factory:device:Vector:Trace | changes
+factory:device:Vector:Quiet detail | changes
+factory:device:Tuner:Silent tuning | louder
+factory:device:Tuner:Orchestra | changes
+factory:device:Tuner:Old pitch | changes
+factory:device:Tuner:Quick look | changes
+factory:device:Places:Swap sides | changes
+factory:device:Places:Both to the left | peak
+factory:device:Offset:Up a little | it never comes to rest
+factory:device:Offset:Down a little | it never comes to rest
+factory:device:Offset:Apart | it never comes to rest
+factory:device:HardwareFx:Quiet send | louder
+factory:device:HardwareFx:Hot send | louder
+factory:device:HardwareSynth:Over the track | changes
+factory:device:HardwareSynth:Behind the track | changes
+factory:device:VoltClock:Eighths | changes
+factory:device:VoltClock:24 pulses | changes
+factory:device:VoltClock:Swung | changes
+factory:device:VoltClock:One per bar | changes
+factory:device:VoltSynth:Hertz per volt | louder
+factory:device:VoltSynth:Low notes, sliding | louder
+factory:device:VoltSynth:High notes | louder
+factory:device:VoltOut:Both ways | changes
+factory:device:VoltOut:Slow | changes
+factory:device:VoltOut:Downwards | changes
+factory:device:MidiControl:Filter and envelope | changes
+factory:device:MidiControl:Wheel, bend, press | changes
+factory:device:MidiControl:Fine sweeps | changes
+factory:device:MidiProgram:With a bank | changes
+factory:device:MidiProgram:Only when it changes | changes
+factory:device:MidiProgram:Only on start | changes
+factory:device:MidiSong:Songs of scenes | changes
+factory:device:MidiSong:With start and stop | changes
+factory:device:MidiSong:Scenes, start, stop | changes
+factory:device:MidiClock:Half speed | changes
+factory:device:MidiClock:Double speed | changes
+factory:device:MidiClock:Ticks alone | changes
+factory:device:Receiver:Only the other | louder
+factory:device:Receiver:A little of it | changes
+factory:device:Receiver:Off | changes
+factory:instrument:Polysynth:Soft brass | controls, loud, peak
+factory:instrument:Polysynth:Deep bass | controls, loud
+factory:instrument:Polysynth:Supersaw | cents, controls, loud, peak, touched
+factory:instrument:Polysynth:Pluck | controls, loud, peak
+factory:instrument:Polysynth:Sync lead | controls, loud
+factory:instrument:Polysynth:Warm pad | controls, loud, peak
+factory:instrument:Polysynth:Wind | controls
+factory:instrument:Fm:Electric piano | controls, loud, peak, touched
+factory:instrument:Fm:Glass bell | controls, loud, peak, touched
+factory:instrument:Fm:Solid bass | controls, touched
+factory:instrument:Fm:Reed organ | controls, loud, peak, touched
+factory:instrument:Fm:Metal strike | controls, loud, peak, touched
+factory:instrument:Fm:Slow voice | controls, loud, peak, touched
+factory:instrument:Wavetable:Moving pad | controls, loud, peak
+factory:instrument:Wavetable:Talking bass | controls, touched
+factory:instrument:Wavetable:Digital keys | controls, loud
+factory:instrument:Wavetable:Bell choir | controls, fall, loud, peak, rise, touched
+factory:instrument:Wavetable:Comb sweep | controls, loud
+factory:instrument:Wavetable:Reed lead | controls, loud
+factory:instrument:Phase:Bright strings | controls, loud, peak
+factory:instrument:Phase:Glass pluck | controls, fall, loud, peak, touched
+factory:instrument:Phase:Hollow lead | controls, loud
+factory:instrument:Phase:Rubber bass | controls, loud, touched
+factory:instrument:Phase:Ringing sweep | controls, loud, peak
+factory:instrument:Organ:Full drawbars | controls, loud, peak, velocity
+factory:instrument:Organ:Jazz three | controls, loud, peak, velocity
+factory:instrument:Organ:Gospel | controls, loud, peak, velocity
+factory:instrument:Organ:Flutes | controls, loud, peak, velocity
+factory:instrument:Organ:Church | controls, loud, peak, velocity
+factory:instrument:Sampler:Plain | controls, end, loud, peak, touched
+factory:instrument:Sampler:Soft keys | controls, loud, peak
+factory:instrument:Sampler:Slow swell | controls, loud, peak, touched
+factory:instrument:Sampler:Muted | controls, loud, peak, touched
+factory:instrument:Drums:Studio kit | loud
+factory:instrument:Drums:Machine kit | loud
+factory:instrument:Drums:Copper analogue | loud, peak
+factory:instrument:Drums:Club engine | loud, peak
+factory:instrument:Drums:Deep room | loud, peak
+factory:instrument:Drums:Street hammer | loud, peak
+factory:instrument:Drums:Small hours | loud, peak
+factory:instrument:Drums:Alloy works | loud, peak
+factory:instrument:Drums:Paper toys | loud, peak
+factory:instrument:Drums:Wide storm | loud
+factory:instrument:Drums:Ringing circuits | loud, peak
+factory:instrument:Drums:Bent sines | loud, peak
+factory:instrument:Drums:Classic kit | loud, nothing chokes, pads
+factory:instrument:Drum:Round kick | controls, loud, peak, touched
+factory:instrument:Drum:Long bridge kick | controls, loud, peak, touched
+factory:instrument:Drum:Dry snare | controls, loud, peak, touched
+factory:instrument:Drum:Broad clap | controls, loud, mono, peak, touched
+factory:instrument:Drum:Bright hats | controls, loud, peak
+factory:instrument:Drum:Tuned toms | controls, loud, peak, touched
+factory:instrument:Drum:Played bell | controls, loud, peak, touched
+factory:instrument:Drum:Tube melody | controls, loud, peak, touched
+factory:instrument:Drum:Laser line | controls, loud, peak, touched
+factory:instrument:Drum:Slow riser | controls, loud, peak, rise
+factory:instrument:Drum:Narrow clap | controls, loud, peak, touched
+factory:instrument:Drum:Crushed clap | controls, loud, peak, touched
+factory:instrument:Drum:Ringing rim | controls, loud, peak, touched
+factory:instrument:Drum:Glass rim | controls, loud, peak, touched
+factory:instrument:Drum:Open cowbell | controls, loud, peak, touched
+factory:instrument:Drum:Toy cowbell | controls, loud, peak, touched
+factory:instrument:Drum:Struck toms | controls, loud, peak, touched
+factory:instrument:Drum:Sine toms | controls, loud, peak, touched
+factory:instrument:Drum:Tin tick | controls, peak, touched
+factory:instrument:Drum:Long rods | controls, loud, peak
+factory:instrument:Drum:Glass tick | controls, peak, touched
+factory:instrument:Drum:Glass hats | controls, loud, peak, touched
+factory:instrument:Drum:Dark crash | controls, loud, peak
+factory:instrument:Drum:Beating cymbal | controls, loud, peak, touched
+factory:instrument:Drum:Falling wall | controls, loud, peak, touched
+factory:instrument:Parts:Plain saw | controls, end, loud, peak
+factory:instrument:Parts:Rubber bass | controls, loud
+factory:instrument:Parts:Wide strings | controls, fall, loud
+factory:instrument:Parts:Plucked glass | controls, loud, peak
+factory:instrument:Parts:Moving table | controls, loud, peak
+factory:instrument:Parts:Hollow wind | controls, loud, peak
+factory:patch:Poly saw | controls, loud, peak, touched
+factory:patch:FM keys | controls, loud, peak, touched
+factory:patch:Mono bass | controls, loud, touched, velocity
+factory:patch:Soft pad | controls, loud, touched, velocity
+factory:patch:Ladder poly | loud, peak, touched
+factory:patch:FM bell | controls, loud, peak, touched
+factory:patch:Plucked string | controls, loud, peak, touched, velocity
+factory:patch:Drifting pad | controls, loud, touched, velocity
+factory:patch:Deep kick | loud, touched
+factory:patch:Crack snare | controls, loud, peak, touched
+factory:patch:Closed hat | peak, touched, weight
+factory:patch:Step bass | cents, end, loud, touched, velocity
+factory:patch:Swarm lead | loud, peak, touched, velocity
+factory:patch:Drawbar organ | end, loud, touched, velocity
+factory:patch:Vowel choir | controls, fall, loud, peak, touched, velocity
+factory:patch:Phase bass | loud, touched, velocity
+factory:patch:Glass keys | controls, loud, peak, rise, touched
+factory:patch:Dice melody | controls, loud, ring, rise, touched, velocity
+factory:patch:Drawn glass | controls, loud, peak, touched, velocity
+factory:patch:Sync growl | controls, loud, touched, velocity
+factory:patch:Struck wood | controls, peak, touched
+factory:patch:Warped keys | controls, loud, peak, touched
