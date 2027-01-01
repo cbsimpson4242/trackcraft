@@ -137,17 +137,24 @@ impl Session {
             }
             "Crossfade" => {
                 let clips = &mut self.tracks[track].lane.clips;
-                let (j, next) = clips
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, n)| {
-                        n.audio == c.audio && n.start > c.start && n.start + 1 < c.end() && n.end() >= c.end()
-                    })
-                    .min_by_key(|(_, n)| n.start)
-                    .context("Overlap the end with a later clip on this lane")?;
-                let overlap = c.end() - next.start;
-                clips[j].fade_in = Some((next.offset, next.offset + overlap));
-                clips[clip].fade_out = Some((c.offset + c.len - overlap, c.offset + c.len));
+                // The one that begins inside of another and goes on behind it.
+                let over = |a: &Clip, b: &Clip| {
+                    a.audio == b.audio && b.start > a.start && b.start + 1 < a.end() && b.end() >= a.end()
+                };
+                let later = (0..clips.len()).filter(|j| over(&c, &clips[*j]));
+                let later = later.min_by_key(|j| clips[*j].start).map(|j| (clip, j));
+                let before = (0..clips.len()).filter(|j| over(&clips[*j], &c));
+                let before = before.max_by_key(|j| clips[*j].end()).map(|j| (j, clip));
+                ensure!(
+                    later.or(before).is_some(),
+                    "Overlap this clip with another one on this lane"
+                );
+                for (a, b) in later.into_iter().chain(before) {
+                    let overlap = clips[a].end() - clips[b].start;
+                    let (from, to) = (clips[b].offset, clips[a].offset + clips[a].len);
+                    clips[b].fade_in = Some((from, from + overlap));
+                    clips[a].fade_out = Some((to - overlap, to));
+                }
             }
             _ => bail!("Unknown edit"),
         }
@@ -178,7 +185,7 @@ pub enum Cut {
 /// Most pieces one cut may make.
 pub const MAX_SLICES: usize = 8192;
 /// Closest cuts: 10 ms.
-const NEAR: u64 = 480;
+pub(super) const NEAR: u64 = 480;
 
 /// Leave out cuts that are too close to each other or to the edges of a clip.
 fn apart(at: &mut Vec<u64>, c: &Clip) {

@@ -1088,6 +1088,9 @@ impl Warp {
     }
 }
 
+/// Anchors of a map that a piece keeps beyond each of its edges.
+const BESIDE: usize = 16;
+
 impl Clip {
     /// Media range that holds this clip's stretched audio. Limit trims and slips
     /// to it. None when the clip plays original samples, or has left the range.
@@ -1114,13 +1117,29 @@ impl Clip {
             _ => self.offset,
         }
     }
-    /// The same clip with only the part of its map that it plays, for when many
-    /// clips share one render.
+    /// The same clip with the part of its map that it plays and some more on both
+    /// sides, for when many clips share one render. What is beyond its edges is
+    /// what a fade or a longer edge takes.
     pub(super) fn pruned(mut self) -> Self {
-        if let (Some(w), Ok(own)) = (&self.elastic, Warp::of(&self)) {
-            if w.anchors.len() > 2 {
-                self.elastic = Some(own);
-            }
+        let Some(w) = self.elastic.as_ref().filter(|w| w.anchors.len() > 2) else {
+            return self;
+        };
+        if self.elastic_bounds().is_none() {
+            return self;
+        }
+        let (from, to) = (self.offset - w.cache, self.offset - w.cache + self.len);
+        let last = w.anchors.len() - 1;
+        let first = w.anchors.partition_point(|a| a.1 <= from);
+        let from = w.anchors[first.saturating_sub(1 + BESIDE)].1.min(from);
+        let after = w.anchors.partition_point(|a| a.1 < to);
+        let to = w.anchors[(after + BESIDE).min(last)].1.max(to);
+        let wide = Self {
+            offset: w.cache + from,
+            len: to - from,
+            ..self.clone()
+        };
+        if let Ok(own) = Warp::of(&wide) {
+            self.elastic = Some(own);
         }
         self
     }
