@@ -44,6 +44,7 @@ pub(super) fn only(s: &Session, track: usize, mut c: Clip) -> Result<Session> {
         markers: s.markers.clone(),
         tempo: s.tempo.clone(),
         play: s.play,
+        chosen: s.chosen,
         master: 1.,
         // A modulator of the instrument may follow how far the song is.
         counted: Some(s.course()),

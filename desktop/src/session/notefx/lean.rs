@@ -51,7 +51,8 @@ impl Moved {
         let after = (frame + Groove::near(self.grid.rate())) as i64 - self.from as i64;
         let at = self.spot.song.frame(after);
         let round = (self.spot.song.at + after - at as i64).max(0) as u64;
-        self.lines.at(b, at, Throws::time(self.spot.ahead + round))
+        let pass = Throws::heard(self.spot.ahead + round, self.grid.rate());
+        self.lines.at(b, at, pass)
     }
     /// The same at a tick that no groove has moved.
     fn at(&self, b: Beat, tick: f64) -> Option<f64> {

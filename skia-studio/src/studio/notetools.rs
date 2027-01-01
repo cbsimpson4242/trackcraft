@@ -611,7 +611,7 @@ impl Studio {
             return true;
         }
         if self.cue().is_none() {
-            match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
+            match audio::audition::Cue::through(&self.rig(), self.now.session.chosen) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;

@@ -96,11 +96,13 @@ pub fn serve(effect: &dyn Effect, mut player: Player, mut socket: UnixStream, ho
         }
     }
 }
+/// How a process ends that has told the mix why.
+pub(super) const GAVE_UP: i32 = 5;
 /// The plugin cannot be used any more. Its error has been sent. A process of its
 /// own ends at once, without another call to a plugin in such a state.
 fn fail(home: Home) {
     if home == Home::Own {
-        unsafe { _exit(5) }
+        unsafe { _exit(GAVE_UP) }
     }
 }
 

@@ -14,7 +14,7 @@ use crate::{
         simulated::{Mouth, Output},
         Frame, Playback, BLOCK,
     },
-    session::{LiveMidi, Note, STEP},
+    session::{LiveMidi, Note, Rate, STEP},
 };
 use std::time::{Duration, Instant};
 
@@ -86,7 +86,7 @@ impl Player {
     }
     /// The same, played in another way.
     pub fn with(s: &Session, block: usize, roll: fn(bool) -> Roll) -> Result<Self> {
-        let hz = s.rate.hz();
+        let hz = s.chosen.hz();
         let (p, out) = Playback::simulated_roll(&s.still(0), 0, false, hz, None, roll(true))?;
         Ok(Self {
             s: s.clone(),
@@ -103,17 +103,17 @@ impl Player {
     }
     /// These tracks listen to an input from now on.
     pub fn sing(&mut self, tracks: &[usize], song: fn(usize) -> f32) -> Result<()> {
-        self.sing_at(self.s.rate.hz(), tracks, song)
+        self.sing_at(self.s.chosen.hz(), tracks, song)
     }
     /// The same with an input at another rate.
     pub fn sing_at(&mut self, rate: u32, tracks: &[usize], song: fn(usize) -> f32) -> Result<()> {
-        let (mut line, mouth) = takes::Line::simulated_at(rate, 2, self.s.rate);
+        let (mut line, mouth) = takes::Line::simulated(rate, 2);
         let voice = |i: &usize| Voice {
             track: board::number(&self.s, *i),
             picks: vec![0, 1],
         };
         let voices = tracks.iter().map(voice).collect();
-        let listening = Listening::open(&mut line, self.p.keys(), voices)?;
+        let listening = Listening::open(&mut line, self.p.keys(), self.s.chosen, voices)?;
         (0..tracks.len()).for_each(|k| listening.gate(k, true));
         self.voices = Some(Voices {
             line,
@@ -129,7 +129,7 @@ impl Player {
     fn strike(&self, track: usize, message: LiveMidi) {
         let id = super::board::number(&self.s, track);
         // In the middle of the block before.
-        let at = (self.sat as f64 - self.block as f64 / 2.) / self.s.rate.f64();
+        let at = (self.sat as f64 - self.block as f64 / 2.) / self.s.chosen.f64();
         let at = self.began + Duration::from_secs_f64(at.max(0.));
         assert!(self.p.strike(id, message, at));
     }
@@ -189,7 +189,7 @@ impl Player {
                 self.act(*act)?;
             }
             if let Some(v) = self.voices.as_mut().and_then(|v| (!std::mem::take(&mut v.deaf)).then_some(v)) {
-                let own = self.s.rate.u64() as usize;
+                let own = self.s.chosen.u64() as usize;
                 let until = (self.sat + self.block) * v.rate as usize / own;
                 let sides = |i| [(v.song)(i), (v.song)(i) / -2.];
                 let data: Vec<f32> = (v.sung..until).flat_map(sides).collect();
@@ -198,7 +198,7 @@ impl Player {
                 assert!(v.listening.serves(&self.p.keys()), "nobody listens any more");
             }
             self.out.waits(self.block);
-            let at = self.sat as f64 / self.s.rate.f64();
+            let at = self.sat as f64 / self.s.chosen.f64();
             let mut data = vec![0f32; self.block * 2];
             let asked = memory::asked();
             self.out.fill_at(&mut data, self.began + Duration::from_secs_f64(at));
@@ -220,8 +220,16 @@ const NAMES: [&str; 3] = ["Polysynth", "Organ", "FM synth"];
 
 #[test]
 fn a_held_note_sounds_on_over_start_and_stop() -> Result<()> {
+    sounds_on(Rate::FILE)
+}
+#[test]
+fn it_does_so_at_other_rates_as_well() -> Result<()> {
+    OTHERS.into_iter().try_for_each(sounds_on)
+}
+fn sounds_on(chosen: Rate) -> Result<()> {
     for name in NAMES {
         let mut s = song(name, vec![])?;
+        s.chosen = chosen;
         s.tracks[0].lane.send = 0.4;
         let hold = [(10, Act::On(60)), (30, Act::On(67)), (130, Act::Off(60)), (140, Act::Off(67))];
         let still = Player::new(&s, 256)?.play(180, &hold)?;
@@ -231,7 +239,7 @@ fn a_held_note_sounds_on_over_start_and_stop() -> Result<()> {
         let moved = Player::new(&s, 256)?.play(180, &all)?;
         // Notes that end are counted from another frame then, which rounds.
         let most = far(&still.heard, &moved.heard);
-        assert!(most < 1e-6, "{name}: {most}");
+        assert!(most < 1e-6, "{name}, {chosen:?}: {most}");
     }
     Ok(())
 }

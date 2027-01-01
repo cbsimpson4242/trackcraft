@@ -3,8 +3,8 @@
 //! until then. The engine goes by this to play, and the editor to show it, so
 //! what is shown is what will be heard without the engine having to say more
 //! than that a clip was launched.
-use super::{boundary, settle, Cue, Lap, Motion, Quantum};
-use crate::session::{follow, tempo, Section};
+use super::{boundary, road::Road, Cue, Lap, Motion, Quantum};
+use crate::session::{tempo, Section};
 
 /// Waits that a changed setting is followed through at most.
 const PASSED: usize = 1024;
@@ -78,8 +78,7 @@ pub struct Count {
 /// What a wait goes by besides the clip.
 #[derive(Clone, Copy)]
 pub struct Ways<'a> {
-    pub map: &'a [Section],
-    pub lap: Option<Lap>,
+    pub road: &'a Road,
     /// The launch grid of the project.
     pub quantum: Quantum,
     /// The older setting of a track for what comes after its clips.
@@ -92,12 +91,11 @@ impl Ways<'_> {
             return None;
         }
         let due = if cue.timed() {
-            follow::after(self.map, self.lap, w.since, cue.bars, cue.beats)
+            self.road.after(w.since, cue.bars, cue.beats)
         } else {
             let plays = (cue.plays as u64 * (w.passed + 1)).saturating_sub(w.before);
             let due = w.at + motion.plays(w.from, plays);
-            let at = self.lap.map_or(due, |lap| lap.timeline(due));
-            (due - at) + settle(self.map, at)
+            self.road.settle(due)
         };
         Some(self.on_grid(cue, due.max(w.since + 1)))
     }
@@ -106,7 +104,7 @@ impl Ways<'_> {
         match cue.quantum.unwrap_or(self.quantum) {
             Quantum::Off => due,
             _ if cue.next.is_none() || !cue.grid => due,
-            q => line_after(self.map, self.lap, due - 1, q),
+            q => self.road.line_after(due - 1, q),
         }
     }
     /// The same once the clip or its settings have changed at `at`. Changed
@@ -213,8 +211,7 @@ mod tests {
     fn rounds_are_counted_to_the_frame_that_the_next_action_comes_on() {
         let map = song().sections();
         let ways = Ways {
-            map: &map,
-            lap: None,
+            road: &Road::plain(map.into(), None),
             quantum: Quantum::Bar,
             follow: 0,
         };
@@ -259,8 +256,7 @@ mod tests {
     fn rounds_start_over_after_a_next_action_that_let_the_clip_go_on() {
         let map = song().sections();
         let ways = Ways {
-            map: &map,
-            lap: None,
+            road: &Road::plain(map.into(), None),
             quantum: Quantum::Off,
             follow: 0,
         };

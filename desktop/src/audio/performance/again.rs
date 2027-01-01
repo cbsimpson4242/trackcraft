@@ -72,7 +72,7 @@ impl Graph {
             false => deck.quantum_of(Some(slot)),
         };
         let frame = deck.boundary(after, q);
-        if deck.lap.is_none() && frame >= MAX_FRAMES {
+        if deck.lap.is_none() && frame >= self.rate.most() {
             return;
         }
         deck.report = Some(tx.clone());

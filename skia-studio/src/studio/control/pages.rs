@@ -940,13 +940,13 @@ impl Studio {
         let (_, only) = self.return_config()?;
         let picks = only.map_or(vec![0, 1], |c| vec![c]);
         let rig = self.rig();
-        let mut line = audio::takes::Line::through(&rig, picks[picks.len() - 1] + 1, self.now.session.rate)?;
+        let mut line = audio::takes::Line::through(&rig, picks[picks.len() - 1] + 1)?;
         let mut plain = crate::session::import_rest()?;
         plain.lane.volume = 1.;
         let s = Session {
             tracks: vec![plain],
             master: 1.,
-            rate: self.now.session.rate,
+            chosen: self.now.session.chosen,
             ..Session::default()
         };
         let roll = audio::takes::Roll {
@@ -959,7 +959,7 @@ impl Studio {
             track: audio::track_number(&s, 0),
             picks,
         };
-        let heard = Listening::open(&mut line, play.keys(), vec![voice])?;
+        let heard = Listening::open(&mut line, play.keys(), s.chosen, vec![voice])?;
         heard.gate(0, true);
         self.control.listen = Some(Return { heard, line, play });
         self.status = "Listening to the input   •   It plays beside the mix".into();

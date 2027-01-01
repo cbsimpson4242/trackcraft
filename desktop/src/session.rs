@@ -378,6 +378,8 @@ pub struct Media {
     // Own the private scratch file through edits, undo and async renders.
     _scratch: Option<TempPath>,
     loaded: bank::Loaded,
+    /// What was converted for engines at other rates.
+    turned: media::fine::Caches,
 }
 
 #[derive(Clone)]
@@ -439,6 +441,8 @@ pub struct Session {
     /// In a part of a project: tracks outside of it that something in it
     /// listens to, which are there by name only.
     pub outside: Vec<(u16, String)>,
+    /// In the copy for an engine at another rate: the project that it is of.
+    pub(crate) origin: Option<Arc<cast::Origin>>,
     /// In a copy that has less of the song: where that ends for whoever follows
     /// how far it is. Never kept.
     pub counted: Option<u64>,
@@ -502,6 +506,9 @@ struct Manifest {
     stretching: Option<stretch::Mode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outside: Vec<(u16, String)>,
+    /// Originals of audio at other rates, whose frames come last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    originals: Vec<media::fine::Listing>,
     /// The rate that it plays at, if that is not the one of files. An earlier
     /// version would play it at another one, and does not open it.
     #[serde(default, skip_serializing_if = "is_file")]
@@ -663,6 +670,7 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
         layout: Default::default(),
         _scratch: scratch,
         loaded: Default::default(),
+        turned: Default::default(),
     })
 }
 
@@ -682,7 +690,7 @@ pub(crate) fn create(
 /// An audio file as one track at the start of the timeline. More channels than
 /// two are mixed down.
 pub fn import(path: &Path) -> Result<Track> {
-    let (mut tracks, _) = decode::tracks(path, Default::default(), &Default::default())?;
+    let (mut tracks, _) = decode::tracks(path, Default::default(), Rate::FILE, &Default::default())?;
     tracks.pop().context("This file holds no audio")
 }
 
@@ -760,6 +768,7 @@ impl Default for Session {
             stems: Default::default(),
             stretching: None,
             outside: vec![],
+            origin: None,
             counted: None,
         }
     }
@@ -844,6 +853,7 @@ impl Session {
         let Self {
             // What is edited and saved counts at the rate of files.
             rate: _,
+            origin: _,
             chosen,
             play,
             launcher,
@@ -879,6 +889,7 @@ impl Session {
         let mut strands = strands.clone();
         strands.rounds = tracks.iter().any(|t| t.lane.rounds_curves());
         let manifest = Manifest {
+            originals: self.originals().into_iter().map(|o| o.0).collect(),
             mappings: mappings.clone(),
             samples,
             play: *play,
@@ -943,7 +954,18 @@ impl Session {
             let copied = io::copy(&mut File::open(&m.path)?, out)?;
             ensure!(copied == m.bytes, "Sample changed during save");
         }
-        Ok(states.write(out)?)
+        states.write(out)?;
+        for (_, all) in self.originals() {
+            media::fine::store(&all, out)?;
+        }
+        Ok(())
+    }
+    /// What the audio of its tracks was made of, where that had another rate.
+    fn originals(&self) -> Vec<(media::fine::Listing, Vec<media::fine::Fine>)> {
+        let own = self.tracks.iter().enumerate();
+        let own = own.flat_map(|(i, t)| t.media.originals(i, false));
+        let tapes = mixed::tapes(&self.tracks);
+        own.chain(tapes.flat_map(|(i, m)| m.originals(i, true))).collect()
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -1027,6 +1049,7 @@ impl Session {
             stems: m.stems,
             stretching: m.stretching,
             outside: m.outside,
+            origin: None,
             counted: None,
         };
         mixed::check(&m.tapes, &m.tracks)?;
@@ -1141,6 +1164,16 @@ impl Session {
         mixed::read(&m.tapes, &mut input, &mut session.tracks)?;
         m.samples.read(&mut input, &mut session.tracks)?;
         session.take_states(&crate::audio::plugins::Store::read(&m.states, &mut input)?);
+        for l in &m.originals {
+            let sheet = media::fine::load(l, &mut input)?;
+            let t = session.tracks.get_mut(l.track).context("Invalid original audio")?;
+            let media = match l.tape {
+                true => t.tape.as_mut().context("Invalid original audio")?,
+                false => &mut t.media,
+            };
+            let media = Arc::get_mut(media).context("Invalid original audio")?;
+            media.with_originals(l, sheet)?;
+        }
         ensure!(input.read(&mut buf)? == 0, "Unexpected data after session");
         crate::audio::routing::check(&session)?;
         session.check_whole()?;
