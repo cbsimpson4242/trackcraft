@@ -2276,12 +2276,14 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.measure(&t.label, size) + if used > 0. { used + gap } else { 0. }
     };
     let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
+    let least = SIZES[SIZES.len() - 1];
+    // A choice in words is shown whole or not at all.
+    let choice = t.value.starts_with(char::is_alphabetic) && d.measure(&t.value, least) <= inner;
     if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
         d.text(left, cy, size, &t.label, TEXT);
         d.right(left + inner, cy, size, &t.value, ink);
     } else if !key && h >= 20. {
         // One below the other, and a long one in two lines where they fit.
-        let least = SIZES[SIZES.len() - 1];
         let mut lines = vec![];
         for (text, ink) in [(&*t.label, TEXT), (&*t.value, ink)] {
             let long = d.measure(text, least) > inner;
@@ -2301,17 +2303,20 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
             at += step;
         }
     } else if !key
-        && t.value.starts_with(char::is_alphabetic)
-        && d.measure(&t.value, SIZES[SIZES.len() - 1]) <= inner
+        && choice
+        && (t.value.contains(' ') || d.measure(&t.label, least) > inner + 6.)
     {
-        // Too low for both. A choice in words says by itself what it is of.
+        // Too low for both. A choice in some words says by itself what it is of.
+        // One word, such as On or Open, could be anybody's.
         let (value, size) = snug(d, &t.value, 11., inner);
         d.text(left, cy, size, &value, ink);
     } else {
-        let (label, size) = snug(d, &t.label, 11., inner);
+        // A name that needs it goes closer to the edge.
+        let near = d.measure(&t.label, least) > inner;
+        let (label, size) = snug(d, &t.label, 11., inner + if near { 6. } else { 0. });
         d.text(left, cy, size, &label, TEXT);
         let spare = inner - d.measure(&label, size) - gap;
-        if !key && spare > 24. {
+        if !key && !choice && spare > 24. {
             let value = fit(d, &t.value, size, spare);
             d.right(left + inner, cy, size, &value, ink);
         }
