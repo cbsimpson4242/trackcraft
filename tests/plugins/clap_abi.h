@@ -191,5 +191,7 @@ typedef struct {
 } clap_event_param_mod_t;
 typedef struct { uint32_t voice_count, voice_capacity; uint64_t flags; } clap_voice_info_t;
 typedef struct { bool (*get)(const clap_plugin_t *, clap_voice_info_t *); } clap_plugin_voice_info_t;
+/* The rates that a project can have. */
+static inline int runs_at(double rate) { return rate == 44100 || rate == 48000 || rate == 88200 || rate == 96000 || rate == 176400 || rate == 192000; }
 #define CLAP_EXPORT __attribute__((visibility("default")))
 #endif

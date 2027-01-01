@@ -84,7 +84,7 @@ fn a_module_is_connected_from_a_list_that_knows_what_is_taken() -> Result<()> {
     assert_eq!(code(&a, 0), Jack::code(Some(Jack::Mono(5))));
     assert!(a.status.contains("DC-coupled"), "{}", a.status);
     assert_eq!(knob_text(&patch(&a).nodes[0], 0), "Out 6");
-    assert_eq!(setting(patch(&a), 0), "To gear");
+    assert_eq!(setting(patch(&a), 0, Default::default()), "To gear");
     // A sound goes to pairs as well, but not to a voltage.
     let rows = list(&mut a, ids[1], Key::Enter)?;
     let used: Vec<&str> = rows

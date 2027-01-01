@@ -975,8 +975,7 @@ impl Session {
         let mut slots = vec![];
         for take in own {
             for print in &take.printed.prints {
-                let offset = build.frames();
-                attach(&mut build, &take.printed, print)?;
+                let offset = attach(&mut build, print)?;
                 let mut c = Clip {
                     start: print.from,
                     offset,
@@ -1303,8 +1302,7 @@ impl Session {
         };
         for take in own {
             for print in &take.printed.prints {
-                let offset = build.frames();
-                attach(&mut build, &take.printed, print)?;
+                let offset = attach(&mut build, print)?;
                 let mut c = self.printed_clip(i, take, print, offset)?;
                 c.curves.retain(|x| left(&x.param));
                 if let Some(slot) = take.slot {
@@ -1362,11 +1360,14 @@ impl Session {
     }
 }
 
-fn attach(build: &mut Build, printed: &Printed, print: &Print) -> Result<()> {
+/// Go on with what was printed, and say where in the audio it is.
+fn attach(build: &mut Build, print: &Print) -> Result<u64> {
+    build.settle(&print.tape, 0)?;
+    let offset = build.frames();
     for &(from, len) in &print.parts {
-        build.attach(&printed.tape, from, len)?;
+        build.attach(&print.tape, from, len)?;
     }
-    Ok(())
+    Ok(offset)
 }
 /// Launch a printed clip as the one it was made of.
 fn launch_like(new: &mut Clip, old: &Clip) {

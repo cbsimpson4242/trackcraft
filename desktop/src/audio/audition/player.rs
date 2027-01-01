@@ -670,7 +670,7 @@ impl Voicing {
             let seed = self.seq.seed.into();
             let tempo = shared.1.clone();
             parts.push(Part {
-                effects: Effects::new(&chain.unwrap_or_default(), seed, tempo, rate.0, board.clone()),
+                effects: Effects::new(&chain.unwrap_or_default(), seed, tempo, rate, board.clone()),
                 player: own.player(&track, rate, shared.clone(), board)?,
                 level: [level[0] * sides[0], level[1] * sides[1]],
                 wait: 0,

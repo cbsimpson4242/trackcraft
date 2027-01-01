@@ -1008,7 +1008,8 @@ impl Live {
     fn new(plan: Plan, t: &session::Track, hosted: bool) -> Result<Self> {
         let (seq, rate) = (t.sequence()?, plan.rate());
         let source = match seq.sample.filter(|_| !hosted) {
-            Some(x) => t.media.samples(seq.frames_at(rate), x.len)?,
+            // A file, which counts as files do.
+            Some(x) => t.media.samples(seq.frames(), x.len)?,
             None => vec![],
         };
         let program = match hosted {
@@ -1322,7 +1323,7 @@ impl Live {
         let at = at + self.epoch;
         let joins = match next {
             Next::Joins(c, r, first) => {
-                let pass = Throws::time(first).key();
+                let pass = Throws::heard(first, self.player.rate).key();
                 let (start, r) = r;
                 let r = (start + self.epoch as i64, r);
                 Some(Source::round(c, r, self.dice(pass)))
@@ -1428,7 +1429,7 @@ impl Live {
         (first, lap): (u64, Option<Lap>),
     ) {
         let at = at + self.epoch;
-        let pass = Throws::time(first).key();
+        let pass = Throws::heard(first, self.player.rate).key();
         for (i, (began, r)) in rounds.enumerate() {
             let start = (began + self.epoch as i64) as u64;
             let source = Source::round(c, (start as i64, r), self.dice(pass));
@@ -1488,7 +1489,8 @@ impl Live {
     }
     /// What the ranges of a part go by in the lap that is this far ahead.
     fn passes(&self, own: u32, shift: u64) -> u32 {
-        Throws::of(own).and(Throws::time(shift - self.epoch)).key()
+        let lap = Throws::heard(shift - self.epoch, self.player.rate);
+        Throws::of(own).and(lap).key()
     }
     /// The same, if the notes have any.
     fn dice(&self, pass: u32) -> u32 {

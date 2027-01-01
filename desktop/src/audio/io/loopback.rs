@@ -136,7 +136,7 @@ impl Probe {
             out.label(),
             shape.channels
         );
-        let mut line = takes::Line::through(rig, input.last() + 1, Rate::FILE)?;
+        let mut line = takes::Line::through(rig, input.last() + 1)?;
         ensure!(
             line.rate == shape.rate,
             "Input and output run at different rates"

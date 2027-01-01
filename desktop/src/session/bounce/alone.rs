@@ -146,8 +146,7 @@ impl Session {
                 _ => ahead(point, p),
             };
             for print in &take.printed.prints {
-                let offset = build.frames();
-                attach(&mut build, &take.printed, print)?;
+                let offset = attach(&mut build, print)?;
                 let mut c = self.printed_clip(i, take, print, offset)?;
                 c.curves.retain(|x| raw(&x.param));
                 let first = match take.slot {

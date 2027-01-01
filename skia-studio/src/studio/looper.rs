@@ -291,7 +291,7 @@ impl Studio {
                     });
                 }
             }
-            reels.push(line.record(&keep, &lanes)?);
+            reels.push(line.record(&keep, &lanes, self.now.session.chosen)?);
         }
         let mut outside = 0;
         for (&(i, ..), input) in slots.iter().zip(&inputs) {

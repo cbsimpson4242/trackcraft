@@ -55,7 +55,7 @@ pub(super) fn crowd() -> Result<Session> {
     new.set(4, 0.4)?;
     // It says how late it is when it is opened with that setting.
     let new = new.refresh()?.refresh()?;
-    assert_eq!(new.latency(), 400);
+    assert_eq!(new.latency(Rate::FILE), 400);
     *s.plugin_mut(late).context("gone")? = new;
     let bus = s.routing.add("Group")?;
     s.tracks[3].lane.routing.output = Output::Bus(bus);

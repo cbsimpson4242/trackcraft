@@ -223,6 +223,11 @@ impl Graph {
     }
 }
 impl performance::Board {
+    /// A message at its frame of the project.
+    pub(super) fn told_pulse(&self, mut pulse: Pulse) -> Pulse {
+        pulse.frame = self.gauge().early(pulse.frame);
+        pulse
+    }
     /// Pass on what the tracks have sent in the last block.
     pub(super) fn collect(&self, graph: &mut Graph) {
         let mut all = None;
@@ -230,7 +235,7 @@ impl performance::Board {
             let all = all.get_or_insert_with(|| self.midi.lock());
             if let Ok(all) = all {
                 if all.len() < MOST * 4 {
-                    all.push_back(pulse);
+                    all.push_back(self.told_pulse(pulse));
                 }
             }
         });

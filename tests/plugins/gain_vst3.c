@@ -40,7 +40,7 @@ static void need(int ok) { if (!ok) abort(); }
 /* One object type serves both classes; `edit` tells them apart. */
 struct object {
     const ComponentV *component; const ProcessorV *processor; const ControllerV *controller; const ConnectionV *connection; const FeelV *feeling; const MapV *map;
-    int refs, edit, ready, active, greeted, listening; void *host, *peer, *handler; double gain, own, held[128];
+    int refs, edit, ready, active, greeted, listening; void *host, *peer, *handler; double gain, own, rate, held[128];
     struct { double volume, pan, tuning, brightness, pressure; } feel[128]; int channel[128];
 };
 #define FROM(field, p) ((struct object *)((char *)(p) - offsetof(struct object, field)))
@@ -120,7 +120,7 @@ static int32_t p_arrange(void *p, uint64_t *in, int32_t ins, uint64_t *out, int3
 static int32_t p_arrangement(void *p, int32_t dir, int32_t i, uint64_t *o) { (void)p; *o = i || (INPUTS < 2 && !dir) ? 1u << 19 : 3; return 0; }
 static int32_t p_can(void *p, int32_t size) { (void)p; return size; }
 static uint32_t p_latency(void *p) { (void)p; return 17; }
-static int32_t p_setup(void *p, Setup *s) { need(!FROM(processor, p)->active); return s->sampleRate != 48000 || s->maxSamplesPerBlock != 256; }
+static int32_t p_setup(void *p, Setup *s) { need(!FROM(processor, p)->active); FROM(processor, p)->rate = s->sampleRate; return !runs_at(s->sampleRate) || s->maxSamplesPerBlock != 256; }
 static int32_t p_processing(void *p, uint8_t on) { (void)on; need(FROM(processor, p)->active); return 3; }
 #ifdef SYNTH
 static void rest(struct object *o, int i) { o->feel[i].volume = 1; o->feel[i].pan = o->feel[i].brightness = .5; o->feel[i].tuning = o->feel[i].pressure = 0; }
@@ -131,7 +131,7 @@ static int32_t p_process(void *p, Data *d) {
     static double moved[16][3][256];
     if (FEEL == 2) for (int c = 0; c < 16; c++) for (int k = 0; k < 3; k++) for (int i = 0; i < 256; i++) moved[c][k][i] = -1;
 #endif
-    need(o->active && d->numInputs == INPUTS && d->numOutputs == 1 && d->processContext->tempo > 0 && d->processContext->sampleRate == 48000);
+    need(o->active && d->numInputs == INPUTS && d->numOutputs == 1 && d->processContext->tempo > 0 && d->processContext->sampleRate == o->rate);
     puts("console output must not reach the protocol");
     double gains[256];
     need(d->numSamples > 0 && d->numSamples <= 256);

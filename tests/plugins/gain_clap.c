@@ -174,7 +174,7 @@ static bool init(const clap_plugin_t *p) {
 static void destroy(const clap_plugin_t *p) { need(!self(p)->active); free(self(p)); }
 static bool activate(const clap_plugin_t *p, double rate, uint32_t lo, uint32_t hi) {
     need(!self(p)->active && lo == 1);
-    return self(p)->active = rate == 48000 && hi == 256;
+    return self(p)->active = runs_at(rate) && hi == 256;
 }
 static void deactivate(const clap_plugin_t *p) { need(self(p)->active && !self(p)->running); self(p)->active = false; }
 static bool start(const clap_plugin_t *p) { on_audio(p, true); return self(p)->running = self(p)->active; }

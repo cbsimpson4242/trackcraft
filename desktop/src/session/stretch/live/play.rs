@@ -228,6 +228,11 @@ impl Live {
         e.at = place + frames.len() as u64;
         e.used = self.clock;
     }
+    /// What is heard at a place does not go on from what was there before.
+    pub fn cut(&mut self, place: u64) {
+        let here = self.ears.iter_mut().filter(|e| e.at == place);
+        here.for_each(|e| *e = Ear::default());
+    }
     /// The machine that is at a frame of a part, if there is one.
     fn find(&self, what: (usize, usize), t: u64) -> Option<usize> {
         let near = |s: &Seat| t == s.next || t >= s.at && t <= s.at + s.out.len() as u64 + FAR;
@@ -386,8 +391,8 @@ impl Live {
         Ok(())
     }
     /// Have a machine at frame `at` of the place of `f`, for whoever goes on from
-    /// about there.
-    pub fn prepare(&mut self, f: &Arc<Fresh>, at: u64) -> Result<()> {
+    /// about there, and one for a part that begins within `beyond` frames.
+    pub fn prepare(&mut self, f: &Arc<Fresh>, at: u64, beyond: u64) -> Result<()> {
         if f.ready(at) > 0 {
             return Ok(());
         }
@@ -396,7 +401,7 @@ impl Live {
             return Ok(());
         };
         self.clock += 1;
-        let (part, from, _) = f.spot(at);
+        let (part, from, to) = f.spot(at);
         let (t, what) = (at - from, (o, part));
         let i = match self.find(what, t) {
             Some(i) => i,
@@ -411,7 +416,10 @@ impl Live {
             _ => t,
         };
         self.work(i, until.max(t + CALL as u64), u64::MAX)?;
-        Ok(())
+        match to < at + beyond && to < f.at[f.at.len() - 1] {
+            true => self.prepare(f, to, 0),
+            false => Ok(()),
+        }
     }
     /// Frame `at` of the place of `f` is heard in so many frames.
     pub fn expect(&mut self, f: &Arc<Fresh>, at: u64, far: u64) -> Result<()> {
