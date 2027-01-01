@@ -65,6 +65,9 @@ pub(super) enum Order {
     Ways(Vec<Way>, Tape),
     /// Tell when all orders before this one are carried out.
     Settle(mpsc::Sender<()>),
+    /// Tell when all is sent that is due so many frames after the last block.
+    #[cfg(test)]
+    Reach(f64, mpsc::Sender<()>),
 }
 
 /// Where in the song a frame of a performance is.
@@ -218,6 +221,9 @@ pub(super) struct Sender {
     /// What was sent, when it was due and when it went.
     #[cfg(test)]
     pub log: Option<Arc<Mutex<Vec<Sent>>>>,
+    /// Who waits for which frame.
+    #[cfg(test)]
+    reach: Option<(f64, mpsc::Sender<()>)>,
 }
 #[cfg(test)]
 #[derive(Clone, Debug)]
@@ -245,6 +251,8 @@ impl Sender {
             tempo: 2.,
             #[cfg(test)]
             log: None,
+            #[cfg(test)]
+            reach: None,
         }
     }
     /// Write to one port. One that is gone does not hold up the others.
@@ -288,6 +296,12 @@ impl Sender {
             Order::Settle(done) => {
                 let _ = done.send(());
             }
+            #[cfg(test)]
+            Order::Reach(more, done) => match self.now.as_ref().and_then(|r| r.clock.read()) {
+                Some((frame, _)) => self.reach = Some((frame + more, done)),
+                // Nothing is under way.
+                None => drop(done.send(())),
+            },
         }
         Ok(())
     }
@@ -415,6 +429,22 @@ impl Sender {
             self.put(k, at, now, &bytes)?;
         }
     }
+    /// Tell who waits for a frame that it is behind us, at every port.
+    #[cfg(test)]
+    fn reached(&mut self, now: Instant) {
+        let glide = self.now.as_ref().and_then(|r| r.glide.as_ref());
+        let past = |frame: f64| {
+            let gone = |g: &Rail| {
+                let due = |l: &Line| l.way.later(g.when(frame)) <= now;
+                !g.alive(now) || self.lines.iter().all(due)
+            };
+            // No playback any more, or one that is not heard yet.
+            glide.map_or(self.now.is_none(), gone)
+        };
+        if self.reach.as_ref().is_some_and(|(frame, _)| past(*frame)) {
+            let _ = self.reach.take().unwrap().1.send(());
+        }
+    }
     /// Change over to the playback that follows, once it is heard.
     fn turn(&mut self, now: Instant) {
         let Some(next) = &mut self.next else { return };
@@ -473,7 +503,10 @@ impl Sender {
 /// Wake the sender up whenever something is due, or an order comes.
 pub(super) fn send(mut sender: Sender, orders: &mpsc::Receiver<Order>) -> Result<()> {
     loop {
-        let wait = sender.step(Instant::now())?;
+        let now = Instant::now();
+        let wait = sender.step(now)?;
+        #[cfg(test)]
+        sender.reached(now);
         let order = match wait {
             None => orders
                 .recv()

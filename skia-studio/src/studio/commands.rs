@@ -1035,11 +1035,11 @@ fn bounces(r: &mut Rows) {
         .when(Studio::bounce_refusal);
     r.add("bounce.files", &["Ctrl+Alt+Shift+F"], "Bounce selection to files", "Write the selection to audio files in the format of the Export page. The project stays as it is", Call(|a| a.bounce_go(bounce::Way::Files)))
         .when(Studio::bounce_refusal);
-    r.add("bounce.join", &["Ctrl+Alt+Shift+J"], "Consolidate selected clips", "Join the selected clips, or the marked time, into one clip on every track. Notes stay notes", Call(Studio::consolidate))
+    r.add("bounce.join", &["Ctrl+Alt+Shift+J"], "Consolidate selected clips", "Join the selected clips, or the marked time, into one clip on every track. Only notes alone stay notes", Call(Studio::consolidate))
         .when(Studio::bounce_refusal);
     r.add("bounce.cancel", &[], "Cancel bounce", "Stop the bounce that is running. Nothing changes", Call(Studio::bounce_cancel))
         .when(|a| (a.bounce.is_none() && !a.master_ending()).then_some("No bounce is running"));
-    r.add("stems.split", &[], "Split into stems", "Take clips of audio, or marked time, apart into tracks for drums, bass, voice and the rest", Call(Studio::split_go))
+    r.add("stems.split", &[], "Split into stems", "Take clips, or marked time, apart into tracks for drums, bass, voice and the rest", Call(Studio::split_go))
         .when(Studio::stems_refusal);
     r.add("stems.cancel", &[], "Cancel splitting", "Stop the split that is under way, and those that wait for it. Nothing changes", Call(Studio::split_cancel))
         .when(|a| (!a.splitting()).then_some("Nothing is being split"));
@@ -1828,8 +1828,8 @@ const KNOBS: [Setting; 28] = [
     ("launcher.set.after-beats", Some("launcher.set.after-beats.lower"), Knob::Beats, "Beats before next action", "Beats until the next action, on top of the bars"),
     ("launcher.set.chance", Some("launcher.set.chance.lower"), Knob::Chance, "Chance of next action", "How often the next action happens. Otherwise the second one does"),
     ("launcher.set.else", Some("launcher.set.else.lower"), Knob::Second, "Second next action", "What happens when the next action does not"),
-    ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene follow action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
-    ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene follow action", "How many bars this scene plays before what follows"),
+    ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene next action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
+    ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene next action", "How many bars this scene plays before what follows"),
     ("launcher.set.seed", Some("launcher.set.seed.lower"), Knob::Seed, "Order of random actions", "Another number draws another order. The same one always draws the same"),
     ("launcher.set.ending", Some("launcher.set.ending.lower"), Knob::Ending, "After an automation clip", "What an automation clip leaves behind: its settings on their lanes, at the last value, or as they were before"),
     ("launcher.set.default", Some("launcher.set.default.lower"), Knob::Global, "Default launch point", "Where launches wait for, unless a clip says otherwise"),

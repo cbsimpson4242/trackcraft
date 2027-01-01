@@ -519,6 +519,7 @@ impl Clip {
         self.offset = to(self.offset);
         (self.fade_in, self.fade_out) = (pair(self.fade_in), pair(self.fade_out));
         self.brace = pair(self.brace);
+        self.tail = self.tail.map(to);
         self.level.envelope.iter_mut().for_each(|p| p.0 = to(p.0));
         self.level.envelope.dedup_by_key(|p| p.0);
         for c in &mut self.curves {

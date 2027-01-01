@@ -8,6 +8,11 @@ use crate::session::{
 };
 use std::{fs, time::Duration};
 
+#[path = "length_tests.rs"]
+mod length_tests;
+#[path = "first_tests.rs"]
+mod first_tests;
+
 fn tone() -> Result<Track> {
     let mut t = create("Lead".into(), |w| {
         for i in 0..96_000 {
@@ -271,26 +276,20 @@ fn files_are_written_in_every_format_and_the_project_is_left_alone() -> Result<(
     Ok(())
 }
 #[test]
-fn an_edit_that_needs_audio_offers_to_bounce_first_and_goes_on() -> Result<()> {
+fn an_edit_that_needs_audio_bounces_first_and_goes_on() -> Result<()> {
     let mut a = Rig::new()?;
     let before = a.bytes()?;
     a.now.track = 1;
     assert!(a.now.session.written(1).is_err());
     a.wave_normalize(false)?;
-    assert!(a.desk.ask.is_some() && a.bounce.is_none());
-    // No is an answer.
-    a.ask_step(commands::Step::Last)?;
-    a.ask_step(commands::Step::Accept)?;
-    a.wait()?;
-    assert!(a.desk.ask.is_none() && a.bytes()? == before);
-    a.wave_normalize(false)?;
-    a.ask_step(commands::Step::Accept)?;
+    // Nobody is asked: it is a part of the edit, and goes with it.
+    assert!(a.desk.ask.is_none() && a.bounce.is_some());
     a.wait()?;
     let t = &a.now.session.tracks[1];
     assert!(t.takes_notes() && t.sound_at(a.now.clip), "{}", a.status);
     assert!(t.lane.clips[a.now.clip].level.gain != 1., "{}", a.status);
     assert!(a.status.contains("Clip gain set"), "{}", a.status);
-    a.action(Undo)?;
+    assert_eq!(a.undo.len(), 1);
     a.action(Undo)?;
     assert!(a.bytes()? == before);
     // Into a slot of a track with audio, a clip goes with its notes.
@@ -524,16 +523,14 @@ fn an_edit_that_wants_audio_bounces_one_clip_first() -> Result<()> {
     a.now.clip = 1;
     a.pick_clips(vec![(1, 1)]);
     a.wave_normalize(false)?;
-    assert!(a.desk.ask.is_some(), "{}", a.status);
-    a.desk.ask = None;
-    a.bounce_answer(0)?;
     a.wait()?;
     let t = &a.now.session.tracks[1];
     let kinds: Vec<_> = t.lane.clips.iter().map(|c| c.audio).collect();
     assert_eq!(kinds, [false, true], "{}", a.status);
     assert!(t.lane.clips[1].level.gain != 1., "{}", a.status);
-    // Now that it is audio nobody asks again.
+    assert_eq!(a.undo.len(), 1);
+    // Now that it is audio nothing is bounced again.
     a.wave_normalize(false)?;
-    assert!(a.desk.ask.is_none());
+    assert!(a.bounce.is_none());
     a.wait()
 }

@@ -17,6 +17,7 @@ impl Clip {
         };
         (self.fade_in, self.fade_out) = (pair(self.fade_in), pair(self.fade_out));
         self.brace = pair(self.brace);
+        self.tail = self.tail.map(place);
         if let Some(t) = &mut self.turn {
             let from = t.from;
             (t.from, t.to) = (place(t.from), place(t.to));
@@ -71,6 +72,8 @@ impl Clip {
         (self.fade_in, self.fade_out) = (pair(self.fade_out), pair(self.fade_in));
         self.level.shape = (self.level.shape.1, self.level.shape.0);
         self.brace = pair(self.brace);
+        // What rang on comes first now.
+        self.tail = None;
         let line = &mut self.level.envelope;
         line.iter_mut().for_each(|p| p.0 = other(p.0));
         line.reverse();

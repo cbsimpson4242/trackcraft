@@ -249,11 +249,18 @@ fn a_late_block_is_skipped_and_the_plugin_kept() -> Result<()> {
         assert!(Instant::now() < end);
     }
     i.hurry(1000);
-    thread::sleep(Duration::from_millis(400));
-    let before = i.misses.load(std::sync::atomic::Ordering::Relaxed);
+    // It has done the late one at some time, and is asked again from then on.
+    let misses = || i.misses.load(std::sync::atomic::Ordering::Relaxed);
+    let end = Instant::now() + LONG;
+    let mut before = u64::MAX;
+    while before != misses() {
+        assert!(Instant::now() < end);
+        before = misses();
+        hear(&mut out, 1);
+    }
     hear(&mut out, 40);
     assert_eq!(i.status(), Status::Running);
-    assert!(i.misses.load(std::sync::atomic::Ordering::Relaxed) <= before + 1);
+    assert_eq!(misses(), before);
     assert!(i.load() > 0.);
     Ok(())
 }

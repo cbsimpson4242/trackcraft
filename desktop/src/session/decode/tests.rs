@@ -250,21 +250,21 @@ fn loops_tell_their_tempo() -> Result<()> {
     let (bytes, _) = ints(16, 48_000);
     let data = bytes.concat();
     let form = chunk(b"fmt ", &fmt(1, 1, 48_000, 2, 16), false);
-    let mut acid = vec![];
-    acid.extend(2u32.to_le_bytes());
-    acid.extend(57u16.to_le_bytes());
-    acid.extend([0; 6]);
-    acid.extend(2u32.to_le_bytes());
-    acid.extend(4u16.to_le_bytes());
-    acid.extend(3u16.to_le_bytes());
-    acid.extend(120f32.to_le_bytes());
+    let mut loops = vec![];
+    loops.extend(2u32.to_le_bytes());
+    loops.extend(57u16.to_le_bytes());
+    loops.extend([0; 6]);
+    loops.extend(2u32.to_le_bytes());
+    loops.extend(4u16.to_le_bytes());
+    loops.extend(3u16.to_le_bytes());
+    loops.extend(120f32.to_le_bytes());
     let mut smpl = vec![0; 60];
     smpl[12] = 64;
     smpl[28] = 1;
     smpl[44..48].copy_from_slice(&100u32.to_le_bytes());
     smpl[48..52].copy_from_slice(&4_099u32.to_le_bytes());
     let audio = chunk(b"data", &data, false);
-    let extra = [chunk(b"acid", &acid, false), chunk(b"smpl", &smpl, false)];
+    let extra = [chunk(b"acid", &loops, false), chunk(b"smpl", &smpl, false)];
     let (info, _) = load(riff(&[&[form.clone(), audio.clone()], &extra[..]].concat()))?;
     let h = info.hint;
     assert_eq!((h.beats, h.bpm, h.meter), (Some(2.), Some(120.), Some(3)));
@@ -274,10 +274,10 @@ fn loops_tell_their_tempo() -> Result<()> {
     );
     assert_eq!(h.length(48_000, 48_000), Some(2.));
     // One that is not a loop has no length, and wild values are ignored.
-    acid[0] = 1;
-    acid[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
+    loops[0] = 1;
+    loops[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
     smpl[48..52].fill(0xFF);
-    let extra = [chunk(b"acid", &acid, false), chunk(b"smpl", &smpl, false)];
+    let extra = [chunk(b"acid", &loops, false), chunk(b"smpl", &smpl, false)];
     let (info, _) = load(riff(&[&extra[..], &[form, audio]].concat()))?;
     assert_eq!(
         (info.hint.length(48_000, 48_000), info.hint.bpm),

@@ -29,6 +29,7 @@ fn tap(spot: Spot, point: Point, cuts: Vec<Cut>) -> Tap {
         point,
         returns: false,
         alone: false,
+        trim: None,
         cuts,
     }
 }
@@ -634,10 +635,10 @@ fn a_bounce_that_is_cancelled_leaves_no_file() -> Result<()> {
     let stop = progress.clone();
     let path = dir.path().to_owned();
     let watcher = thread::spawn(move || {
-        while fs::read_dir(&path).unwrap().count() == 0 {
-            thread::sleep(Duration::from_millis(1));
-        }
-        thread::sleep(Duration::from_millis(30));
+        // There is a file, and there is sound in it.
+        let long = |f: fs::DirEntry| f.metadata().map_or(0, |m| m.len());
+        let begun = || fs::read_dir(&path).unwrap().flatten().any(|f| long(f) > 4_096);
+        crate::audio::tests::wait("no file", begun);
         stop.cancel();
         std::time::Instant::now()
     });

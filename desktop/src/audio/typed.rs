@@ -603,4 +603,4 @@ fn channel(graph: &Graph, i: usize, part: &Range<usize>, out: &mut [f32]) -> Res
 mod joint_tests;
 #[cfg(test)]
 #[path = "typed/tests.rs"]
-mod tests;
+pub(super) mod tests;
