@@ -111,8 +111,9 @@ fn brought_up_to_date_they_sound_the_same() -> Result<()> {
 /// Nothing of it goes by the number of frames in a second.
 #[test]
 fn brought_up_to_date_they_sound_the_same_at_other_rates() -> Result<()> {
-    for hz in [44_100, 96_000] {
-        let rate = session::Rate::new(hz).context("no such rate")?;
+    let all = session::Rate::ALL.into_iter().filter(|r| [44_100, 96_000].contains(&r.hz()));
+    for rate in all {
+        let hz = rate.hz();
         for old in &ALL {
             let (mut before, mut after, _) = renewed(old.0)?;
             before.run_at(rate);
