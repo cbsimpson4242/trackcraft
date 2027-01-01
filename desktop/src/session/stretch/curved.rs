@@ -133,7 +133,7 @@ impl Curved {
         })
     }
     /// Give the setting the nearest value that it can have.
-    fn put(self, style: &mut Style, v: f32) {
+    pub fn put(self, style: &mut Style, v: f32) {
         let x = self.plain(v);
         let i = x as usize;
         let whole = x.round();

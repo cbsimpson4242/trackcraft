@@ -106,6 +106,110 @@ fn clips_still_being_written_play_what_is_exported_on_any_number_of_threads() ->
     Ok(())
 }
 
+/// The same with settings of the modes that move while the clips play.
+#[test]
+fn moving_settings_play_what_is_written_too() -> Result<()> {
+    use crate::{
+        audio::automation::{Point as Dot, Shape},
+        session::stretch::Curved,
+    };
+    let _hold = Hold::new();
+    let haste = Haste::default();
+    for mode in Mode::ALL {
+        if mode == Mode::Mix || cfg!(debug_assertions) && mode != Mode::Hits {
+            continue;
+        }
+        let mut s = song(1, mode, 96_000)?;
+        for (i, what) in Curved::of(mode).iter().enumerate() {
+            let high = (i % 2) as f32;
+            let line = vec![
+                Dot::new(0, 0.2 + high * 0.6, Shape::Linear),
+                Dot::new(40_000, 0.8 - high * 0.6, Shape::Hold),
+                Dot::new(70_000, 0.5, Shape::Linear),
+            ];
+            s.elastic(0, 0, Edit::Curve(*what, line))?;
+        }
+        let [now, later] = at_tempos(&s, curve)?;
+        let want = play(&now, 1, None)?;
+        for threads in [1, 3] {
+            let got = play(&later, threads, Some(&haste))?;
+            assert!(later.tracks[0].media.pending(), "{mode:?}");
+            assert!(got == want, "{mode:?} on {threads} threads");
+        }
+        assert!(want.iter().any(|x| x.abs() > 0.05), "{mode:?} is silent");
+    }
+    Ok(())
+}
+
+/// A sampler with a zone for each mode and a drum machine whose pads have one
+/// each, in a song whose tempo jumps and glides. Every key is another one.
+#[test]
+fn zones_and_pads_follow_the_tempo_of_a_song_on_any_number_of_threads() -> Result<()> {
+    use crate::{
+        audio::instruments::{Kind, Pad, Patch, Way, Zone},
+        session::{
+            sequence::{instrument_track, Sequence},
+            stretch::Style,
+            Note,
+        },
+    };
+    let sound = track(3, 24_000)?;
+    let sound = sound.media.samples(0, 24_000)?;
+    let style = |k: usize| Style {
+        mode: Mode::VOICES[k],
+        ..Style::fresh()
+    };
+    let note = |i: u32, key| Note {
+        tick: i * 90,
+        key,
+        len: 80,
+        velocity: 90,
+        expression: Default::default(),
+        ops: Default::default(),
+    };
+    let count = Mode::VOICES.len();
+    let made = |patch: Patch, low: u8| -> Result<session::Track> {
+        let mut seq = Sequence::new(120, 2);
+        seq.notes = (0..count).map(|i| note(i as u32, low + i as u8)).collect();
+        seq.play_with(patch);
+        instrument_track("Keys".into(), seq, 0, vec![session::bank::keep(&sound)?])
+    };
+    let mut zones = Patch::new(Kind::Sampler).with(&[("motion.tempo", 1.)]);
+    let mut pads = Patch::new(Kind::Drums);
+    for k in 0..count {
+        let key = 60 + k as u8;
+        zones.zones.push(Zone {
+            way: Way::Stretched,
+            stretch: Some(style(k)),
+            low: key,
+            high: key,
+            beats: 1.,
+            ..Zone::new("x".into(), 0, 24_000, 62)
+        });
+        *pads.pad_mut(k) = Pad {
+            sample: Some(0),
+            stretch: Some(style(k)),
+            beats: 1.,
+            ..Pad::default()
+        };
+    }
+    let base = pads.base();
+    let mut s = Session {
+        master: 0.5,
+        tracks: vec![made(zones, 60)?, made(pads, base)?],
+        ..Session::default()
+    };
+    let steady = play(&s, 1, None)?;
+    curve(&mut s)?;
+    let want = play(&s, 1, None)?;
+    assert!(want != steady && want.iter().any(|x| x.abs() > 0.02));
+    for threads in [2, 3, 4, 8] {
+        assert!(play(&s, threads, None)? == want, "{threads} threads");
+    }
+    assert!(tests::render(&s)? == want, "an export is something else");
+    Ok(())
+}
+
 /// A graph that takes over in the middle of a clip has what comes next ready, so
 /// that the first blocks are the sound itself and not what stands in for it.
 #[test]
@@ -278,27 +382,22 @@ fn another_tempo_is_heard_at_once_and_on_the_beat() -> Result<()> {
     Ok(())
 }
 
+/// What 64 clips at once cost while none of their sound is written, which is the
+/// most that there can be to do. The work of all threads together has to fit on
+/// three of four cores, so that one is left for the rest of the program. Mix is
+/// heard as its stand-in until it is written.
 /// `cargo test --release sixty_four_stretched -- --ignored --nocapture`
 #[test]
 #[ignore = "measures speed"]
 fn sixty_four_stretched_clips_play_while_they_are_written() -> Result<()> {
     let _hold = Hold::new();
-    let haste = Haste::default();
     for mode in Mode::ALL {
-        let mut s = song(1, mode, 192_000)?;
-        let first = s.tracks[0].clone();
-        let others = (1..64u64).map(|i| {
-            let mut t = track(i, 192_000)?;
-            t.lane.clips = first.lane.clips.clone();
-            Ok(t)
-        });
-        s.tracks.extend(others.collect::<Result<Vec<_>>>()?);
-        for i in 1..64 {
-            s.tracks[i].lane.clips[0] = session::Clip {
-                offset: 0,
-                len: 192_000,
-                ..Default::default()
-            };
+        let mut s = Session {
+            master: 0.5,
+            ..Session::default()
+        };
+        for i in 0..64 {
+            s.tracks.push(track(i as u64, 192_000)?);
             s.elastic(i, 0, Edit::Mode(mode))?;
             s.elastic(i, 0, Edit::Fit(8.))?;
         }
@@ -313,38 +412,52 @@ fn sixty_four_stretched_clips_play_while_they_are_written() -> Result<()> {
         later.retime(&[tempo], &meters)?;
         later.refit(&Progress::later())?;
         let planned = began.elapsed();
-        let mut g = Graph::new(&later, 0, false)?;
-        g.pool = pool::Pool::offline(4);
-        haste.calm();
-        g.play_live(&haste)?;
-        let built = began.elapsed() - planned;
-        let mut out = [[0.; 2]; BLOCK];
-        let before = strained();
-        let mut slowest = Duration::ZERO;
-        let start = Instant::now();
-        let mut frames = 0;
-        for i in 0.. {
-            let one = Instant::now();
-            let n = g.block(&mut out)?;
-            haste.live(false);
-            if i > 0 {
-                slowest = slowest.max(one.elapsed());
+        // How fast it plays, the slowest block, what was stood in for, and the
+        // work of this thread for each second of sound.
+        let run = |threads: usize| -> Result<(f64, f64, f64, f64)> {
+            let haste = Haste::default();
+            let mut g = Graph::new(&later, 0, false)?;
+            g.pool = pool::Pool::offline(threads);
+            g.play_live(&haste)?;
+            let mut out = [[0.; 2]; BLOCK];
+            let (before, mut slowest, mut frames) = (strained(), Duration::ZERO, 0);
+            let (start, work) = (Instant::now(), pace::worked());
+            loop {
+                let one = Instant::now();
+                let n = g.block(&mut out)?;
+                // As in the program, nobody waits until the queue is full once.
+                if frames >= io::bay::QUEUE {
+                    slowest = slowest.max(one.elapsed());
+                }
+                if frames + n >= io::bay::QUEUE {
+                    haste.live(false);
+                }
+                frames += n;
+                if n < BLOCK {
+                    break;
+                }
             }
-            frames += n;
-            if n < BLOCK {
-                break;
-            }
-        }
-        let took = start.elapsed().as_secs_f64();
-        let times = frames as f64 / RATE as f64 / took;
-        let strained = (strained() - before) as f64 / (frames * 64) as f64 * 100.;
+            let long = frames as f64 / RATE as f64;
+            Ok((
+                long / start.elapsed().as_secs_f64(),
+                slowest.as_secs_f64() * 1e3,
+                (strained() - before) as f64 / (frames * 64) as f64,
+                (pace::worked() - work).as_secs_f64() / long,
+            ))
+        };
+        let (times, slowest, rough, _) = run(4)?;
+        let (.., alone, work) = run(1)?;
         println!(
-            "{mode:?}: {times:.1} times real time, slowest block {:.1} ms of {:.1}, {strained:.2} % stood in for, planned in {:.0} ms, built in {:.0} ms",
-            slowest.as_secs_f64() * 1e3,
+            "{mode:?}: {times:.1} times real time on 4 threads, slowest block {slowest:.1} ms of {:.1}, {:.2} % stood in for, planned in {:.0} ms, work of {work:.2} cores",
             BLOCK as f64 / RATE as f64 * 1e3,
+            rough * 100.,
             planned.as_secs_f64() * 1e3,
-            built.as_secs_f64() * 1e3,
         );
+        assert_eq!(rough, alone, "{mode:?} depends on the threads");
+        assert_eq!(rough, 0., "{mode:?} was not itself");
+        if !cfg!(debug_assertions) {
+            assert!(work < 3., "{mode:?} takes {work:.2} cores");
+        }
     }
     Ok(())
 }

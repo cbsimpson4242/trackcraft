@@ -24,6 +24,8 @@ use crate::{
 use std::sync::Arc;
 #[path = "sampler.rs"]
 pub mod sampler;
+#[path = "stretched.rs"]
+pub mod stretched;
 #[path = "variants.rs"]
 pub mod variants;
 #[path = "waves.rs"]
@@ -147,6 +149,9 @@ pub enum Page {
     Pads,
     /// Strips of a bank of pads.
     Mixer,
+    /// Zones, and pads, that are stretched as clips are.
+    ZoneStretch,
+    PadStretch,
     Settings(usize),
     /// The table that an oscillator reads.
     Waves,
@@ -161,8 +166,9 @@ impl Page {
                 Self::Wave,
                 Self::Setup,
                 Self::Slices,
+                Self::ZoneStretch,
             ],
-            Kind::Drums => &[Self::Pads, Self::Mixer],
+            Kind::Drums => &[Self::Pads, Self::Mixer, Self::PadStretch],
             _ => &[],
         };
         let rest = (0..sections(kind).len()).map(Self::Settings);
@@ -184,6 +190,7 @@ impl Page {
             Self::Slices => "Slices",
             Self::Pads => "Pads",
             Self::Mixer => "Pad mixer",
+            Self::ZoneStretch | Self::PadStretch => "Stretch",
             Self::Settings(i) => sections(kind).get(i).map_or("-", |s| s.0),
             Self::Waves => "Wavetables",
             Self::Presets => "Presets",
@@ -600,6 +607,7 @@ impl Studio {
                 out.push(tool("Level", "Clear pad", "", false));
                 out.extend(self.variants_tools(&s));
             }
+            Page::ZoneStretch | Page::PadStretch => out.extend(self.stretched_tools(&s)),
             Page::Zones => {
                 out.push(tool("Instrument", "Add sample", load, loading));
                 out.push(tool("Instrument", "Add folder", load, loading));
@@ -972,8 +980,15 @@ impl Studio {
     fn inst_listen(&mut self) {
         let Some(s) = self.inst() else { return };
         let (key, velocity) = match s.page {
-            Page::Pads | Page::Mixer => ((s.patch.base() as usize + s.pad).min(127) as u8, 100),
-            Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices => {
+            Page::Pads | Page::Mixer | Page::PadStretch => {
+                ((s.patch.base() as usize + s.pad).min(127) as u8, 100)
+            }
+            Page::Zones
+            | Page::Map
+            | Page::Wave
+            | Page::Setup
+            | Page::Slices
+            | Page::ZoneStretch => {
                 match s.patch.zones.get(s.zone) {
                     Some(z) => (z.root.clamp(z.low, z.high), z.loud.min(100).max(z.soft)),
                     None => return,
@@ -1038,6 +1053,7 @@ impl Studio {
                 };
                 self.inst_param(i, k, d, fine)
             }
+            Page::ZoneStretch | Page::PadStretch => self.stretched_page(i, d, fine),
             Page::Waves => self.waves_page(i - 2, d, fine),
             Page::Pads => self.inst_pads(i, d, fine, pad),
             Page::Zones => self.inst_zones(i, d, fine, zone),
@@ -1255,15 +1271,22 @@ impl Studio {
     /// Select a pad or zone and hear it.
     fn inst_pick(&mut self, i: usize) {
         match self.inst().map(|s| s.page) {
-            Some(Page::Pads | Page::Mixer) => self.midi.inst.pad = i.min(PADS - 1),
-            Some(Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices) => {
-                self.midi.inst.zone = i
+            Some(Page::Pads | Page::Mixer | Page::PadStretch) => {
+                self.midi.inst.pad = i.min(PADS - 1)
             }
+            Some(
+                Page::Zones
+                | Page::Map
+                | Page::Wave
+                | Page::Setup
+                | Page::Slices
+                | Page::ZoneStretch,
+            ) => self.midi.inst.zone = i,
             _ => return,
         }
         if let Some(s) = self.inst() {
             self.status = match s.page {
-                Page::Pads | Page::Mixer => {
+                Page::Pads | Page::Mixer | Page::PadStretch => {
                     let key = show_key((s.patch.base() as usize + s.pad).min(127) as u8);
                     let name = s.patch.pad_name(s.pad).unwrap_or("Empty".into());
                     format!("Pad {}   •   {key}   •   {name}", s.pad + 1)
@@ -1487,21 +1510,36 @@ impl Studio {
                 };
                 match (self.joins(page, over), page) {
                     (Some(to), _) => Target::Join(to),
-                    (None, Page::Pads | Page::Mixer) => Target::Pad(over),
+                    (None, Page::Pads | Page::Mixer | Page::PadStretch) => Target::Pad(over),
                     (
                         None,
-                        Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices,
+                        Page::Zones
+                        | Page::Map
+                        | Page::Wave
+                        | Page::Setup
+                        | Page::Slices
+                        | Page::ZoneStretch,
                     ) => Target::Zones,
                     _ => return Ok(false),
                 }
             }
-            (None, Some((Page::Pads | Page::Mixer, pad))) if !several => Target::Pad(pad),
+            (None, Some((Page::Pads | Page::Mixer | Page::PadStretch, pad))) if !several => {
+                Target::Pad(pad)
+            }
             (None, Some(_)) if several && self.inst_kind() == Some(Kind::Sampler) => Target::Sound,
             // Anywhere else it makes a track of its own.
             _ if several => Target::Track,
             (
                 None,
-                Some((Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices, _)),
+                Some((
+                    Page::Zones
+                    | Page::Map
+                    | Page::Wave
+                    | Page::Setup
+                    | Page::Slices
+                    | Page::ZoneStretch,
+                    _,
+                )),
             ) => Target::Zones,
             _ => return Ok(false),
         };

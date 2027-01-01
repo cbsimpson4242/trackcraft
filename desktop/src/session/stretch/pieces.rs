@@ -24,13 +24,13 @@ pub(super) fn shares(w: f32, like: f32) -> (f32, f32) {
 }
 
 /// The source of one part, for comparing what two places of it sound like.
-pub(super) struct Tape<'a> {
-    feed: &'a mut Feed,
+pub(super) struct Tape<'a, 'b> {
+    feed: &'a mut Feed<'b>,
     slides: &'a mut [Slide; 2],
     zero: i64,
 }
-impl<'a> Tape<'a> {
-    pub fn new(feed: &'a mut Feed, slides: &'a mut [Slide; 2], zero: i64) -> Self {
+impl<'a, 'b> Tape<'a, 'b> {
+    pub fn new(feed: &'a mut Feed<'b>, slides: &'a mut [Slide; 2], zero: i64) -> Self {
         Self { feed, slides, zero }
     }
     /// Have the frames of the part from `a` to `b` at hand, once for what ends

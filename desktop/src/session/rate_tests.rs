@@ -29,7 +29,7 @@ const KNOWN: [(&str, usize, &str); 7] = [
 const SOUNDS: [&str; 3] = ["desktop/src/audio", "desktop/src/session/stretch", "desktop/src/session/notefx"];
 /// The code there that names the rate of files all the same, how often, and why
 /// that is right. Whoever adds a line says why its frames are not the engine's.
-const READS: [(&str, usize, &str); 42] = [
+const READS: [(&str, usize, &str); 44] = [
     ("desktop/src/audio.rs", 1, "until the queue is told"),
     ("desktop/src/audio/audition.rs", 2, "keys played live belong to the device, their note effects count ticks"),
     ("desktop/src/audio/bounce.rs", 1, "a limit of the song, which counts as files do"),
@@ -42,6 +42,7 @@ const READS: [(&str, usize, &str); 42] = [
     ("desktop/src/audio/instruments/parts/draw.rs", 7, "pictures"),
     ("desktop/src/audio/instruments/pictures.rs", 10, "pictures"),
     ("desktop/src/audio/instruments/sampler.rs", 1, "samples keep their own rate"),
+    ("desktop/src/audio/instruments/stretched.rs", 1, "samples keep their own rate"),
     ("desktop/src/audio/io/bay.rs", 2, "what a project says of hardware"),
     ("desktop/src/audio/io/calibrate.rs", 3, "its own signals, without the engine"),
     ("desktop/src/audio/io/loopback.rs", 2, "what a project says of hardware"),
@@ -72,6 +73,7 @@ const READS: [(&str, usize, &str); 42] = [
     ("desktop/src/session/notefx/rows.rs", 2, "the name or number of a setting"),
     ("desktop/src/session/notefx/strokes.rs", 5, "the name or number of a setting"),
     ("desktop/src/session/notefx/written.rs", 2, "notes that are written into a project"),
+    ("desktop/src/session/stretch/voice.rs", 3, "samples are stretched at their own rate, as clips are"),
 ];
 
 /// The code alone: comments go, and texts and letters are empty.

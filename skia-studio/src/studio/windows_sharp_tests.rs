@@ -5,6 +5,10 @@
 use super::*;
 use crate::{
     paint::audit,
+    session::{
+        elastic::Edit,
+        stretch::{Mode, Style},
+    },
     studio::{
         display_page::tests::known,
         sharp_tests::{colours, dimmed, quiet, soft, Picture},
@@ -110,7 +114,7 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 50] = [
+pub const SHOWN: [(&str, Way); 53] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -157,6 +161,30 @@ pub const SHOWN: [(&str, Way); 50] = [
         ensure!(a.stretch_shown(), "No stretch page: {}", a.status);
         Ok(())
     }),
+    ("a curve of a stretch setting", |a| {
+        a.now.track = 0;
+        a.now.clip = 0;
+        let fit = [Edit::Mode(Mode::Hits), Edit::Length(36_000)];
+        for edit in fit {
+            a.now.session.elastic(0, 0, edit)?;
+        }
+        run(a, "go.notes")?;
+        a.arrange.focus = false;
+        run(a, "audio.events")?;
+        seen(a);
+        run(a, "stretch.page")?;
+        // Past the modes to the first of their settings.
+        for _ in 0..30 {
+            if run(a, "stretch.curve").is_ok() {
+                ensure!(a.events_shown(), "No curve: {}", a.status);
+                return Ok(());
+            }
+            run(a, "stretch.down")?;
+        }
+        anyhow::bail!("No setting to mark: {}", a.status)
+    }),
+    ("a zone that is stretched", |a| stretched(a, true)),
+    ("a pad that is stretched", |a| stretched(a, false)),
     ("event curves", carrying),
     ("settings for curves", |a| {
         carrying(a)?;
@@ -265,6 +293,43 @@ pub const SHOWN: [(&str, Way); 50] = [
     ("browser", |a| keys(a, "Ctrl+B")),
     ("comment", |a| run(a, "comment.track")),
 ];
+/// The page for the stretch mode of a zone or of a pad.
+fn stretched(a: &mut Studio, zone: bool) -> Result<()> {
+    use crate::audio::instruments::{pad_place, Kind, Patch, Way, Zone};
+    let kind = if zone { Kind::Sampler } else { Kind::Drums };
+    let mut patch = Patch::new(kind);
+    let style = Some(Style {
+        mode: Mode::Cycle,
+        ..Style::fresh()
+    });
+    if zone {
+        let mut z = Zone::new("A long name of a recording".into(), 0, 48_000, 60);
+        (z.way, z.stretch, z.beats) = (Way::Stretched, style, 4.);
+        patch.zones.push(z);
+    } else {
+        // The sound that plays a recording.
+        let last = patch.kind.layout().param(pad_place(0, 0)).max;
+        patch.put(pad_place(0, 0), last);
+        let pad = patch.pad_mut(0);
+        pad.play(&[0], false);
+        (pad.stretch, pad.beats) = (style, 4.);
+    }
+    let mut seq = session::Sequence::new(120, 2);
+    seq.play_with(patch);
+    let bank = vec![session::bank::keep(&vec![0.; 96_000])?];
+    a.now.session.tracks[0] =
+        session::sequence::instrument_track("Notes".into(), seq, 0, bank)?;
+    a.now.track = 0;
+    a.open_instrument()?;
+    for _ in 0..12 {
+        seen(a);
+        if a.panel.tools.iter().any(|t| t.group == "Clip stretch") {
+            return Ok(());
+        }
+        a.midi_tool(0, 1)?;
+    }
+    anyhow::bail!("No page for it: {}", a.status)
+}
 /// The second of two events moves the volume of its track.
 fn carrying(a: &mut Studio) -> Result<()> {
     use crate::audio::automation::{Owner, Param};

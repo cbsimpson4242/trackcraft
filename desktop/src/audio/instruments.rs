@@ -24,7 +24,7 @@ use crate::audio::exact::Exact;
 #[cfg(test)]
 use crate::session::RATE;
 use crate::session::{
-    self, control::Book, rate::Rate, sequence::Sequence, tempo, Bpm, Section,
+    self, control::Book, rate::Rate, sequence::Sequence, stretch::Style, tempo, Bpm, Section,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,7 @@ mod presets;
 mod sampler;
 mod score;
 mod single;
+pub mod stretched;
 mod voices;
 mod worth;
 pub mod zones;
@@ -211,8 +212,21 @@ pub struct Pad {
     /// They are drawn by chance instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random: bool,
+    /// Its samples are stretched as clips are, at any tuning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<Style>,
+    /// They last so many quarter notes then, or as long as they are.
+    #[serde(default, skip_serializing_if = "timeless")]
+    pub beats: f32,
+}
+fn timeless(beats: &f32) -> bool {
+    *beats == 0.
 }
 impl Pad {
+    /// What a file may say of its stretching.
+    fn valid(&self) -> bool {
+        self.stretch.is_none_or(|s| s.sounds_in_voices()) && (0. ..=100_000.).contains(&self.beats)
+    }
     /// The most samples of one pad.
     pub const VARIANTS: usize = 64;
     /// Its samples, the first one first.
@@ -309,7 +323,7 @@ impl TryFrom<Stored> for Patch {
                 && p.zones.len() <= MAX_ZONES
                 && p.zones.iter().all(Zone::valid)
                 && p.pads.len() <= PADS
-                && p.pads.iter().all(|x| x.name.chars().count() <= 80),
+                && p.pads.iter().all(|x| x.name.chars().count() <= 80 && x.valid()),
             "Bad instrument settings"
         );
         Ok(p)
@@ -559,10 +573,20 @@ impl Program {
         bpm: impl Into<Bpm>,
         rate: Rate,
     ) -> Result<Self> {
+        Self::for_song(patch, waves, seed, (bpm.into(), &[]), rate)
+    }
+    /// The same for a song whose tempo changes.
+    pub fn for_song(
+        patch: &Patch,
+        waves: Vec<Wave>,
+        seed: u32,
+        (bpm, map): (Bpm, &[Section]),
+        rate: Rate,
+    ) -> Result<Self> {
         let frames: Vec<_> = waves.iter().map(|w| w.len() as u64 / 2).collect();
         ensure!(patch.fits(&frames), "Missing sample for this instrument");
         dsp::tables();
-        let (values, bpm) = (patch.values.clone(), bpm.into().f32());
+        let (values, bpm) = (patch.values.clone(), bpm.f32());
         let set = match patch.kind {
             Kind::Polysynth => Set::Analog(analog::Set::new(false)),
             Kind::Wavetable => Set::Analog(analog::Set::new(true)),
@@ -590,8 +614,14 @@ impl Program {
         };
         out.refresh();
         let stack = out.stack();
-        if let Set::Sampler(s) = &mut out.set {
-            s.prepare(stack);
+        let tempos = stretched::tempos(bpm, map);
+        match &mut out.set {
+            Set::Sampler(s) => {
+                s.stretch(&out.waves, &tempos)?;
+                s.prepare(stack);
+            }
+            Set::Drums(s) => s.stretch(&out.waves, &tempos)?,
+            _ => {}
         }
         Ok(out)
     }
@@ -861,8 +891,10 @@ impl Program {
     }
     /// Go on after a program whose voices still sound under this one.
     pub(crate) fn succeed(&mut self, old: &mut Self) {
-        if let (Set::Sampler(new), Set::Sampler(old)) = (&mut self.set, &mut old.set) {
-            new.succeed(old);
+        match (&mut self.set, &mut old.set) {
+            (Set::Sampler(new), Set::Sampler(old)) => new.succeed(old),
+            (Set::Drums(new), Set::Drums(old)) => new.succeed(old),
+            _ => {}
         }
     }
     /// Play samples so many semitones lower, for finding out how long they can
@@ -1057,6 +1089,8 @@ mod percussion_tests;
 mod stack_tests;
 #[cfg(test)]
 mod steady_tests;
+#[cfg(test)]
+mod stretched_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

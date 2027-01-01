@@ -210,7 +210,7 @@ fn counted() -> Vec<Counted> {
             "Nine drawbars",
             vec![facts("instrument.Organ").iter().filter(|f| f.name.ends_with('\'')).count()],
         ),
-        ("instrument.Sampler", "five ways", vec![Way::ALL.len()]),
+        ("instrument.Sampler", "six ways", vec![Way::ALL.len()]),
         ("instrument.Drums", "Sixty-four pads in four banks", vec![PADS, PADS / 16]),
         ("instrument.Drums", "The six knobs", vec![percussion::knobs(1).len()]),
         ("instrument.Drum", "the six knobs", vec![percussion::knobs(1).len()]),

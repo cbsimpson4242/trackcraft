@@ -104,7 +104,7 @@ impl Fresh {
         let i = self.part(at);
         (self.at[i] + self.made[i].load(Ordering::Acquire)).saturating_sub(at)
     }
-    fn feed(&self) -> Result<Feed> {
+    fn feed(&self) -> Result<Feed<'static>> {
         Feed::new(
             &self.source,
             self.score.recipe.region,

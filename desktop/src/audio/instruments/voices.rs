@@ -264,6 +264,7 @@ struct Held {
     fixed: bool,
     /// Group of zones whose settings it has.
     group: u8,
+    heavy: u8,
 }
 /// A key that is down, for sounds that start when it comes up.
 #[derive(Clone, Copy)]
@@ -307,6 +308,9 @@ pub struct Layer {
     pub ring: u64,
     /// That is its own, and the instrument's setting does not count.
     pub fixed: bool,
+    /// How many it counts as among those that take a lot to play, of which
+    /// there can be fewer.
+    pub heavy: u8,
 }
 
 pub struct Allocator {
@@ -538,6 +542,9 @@ impl Allocator {
                 if fit == 1 {
                     self.clear_for(e.at, 1, limit, sink);
                 }
+                if layer.heavy > 0 {
+                    self.clear_heavy(e.at, layer.heavy, sink);
+                }
                 if self.list.len() == POOL {
                     let gone = self.list.iter().position(|h| h.fading).unwrap_or(0);
                     sink(self.list.remove(gone).serial, Order::Fade(0));
@@ -558,6 +565,7 @@ impl Allocator {
                     ring: layer.ring,
                     fixed: layer.fixed,
                     group: layer.group,
+                    heavy: layer.heavy,
                 });
                 let seed = match copy {
                     0 => start.seed,
@@ -596,6 +604,25 @@ impl Allocator {
             };
             for h in self.list.iter_mut().filter(|h| h.strike == strike) {
                 h.fade(at, long(self.rate, STEAL), sink);
+            }
+        }
+    }
+    /// The same among voices that take a lot, for one more of them.
+    fn clear_heavy(&mut self, at: u64, more: u8, sink: &mut impl FnMut(u64, Order)) {
+        let heavy = |h: &&mut Held| h.heavy > 0 && !h.fading;
+        let most = super::stretched::VOICES - more as usize;
+        let sum = |list: &mut Vec<Held>| -> usize {
+            list.iter_mut().filter(heavy).map(|h| h.heavy as usize).sum()
+        };
+        while sum(&mut self.list) > most {
+            let free = self.list.iter_mut().filter(heavy).find(|h| !h.down);
+            let fade = long(self.rate, STEAL);
+            match free {
+                Some(h) => h.fade(at, fade, sink),
+                None => match self.list.iter_mut().find(heavy) {
+                    Some(h) => h.fade(at, fade, sink),
+                    None => break,
+                },
             }
         }
     }

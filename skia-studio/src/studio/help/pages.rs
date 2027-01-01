@@ -177,6 +177,7 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
             | "Variants",
             _,
         ) => "page.sampler",
+        (Sheet::Instrument, "Clip stretch", _) => "sampler-mode.Stretched",
         (Sheet::Instrument, ..) => return None,
         (Sheet::Wires, group, label) => face_of(group, label).map_or("page.audio", of_face),
         (Sheet::NoteFx, "This row" | "All rows" | "Clip" | "Pattern" | "Strings", _)

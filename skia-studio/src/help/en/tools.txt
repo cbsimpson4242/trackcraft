@@ -108,7 +108,7 @@ Every setting can have an event curve. Mark it on the page and press <stretch.cu
 A change is heard at once, while the song plays: the sound is made as it plays, and it is written to the project in the background, which the title of the clip shows. Both are the same sound, to the bit. Where a clip is new to the program it is listened to for its attacks first, which takes a moment for a long recording.
 Mix is the one way that is too much work to make while it plays. Until it is written the clip sounds as in the mode Stretch, and then it goes over to Mix.
 An export waits until all of it is written.
-Only audio clips are stretched. A sampler or a drum pad plays its files at their own speed. To use a stretched sound there, print the events with <events.print> and take the result into a sampler with <events.sampler>.
+The same modes, apart from Mix, can play the [sampler-mode.Stretched|zones of a sampler] and the [page.pads|pads] of the drum machine. To take a clip there as it sounds now, with its markers and curves, print the events with <events.print> and take the result into a sampler with <events.sampler>.
 ! stretch.page
 ## On the page
 ! stretch.down stretch.up stretch.raise stretch.lower stretch.use stretch.curve stretch.close

@@ -14,6 +14,8 @@ use std::collections::VecDeque;
 
 /// What is planned in one step: notes of the plan that hold for a whole run.
 const TURNS: usize = 128;
+/// Runs that are looked through for the next one that is sung.
+const SIGHT: usize = 32;
 /// Grains that may still sound when a run begins.
 const BEFORE: usize = 64;
 
@@ -43,6 +45,7 @@ pub struct Sung {
     part: usize,
     sinc: &'static Sinc,
     size: periods::Sizes,
+    fastest: f64,
     shaped: bool,
     look: [Slide; 2],
     read: Slide,
@@ -61,10 +64,17 @@ pub struct Sung {
     going: bool,
     /// Nothing changes any more before this.
     settled: f64,
+    /// Where the next voiced run begins, and about how many steps it takes to
+    /// plan it. Nothing behind that can be laid down before all of it is known.
+    coming: Option<(u64, u64)>,
     t: u64,
     first: u64,
     len: u64,
     zero: i64,
+}
+/// Frames in which the last copy of so many frames turns into the source again.
+fn landing(lead: f64, len: f64) -> f64 {
+    (lead * 6.).min(len / 4.).max(lead)
 }
 /// Most grains that one run of a part can have.
 fn most(s: &Score, i: usize) -> usize {
@@ -94,6 +104,7 @@ impl Sung {
             part: 0,
             sinc: kernel(1.),
             size: periods::sizes(hz),
+            fastest: 1.,
             shaped: false,
             look: [Slide::new(near), Slide::new(near)],
             read: Slide::new(hz as usize / 20),
@@ -108,10 +119,52 @@ impl Sung {
             begun: false,
             going: false,
             settled: 0.,
+            coming: None,
             t: 0,
             first: 0,
             len: 0,
             zero: 0,
+        }
+    }
+    /// Look where the next run begins that is long enough to be sung.
+    fn foresee(&mut self, score: &Score) {
+        self.coming = None;
+        let aid = &score.aids[self.part];
+        let Some(chart) = &aid.chart else { return };
+        let lead = self.size.lead;
+        let pairs = aid.starts.windows(2).enumerate().skip(self.at);
+        let all = pairs.flat_map(|(i, pair)| {
+            let from = if i == self.at { self.run } else { 0 };
+            aid.runs.iter().skip(from).map(move |run| (pair, run))
+        });
+        for (pair, run) in all.take(SIGHT) {
+            let (t0, s0, s1) = (pair[0].0, pair[0].1, pair[1].1);
+            let from = run.partition_point(|m| m.at < s0);
+            let to = run.partition_point(|m| m.at < s1 - lead);
+            if to < from + 3 {
+                continue;
+            }
+            let (first, last) = (run[from], run[to - 1]);
+            let at = (periods::when(chart, first.at) - first.period).max(t0);
+            // Its pitch may be raised, which takes more of them.
+            let long = periods::when(chart, last.at) - at;
+            let mean = (last.at - first.at) / (to - from - 1) as f64;
+            let turns = (long * self.fastest / mean.max(1.)) as u64 / TURNS as u64 + 1;
+            self.coming = Some((at.max(0.) as u64, 3 * turns + 4));
+            return;
+        }
+    }
+    /// Steps that are left of planning the next run.
+    fn left(&self) -> u64 {
+        let all = self.coming.map_or(0, |c| c.1);
+        let go = |n: usize| n.div_ceil(TURNS) as u64;
+        let many = self.times.len();
+        match self.stage {
+            Stage::Times(_) => all.saturating_sub(go(many)).max(1),
+            Stage::Sing(_, from) => go(many - from) + go(many) + 1,
+            Stage::Join(_, from) => go(many.saturating_sub(from)) + 1,
+            Stage::Enter(_) => 1,
+            _ => all,
         }
     }
     /// Plan a little further.
@@ -129,21 +182,44 @@ impl Sung {
         };
         let pair = (aid.starts.get(self.at), aid.starts.get(self.at + 1));
         let (Some(&(t0, s0)), Some(&(t1, s1))) = pair else {
+            if let (true, Some(&(t, s)), None) = (score.lands, pair.0, pair.1) {
+                // Be back in the source itself at the end. Nothing starts there
+                // that could hide a quick change.
+                let before = self.at.checked_sub(1).map_or(t, |i| aid.starts[i].0);
+                let p = Piece {
+                    from: t - landing(lead, t - before),
+                    to: t,
+                    shift: s - t,
+                    like: 1.,
+                };
+                let mut tape = Tape::new(feed, &mut self.look, self.zero);
+                let like = periods::join(&mut tape, self.grains.back(), &p)?;
+                if let Some(g) = self.grains.back_mut() {
+                    g.fall = (p.from, p.to);
+                    g.like.1 = like;
+                }
+                self.grains.push_back(Grain::copy(&p, t, like));
+            }
             self.stage = Stage::Over;
             self.settled = f64::MAX;
             return Ok(());
+        };
+        let land = match score.lands && self.at + 2 == aid.starts.len() {
+            true => landing(lead, t1 - t0),
+            false => lead,
         };
         let mut tape = Tape::new(feed, &mut self.look, self.zero);
         let out = &mut self.grains;
         // The last period goes on as a copy, which has to find its way out
         // before the next start. Backwards the loud end of what was before
         // lies just behind.
-        let last_mark = s1 - lead * 2.;
+        let last_mark = s1 - (land - lead + lead * 2.);
         let (first_mark, least) = match recipe.mirror {
             None => (s0, f64::MIN),
             Some(_) => (s0 + lead * 2., s0 + lead * 1.4),
         };
         let marks = |r: &Run| -> &[Mark] { &aid.runs[r.marks.0][r.marks.1..r.marks.2] };
+        let mut over = false;
         match self.stage {
             Stage::Open => {
                 self.now = Piece {
@@ -163,7 +239,7 @@ impl Sung {
             }
             Stage::Run => {
                 let Some(run) = aid.runs.get(self.run) else {
-                    self.stage = Stage::Copies(t1, None);
+                    self.stage = Stage::Copies(t1 - (land - lead), None);
                     return Ok(());
                 };
                 self.run += 1;
@@ -217,7 +293,8 @@ impl Sung {
                                 Stage::Times(run)
                             }
                             None => {
-                                self.at += 1;
+                                (self.at, self.run) = (self.at + 1, 0);
+                                over = true;
                                 Stage::Open
                             }
                         };
@@ -235,7 +312,7 @@ impl Sung {
             }
             Stage::Sing(run, from) => {
                 let to = (from + TURNS).min(self.times.len());
-                let ends = (least, s1 - lead * 1.4);
+                let ends = (least, s1 - (land - lead + lead * 1.4));
                 for i in from..to {
                     out.push_back(planner.sing(marks(&run), &self.times, i, ends));
                 }
@@ -291,13 +368,17 @@ impl Sung {
                 };
                 self.like = 1.;
                 self.stage = Stage::Run;
+                over = true;
             }
             Stage::Over => {}
         }
-        self.settled = self.now.from.min(t1 - lead) - 2.;
+        self.settled = self.now.from.min(t1 - land) - 2.;
         if self.stage == Stage::Open {
             // The next start may still take over from what sounds there.
-            self.settled = self.settled.max(t1 - lead - 2.);
+            self.settled = self.settled.max(t1 - land - 2.);
+        }
+        if over {
+            self.foresee(score);
         }
         Ok(())
     }
@@ -375,6 +456,7 @@ impl Work for Sung {
         self.zero = part.s.0 as i64;
         self.size = periods::sizes(hz);
         self.shaped = recipe.shaped(part);
+        self.fastest = periods::fastest(recipe, part).max(0.1);
         self.sinc = kernel(periods::fastest(recipe, part));
         self.finder.again(similar::sizes(hz));
         self.look.iter_mut().for_each(Slide::clear);
@@ -387,6 +469,7 @@ impl Work for Sung {
         let from = from.min(self.len);
         self.first = from - from % CHUNK as u64;
         self.t = self.first;
+        self.foresee(score);
         self.first
     }
     fn step(&mut self, score: &Score, feed: &mut Feed, out: &mut Out) -> Result<Done> {
@@ -434,6 +517,14 @@ impl Work for Sung {
             true => (self.first - self.settled as u64) / 2048,
             false => 0,
         };
-        laying(self.t, to) * 3 / 2 + quiet
+        let run = match self.coming {
+            Some((at, _)) if at < to => self.left(),
+            _ => 0,
+        };
+        laying(self.t, to) * 3 / 2 + quiet + run
+    }
+    fn hurdle(&self) -> Option<u64> {
+        let (at, _) = self.coming?;
+        Some(at.clamp(self.t, self.len))
     }
 }

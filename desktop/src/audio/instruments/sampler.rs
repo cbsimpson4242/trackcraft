@@ -9,6 +9,7 @@ use super::{
     motion::{self, Bending, Cutting, Cycling, Grains, Lease, Motion, Pool, View, Way},
     params::*,
     partials::{Partials, PARTIALS},
+    stretched,
     pieces::{self, Part, Pick, Piece, HIGHEST, KNOB},
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS, POOL},
     Program, Wave, MAX_VOICES,
@@ -19,6 +20,7 @@ use crate::{
     audio::modulation::rush::{runs, Rushes},
     session::key::Key,
 };
+use crate::session::stretch::{voice::Kit, Style};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -123,6 +125,9 @@ pub struct Zone {
     /// Free values of its slices, for modulators.
     #[serde(default, skip_serializing_if = "usual")]
     pub values: super::worth::Worth,
+    /// How it is stretched where it plays as clips do, if it is not said yet.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub stretch: Option<Style>,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -218,6 +223,7 @@ impl Zone {
             tones: vec![],
             group: 0,
             values: vec![],
+            stretch: None,
         }
     }
     pub fn valid(&self) -> bool {
@@ -251,6 +257,11 @@ impl Zone {
             && self.tones.iter().all(|t| t.1 <= HIGHEST)
             && self.group as usize <= groups::COUNT
             && self.worth_valid()
+            && self.stretch.is_none_or(|s| s.sounds_in_voices())
+    }
+    /// How it is stretched where it plays as clips do.
+    pub fn style(&self) -> Style {
+        self.stretch.unwrap_or(Style::fresh())
     }
     /// Longest crossfade of a loop.
     pub fn room(start: u64, a: u64, b: u64) -> u64 {
@@ -612,6 +623,10 @@ pub struct Set {
     parts: Arc<[Vec<Part>]>,
     /// Room for voices with a playhead of their own, if some zone has them.
     pool: Option<Arc<Pool>>,
+    /// What zones and their slices are made from where they are stretched as
+    /// clips are. All of a zone comes first. And the room for that.
+    kits: Arc<[Vec<Option<Arc<Kit>>>]>,
+    clips: Option<Arc<Pool>>,
     tune: f32,
     start: f32,
     start_velocity: f32,
@@ -669,7 +684,12 @@ impl Set {
     /// `stack` voices for every zone it plays.
     pub fn prepare(&mut self, stack: usize) {
         let uses = |way: Way| self.zones.iter().any(|z| z.way == way);
-        if self.zones.iter().all(|z| z.way == Way::Repitch) {
+        let kits: Vec<_> = self.kits.iter().flatten().flatten().cloned().collect();
+        if !kits.is_empty() {
+            // As many again fade out while others begin.
+            self.clips = Some(Pool::of_clips(2 * stretched::VOICES, kits.into()));
+        }
+        if self.zones.iter().all(|z| matches!(z.way, Way::Repitch | Way::Stretched)) {
             return;
         }
         let bins = uses(Way::Spectral).then(|| {
@@ -685,9 +705,51 @@ impl Set {
         let count = (voices + voices.max(chord)).min(POOL) + CHORD;
         self.pool = Some(Pool::new(count, bins));
     }
+    /// Work out what zones sound like that are stretched as clips are, at these
+    /// tempos.
+    pub fn stretch(&mut self, waves: &[Wave], tempos: &[f32]) -> anyhow::Result<()> {
+        if self.zones.iter().all(|z| z.way != Way::Stretched) {
+            return Ok(());
+        }
+        let one = |i: usize, part: u16| -> anyhow::Result<Option<Arc<Kit>>> {
+            let Some(z) = self.piece(i, part) else {
+                return Ok(None);
+            };
+            let tune = self.tuning(&z);
+            let keys = match z.stays(part) {
+                true => z.root..=z.root,
+                false => z.low..=z.high,
+            };
+            let wave = &waves[z.sample as usize];
+            stretched::kit(&z, z.style(), wave, (tune, keys), tempos).map(Some)
+        };
+        let all = self.zones.iter().enumerate();
+        let all = all.map(|(i, z)| match (z.way, self.slices(i).len() as u16) {
+            (Way::Stretched, 0) => Ok(vec![one(i, 0)?]),
+            (Way::Stretched, n) => (0..=n).map(|k| if k == 0 { Ok(None) } else { one(i, k) }).collect(),
+            _ => Ok(vec![]),
+        });
+        self.kits = all.collect::<anyhow::Result<Vec<_>>>()?.into();
+        Ok(())
+    }
+    fn kit(&self, zone: usize, part: u16) -> Option<&Arc<Kit>> {
+        self.kits.get(zone)?.get(part as usize)?.as_ref()
+    }
+    /// How much longer than its recording a stretched zone is to be.
+    fn ratio(&self, z: &Zone) -> f64 {
+        match self.motion.tempo && z.beats > 0. {
+            true => stretched::ratio(z.beats, self.motion.bpm, z.end - z.start),
+            false => 1.,
+        }
+    }
+    /// Semitones that the instrument and a group add to a zone.
+    fn tuning(&self, z: &Zone) -> f32 {
+        self.tune + self.groups.of(z.group).map_or(0., |g| g.tune)
+    }
     /// Have what was made for more voices.
     pub fn take_room(&mut self, wide: &mut Self) {
         self.pool = wide.pool.take();
+        self.clips = wide.clips.take();
     }
     /// Most zones that one key can start.
     fn overlap(&self) -> usize {
@@ -703,11 +765,8 @@ impl Set {
     /// pool, which stays, so that the last of them does not have to take it
     /// apart while others play.
     pub fn succeed(&mut self, old: &mut Self) {
-        let Some(was) = &old.pool else { return };
-        match &self.pool {
-            Some(new) if !was.serves(new) => new.outlive(was),
-            _ => std::mem::swap(&mut self.pool, &mut old.pool),
-        }
+        Pool::hand(&mut self.pool, &mut old.pool);
+        Pool::hand(&mut self.clips, &mut old.clips);
     }
     pub fn read(&mut self, r: &mut Reader) {
         self.rate = r.rate();
@@ -819,6 +878,13 @@ impl Set {
     pub fn lower(&mut self, semitones: f32) {
         self.tune -= semitones;
     }
+    /// Frames that a stretched zone lasts, or what is left once it may end.
+    fn stretched(&self, z: &Zone, kit: &Kit, key: u8, lowest: f32) -> u64 {
+        let low = lowest.min(0.) - self.to_pitch.abs() - self.rules.bend - self.depth.abs();
+        let up = stretched::up(z, key as f32, self.tuning(z));
+        let most = stretched::length(kit, (up, low), self.rate);
+        most.map_or(u64::MAX, |n| n + self.rate.of(REACH) as u64)
+    }
     fn speed(&self, z: &Zone, pitch: f32) -> f64 {
         let mut up = pitch - z.root as f32 + z.cents as f32 / 100. + self.tune;
         if let Some(g) = self.groups.of(z.group) {
@@ -827,8 +893,15 @@ impl Set {
         (up as f64 / 12.).xexp2() * pace(self.rate)
     }
     /// Frames a zone lasts at the lowest pitch it can be bent to.
-    fn length(&self, z: &Zone, key: u8, lowest: f32) -> u64 {
+    fn length(&self, (z, kit): (&Zone, Option<&Arc<Kit>>), key: u8, lowest: f32) -> u64 {
         let wait = z.own.map_or(0, |o| o.wait(self.rate));
+        if let Some(kit) = kit {
+            return match (self.stretched(z, kit, key, lowest), z.late) {
+                // One pass of the loop, as the others do.
+                (u64::MAX, true) => wait + self.travels(z),
+                (n, _) => n.saturating_add(wait),
+            };
+        }
         if z.repeat.is_some() && !z.late {
             return u64::MAX;
         }
@@ -902,10 +975,10 @@ impl Set {
                 }
             };
             let most = match part {
-                0 => self.length(z, key, lowest),
+                0 => self.length((z, self.kit(i, 0)), key, lowest),
                 // Any of them, wherever the knob is by then.
                 KNOB => self.furthest(i, key, lowest),
-                n => (self.piece(i, n)).map_or(0, |p| self.lasts(&p, n, key, lowest)),
+                n => (self.piece(i, n)).map_or(0, |p| self.lasts((&p, self.kit(i, n)), n, key, lowest)),
             };
             out[n] = Layer {
                 index: i as u16,
@@ -926,20 +999,21 @@ impl Set {
                     None => self.ring(z.group),
                 },
                 fixed: z.own.is_some(),
+                heavy: if z.way == Way::Stretched { z.style().weight() } else { 0 },
             };
             n += 1;
         }
         n
     }
     /// Frames that a slice lasts for a key.
-    fn lasts(&self, z: &Zone, part: u16, key: u8, lowest: f32) -> u64 {
-        let key = if z.stays(part) { z.root } else { key };
-        self.length(z, key, lowest)
+    fn lasts(&self, of: (&Zone, Option<&Arc<Kit>>), part: u16, key: u8, lowest: f32) -> u64 {
+        let key = if of.0.stays(part) { of.0.root } else { key };
+        self.length(of, key, lowest)
     }
     /// The same for the slice of a zone that lasts longest.
     fn furthest(&self, zone: usize, key: u8, lowest: f32) -> u64 {
         let all = 1..=self.slices(zone).len() as u16;
-        let last = |n| Some(self.lasts(&*self.piece(zone, n)?, n, key, lowest));
+        let last = |n| Some(self.lasts((&*self.piece(zone, n)?, self.kit(zone, n)), n, key, lowest));
         all.filter_map(last).max().unwrap_or(0)
     }
     /// Frames a note rings after its key, in a group or in none.
@@ -959,7 +1033,7 @@ impl Set {
         let once = self.zones.iter().enumerate();
         let once = once.filter(|(_, z)| z.late || (z.once && z.repeat.is_none()));
         let long = |(i, z): (usize, &Zone)| {
-            let whole = self.length(z, z.low, 0.);
+            let whole = self.length((z, self.kit(i, 0)), z.low, 0.);
             whole.max(self.furthest(i, z.low, 0.))
         };
         let longest = once.map(long).max().unwrap_or(0);
@@ -1012,6 +1086,15 @@ enum Path {
     View(View, f64),
     Desk(Lease),
 }
+impl Path {
+    /// Where it is stretched as clips are.
+    fn clip(&mut self) -> Option<&mut Lease> {
+        match self {
+            Self::Desk(desk) if desk.is_clip() => Some(desk),
+            _ => None,
+        }
+    }
+}
 impl Voice for Sound {
     type Set = Set;
     fn new(set: &Set, p: &Program, s: &Start) -> Self {
@@ -1037,7 +1120,19 @@ impl Voice for Sound {
             side = side.map(|x| x * blend);
             side = set.groups.sides(z.group, 1. - s.hushed, side);
             wait = z.own.map_or(0, |o| o.wait(p.rate) as u32);
+            let clip = set.clips.as_ref().zip(set.kit(zone, part));
             path = match &set.pool {
+                _ if z.way == Way::Stretched => match clip {
+                    Some((pool, kit)) => {
+                        let mut desk = pool.lease();
+                        let up = stretched::up(z, s.key as f32 + shift, set.tuning(z));
+                        desk.begin_clip(kit, (up * 100., set.ratio(z)), late);
+                        desk.look_clip(up, set.ratio(z), p.rate);
+                        Path::Desk(desk)
+                    }
+                    // Nothing was made ready for it.
+                    None => Path::Tape,
+                },
                 Some(pool) if z.way != Way::Repitch => {
                     let mut desk = pool.lease();
                     desk.begin(z, &set.motion, late, s.seed);
@@ -1101,6 +1196,7 @@ impl Voice for Sound {
             match &mut self.path {
                 Path::Tape => self.tape.advance(&z.reel(), frames as f64 * self.speed),
                 Path::View(_, at) => *at += frames as f64 * self.speed,
+                Path::Desk(desk) if desk.is_clip() => desk.skip_clip(frames),
                 Path::Desk(desk) => desk.skip(z, &set.motion, self.pitch, frames),
             }
         }
@@ -1123,7 +1219,10 @@ impl Voice for Sound {
         if let Some(g) = set.groups.of(z.group) {
             self.pitch += g.tune;
         }
-        if let (Path::Desk(desk), 0) = (&mut self.path, self.wait) {
+        if let Some(desk) = self.path.clip() {
+            let up = stretched::up(z, pitch + self.shift, set.tuning(z));
+            desk.look_clip(up, set.ratio(z), p.rate);
+        } else if let (Path::Desk(desk), 0) = (&mut self.path, self.wait) {
             if let Some(wave) = p.waves.get(z.sample as usize) {
                 let cuts = set.cuts(self.zone, self.part);
                 desk.look(wave, z, cuts, &set.motion, self.speed);

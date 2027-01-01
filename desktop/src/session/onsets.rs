@@ -10,7 +10,7 @@ use std::{
         Mutex, OnceLock,
     },
 };
-use stretch::{Fft, Progress};
+use stretch::{Feed, Fft, Progress};
 
 /// Frames between analysis windows: 5 ms.
 const STRIDE: u64 = 240;
@@ -60,22 +60,22 @@ fn bands() -> Vec<usize> {
     edges
 }
 
-struct Worker {
-    reader: Reader,
+struct Worker<'a> {
+    feed: Feed<'a>,
     fft: Fft,
     window: Vec<f32>,
     edges: Vec<usize>,
 }
-impl Worker {
-    fn new(media: &Media) -> Result<Self> {
-        Ok(Self {
-            reader: media.reader()?,
+impl<'a> Worker<'a> {
+    fn new(feed: Feed<'a>) -> Self {
+        Self {
+            feed,
             fft: Fft::new(SIZE),
             window: (0..SIZE)
                 .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SIZE as f32).xcos())
                 .collect(),
             edges: bands(),
-        })
+        }
     }
     /// Frames from a possibly negative position. Silent before the region, so
     /// that its first sound counts as an onset. Mirrored after it, so that a
@@ -86,7 +86,7 @@ impl Worker {
         let (a, b) = (from.max(first), (from + n as i64).min(last));
         if a < b {
             let part = (a - from) as usize * 2..(b - from) as usize * 2;
-            self.reader.read(a as u64, &mut out[part])?;
+            self.feed.read(a, &mut out[part])?;
         }
         let past = (last - from).max(0) as usize;
         for i in past..n {
@@ -285,13 +285,51 @@ pub fn analyze(media: &Media, region: (u64, u64), progress: &Progress) -> Result
     };
     let mut chunks: Vec<Option<Arc<Chunk>>> = wanted.iter().map(|c| find(*c)).collect();
     let missing: Vec<usize> = (0..wanted.len()).filter(|i| chunks[*i].is_none()).collect();
+    let made = look(&|| Feed::new(media, region, None), region, (&wanted, &missing), progress)?;
+    {
+        let mut kept = lock();
+        for (i, chunk) in made {
+            let chunk = Arc::new(chunk);
+            chunks[i] = Some(chunk.clone());
+            kept.insert(key(wanted[i]), (CLOCK.fetch_add(1, Relaxed), chunk));
+        }
+        while kept.len() > KEEP {
+            let Some(oldest) = kept.iter().min_by_key(|e| e.1 .0).map(|e| e.0.clone()) else {
+                break;
+            };
+            kept.remove(&oldest);
+        }
+    }
+    Ok(gather(region, (&wanted, first, last), chunks.iter().flatten().map(|c| &**c)))
+}
+/// The same for a recording in memory. Nothing of it is kept.
+pub(super) fn analyze_from<'a>(
+    feed: &(dyn Fn() -> Result<Feed<'a>> + Sync),
+    region: (u64, u64),
+    progress: &Progress,
+) -> Result<Analysis> {
+    let first = region.0.div_ceil(STRIDE);
+    let last = region.1.div_ceil(STRIDE).max(first + 1);
+    let wanted: Vec<u64> = (region.0 / (CHUNK * STRIDE)..=last / CHUNK).collect();
+    let all: Vec<usize> = (0..wanted.len()).collect();
+    let mut made = look(feed, region, (&wanted, &all), progress)?;
+    made.sort_by_key(|m| m.0);
+    Ok(gather(region, (&wanted, first, last), made.iter().map(|m| &m.1)))
+}
+/// Look at those of the `wanted` chunks that are `missing`, on a few threads.
+fn look<'a>(
+    feed: &(dyn Fn() -> Result<Feed<'a>> + Sync),
+    region: (u64, u64),
+    (wanted, missing): (&[u64], &[usize]),
+    progress: &Progress,
+) -> Result<Vec<(usize, Chunk)>> {
     progress.begin(missing.len() as u64);
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
     let threads = threads.clamp(1, 8).min(missing.len());
-    let made = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         let work = || -> Result<Vec<(usize, Chunk)>> {
-            let mut worker = Worker::new(media)?;
+            let mut worker = Worker::new(feed()?);
             let mut out = vec![];
             while let Some(&i) = missing.get(next.fetch_add(1, Relaxed)) {
                 progress.step(0)?;
@@ -308,25 +346,18 @@ pub fn analyze(media: &Media, region: (u64, u64), progress: &Progress) -> Result
                     .map_err(|_| anyhow::anyhow!("Analysis stopped"))??,
             );
         }
-        Ok::<_, anyhow::Error>(out)
-    })?;
-    {
-        let mut kept = lock();
-        for (i, chunk) in made {
-            let chunk = Arc::new(chunk);
-            chunks[i] = Some(chunk.clone());
-            kept.insert(key(wanted[i]), (CLOCK.fetch_add(1, Relaxed), chunk));
-        }
-        while kept.len() > KEEP {
-            let Some(oldest) = kept.iter().min_by_key(|e| e.1 .0).map(|e| e.0.clone()) else {
-                break;
-            };
-            kept.remove(&oldest);
-        }
-    }
+        Ok(out)
+    })
+}
+/// What the chunks of a region hold together.
+fn gather<'a>(
+    region: (u64, u64),
+    (wanted, first, last): (&[u64], u64, u64),
+    chunks: impl Iterator<Item = &'a Chunk>,
+) -> Analysis {
     let mut onsets = vec![];
     let mut flux = Vec::with_capacity((last - first) as usize);
-    for (c, chunk) in wanted.iter().zip(chunks.into_iter().flatten()) {
+    for (c, chunk) in wanted.iter().zip(chunks) {
         onsets.extend(chunk.onsets.iter().copied());
         let base = c * CHUNK;
         let (a, b) = (first.max(base), last.min(base + CHUNK));
@@ -353,12 +384,12 @@ pub fn analyze(media: &Media, region: (u64, u64), progress: &Progress) -> Result
         .filter(|i| !beaten(*i))
         .map(|i| onsets[i])
         .collect();
-    Ok(Analysis {
+    Analysis {
         region,
         onsets: apart,
         flux,
         first,
-    })
+    }
 }
 
 /// How a recording keeps time.

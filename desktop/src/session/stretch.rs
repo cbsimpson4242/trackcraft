@@ -26,6 +26,7 @@ mod similar;
 mod steps;
 pub(super) mod tracker;
 mod vocoder;
+pub(crate) mod voice;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
@@ -324,19 +325,46 @@ impl Progress {
 
 /// Source frames as the clip sees them: silence outside its region, and back
 /// to front when it is mirrored.
-pub(super) struct Feed {
-    reader: Reader,
+pub(super) struct Feed<'a> {
+    source: Source<'a>,
     region: (i64, i64),
     mirror: Option<i64>,
 }
-impl Feed {
+enum Source<'a> {
+    File(Box<Reader>),
+    /// What an instrument plays, and whether its loop was left.
+    Memory(&'a dyn voice::Ground, bool),
+}
+impl Source<'_> {
+    fn read(&mut self, at: u64, out: &mut [f32]) -> Result<()> {
+        match self {
+            Self::File(reader) => reader.read(at, out),
+            Self::Memory(ground, left) => {
+                ground.read(*left, at as i64, out);
+                Ok(())
+            }
+        }
+    }
+}
+impl<'a> Feed<'a> {
+    pub fn over(ground: &'a dyn voice::Ground, left: bool, region: (u64, u64)) -> Self {
+        Self {
+            source: Source::Memory(ground, left),
+            region: (region.0 as i64, region.1 as i64),
+            mirror: None,
+        }
+    }
+}
+impl Feed<'static> {
     pub fn new(media: &Media, region: (u64, u64), mirror: Option<u64>) -> Result<Self> {
         Ok(Self {
-            reader: media.reader()?,
+            source: Source::File(Box::new(media.reader()?)),
             region: (region.0 as i64, region.1 as i64),
             mirror: mirror.map(|m| m as i64),
         })
     }
+}
+impl Feed<'_> {
     pub fn read(&mut self, from: i64, out: &mut [f32]) -> Result<()> {
         let to = from + out.len() as i64 / 2;
         let (a, b) = (from.max(self.region.0), to.min(self.region.1));
@@ -349,9 +377,9 @@ impl Feed {
         out[j..].fill(0.);
         let part = &mut out[i..j];
         match self.mirror {
-            None => self.reader.read(a as u64, part),
+            None => self.source.read(a as u64, part),
             Some(m) => {
-                self.reader.read((m - b) as u64, part)?;
+                self.source.read((m - b) as u64, part)?;
                 part.as_chunks_mut::<2>().0.reverse();
                 Ok(())
             }
@@ -1251,12 +1279,12 @@ fn blend(a: [f32; 2], b: [f32; 2], w: f32) -> [f32; 2] {
 
 /// Renders parts on one thread, for what is worked out beforehand.
 pub(super) struct Renderer {
-    feed: Feed,
+    feed: Feed<'static>,
     press: Press,
     mix: Option<Box<vocoder::Mix>>,
 }
 impl Renderer {
-    pub fn new(feed: Feed, score: &Score) -> Self {
+    pub fn new(feed: Feed<'static>, score: &Score) -> Self {
         Self {
             feed,
             press: Press::new(score),

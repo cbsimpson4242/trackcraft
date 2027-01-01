@@ -46,6 +46,9 @@ pub(in crate::session) struct Score {
     /// These are what lies between the markers of a cell of Mix that is too
     /// short for its windows.
     cut: bool,
+    /// Something goes on where this ends, so Voice has to be back in the source
+    /// by then. A clip is over there, and keeps its last copy.
+    pub lands: bool,
 }
 use cells::Chart;
 impl Score {
@@ -59,6 +62,7 @@ impl Score {
             parts,
             course,
             cut: false,
+            lands: false,
         }
     }
     /// The cell of a part that `Mix` makes as a whole, which takes longer than

@@ -88,7 +88,7 @@ pub(in crate::session) enum Sort {
     Rough(usize, usize),
 }
 pub(in crate::session) struct Live {
-    own: Vec<(Arc<Fresh>, Feed)>,
+    own: Vec<(Arc<Fresh>, Feed<'static>)>,
     seats: Vec<Seat>,
     rough: (Rough, Option<usize>),
     ears: [Ear; 4],

@@ -141,6 +141,7 @@ fn played(d: &mut Dice, live: bool, turn: &mut usize) -> Result<session::Track> 
 /// and with envelopes of their own.
 fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>)> {
     use instruments::{Kind, Own, Patch, Way, Zone};
+    use session::stretch::{Mode, Style};
     let mut bank = vec![];
     for _ in 0..2 {
         let step = 0.01 + d.real() * 0.05;
@@ -163,6 +164,10 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
     for i in 0..2 + d.of(6) {
         let mut z = Zone::new(format!("{i}"), d.of(2) as u16, 40_000, 40 + d.of(30) as u8);
         z.way = d.pick(&Way::ALL);
+        z.stretch = (z.way == Way::Stretched).then(|| Style {
+            mode: Mode::VOICES[usize::from(z.root) % Mode::VOICES.len()],
+            ..Style::fresh()
+        });
         z.low = d.of(50) as u8;
         z.high = z.low.max(60 + d.of(60) as u8);
         z.repeat = d.one(2).then_some((8_000, 30_000));
