@@ -131,11 +131,12 @@ fn spectrum(y: &[[f32; 2]], rate: Rate) -> Vec<f64> {
     }
     all
 }
+type Turns = Rc<[(f64, f64)]>;
 thread_local! {
     /// The turns of each step of the transform, made once.
-    static TURNS: RefCell<HashMap<usize, Rc<[(f64, f64)]>>> = RefCell::default();
+    static TURNS: RefCell<HashMap<usize, Turns>> = RefCell::default();
 }
-fn turns(len: usize) -> Rc<[(f64, f64)]> {
+fn turns(len: usize) -> Turns {
     let turn = |k: usize| {
         let a = -TAU * k as f64 / len as f64;
         (a.xcos(), a.xsin())
