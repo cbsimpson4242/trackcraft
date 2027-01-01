@@ -884,10 +884,8 @@ impl Studio {
             if open {
                 wanted.extend(self.sound.focus(p).module);
             } else {
-                let chain = self.lane().map_or(0, |l| l.chain.len());
                 // The row is drawn from no later than where its end is in view.
                 let first = self.viewer.scroll.min(self.viewer.limit.get());
-                let first = first.saturating_sub(chain);
                 wanted.extend((first..p.len()).take(WATCHED));
             }
         }
@@ -925,7 +923,7 @@ impl Studio {
         v.open = open;
         v.set = self.sound.set;
         v.param = self.sound.param;
-        v.playing = self.play.is_some();
+        v.playing = self.handplay.sounding(&self.play).is_some();
         let same_place = v.place.replace((place, way)) == Some((place, way));
         let mut old = std::mem::take(&mut v.shown);
         for (index, note) in wanted.into_iter().zip(notes.drain(..)) {
@@ -960,7 +958,7 @@ impl Studio {
             .replace(now)
             .map_or(0.016, |t| now.duration_since(t).as_secs_f32())
             .min(0.25);
-        let Some(play) = &self.play else {
+        let Some(play) = self.handplay.sounding(&self.play) else {
             if v.sent.take().is_some() {
                 v.shown.iter_mut().for_each(Shown::quiet);
             }
@@ -1323,7 +1321,7 @@ impl Studio {
                 moved.push((m.id, n, v));
             }
         }
-        if let Some(play) = self.play.as_ref().filter(|_| !moved.is_empty()) {
+        if let Some(play) = self.handplay.sounding(&self.play).filter(|_| !moved.is_empty()) {
             play.set_sound(place, way, moved);
         }
         Ok(())

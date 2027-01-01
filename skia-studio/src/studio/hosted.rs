@@ -1129,6 +1129,9 @@ impl Studio {
         for uid in all {
             self.hosted_instance(*uid)?;
         }
+        if !all.is_empty() {
+            self.handplay.again();
+        }
         if let Some(play) = self.play.as_ref().filter(|_| !all.is_empty()) {
             // The next mix takes the new ones.
             if play.replace_graph(&self.now.session, self.looping)? {
@@ -2054,6 +2057,9 @@ impl Studio {
                 p.note_at(has, i.rate());
                 // Inputs that came, went or changed places while it runs.
                 let sides = before != (p.side_bits(), p.taps().collect::<Vec<_>>());
+                if moved || sides {
+                    self.handplay.again();
+                }
                 if (moved || sides) && self.play.is_some() {
                     self.status = match moved {
                         true => format!("{name} has another latency. The mix follows"),
@@ -2243,7 +2249,7 @@ impl Studio {
             Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. }
         );
         let s = &self.now.session;
-        let Some(play) = self.play.as_ref().filter(|_| hosted) else {
+        let Some(play) = self.handplay.sounding(&self.play).filter(|_| hosted) else {
             return;
         };
         let curve = auto::points(s, owner, param).is_some_and(|p| !p.is_empty());

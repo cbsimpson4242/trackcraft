@@ -198,7 +198,7 @@ impl Studio {
         if !self.mixer.stems.on {
             return;
         }
-        let play = self.play.as_ref();
+        let play = self.handplay.sounding(&self.play);
         let count = self.mixer.stems.groups.len();
         self.mixer.stems.levels.resize(count, Level::default());
         for k in 0..count {

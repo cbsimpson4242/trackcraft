@@ -87,7 +87,7 @@ pub(super) fn put(s: &mut Session, notes: Vec<Note>) -> Result<()> {
     let bank = s.tracks[0].bank.clone();
     s.reinstrument(0, seq, bank)
 }
-fn same(name: &str, a: &[Frame], b: &[Frame]) {
+pub(super) fn same(name: &str, a: &[Frame], b: &[Frame]) {
     assert!(a.iter().any(|x| x[0].abs() > 1e-3), "{name} is silent");
     let apart = a.iter().zip(b).position(|(x, y)| x.map(f32::to_bits) != y.map(f32::to_bits));
     if let Some(i) = apart {
@@ -95,8 +95,9 @@ fn same(name: &str, a: &[Frame], b: &[Frame]) {
         panic!("{name}: frame {i}, {:?} and {:?}, {far} at most", a[i], b[i]);
     }
 }
-/// Play the notes both ways on the first track of a song.
-fn both(name: &str, mut s: Session, key: u8) -> Result<()> {
+/// Play the notes both ways on the first track of a song, at the rate that it
+/// has chosen.
+pub(super) fn both(name: &str, mut s: Session, key: u8) -> Result<()> {
     let notes = notes(key);
     put(&mut s, notes.clone())?;
     let a = written(&s.at_own(), 400)?;

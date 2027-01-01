@@ -1236,6 +1236,8 @@ pub(super) struct Router {
     pub lead: usize,
     /// Frames of that which nothing needs yet.
     pub spare: usize,
+    /// It may be any number of them, and not only whole blocks.
+    pub exact: bool,
     /// How late some buses take their input at least, by number.
     pub floor: Vec<(u16, usize)>,
     desk: Desk,
@@ -1426,6 +1428,7 @@ impl Router {
             silence: [0.; BLOCK * 2],
             lead: 0,
             spare: 0,
+            exact: false,
             floor: vec![],
             desk: Desk::new(),
         };
@@ -1433,6 +1436,19 @@ impl Router {
         Ok(Some(router))
     }
 
+    /// Some node is later than the same one of a part, and not by a number of
+    /// whole blocks.
+    #[cfg(test)]
+    pub fn shifted(&self, part: &Self) -> bool {
+        let both = self.nodes.iter().zip(&part.nodes).filter(|(_, b)| !b.away);
+        both.into_iter().any(|(a, b)| !a.waits.own.abs_diff(b.waits.own).is_multiple_of(BLOCK))
+    }
+    /// A bus that is cued and not in the mix is later than all of that.
+    #[cfg(test)]
+    pub fn cues_late(&self) -> bool {
+        let buses = &self.nodes[self.tracks..];
+        buses.iter().any(|n| n.cued && n.waits.own > self.lead)
+    }
     /// Hand the mixer what it still does for each track: everything except
     /// solo, and the fader where this router needs the signal ahead of it.
     pub fn prepare(&self, mixer: &mut BlockMixer) {
