@@ -5,14 +5,74 @@
 //! them moves with the channel that it is on, as it would after a recording. A
 //! movement of one key reaches what is played on that key.
 use super::*;
-use crate::audio::live::hands::{Move, LANES, MOVES};
+use crate::audio::live::hands::{Move, KEYS, LANES, MOVES};
 
 impl Live {
     /// Take notes from a hand, and how it moves them.
     pub(super) fn take_hands(&mut self) {
         self.open = true;
         self.hands = Vec::with_capacity(MOVES);
+        self.downs = Vec::with_capacity(KEYS);
+        self.left = Vec::with_capacity(KEYS);
         self.wheels = Some(Box::new([[0; 3]; session::CHANNELS]));
+    }
+    /// Count what is held. True if a note is one of those that were held when
+    /// the performance began anew. `frame` is on the clock of the passes.
+    pub(super) fn leave_hold(&mut self, t: &Told, frame: u64) -> bool {
+        if self.wheels.is_none() {
+            return false;
+        }
+        if t.on {
+            if self.downs.len() < self.downs.capacity() {
+                self.downs.push(t.id);
+            }
+            return false;
+        }
+        self.downs.retain(|id| *id != t.id);
+        let Some(i) = self.left.iter().position(|id| *id == t.id) else {
+            return false;
+        };
+        self.left.swap_remove(i);
+        if self.left.is_empty() {
+            self.leave(frame + 1);
+        }
+        true
+    }
+    /// What was held before gets nothing more from this frame on.
+    fn leave(&mut self, at: u64) {
+        let late = self.late();
+        let read = looking(&self.dials, (self.epoch, late));
+        let look = (!self.dials.is_empty()).then_some(&read as Look);
+        let left = |r: &&mut Running| matches!(r.source, Some(Source::Left));
+        for r in self.running.iter_mut().filter(left) {
+            if let Some(pass) = &mut r.pass {
+                pass.close_led(at, look.filter(|_| !r.old));
+            }
+            r.source = None;
+        }
+    }
+    /// The performance begins anew with frame `now`, where it was at `was`.
+    /// What is held sounds on. Notes of clips end as if they were let go, and
+    /// those that are under way at the new place come in.
+    pub(super) fn move_on(&mut self, was: u64, now: u64) {
+        self.transition(was, Next::New);
+        self.epoch = self.epoch + was - now;
+        for r in &mut self.running {
+            if matches!(r.source, Some(Source::Open)) {
+                r.source = Some(Source::Left);
+            }
+        }
+        self.left.clear();
+        self.left.extend(&self.downs);
+        if self.left.is_empty() {
+            self.leave(now + self.epoch);
+        }
+        let epoch = self.epoch as i64;
+        self.guides.iter_mut().for_each(|g| g.move_to(epoch));
+        for s in &mut self.stages {
+            s.host.move_to(epoch);
+        }
+        (self.jumped, self.turned) = (true, None);
     }
     /// Pass on what the hand did in a block whose notes are known.
     pub(super) fn follow_hand(
@@ -25,11 +85,12 @@ impl Live {
         let Some(wheels) = &mut self.wheels else {
             return;
         };
-        let (base, end) = (base + EPOCH, end + EPOCH);
+        let epoch = self.epoch;
+        let (base, end) = (base + epoch, end + epoch);
         let hosted = self.hosted;
         let (stages, owners, hands) = (&mut self.stages, &self.owners, &self.hands);
-        let open = |r: &&mut Running| matches!(r.source, Some(Source::Open));
-        if let Some(r) = self.running.iter_mut().find(open) {
+        let open = |r: &&mut Running| matches!(r.source, Some(Source::Open | Source::Left));
+        for r in self.running.iter_mut().filter(open) {
             let (serial, voices) = (r.serial, &mut r.voices);
             let mut events = told(stages, r.stage);
             let bound = r.stage.is_some() || hosted;
@@ -81,7 +142,7 @@ impl Live {
                 let start = v.strike.start;
                 for (k, lane) in LANES.into_iter().enumerate() {
                     let mut value = wheels[v.channel as usize % wheels.len()][k];
-                    for m in hands.iter().filter(|m| m.frame + EPOCH <= start) {
+                    for m in hands.iter().filter(|m| m.frame + epoch <= start) {
                         match m.what {
                             Move::Lane(l, x) if (l, m.channel, m.key) == (lane, v.channel, None) => {
                                 value = x
@@ -95,7 +156,7 @@ impl Live {
                 }
             }
             for m in hands {
-                let at = m.frame + EPOCH;
+                let at = m.frame + epoch;
                 let mine = |v: &&mut Voice| {
                     let key = m.key.is_none_or(|key| key == v.strike.key);
                     // For its whole channel a new note has been told already.

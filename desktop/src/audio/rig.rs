@@ -1024,6 +1024,7 @@ impl Source {
             }
         }
         self.adopt_spouts(old);
+        self.keep_hand(old);
         let Some(rig) = &mut self.rig else { return };
         for (ear, wait) in &mut rig.keys {
             let mut before = old.rig.iter_mut().flat_map(|r| &mut r.keys);

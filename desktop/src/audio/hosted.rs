@@ -392,23 +392,30 @@ impl Graph {
         });
     }
 }
+impl Graph {
+    /// What plug-ins have sent in the last block.
+    pub(super) fn sent(&mut self, f: &mut dyn FnMut(Sent)) {
+        for s in &mut self.sources {
+            s.all(&mut |s| s.heard.sent.drain(..).for_each(&mut *f));
+        }
+    }
+}
 impl performance::Board {
     /// Keep what plug-ins have sent while it is recorded.
     pub(super) fn collect_heard(&self, graph: &mut Graph) {
         let wanted = self.recording.load(Acquire);
-        for s in &mut graph.sources {
-            s.all(&mut |s| {
-                let sent = &mut s.heard.sent;
-                if wanted && !sent.is_empty() {
-                    if let Ok(mut all) = self.heard.lock() {
-                        if all.len() < MOST * 256 {
-                            all.extend(sent.iter().copied());
-                        }
-                    }
+        let mut all = None;
+        graph.sent(&mut |sent| {
+            if !wanted {
+                return;
+            }
+            let all = all.get_or_insert_with(|| self.heard.lock());
+            if let Ok(all) = all {
+                if all.len() < MOST * 256 {
+                    all.push_back(sent);
                 }
-                sent.clear();
-            });
-        }
+            }
+        });
     }
     /// Messages of plug-ins for the one who records them.
     pub fn sent(&self) -> Vec<Sent> {

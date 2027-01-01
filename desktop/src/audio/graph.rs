@@ -321,6 +321,14 @@ impl Graph {
         }
         mixer.played(frames);
         *cursor = next;
+        if joint.is_some() {
+            for s in sources.iter_mut().filter(|s| s.scout.is_some()) {
+                for (span, shift) in &plan.spans {
+                    s.deck.shift = *shift;
+                    s.scout_on(span.clone())?;
+                }
+            }
+        }
         performance::finish_block(&mut self.now, frames, sources);
         listen(&mut self.cue, frames, mixer, router.as_mut());
         if let Some((joint, router)) = joint.as_mut().zip(router.as_ref()) {

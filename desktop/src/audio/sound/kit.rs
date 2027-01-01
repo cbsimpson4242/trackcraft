@@ -57,8 +57,8 @@ pub(in crate::audio) struct Wait {
 /// Where what comes out does not follow what came before.
 #[derive(Clone, Copy)]
 enum Turn {
-    /// It ends with the next block.
-    Out,
+    /// It ends with the next block, of which so many frames have gone by.
+    Out(usize),
     /// It begins after so many frames, of which some more have gone by.
     In { hold: usize, gone: usize },
 }
@@ -83,7 +83,7 @@ impl Wait {
     }
     /// The next block is the last one before the sound leaps.
     pub fn finish(&mut self) {
-        self.turn = Some(Turn::Out);
+        self.turn = Some(Turn::Out(0));
     }
     /// Go on with what is under way in another one, whatever its length. Of
     /// what comes out, the first `more` frames are not heard. Where the sound
@@ -118,11 +118,13 @@ impl Wait {
         let frame = buf.chunks_exact_mut(2).enumerate();
         match &mut self.turn {
             None => {}
-            Some(Turn::Out) => {
+            Some(Turn::Out(gone)) => {
                 for (i, f) in frame {
-                    let gain = 1. - (i + 1) as f32 / frames as f32;
+                    let past = (*gone + i + 1).min(TURN);
+                    let gain = 1. - past as f32 / TURN as f32;
                     f.iter_mut().for_each(|x| *x *= gain);
                 }
+                *gone += frames;
             }
             Some(Turn::In { hold, gone }) => {
                 for (i, f) in frame {

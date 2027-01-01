@@ -185,6 +185,10 @@ impl Router {
         // How late each node takes its input and gives its output.
         let mut input = vec![0usize; self.nodes.len()];
         let mut output = vec![0usize; self.nodes.len()];
+        for (n, input) in self.nodes.iter().zip(&mut input).skip(self.tracks) {
+            let known = self.floor.iter().find(|f| f.0 == n.id);
+            *input = known.map_or(0, |f| f.1);
+        }
         let mut last = None;
         for &i in &self.order {
             if let Some(j) = last.replace(i) {
@@ -422,6 +426,20 @@ impl Ahead {
             }
         }
         std::mem::take(&mut self.past)
+    }
+}
+impl Ahead {
+    /// Not all of the blocks that the mix is behind have been run.
+    pub fn empty(&self) -> bool {
+        self.blocks.iter().any(|b| b.is_none())
+    }
+    /// As `due`, for a step of some frames that begins `at` frames into a block.
+    /// `now` of them are those that the cursor has gone on by.
+    pub fn part(&self, at: usize, frames: usize, now: usize) -> Option<usize> {
+        match self.blocks.get(self.at) {
+            Some(slot) => slot.map(|n| n.saturating_sub(at).min(frames)),
+            None => Some(now),
+        }
     }
 }
 impl Graph {

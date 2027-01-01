@@ -16,21 +16,52 @@ use std::sync::{
     Arc,
 };
 
-pub(in crate::audio) struct Tail {
+/// Whoever listens to single tracks and buses.
+pub(in crate::audio) struct Ears {
     /// The rate of the mix.
     pub own: Rate,
-    pub tx: Producer<Frame>,
-    pub convert: Option<Resampler>,
-    pub strands: Strands,
-    pub click: click::Click,
-    pub heard: phones::Phones,
     pub taps: Vec<takes::Tap>,
-    pub mix: Option<takes::Tap>,
     pub peaks: Arc<[AtomicU32]>,
     pub routes: Arc<routing::Meters>,
     pub levels: levels::Tap,
     /// Performance frame of the next one that is handed on.
     pub made: u64,
+}
+impl Ears {
+    /// The next `n` frames of everything that a graph plays. What another graph
+    /// plays is left alone.
+    fn strips(&mut self, graph: &mut Graph, n: usize) {
+        for (i, peak) in self.peaks.iter().enumerate() {
+            peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
+        }
+        self.routes.publish(graph.router.as_ref(), self.own, n);
+        let out = &self.levels.out;
+        let router = graph.router.as_ref();
+        let here = |i| router.is_none_or(|r| !r.away(i));
+        out.within.hear(&mut graph.sources, n, self.own, here);
+    }
+    /// The same for a graph whose mix goes on to another one.
+    pub fn aside(&mut self, graph: &mut Graph, n: usize) {
+        let none = [[0.; 2]; BLOCK];
+        for tap in &mut self.taps {
+            tap.hear(graph, self.made, &none[..n]);
+        }
+        if n > 0 {
+            self.strips(graph, n);
+            self.levels.strips(&graph.mixer, graph.router.as_ref(), n);
+        }
+        self.made += n as u64;
+    }
+}
+
+pub(in crate::audio) struct Tail {
+    pub tx: Producer<Frame>,
+    pub convert: Option<Resampler>,
+    pub strands: Strands,
+    pub click: click::Click,
+    pub heard: phones::Phones,
+    pub mix: Option<takes::Tap>,
+    pub ears: Ears,
 }
 impl Tail {
     /// A part of the count-in. The song stands still, but hardware may have
@@ -41,26 +72,20 @@ impl Tail {
     }
     /// A part of the mix, which comes out of here as it is heard.
     pub fn hear(&mut self, graph: &mut Graph, buf: &mut [Frame]) {
-        let (made, n) = (self.made, buf.len());
-        for tap in self.taps.iter_mut().chain(&mut self.mix) {
+        let (made, n) = (self.ears.made, buf.len());
+        for tap in self.ears.taps.iter_mut().chain(&mut self.mix) {
             tap.hear(graph, made, buf);
         }
         self.heard.beats(&self.click, made, buf);
         if n > 0 {
-            for (i, peak) in self.peaks.iter().enumerate() {
-                peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
-            }
-            self.routes.publish(graph.router.as_ref(), self.own, n);
-            self.levels.hear(&graph.mixer, graph.router.as_ref(), buf);
-            let out = &self.levels.out;
-            let router = graph.router.as_ref();
-            let here = |i| router.is_none_or(|r| !r.away(i));
-            out.within.hear(&mut graph.sources, n, self.own, here);
-            graph.desk.trims.hear(graph.router.as_ref(), &out.types);
+            self.ears.strips(graph, n);
+            let levels = &mut self.ears.levels;
+            levels.hear(&graph.mixer, graph.router.as_ref(), buf);
+            graph.desk.trims.hear(graph.router.as_ref(), &levels.out.types);
         }
         self.strands.fold(graph, buf);
         self.heard.finish(graph, &self.click, made, buf);
-        self.made += n as u64;
+        self.ears.made += n as u64;
         // Whatever is not the mix joins here, or goes beside it.
         self.strands.gather(graph, false, &self.heard, n);
     }

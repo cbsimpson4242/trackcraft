@@ -274,6 +274,12 @@ pub(super) struct Lease {
     /// The first one of this playback.
     pub fresh: bool,
 }
+impl Lease {
+    /// Whether another one has the same instance.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.of, &other.of)
+    }
+}
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut tenant = locked(&self.of.tenant);

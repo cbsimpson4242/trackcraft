@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Other parts for a song that goes on, after an edit or when one more track is
+//! played live.
+//!
+//! Both parts change at the same frame of the song. The rest gets there first
+//! and says so, and hands its old graph over to the callback, in which the new
+//! live part takes what it goes on with from both old ones. So the state of a
+//! track is never anywhere but in one place, on whichever side it was.
+//!
+//! What is live stays so while the song plays, and nothing gets any earlier:
+//! the rest has gone ahead of it, and what it has done by then cannot be had at
+//! an earlier moment. A song that was mixed as a whole so far keeps every delay
+//! that it had until it is started again.
+use super::{
+    pages::{Reading, Sheet, Trail},
+    report::Report,
+    Split,
+};
+use crate::{
+    audio::{
+        notes::Notes,
+        performance::{Bank, Command},
+        rest::Turning,
+        Graph, Playback, Source, Update, BLOCK,
+    },
+    session::{rig::Way, Session},
+};
+use anyhow::{Context, Result};
+use rtrb::RingBuffer;
+use std::sync::Arc;
+
+/// What the next graphs of a playback have to keep of those before.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::audio) struct Hold {
+    /// Frames that the mix is behind the cursor at least, and how many more.
+    pub lead: usize,
+    /// How late each bus takes its input at least, by its number.
+    pub buses: Vec<(u16, usize)>,
+    /// What is live already: tracks by their place, and buses.
+    pub live: (Vec<usize>, Vec<u16>),
+}
+impl Hold {
+    /// As these graphs have it.
+    pub fn of<'a>(graphs: impl IntoIterator<Item = &'a Graph>) -> Self {
+        let mut all = Self::default();
+        for g in graphs {
+            all.lead = all.lead.max(g.lead());
+            let Some(router) = &g.router else { continue };
+            for (id, late) in router.inputs() {
+                match all.buses.iter_mut().find(|b| b.0 == id) {
+                    Some(b) => b.1 = b.1.max(late),
+                    None => all.buses.push((id, late)),
+                }
+            }
+        }
+        all
+    }
+}
+impl Split {
+    /// What is live, as `Hold` has it. `buses` are their numbers in order.
+    pub fn held(&self, buses: impl Iterator<Item = u16>) -> (Vec<usize>, Vec<u16>) {
+        let (tracks, rest) = self.live.split_at(self.tracks);
+        let tracks = tracks.iter().enumerate().filter(|t| *t.1);
+        let buses = buses.zip(rest).filter(|b| *b.1);
+        (tracks.map(|t| t.0).collect(), buses.map(|b| b.0).collect())
+    }
+}
+
+/// How far a change has got within its last block.
+pub(in crate::audio) fn part([from, to]: [f32; 2], at: usize, n: usize) -> [f32; 2] {
+    let x = |frames: usize| from + (to - from) * (frames as f32 / BLOCK as f32);
+    [x(at), x(at + n)]
+}
+
+impl Playback {
+    /// Both parts of another version of the song that plays.
+    pub(in crate::audio) fn parts(
+        &self,
+        s: &Session,
+        cycle: bool,
+        played: &[usize],
+    ) -> Result<(Graph, Graph)> {
+        let [rest, live] = Graph::parted(s, 0, cycle, played, &self.hold.borrow())?;
+        *self.hold.borrow_mut() = Hold {
+            live: live.held(s),
+            ..Hold::of([&rest, &live])
+        };
+        Ok((rest, live))
+    }
+    /// What tells the thread behind about them.
+    pub(in crate::audio) fn parted(
+        &self,
+        s: &Session,
+        [rest, live]: [Graph; 2],
+        played: &[usize],
+    ) -> Update {
+        let mut keys = self.keys.borrow_mut();
+        let first = keys.is_none().then(|| RingBuffer::new(super::front::KEYS));
+        let struck = first.map(|(to, from)| {
+            *keys = Some(super::front::Keys(to));
+            from
+        });
+        *self.live.borrow_mut() = played.to_vec();
+        Update::Parts(Box::new(super::worker::Parts {
+            rest,
+            live: Box::new(live),
+            media: Arc::new(s.clone()),
+            played: played.to_vec(),
+            keys: struck,
+        }))
+    }
+}
+impl Graph {
+    /// What is live in both parts that this one belongs to.
+    pub(in crate::audio) fn held(&self, s: &Session) -> (Vec<usize>, Vec<u16>) {
+        let buses = s.routing.buses.iter().map(|b| b.id);
+        let split = self.joint.as_ref().map(|j| j.split.held(buses));
+        split.unwrap_or_default()
+    }
+    /// Go on in place of `old` with everything that is played in both. False if
+    /// the song is over and nothing changes any more. `on` if it goes on for
+    /// someone else.
+    pub(in crate::audio) fn succeed(&mut self, old: &mut Graph, on: bool) -> Result<bool> {
+        let frame = old.cursor.position();
+        // The last moments of a song are left as they are.
+        let within = on || frame < self.end as i64;
+        if !(within || old.busy()) || !(self.adopt(old) || within) {
+            return Ok(false);
+        }
+        self.cursor
+            .seek(frame)
+            .ok()
+            .context("Replacement cursor outside project")?;
+        self.adopt_router(old);
+        self.inherit(old);
+        if old.costs.is_some() {
+            self.crew_from(old);
+        }
+        for (i, (new, was)) in self.sources.iter().zip(&old.sources).enumerate() {
+            if !new.away && !was.away {
+                self.mixer.follow_track(i, &old.mixer);
+            }
+        }
+        Ok(true)
+    }
+    /// Launches are told here from now on.
+    pub(in crate::audio) fn tell_to(&mut self, report: &Report) {
+        let tell = |deck: &mut crate::audio::deck::Deck| {
+            if let Some(r) = &mut deck.report {
+                *r = report.clone();
+            }
+        };
+        for s in &mut self.sources {
+            s.each(Way::default(), &mut |_, s| tell(&mut s.deck));
+        }
+        for m in &mut self.movers {
+            tell(&mut m.deck);
+        }
+        self.scenes.tell_to(report);
+    }
+    /// As `veil`, for a step that begins `at` frames into the block for which
+    /// that is meant.
+    pub(in crate::audio) fn veil_part(
+        &mut self,
+        turning: &Turning,
+        gains: [f32; 2],
+        (at, n): (usize, usize),
+    ) {
+        self.veil(turning, part(gains, at, n));
+    }
+}
+impl Graph {
+    /// How many instruments of the program play here.
+    pub(super) fn instruments(&mut self) -> usize {
+        let mut count = 0;
+        for s in self.sources.iter_mut().filter(|s| !s.away) {
+            s.all(&mut |s| count += usize::from(s.notes.as_ref().is_some_and(Notes::live)));
+        }
+        count
+    }
+}
+/// What a source needs that goes ahead of another one, see `pages`.
+pub(in crate::audio) struct Scout {
+    pub trail: Trail,
+    /// How far ahead the other one reads.
+    pub ahead: u64,
+    /// It is a hosted plug-in that reads ahead.
+    pub hosted: bool,
+    /// Its clips are heard, and not its notes instead.
+    pub audio: bool,
+}
+impl Graph {
+    /// Give the scout of a track what the track gets.
+    pub(super) fn stock_scout(&mut self, b: &Bank) {
+        let there = self.sources.get(b.track()).is_some_and(|s| s.scout.is_some());
+        if there {
+            let (none, _) = std::sync::mpsc::channel();
+            self.command(Command::Bank(Box::new(b.scout())), &none);
+        }
+    }
+    /// The pages that scouts have come across since the last time.
+    pub(super) fn scouted(&mut self, f: &mut dyn FnMut(Sheet)) {
+        for scout in self.sources.iter_mut().filter_map(|s| s.scout.as_mut()) {
+            scout.trail.news.drain(..).for_each(&mut *f);
+        }
+    }
+}
+impl Source {
+    /// Become the scout of another one, if that reads files.
+    pub(super) fn scout_for(&mut self, other: &Self) {
+        if !self.away || other.away {
+            return;
+        }
+        self.scout = Some(Box::new(Scout {
+            trail: Trail::default(),
+            ahead: other.ahead(),
+            hosted: other.host.is_some(),
+            audio: other.may_play_clips(),
+        }));
+        self.reel = other.reel.scout(!other.plays_clips());
+        self.deck = other.deck.mirror();
+        self.clips = other.clips.clone();
+    }
+    /// Go on where another one is, which may be a scout as well. That one stays
+    /// as it is.
+    pub(in crate::audio) fn shadow(&mut self, old: &Self) {
+        if self.scout.is_none() {
+            return;
+        }
+        let mut fresh = std::mem::replace(&mut self.deck, old.deck.mirror());
+        let (slots, follow) = fresh.surrender();
+        (self.deck.quantum, self.deck.play) = (fresh.quantum, fresh.play);
+        let (mut reel, mut clips) = (old.reel.mirror(), old.clips.clone());
+        self.deck.restretch(slots, follow, &mut reel, (&mut clips, &self.clips));
+    }
+    /// Read what the other one will read for these frames.
+    pub(in crate::audio) fn scout_on(&mut self, span: std::ops::Range<i64>) -> Result<()> {
+        let Some(scout) = &mut self.scout else {
+            return Ok(());
+        };
+        let mut trail = std::mem::take(&mut scout.trail);
+        trail.at(span.start as u64 + self.deck.shift);
+        let mut buf = [0.; BLOCK * 2];
+        let buf = &mut buf[..(span.end - span.start) as usize * 2];
+        let on = Reading::along(&mut trail);
+        let done = self.read(span, buf);
+        drop(on);
+        if let Some(scout) = &mut self.scout {
+            scout.trail = trail;
+        }
+        done
+    }
+    /// The part of `process` that a scout has.
+    pub(in crate::audio) fn scan(
+        &mut self,
+        span: std::ops::Range<i64>,
+        audio: bool,
+        dst: &mut [f32],
+    ) -> Result<()> {
+        let (start, end, shift) = (span.start as u64, span.end as u64, self.deck.shift);
+        if let Some(aside) = &mut self.aside {
+            aside.begin(dst.len());
+        }
+        let mut at = start;
+        while at < end {
+            let limit = self.held_until(at + shift, end + shift);
+            let until = self.deck.advance(at + shift, limit, None);
+            let first = (at - start) as usize * 2;
+            self.deck.mix(
+                (at + shift, until),
+                &self.clips,
+                &mut self.reel,
+                None,
+                (audio, first),
+                self.aside.as_deref_mut(),
+                &mut dst[first..(until - shift - start) as usize * 2],
+            )?;
+            at = until - shift;
+        }
+        Ok(())
+    }
+    /// Where a hand plays here and did so before, its notes sound on, and
+    /// nothing begins anew.
+    pub(in crate::audio) fn keep_hand(&mut self, old: &mut Self) {
+        let played = |s: &Self| s.notes.as_ref().is_some_and(Notes::by_hand);
+        if !played(self) || !played(old) || self.ahead() != old.ahead() {
+            return;
+        }
+        let same = match (&mut self.host, &mut old.host) {
+            (Some(new), Some(old)) => new.go_on(old),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            return;
+        }
+        std::mem::swap(&mut self.notes, &mut old.notes);
+        if let (Some(now), Some(new)) = (&mut self.notes, old.notes.take()) {
+            now.follow(new);
+        }
+        self.given.append(&mut old.given);
+        self.moved.append(&mut old.moved);
+        (self.next, self.played, self.lapped) = (old.next, old.played, old.lapped);
+        // What its automation follows is known here as well.
+        self.told = None;
+    }
+}

@@ -2,6 +2,7 @@
 //! Launching clips while the transport runs, and reading each track's audio.
 use super::{
     deck::{bank, Launch, Reel, Take},
+    live::report::Report,
     modulation::run::Tap,
     *,
 };
@@ -100,15 +101,16 @@ impl Board {
             // Tracks that mix at the same time announce in any order.
             fresh.sort_by_key(|e| e.track);
         }
-        for e in fresh {
-            if let Ok(mut tap) = self.tap.lock() {
-                if tap.len() == TAPPED {
-                    tap.pop_front();
-                }
-                tap.push_back(e.clone());
+        fresh.into_iter().for_each(|e| self.announce(e, tx));
+    }
+    pub(super) fn announce(&self, e: Launch, tx: &mpsc::Sender<Launch>) {
+        if let Ok(mut tap) = self.tap.lock() {
+            if tap.len() == TAPPED {
+                tap.pop_front();
             }
-            let _ = tx.send(e);
+            tap.push_back(e.clone());
         }
+        let _ = tx.send(e);
     }
     /// Announcements for the one thread that follows along.
     pub fn drain(&self) -> Vec<Launch> {
@@ -140,6 +142,27 @@ pub struct Bank {
     later: bool,
 }
 impl Bank {
+    /// The same for a scout of the track, which only reads.
+    pub(super) fn scout(&self) -> Self {
+        let played = self.notes.as_ref().is_some_and(notes::Notes::live);
+        Self {
+            track: self.track,
+            slots: self.slots.clone(),
+            clips: self.clips.clone(),
+            follow: self.follow,
+            reel: self.reel.as_ref().map(|r| r.scout(played)),
+            notes: None,
+            take: self.take.clone(),
+            play: self.play,
+            same: self.same,
+            patch: None,
+            inner: vec![],
+            later: self.later,
+        }
+    }
+    pub(super) fn track(&self) -> usize {
+        self.track
+    }
     /// Its notes come from elsewhere, on every level.
     pub(super) fn open(&mut self) {
         self.notes.iter_mut().for_each(|n| n.open());
@@ -615,10 +638,13 @@ pub(super) fn finish_block(now: &mut u64, frames: usize, sources: &mut [Source])
 
 impl Graph {
     pub(super) fn delay(&self) -> u64 {
-        self.sources.iter().map(Source::foremost).max().unwrap_or(0)
+        let own = self.sources.iter().map(Source::foremost).max();
+        let other = self.joint.as_ref().map_or(0, |j| j.delay);
+        own.unwrap_or(0).max(other)
     }
     /// Launch on the very first frame, before anything is rendered.
-    pub(super) fn open_with(&mut self, opening: Opening, tx: &mpsc::Sender<Launch>) {
+    pub(super) fn open_with(&mut self, opening: Opening, tx: impl Into<Report>) {
+        let tx = &tx.into();
         let Some((track, slot)) = opening else { return };
         if let (None, Some(first)) = (track, self.sources.first()) {
             let begin = first.deck.begin;
@@ -641,8 +667,9 @@ impl Graph {
         &mut self,
         ((first, last), bus): ((usize, usize), Option<u16>),
         slot: usize,
-        tx: &mpsc::Sender<Launch>,
+        tx: impl Into<Report>,
     ) {
+        let tx = &tx.into();
         for i in first..=last {
             self.open_with(Some((Some(i), slot)), tx);
         }
@@ -671,7 +698,8 @@ impl Graph {
     pub(super) fn open_end(&mut self) {
         let busy = self.busy();
         let end = self.end + self.tail;
-        if !busy && self.limit == end || self.sources.iter().any(|s| s.deck.lap.is_some()) {
+        let apart = self.joint.is_some();
+        if !busy && self.limit == end && !apart || self.sources.iter().any(|s| s.deck.lap.is_some()) {
             return;
         }
         // Blocks may have been run past the end already to get buses in time.
@@ -687,6 +715,10 @@ impl Graph {
             .fold(end, u64::max)
             .max(at)
             .min(MAX_FRAMES);
+        let (limit, busy) = match &mut self.joint {
+            Some(j) => j.agree(self.now, limit, busy),
+            None => (limit, busy),
+        };
         if limit != self.limit {
             if busy {
                 self.ahead.go_on();
@@ -701,8 +733,9 @@ impl Graph {
         &mut self,
         track: Option<usize>,
         slot: Option<usize>,
-        tx: &mpsc::Sender<Launch>,
+        tx: impl Into<Report>,
     ) {
+        let tx = &tx.into();
         self.launch(track, slot, false, tx);
     }
     fn launch(
@@ -710,11 +743,15 @@ impl Graph {
         track: Option<usize>,
         slot: Option<usize>,
         stop: bool,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) {
         let after = self.now + self.delay();
         for i in 0..self.sources.len() {
             let source = &mut self.sources[i];
+            if source.away && source.scout.is_none() {
+                continue;
+            }
+            let silent = source.away;
             let deck = &mut source.deck;
             if track.is_some_and(|t| t != i) || slot.is_some_and(|j| deck.mode(j).is_none()) {
                 continue;
@@ -723,7 +760,7 @@ impl Graph {
             if deck.lap.is_none() && frame >= MAX_FRAMES {
                 continue;
             }
-            deck.report = Some(tx.clone());
+            deck.report = Some(tx.clone()).filter(|_| !silent);
             deck.queue(slot, stop, frame);
             source.follow_decks(&mut |d| d.queue(slot, stop, frame));
             self.copies(i, &mut |s| s.deck.queue(slot, stop, frame));
@@ -740,7 +777,8 @@ impl Graph {
     pub(super) fn copies(&mut self, track: usize, f: &mut dyn FnMut(&mut Source)) {
         self.sources.iter_mut().for_each(|s| s.copies(track, f));
     }
-    pub(super) fn command(&mut self, c: Command, tx: &mpsc::Sender<Launch>) {
+    pub(super) fn command(&mut self, c: Command, tx: impl Into<Report>) {
+        let tx = &tx.into();
         match c {
             Command::Launch(track, slot) => self.launch(track, slot, false, tx),
             Command::Return(track) | Command::Halt(track) => {
@@ -807,8 +845,9 @@ impl Graph {
                 stop,
                 frame,
             } => {
-                if let Some(s) = self.sources.get_mut(track) {
-                    s.deck.report = Some(tx.clone());
+                let here = |s: &&mut Source| !s.away || s.scout.is_some();
+                if let Some(s) = self.sources.get_mut(track).filter(here) {
+                    s.deck.report = Some(tx.clone()).filter(|_| !s.away);
                     s.all(&mut |s| s.deck.plan(slot, stop, frame));
                 }
                 self.copies(track, &mut |s| s.deck.plan(slot, stop, frame));
@@ -843,7 +882,7 @@ impl Graph {
                     return;
                 };
                 let track = b.track;
-                s.deck.report = Some(tx.clone());
+                s.deck.report = Some(tx.clone()).filter(|_| !s.away);
                 let b = match b.later {
                     true => s.hold(b),
                     false => {
@@ -865,14 +904,20 @@ impl Graph {
         self.now = old.now;
         // Whoever listens to other tracks takes their last block along.
         old.overhear();
-        self.heard = true;
-        for (new, old) in self.sources.iter_mut().zip(&mut old.sources) {
-            new.adopt(old);
+        (self.heard, old.heard) = (true, true);
+        let pairs = self.sources.iter_mut().zip(&mut old.sources);
+        // What one of them does not play has nothing to go on with.
+        for (new, old) in pairs {
+            if !new.away && !old.away {
+                new.adopt(old);
+            } else if new.away && (!old.away || old.scout.is_some()) {
+                new.shadow(old);
+            }
         }
         self.adopt_movers(old);
         let deck = self.sources.first().map(|s| &s.deck);
         self.scenes
-            .adopt(&mut old.scenes, deck, self.now + self.delay());
+            .adopt(&old.scenes, deck, self.now + self.delay());
         self.open_end();
         self.limit > self.end + self.tail
     }
@@ -940,6 +985,9 @@ impl Source {
     /// Frames of media read before they are heard: the latency of a hosted
     /// plug-in and of the sound devices.
     pub(super) fn ahead(&self) -> u64 {
+        if let Some(scout) = &self.scout {
+            return scout.ahead;
+        }
         if self.feed.is_some() || self.prompt {
             return 0;
         }
@@ -954,7 +1002,8 @@ impl Source {
     }
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let delay = self.ahead() as i64;
-        if delay > 0 && self.host.is_none() {
+        let hosted = self.scout.as_ref().map_or(self.host.is_some(), |s| s.hosted);
+        if delay > 0 && !hosted {
             return self.read_on(span, delay as u64, dst);
         }
         let jump = self.jumps(&span);
@@ -1039,6 +1088,9 @@ impl Source {
     }
 
     fn process(&mut self, span: std::ops::Range<i64>, dst: &mut [f32], jump: bool) -> Result<()> {
+        if let Some(audio) = self.scout.as_ref().map(|s| s.audio) {
+            return self.scan(span, audio, dst);
+        }
         if jump {
             self.synth.reset();
         }
@@ -1134,6 +1186,16 @@ impl Source {
         }
         Ok(())
     }
+    /// Whether clips on the main way are heard. Hosted instruments and notes
+    /// played live leave the stored audio out.
+    pub(super) fn plays_clips(&self) -> bool {
+        !self.notes.as_ref().is_some_and(notes::Notes::live) && self.may_play_clips()
+    }
+    /// The same if the notes were not played live.
+    pub(super) fn may_play_clips(&self) -> bool {
+        let audio = !self.instrument && self.external.is_none() && !self.hollow;
+        audio && self.rig.as_ref().is_none_or(|r| r.beside)
+    }
     fn input(
         &mut self,
         span: std::ops::Range<i64>,
@@ -1142,10 +1204,7 @@ impl Source {
         jump: bool,
     ) -> Result<()> {
         let (start, end, shift) = (span.start as u64, span.end as u64, self.deck.shift);
-        // Hosted instruments and notes played live leave the stored audio out.
-        let live = self.notes.as_ref().is_some_and(notes::Notes::live);
-        let audio = !self.instrument && !live && self.external.is_none() && !self.hollow;
-        let audio = audio && self.rig.as_ref().is_none_or(|r| r.beside);
+        let audio = self.plays_clips();
         let mut at = start;
         if let Some(aside) = &mut self.aside {
             aside.begin(dst.len());

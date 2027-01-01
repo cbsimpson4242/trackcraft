@@ -5,6 +5,7 @@
 //! part, and earlier revisions keep reading what they always did. Projects
 //! still store each track as one plain WAV file.
 use super::*;
+use crate::audio::pages;
 use std::{
     os::unix::fs::FileExt,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -30,10 +31,9 @@ impl Scratch {
         Ok(Self::keep(NamedTempFile::new()?))
     }
     fn keep(file: NamedTempFile) -> Arc<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let (file, path) = file.into_parts();
         Arc::new(Self {
-            id: NEXT.fetch_add(1, Relaxed),
+            id: crate::audio::pages::number(),
             file,
             len: AtomicU64::new(0),
             _path: path,
@@ -210,8 +210,11 @@ impl Frames for Reader {
     }
 }
 /// Reads frames from anywhere. Reading on from the last frame is cheapest.
+#[derive(Clone)]
 pub struct Reader {
-    file: File,
+    file: Arc<File>,
+    /// Never used twice, except by its copies.
+    id: u64,
     /// Byte position of frame zero.
     data: u64,
     frames: u64,
@@ -224,7 +227,8 @@ impl Reader {
     /// A file as it is.
     pub(super) fn plain(found: wave::Opened) -> Self {
         Self {
-            file: found.file,
+            file: Arc::new(found.file),
+            id: crate::audio::pages::number(),
             data: found.data,
             frames: found.frames,
             pieces: vec![],
@@ -232,25 +236,26 @@ impl Reader {
             ahead: Vec::with_capacity(AHEAD * 2),
         }
     }
-    /// The file that holds a frame, its byte, and how many frames follow it.
-    fn place(&self, at: u64) -> (&File, u64, u64) {
+    /// The file that holds a frame with its number, its byte, and how many
+    /// frames follow it.
+    fn place(&self, at: u64) -> ((&File, u64), u64, u64) {
         let i = self.pieces.partition_point(|p| p.at <= at);
         let Some(p) = i.checked_sub(1).map(|i| &self.pieces[i]) else {
-            return (&self.file, self.data + at * 8, self.frames - at);
+            return ((&self.file, self.id), self.data + at * 8, self.frames - at);
         };
         let (from, left) = ((p.from + at - p.at) * 8, p.at + p.len - at);
         match &p.file {
-            Some(s) => (&s.file, from, left),
-            None => (&self.file, self.data + from, left),
+            Some(s) => ((&s.file, s.id), from, left),
+            None => ((&self.file, self.id), self.data + from, left),
         }
     }
     fn fetch(&self, mut at: u64, mut out: &mut [f32]) -> Result<()> {
         let mut bytes = [0u8; 1 << 13];
         while !out.is_empty() {
-            let (file, byte, left) = self.place(at);
+            let ((file, id), byte, left) = self.place(at);
             let n = (out.len() as u64 / 2).min(left).min(bytes.len() as u64 / 8);
             let bytes = &mut bytes[..n as usize * 8];
-            file.read_exact_at(bytes, byte).context("Truncated audio")?;
+            pages::read_exact_at(file, id, bytes, byte).context("Truncated audio")?;
             let (part, rest) = out.split_at_mut(n as usize * 2);
             for (x, b) in part.iter_mut().zip(bytes.as_chunks::<4>().0) {
                 *x = f32::from_le_bytes(*b);
@@ -266,6 +271,9 @@ impl Reader {
                 .is_some_and(|end| end <= self.frames),
             "Read past the end of the audio"
         );
+        if pages::aside() {
+            return self.fetch(at, out);
+        }
         while !out.is_empty() {
             let have = self.at..self.at + self.ahead.len() as u64 / 2;
             if have.contains(&at) {

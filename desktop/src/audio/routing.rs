@@ -1201,6 +1201,8 @@ pub(super) struct Router {
     pub lead: usize,
     /// Frames of that which nothing needs yet.
     pub spare: usize,
+    /// How late some buses take their input at least, by number.
+    pub floor: Vec<(u16, usize)>,
     desk: Desk,
 }
 /// Room to work on one node.
@@ -1387,6 +1389,7 @@ impl Router {
             silence: [0.; BLOCK * 2],
             lead: 0,
             spare: 0,
+            floor: vec![],
             desk: Desk::new(),
         };
         router.solo();
@@ -1446,6 +1449,9 @@ impl Router {
         let mut any = false;
         for (i, j) in new.known(self) {
             let (old, new) = (&mut self.nodes[j], &mut new.nodes[i]);
+            if new.away || old.away {
+                continue;
+            }
             any |= old.waits.finish(&mut new.waits, more);
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
                 any |= a.0 != b.0 && b.1.finish_pads(&mut a.1);
@@ -1462,6 +1468,9 @@ impl Router {
     pub fn take_over(&mut self, old: &mut Self, more: usize) {
         for (i, j) in self.known(old) {
             let (new, old) = (&mut self.nodes[i], &mut old.nodes[j]);
+            if new.away || old.away {
+                continue;
+            }
             if new.links.key.is_some() && old.links.key.is_some() {
                 new.reduction = old.reduction;
             }
@@ -1907,7 +1916,16 @@ impl Router {
     pub fn tracks(&self) -> usize {
         self.tracks
     }
-    /// Whether a node is played in another part of the project.
+    /// How late each bus takes its input, by its number.
+    pub fn inputs(&self) -> impl Iterator<Item = (u16, usize)> + '_ {
+        let all = self.nodes.iter().zip(&self.into).skip(self.tracks);
+        all.map(|(n, late)| (n.id, *late))
+    }
+    /// Whether a bus is played in another part of the project.
+    pub(super) fn gone(&self, id: u16) -> bool {
+        self.bus(id).is_some_and(|i| self.away(i))
+    }
+    /// The same for any node.
     pub fn away(&self, i: usize) -> bool {
         self.nodes.get(i).is_some_and(|n| n.away)
     }

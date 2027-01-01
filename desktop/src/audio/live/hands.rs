@@ -61,7 +61,7 @@ pub(in crate::audio) enum Move {
 /// Movements that one track may be told within a block.
 pub(in crate::audio) const MOVES: usize = 1024;
 /// Keys that can be held on one track.
-const KEYS: usize = 256;
+pub(in crate::audio) const KEYS: usize = 256;
 /// The lanes that a channel moves.
 pub(in crate::audio) const LANES: [Lane; 3] = [Lane::Pitch, Lane::Pressure, Lane::Timbre];
 
@@ -95,6 +95,12 @@ pub(in crate::audio) struct Hand {
     last: u64,
 }
 impl Hand {
+    /// For a track whose instrument says how far a wheel bends it.
+    pub fn of(t: &crate::session::Track) -> Self {
+        let patch = t.lane.sequence.as_ref().and_then(|q| q.patch.as_ref());
+        let range = patch.and_then(|p| p.bend_range());
+        Self::new(t.lane.routing.id, range.unwrap_or(2.))
+    }
     pub fn new(track: u16, range: f32) -> Self {
         Self {
             track,

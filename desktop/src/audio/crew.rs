@@ -75,8 +75,17 @@ impl Meter {
     /// Render a block and take its time. While the queue is filled for the
     /// first time nobody waits for a block, so none of those is late.
     pub fn block(&mut self, g: &mut Graph, out: &mut [Frame; BLOCK], on: bool) -> Result<usize> {
+        self.time(g, on, |g| g.block(out))
+    }
+    /// The same for anything that takes a block of time.
+    pub fn time<T>(
+        &mut self,
+        g: &mut Graph,
+        on: bool,
+        work: impl FnOnce(&mut Graph) -> Result<T>,
+    ) -> Result<T> {
         let began = Instant::now();
-        let n = g.block(out)?;
+        let n = work(g)?;
         if on {
             let (tracks, threads) = (g.sources.len(), g.threads());
             let costs = g.costs.as_deref();

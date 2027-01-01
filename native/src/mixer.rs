@@ -350,7 +350,11 @@ impl BlockMixer {
     }
     /// Go on with the taps of another mixer for the same tracks.
     pub fn follow(&mut self, old: &Self) {
-        for (new, old) in self.strips.iter_mut().zip(&old.strips) {
+        (0..self.strips.len()).for_each(|i| self.follow_track(i, old));
+    }
+    /// The same for one track.
+    pub fn follow_track(&mut self, track: usize, old: &Self) {
+        if let (Some(new), Some(old)) = (self.strips.get_mut(track), old.strips.get(track)) {
             new.open = old.open;
         }
     }

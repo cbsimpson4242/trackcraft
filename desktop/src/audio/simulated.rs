@@ -94,6 +94,12 @@ impl Output {
             Way::Wide(p, _) => p.speaker(),
         }
     }
+    /// The live part, also one that the next callback begins with.
+    pub(super) fn front(&self) -> Option<&live::front::Front> {
+        let s = self.speaker();
+        let next = || s.fronts.as_ref()?.peek().ok();
+        s.front.as_ref().or_else(next).map(|f| &**f)
+    }
     /// Strands in the queue.
     fn width(&self) -> usize {
         match &self.0 {
@@ -118,7 +124,14 @@ impl Output {
     fn queue(&self, frames: usize) {
         let deadline = Instant::now() + Duration::from_secs(20);
         let (rx, width) = (&self.speaker().rx, self.width());
-        while rx.slots() < frames * width && !rx.is_abandoned() {
+        loop {
+            let ready = match self.front() {
+                Some(front) => front.ready(frames),
+                None => rx.slots() >= frames * width || rx.is_abandoned(),
+            };
+            if ready {
+                break;
+            }
             assert!(Instant::now() < deadline, "the queue never filled");
             thread::sleep(Duration::from_micros(50));
         }
@@ -172,7 +185,17 @@ impl Output {
         let (speaker, width) = (self.speaker(), self.width());
         let next = speaker.relay.as_ref().and_then(|r| r.waiting());
         for rx in [Some(&speaker.rx), next].into_iter().flatten() {
-            while !rx.is_abandoned() && rx.buffer().capacity() - rx.slots() >= BLOCK * width {
+            loop {
+                let done = match self.front() {
+                    Some(front) => front.settled(),
+                    None => {
+                        let free = rx.buffer().capacity() - rx.slots();
+                        rx.is_abandoned() || free < BLOCK * width
+                    }
+                };
+                if done {
+                    break;
+                }
                 assert!(Instant::now() < deadline, "the renderer never caught up");
                 thread::sleep(Duration::from_micros(50));
             }

@@ -21,7 +21,7 @@ impl Two {
         seed: u64,
         played: &[usize],
     ) -> Result<Self> {
-        let [mut rest, mut live] = Graph::parted(s, start, cycle, [(0, 0); 2], played)?;
+        let [mut rest, mut live] = Graph::parted(s, start, cycle, played, &Hold::default())?;
         rest.seed(seed);
         live.seed(seed);
         let joint = live.joint.as_mut().unwrap();
@@ -100,7 +100,12 @@ fn compare(
     (blocks, short): (usize, bool),
 ) -> Result<(usize, bool)> {
     let cycle = seed.is_multiple_of(3);
-    let start = if seed.is_multiple_of(2) { 0 } else { 7_777 };
+    let start = match seed % 4 {
+        0 | 2 => 0,
+        1 => 7_777,
+        // The end is heard as well.
+        _ => s.end().saturating_sub(5_000),
+    };
     let mut whole = Graph::new(s, start, cycle)?;
     whole.seed(seed);
     let mut two = Two::new(s, start, cycle, seed, played)?;
@@ -166,7 +171,7 @@ fn steps_of_any_length_give_the_same() -> Result<()> {
             t.lane.curves.retain(|c| c.param != crate::audio::automation::Param::Room);
         }
         let some = seed as usize % s.tracks.len();
-        compare(&s, seed, &[some], (40, true))?;
+        compare(&s, seed, &[some], (120, true))?;
     }
     Ok(())
 }

@@ -7,6 +7,7 @@
 //! adds up its inputs in the same order whoever they come from.
 use super::{shared::Ways, Out, Router, BLOCK};
 use crate::audio::live::{parcel::Window, Part, Side};
+use std::sync::Arc;
 
 /// What one strand has in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +99,16 @@ impl Seam {
     pub fn len(&self) -> usize {
         self.strands.len()
     }
+    /// Where the same strand is among those of another one. Most often that is
+    /// the same place.
+    fn place(&self, k: usize, other: &Self) -> Option<usize> {
+        let what = &self.strands[k].what;
+        let same = |s: &Strand| s.what == *what;
+        match other.strands.get(k).is_some_and(same) {
+            true => Some(k),
+            false => other.strands.iter().position(same),
+        }
+    }
     /// Room for what comes from the rest, in the router of the live part.
     pub fn furnish(&self, live: &mut Router) {
         for s in &self.strands {
@@ -159,14 +170,15 @@ impl Router {
     pub fn take_in(
         &mut self,
         ways: &mut Ways,
-        seam: &Seam,
+        (seam, old): (&Arc<Seam>, Option<&Seam>),
         from: &Window,
         (at, beat): (u64, usize),
         cue: &mut [f32],
     ) {
         let len = cue.len();
         for (k, strand) in seam.strands.iter().enumerate() {
-            let at = at as i64 + strand.skip;
+            let now = at as i64;
+            let at = now + strand.skip;
             let to = match &strand.what {
                 What::Gifts(all) => ways.fill(all[0], len),
                 What::Tap {
@@ -189,7 +201,25 @@ impl Router {
                 What::Stems(all) => &mut self.nodes[all[0]].ghost[..len],
                 What::Cue => &mut *cue,
             };
-            from.read(k, at, to);
+            let place = |of: &Arc<Seam>| match Arc::ptr_eq(of, seam) {
+                true => Some(k),
+                false => seam.place(k, of),
+            };
+            from.read(place, at, to);
+            // Where it goes on at another moment, the one fades into the other.
+            let was = old.and_then(|o| Some(now + o.strands[seam.place(k, o)?].skip));
+            let Some(was) = was.filter(|was| *was != at) else {
+                continue;
+            };
+            let mut before = [0.; WIDE];
+            from.read(place, was, &mut before[..len]);
+            let frames = to.chunks_exact_mut(2).zip(before.chunks_exact(2));
+            for (i, (to, before)) in frames.enumerate() {
+                let x = (beat + i + 1) as f32 / BLOCK as f32;
+                for (y, b) in to.iter_mut().zip(before) {
+                    *y = b + (*y - b) * x;
+                }
+            }
         }
     }
 }

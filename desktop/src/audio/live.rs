@@ -45,23 +45,33 @@ use super::{
         shared::Ways,
         Router,
     },
-    Frame, Graph,
+    Frame, Graph, MAX_FRAMES,
 };
 use crate::session::Session;
 use anyhow::{Context, Result};
+use change::Hold;
 use parcel::{Parcel, Window};
 use std::sync::Arc;
 
+pub(super) mod change;
+pub(super) mod front;
 pub(super) mod hands;
+pub(super) mod news;
+pub(super) mod memory;
+pub(crate) mod pages;
 pub(super) mod parcel;
+pub(super) mod report;
 pub(super) mod tail;
+pub(super) mod worker;
+#[cfg(test)]
+mod front_tests;
 #[cfg(test)]
 mod hand_tests;
 #[cfg(test)]
 mod split_tests;
 
 /// Which nodes, tracks first and then buses, belong to the live part.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Split {
     live: Vec<bool>,
     tracks: usize,
@@ -83,7 +93,7 @@ impl Side {
 }
 
 impl Split {
-    /// The live part while these tracks are played. `s` is the project as the
+    /// The live part while these tracks, or nodes, are played. `s` is the project as the
     /// engine sees it.
     pub fn new(
         s: &Session,
@@ -93,7 +103,7 @@ impl Split {
         let tracks = s.tracks.len();
         let after = followers(s, net);
         let mut live = vec![false; after.len()];
-        let mut todo: Vec<usize> = played.into_iter().filter(|i| *i < tracks).collect();
+        let mut todo: Vec<usize> = played.into_iter().filter(|i| *i < after.len()).collect();
         while let Some(i) = todo.pop() {
             if !std::mem::replace(&mut live[i], true) {
                 todo.extend(&after[i]);
@@ -268,12 +278,17 @@ pub(super) struct Part {
     pub late: Vec<Late>,
     /// The ways of the whole project.
     pub links: routing::Net,
+    /// How late these buses are at least.
+    pub floor: Vec<(u16, usize)>,
 }
 impl Part {
     /// Both of them, for a project as the engine sees it.
-    pub fn both(s: &Session, played: &[usize]) -> Result<[Self; 2]> {
+    pub fn both(s: &Session, played: &[usize], hold: &Hold) -> Result<[Self; 2]> {
         let links = routing::net(s)?;
-        let split = Arc::new(Split::new(s, &links, played.iter().copied()));
+        let (tracks, buses) = &hold.live;
+        let buses = buses.iter().filter_map(|id| s.routing.index(*id));
+        let held = buses.map(|k| s.tracks.len() + k).chain(tracks.iter().copied());
+        let split = Arc::new(Split::new(s, &links, held.chain(played.iter().copied())));
         Ok([Side::Rest, Side::Live].map(|side| Self {
             split: split.clone(),
             side,
@@ -284,6 +299,7 @@ impl Part {
             heard: split.heard(s),
             late: split.late(s, side),
             links: links.clone(),
+            floor: hold.buses.clone(),
         }))
     }
     /// Whether notes come to this track from a hand, here.
@@ -301,7 +317,11 @@ impl Part {
 #[derive(Default)]
 pub(super) struct Joint {
     side: Side,
+    pub split: Arc<Split>,
     seam: Arc<Seam>,
+    /// The one before, for the first block after a change and in it.
+    turned: Option<Arc<Seam>>,
+    before: Option<Arc<Seam>>,
     /// Filled by the rest in its next step.
     pub parcel: Option<Box<Parcel>>,
     /// What the live part has of the rest.
@@ -310,6 +330,11 @@ pub(super) struct Joint {
     cue: Box<[f32]>,
     /// Where it is in its block.
     pub beat: Beat,
+    /// How far ahead of the mix anything in either part is, so that both begin
+    /// a clip at the same frame.
+    pub delay: u64,
+    /// Where the song would end for what is in this part.
+    end: u64,
 }
 impl Joint {
     /// Before the units of a block.
@@ -322,7 +347,12 @@ impl Joint {
     ) {
         if let (Side::Live, Some(ways)) = (self.side, ways) {
             let cue = &mut self.cue[..frames * 2];
-            router.take_in(ways, &self.seam, &self.window, (at, self.beat.at), cue);
+            if self.beat.begins() {
+                // That was for one block.
+                self.before = self.turned.take();
+            }
+            let seams = (&self.seam, self.before.as_deref());
+            router.take_in(ways, seams, &self.window, (at, self.beat.at), cue);
         }
     }
     /// After them.
@@ -330,9 +360,32 @@ impl Joint {
         if self.side == Side::Live {
             super::graph::add(cue, &self.cue[..cue.len() * 2]);
         } else if let Some((p, ways)) = self.parcel.as_mut().zip(ways.as_ref()) {
-            (p.at, p.frames) = (at, cue.len());
+            (p.at, p.frames, p.end) = (at, cue.len(), self.end);
+            p.seam = self.seam.clone();
+            let room = self.seam.len() * WIDE;
+            if p.pcm.len() < room {
+                p.pcm = vec![0.; room].into();
+            }
             router.hand_out(ways, &self.seam, cue.as_flattened(), &mut p.pcm);
         }
+    }
+    /// Until when the song goes on, given when it would end for this part. The
+    /// rest never ends by itself, and the live part knows from it what it is
+    /// still playing.
+    pub fn agree(&mut self, at: u64, end: u64, busy: bool) -> (u64, bool) {
+        self.end = end;
+        match self.side {
+            Side::Rest => (MAX_FRAMES, true),
+            Side::Live => {
+                let other = self.window.song(at);
+                (end.max(other), busy || other == MAX_FRAMES)
+            }
+        }
+    }
+    /// Go on with what another one has of the rest.
+    pub fn follow(&mut self, old: &mut Self) {
+        self.window.take(&mut old.window);
+        self.turned = Some(old.seam.clone());
     }
     pub fn strands(&self) -> usize {
         self.seam.len()
@@ -348,13 +401,13 @@ impl Graph {
         s: &Session,
         start: u64,
         cycle: bool,
-        ahead: [(usize, usize); 2],
         played: &[usize],
+        hold: &Hold,
     ) -> Result<[Self; 2]> {
         hosted::neighbours(s);
-        let parts = Part::both(&s.awake(), played)?;
+        let parts = Part::both(&s.awake(), played, hold)?;
         let [mut rest, mut live] = {
-            let cut = |k: usize| Self::cut(s, start, cycle, ahead[k], Some(&parts[k]));
+            let cut = |k: usize| Self::cut(s, start, cycle, (hold.lead, 0), Some(&parts[k]));
             [cut(0)?, cut(1)?]
         };
         let seam = {
@@ -366,16 +419,25 @@ impl Graph {
             seam.furnish(b);
             Arc::new(seam)
         };
+        let delay = rest.delay().max(live.delay());
         for (g, side) in [(&mut rest, Side::Rest), (&mut live, Side::Live)] {
             if let Some(r) = &mut g.router {
                 r.keep(&parts[side as usize].late);
             }
+            let has = |i| parts[side as usize].split.has(side, i);
+            let sources = g.sources.iter_mut().enumerate();
+            sources.for_each(|(i, s)| s.away = !has(i));
             g.joint = Some(Box::new(Joint {
+                split: parts[0].split.clone(),
                 side,
                 seam: seam.clone(),
+                delay,
                 cue: vec![0.; WIDE].into(),
                 ..Default::default()
             }));
+        }
+        for (away, s) in rest.sources.iter_mut().zip(&mut live.sources) {
+            away.scout_for(s);
         }
         Ok([rest, live])
     }

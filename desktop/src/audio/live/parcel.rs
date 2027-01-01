@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the rest hands to the live part, a block at a time. Parcels go round:
 //! whoever has read one gives it back to be filled again.
-use crate::audio::routing::seam::WIDE;
-use std::collections::VecDeque;
+use crate::audio::routing::seam::{Seam, WIDE};
+use std::{collections::VecDeque, sync::Arc};
 
 /// One block of every strand.
 pub(in crate::audio) struct Parcel {
     /// Performance frame of its first one, and how many there are.
     pub at: u64,
     pub frames: usize,
+    /// Where the song would end for the rest, as it was by then.
+    pub end: u64,
+    /// What its strands are. They change with the project.
+    pub seam: Arc<Seam>,
     /// The strands one after another, each with room for a whole block.
     pub pcm: Box<[f32]>,
 }
@@ -17,6 +21,8 @@ impl Parcel {
         Box::new(Self {
             at: 0,
             frames: 0,
+            end: 0,
+            seam: Default::default(),
             pcm: vec![0.; strands * WIDE].into(),
         })
     }
@@ -28,6 +34,10 @@ pub(in crate::audio) struct Window {
     all: VecDeque<Box<Parcel>>,
 }
 impl Window {
+    /// Go on with what another one holds.
+    pub fn take(&mut self, old: &mut Self) {
+        self.all.extend(old.all.drain(..));
+    }
     /// With room for this many without asking for more.
     pub fn new(room: usize) -> Self {
         Self {
@@ -37,6 +47,10 @@ impl Window {
     pub fn push(&mut self, p: Box<Parcel>) {
         self.all.push_back(p);
     }
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.all.len()
+    }
     pub fn full(&self) -> bool {
         self.all.len() == self.all.capacity()
     }
@@ -44,14 +58,25 @@ impl Window {
     pub fn end(&self) -> Option<u64> {
         self.all.back().map(|p| p.at + p.frames as u64)
     }
+    /// Where the song ends for the rest, as of this frame.
+    pub fn song(&self, at: u64) -> u64 {
+        let known = self.all.iter().rev().find(|p| p.at <= at);
+        known.or(self.all.front()).map_or(0, |p| p.end)
+    }
     /// A parcel that ends at this frame or before, which nobody needs then.
     pub fn done(&mut self, at: i64) -> Option<Box<Parcel>> {
         let first = self.all.front()?;
         let over = (first.at + first.frames as u64) as i64 <= at;
         over.then(|| self.all.pop_front()).flatten()
     }
-    /// The frames of a strand from `at` on. What is not there is silent.
-    pub fn read(&self, strand: usize, at: i64, to: &mut [f32]) {
+    /// The frames of a strand from `at` on. What is not there is silent. `place`
+    /// finds the strand among those of a parcel.
+    pub fn read(
+        &self,
+        place: impl Fn(&Arc<Seam>) -> Option<usize>,
+        at: i64,
+        to: &mut [f32],
+    ) {
         let end = at + to.len() as i64 / 2;
         let mut done = at;
         for p in &self.all {
@@ -65,9 +90,15 @@ impl Window {
             let start = from.max(done);
             to[(done - at) as usize * 2..(start - at) as usize * 2].fill(0.);
             let stop = last.min(end);
-            let own = &p.pcm[strand * WIDE..][(start - from) as usize * 2..];
             let n = (stop - start) as usize * 2;
-            to[(start - at) as usize * 2..][..n].copy_from_slice(&own[..n]);
+            let to = &mut to[(start - at) as usize * 2..][..n];
+            match place(&p.seam) {
+                Some(strand) => {
+                    let own = &p.pcm[strand * WIDE..][(start - from) as usize * 2..];
+                    to.copy_from_slice(&own[..n]);
+                }
+                None => to.fill(0.),
+            }
             done = stop;
         }
         to[(done - at) as usize * 2..].fill(0.);
@@ -97,7 +128,7 @@ mod tests {
         for (from, n) in [(0, 700), (90, 20), (350, 60), (640, 30), (-20, 300)] {
             for strand in 0..2 {
                 let to = &mut buf[..n * 2];
-                w.read(strand, from, to);
+                w.read(|_| Some(strand), from, to);
                 for (i, x) in to.iter().enumerate() {
                     let at = from * 2 + i as i64;
                     let there = (200..1304).contains(&at);
