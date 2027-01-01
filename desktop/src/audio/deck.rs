@@ -1433,7 +1433,7 @@ impl Span<'_> {
                             if let Some(r) = v.clip.reel.as_ref().filter(|r| r.carrying()) {
                                 let by = at as i64 - offset as i64;
                                 let range = (offset, offset + end - at);
-                                let tempo = 1. / v.bpm.beat();
+                                let tempo = 1. / v.bpm.beat_at(self.song.1[0].rate);
                                 r.each_carried(pass, range, |(a, b), since, carry| {
                                     let here = |x: u64| (x as i64 + by) as u64;
                                     let since = since as i64 + by;

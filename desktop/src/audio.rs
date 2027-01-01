@@ -1765,7 +1765,9 @@ impl Playback {
         // Gear cannot be asked to play sooner once it plays, so a plug-in that
         // gets later under it needs time that is there already.
         let shifts = desk.bound() && !s.awake().seats().is_empty();
+        // The engine still runs at the rate of files, whatever a project says.
         let own = s.rate;
+        let s = &*s.at_rate(own);
         let spare = if shifts { io::bay::SPARE * own.fold() } else { 0 };
         let (mut graph, mut front) = match played.is_empty() || desk.bound() {
             true => (Graph::leading(s, start, cycle, (0, spare))?, None),
@@ -2156,14 +2158,16 @@ impl Playback {
         }
         let on_stage = plugins::live::Stage::enter(self.tenant);
         let bay = self.desk.enter();
+        // Both ways are made from the copy at the rate of the engine.
+        let own = s.at_rate(s.rate);
         let apart = self.keys.borrow().is_some() || !played.is_empty() && !self.desk.bound();
         let (next, parts) = match apart {
             true => {
-                let (rest, live) = self.parts(s, cycle, played)?;
+                let (rest, live) = self.parts(&own, cycle, played)?;
                 (live, Some(rest))
             }
             false => {
-                let next = Graph::leading(s, 0, cycle, (self.lead.get(), 0))?;
+                let next = Graph::leading(&own, 0, cycle, (self.lead.get(), 0))?;
                 *self.hold.borrow_mut() = live::change::Hold::of([&next]);
                 (next, None)
             }

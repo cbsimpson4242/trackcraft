@@ -1515,6 +1515,8 @@ impl Session {
             off: c.off,
             comment: c.comment.clone(),
             notes: None,
+            grid: Grid::default(),
+            told: None,
             along: 0,
             reel: None,
             tag: c.tag.clone(),

@@ -47,7 +47,7 @@ fn heard(s: &Session) -> Result<Vec<(u64, u64, u8, u8)>> {
     let t = &s.tracks[0];
     let plan = Plan::always(s, t, s.sections().into())?;
     let mut out: Vec<(u64, u64, u8, u8)> = vec![];
-    for p in Plan::parts(&t.laid(), Rate::FILE) {
+    for p in Plan::parts(&t.laid()) {
         let mut pass = plan.pass_over(p.span(0), p.flow(), p.rings());
         let mut open: Vec<(u64, usize)> = vec![];
         pass.advance(10_000_000, |c| {

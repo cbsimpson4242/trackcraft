@@ -161,7 +161,7 @@ impl Track {
         let path = Path::of(seq, swing, c);
         let back = (path.fold(path.first).0 - path.first).round() as i64;
         let c = c.shifted_back(back, back, seq.bpm, swing);
-        let first = Axis::of(seq.bpm, c.flow.as_ref()).whole(c.offset, swing);
+        let first = Axis::on(seq.bpm, &c).whole(c.offset, swing);
         let path = Path::of(seq, swing, new);
         let goal = path.fold(path.first).0;
         let by = straightened(goal, swing) - straightened(first, swing);
@@ -628,7 +628,7 @@ impl Track {
             straightened(path.fold(path.first).0, swing)
         };
         let far = first(c) - first(b);
-        let axis = Axis::of(seq.bpm, a.flow.as_ref());
+        let axis = Axis::on(seq.bpm, a);
         let mut from = a.clone();
         let at = first(a) + far;
         let p = seq.phrase(a.notes.as_ref()?.phrase)?;

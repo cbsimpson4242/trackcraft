@@ -47,7 +47,7 @@ impl Session {
         let sections: Arc<[Section]> = s.sections().into();
         let some = |s: &Session| {
             let clips = s.tracks[track].laid();
-            let parts = Plan::parts(&clips, s.rate).into_iter();
+            let parts = Plan::parts(&clips).into_iter();
             parts
                 .filter(|p| !p.silent && p.begin < to && p.end > from)
                 .collect::<Vec<_>>()
@@ -171,7 +171,7 @@ impl Session {
         let s = self.up_to(track, at).ok()?;
         let t = &s.tracks[track];
         let clips = t.laid();
-        let mut parts = Plan::parts(&clips, s.rate).into_iter();
+        let mut parts = Plan::parts(&clips).into_iter();
         let part = parts.find(|p| !p.silent && p.begin <= frame && p.end > frame)?;
         let plan = Plan::always(&s, t, s.sections().into()).ok()?;
         Some(Probe {

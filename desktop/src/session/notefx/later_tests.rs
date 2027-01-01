@@ -613,7 +613,7 @@ fn told(s: &crate::session::Session) -> Vec<(u64, u64)> {
     let t = &s.tracks[0];
     assert!(t.flows());
     let plan = Plan::of(s, t, s.sections().into()).unwrap();
-    let parts = Plan::parts(&t.lane.clips, Rate::FILE);
+    let parts = Plan::parts(&t.lane.clips);
     let part = &parts[0];
     let mut pass = plan.pass_along(part.span(SHIFT), part.flow());
     let (mut out, mut open) = (vec![], Vec::<(u64, u64)>::new());
