@@ -70,7 +70,7 @@ fn song(whole: &[Kind]) -> Result<Session> {
     s.set_bus_type(room, Some(Type::Effects))?;
     Ok(s)
 }
-pub(super) fn float() -> Options {
+pub(in crate::audio) fn float() -> Options {
     Options {
         spec: Spec {
             bits: 32,
@@ -99,7 +99,7 @@ fn go(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary
     Ok((files, told, off))
 }
 /// The same for what may be silent.
-pub(super) fn parts(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary, f32)> {
+pub(in crate::audio) fn parts(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary, f32)> {
     let dir = tempfile::tempdir()?;
     let progress = Progress::default();
     let told = render(s, &dir.path().join("a.stems"), opts, &progress)?;

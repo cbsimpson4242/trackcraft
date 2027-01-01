@@ -7,13 +7,22 @@
 //! that point is behind the cursor is known, and made up for.
 //!
 //! What it gives lies in a scratch file that is gone when nobody holds it.
+//!
+//! Every trim of a stem type is on meanwhile, as whoever listens to one of its
+//! members behind the fader is to hear it as in the song. A new track has the
+//! trim of its type ahead of it, though. So its sound is taken ahead of that,
+//! or where the trim is further inside, it is taken out again at the end.
 use super::{
     mastering::{Progress, Stage},
     sound::Wait,
     *,
 };
 use session::{launcher::BLEND, takes::Tape};
-use std::io::{Read, Seek, SeekFrom, Write};
+use crate::session::stemtypes::Type;
+use std::{
+    collections::VecDeque,
+    io::{Read, Seek, SeekFrom, Write},
+};
 
 /// Quieter than -100 dB counts as silence behind the end.
 const SILENCE: f32 = 1e-5;
@@ -84,6 +93,9 @@ pub struct Tap {
     /// where such a clip comes in: ahead of a patch that listens to the track,
     /// and behind the devices ahead of the dynamics.
     pub alone: bool,
+    /// The type of the track that it goes onto, which turns it down by its trim
+    /// once more. Its sound is taken without that one.
+    pub trim: Option<Type>,
     /// In order, none over another.
     pub cuts: Vec<Cut>,
 }
@@ -257,7 +269,68 @@ enum Port {
     Nodes(Vec<usize>),
     /// One behind its fader and ahead of the crossfader.
     Post(usize),
+    /// The same ahead of the trim of its stem type.
+    Plain(usize),
     Bus(usize),
+}
+/// Undoes the trim that the printed sound goes through again.
+struct Undo {
+    of: usize,
+    /// The gains since the frame that was taken last, as they were and as they
+    /// would be in the song.
+    gains: VecDeque<(f32, f32)>,
+}
+/// Where that leaves more than this behind, it cannot be undone: -50 dBFS.
+const LEFT: f32 = 3e-3;
+impl Undo {
+    /// For a port that has the trim of this type in it. One that has it only at
+    /// its very end is moved ahead of that.
+    fn new(g: &mut Graph, port: &mut Port, returns: bool, of: &Type) -> Option<Self> {
+        let router = g.router.as_mut()?;
+        match port {
+            Port::Ear(..) | Port::Pre(..) | Port::Plain(_) => return None,
+            Port::Bus(i) if router.trimmed(*i, of) => return None,
+            Port::Nodes(all) if all.len() == 1 && !returns && router.trimmed(all[0], of) => {
+                router.lay_plain(all[0]);
+                *port = Port::Plain(all[0]);
+                return None;
+            }
+            Port::Post(i) if router.trimmed(*i, of) => {
+                router.lay_plain(*i);
+                *port = Port::Plain(*i);
+                return None;
+            }
+            _ => {}
+        }
+        let of = g.desk.trims.hold_up(of)?;
+        let gains = VecDeque::new();
+        Some(Self { of, gains })
+    }
+    /// What begins with the frame `first` and is as late as that says. True if
+    /// something is heard where the trim is all the way down.
+    fn run(&mut self, g: &Graph, first: i64, pcm: &mut [f32], cuts: &[Cut]) -> bool {
+        self.gains.extend(g.desk.trims.held(self.of));
+        // Counted from the front of the queue to the first of these frames.
+        let skip = self.gains.len() as i64 - (g.now as i64 - first);
+        let mut left = false;
+        for (k, f) in pcm.chunks_exact_mut(2).enumerate() {
+            let at = usize::try_from(skip + k as i64).ok();
+            let Some(&(gain, meant)) = at.and_then(|at| self.gains.get(at)) else {
+                continue;
+            };
+            if meant < gain {
+                let lost = f[0].abs().max(f[1].abs()) * (1. - meant / gain);
+                let at = first + k as i64;
+                let inside = |c: &Cut| (c.from as i64..c.limit as i64).contains(&at);
+                left |= lost > LEFT && cuts.iter().any(inside);
+            }
+            f[0] /= gain;
+            f[1] /= gain;
+        }
+        let done = (skip + pcm.len() as i64 / 2).clamp(0, self.gains.len() as i64);
+        self.gains.drain(..done as usize);
+        left
+    }
 }
 impl Port {
     fn new(g: &mut Graph, s: &Session, tap: &Tap) -> Result<Self> {
@@ -368,6 +441,13 @@ impl Port {
                     return first;
                 };
                 out.extend_from_slice(&router.track(*i)[..len]);
+                first - router.late(*i).0 as i64
+            }
+            Self::Plain(i) => {
+                let Some(router) = &g.router else {
+                    return first;
+                };
+                out.extend_from_slice(&router.plain(*i)[..len]);
                 first - router.late(*i).0 as i64
             }
             Self::Nodes(all) => {
@@ -717,6 +797,9 @@ pub fn take(
     g.pool = pool::Pool::offline(pool::threads());
     let ports = taps.iter().map(|t| Port::new(&mut g, &s, t));
     let mut ports = ports.collect::<Result<Vec<_>>>()?;
+    let undo = ports.iter_mut().zip(taps);
+    let undo = undo.map(|(p, t)| Undo::new(&mut g, p, t.returns, t.trim.as_ref()?));
+    let mut undo: Vec<_> = undo.collect();
     // Everything late has to come out as well, and most tails end earlier.
     let end = (length(taps) + g.behind()).min(s.rate.most());
     g.cursor = Transport::new(0..end as i64).map_err(|_| anyhow!("Invalid bounce length"))?;
@@ -734,8 +817,18 @@ pub fn take(
             }
             break;
         }
-        for (port, hand) in ports.iter_mut().zip(&mut hands) {
+        for (i, (port, hand)) in ports.iter_mut().zip(&mut hands).enumerate() {
             let first = port.read(&mut g, n, &mut pcm);
+            if let Some(undo) = &mut undo[i] {
+                let left = undo.run(&g, first, &mut pcm, hand.cuts);
+                let of = taps[i].trim.as_ref().map_or("", |t| t.name());
+                ensure!(
+                    !left,
+                    "{} is heard while the trim of its type is all the way down, and would not be \
+                     on a track of the type {of}. Turn the trim up first, or take the type away",
+                    s.spot_name(taps[i].spot)
+                );
+            }
             hand.take(first, &pcm)?;
         }
     }
@@ -769,6 +862,7 @@ pub fn take_slot(
     progress: &Progress,
 ) -> Result<Printed> {
     progress.step(Stage::Render, share.done, share.total)?;
+    let trim = s.trim_ahead(Spot::Track(track));
     // The slot is played at the tempo of the song's start all the way, and
     // nothing comes in its place.
     let mut s = s.awake().at_one_tempo()?;
@@ -782,6 +876,7 @@ pub fn take_slot(
         point,
         returns: false,
         alone,
+        trim,
         cuts: vec![],
     };
     open(&mut s, std::slice::from_ref(&tap));
@@ -825,6 +920,8 @@ pub fn take_slot(
     let (tx, _rx) = mpsc::channel();
     g.open_with(Some((Some(track), slot)), &tx);
     let mut port = Port::new(&mut g, &s, &tap)?;
+    // A track by itself is always taken ahead of its trim.
+    tap.trim.as_ref().and_then(|of| Undo::new(&mut g, &mut port, false, of));
     // Its tail may reach further than the song.
     g.end = g.end.max(limit + g.behind()).min(s.rate.most());
     let mut buf = [[0.; 2]; BLOCK];

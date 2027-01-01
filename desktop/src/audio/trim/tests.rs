@@ -16,6 +16,9 @@ use crate::{
 };
 use anyhow::Result;
 
+#[path = "inside_tests.rs"]
+mod inside_tests;
+
 /// The same value in every frame, on the right half of it upside down.
 fn track(frames: u64, x: f32) -> Result<session::Track> {
     let mut t = session::create("Source".into(), |w| {

@@ -14,7 +14,7 @@ use super::{
 };
 pub use crate::audio::bounce::{Point, Printed, Spot};
 use crate::audio::{
-    automation::{self, Owner, Param},
+    automation::{self, Param},
     bounce::{self, Cut, Print, Share, Tap},
     mastering::Progress,
     modulation::{self, Home},
@@ -22,7 +22,6 @@ use crate::audio::{
     sound::Kind,
     trim,
 };
-use std::borrow::Cow;
 
 #[path = "bounce/alone.rs"]
 mod alone;
@@ -360,6 +359,7 @@ impl Session {
                         point,
                         returns: false,
                         alone: false,
+                        trim: self.trim_ahead(Spot::Track(i)),
                         cuts: self.cuts_of(&parts, tail),
                     };
                     out.push(Job::Song(s.into(), vec![(tap, own)]));
@@ -418,6 +418,7 @@ impl Session {
                         point,
                         returns: order.returns && !sound && point == Point::Strip,
                         alone: false,
+                        trim: self.trim_ahead(spot),
                         cuts: self.cuts_of(&[(from, to)], tail),
                     };
                     // With a tail, nothing new may begin behind the range.
@@ -475,6 +476,7 @@ impl Session {
                         point: *point,
                         returns: false,
                         alone: false,
+                        trim: None,
                         cuts: vec![],
                     };
                     let names = bounce::hardware(self, self, &[tap])?;
@@ -548,6 +550,7 @@ impl Session {
                             point,
                             returns: false,
                             alone: false,
+                            trim: self.trim_ahead(Spot::Track(i)),
                             cuts,
                         };
                         out.push(Job::Song(self.clone().into(), vec![(tap, vec![])]));
@@ -696,6 +699,26 @@ impl Session {
         );
         Ok(())
     }
+    /// Refuse to print a folder or bus with a trim inside if a send leaves ahead
+    /// of its fader: the new track has the trim behind that.
+    fn sends_trimmed(&self, spot: Spot) -> Result<()> {
+        let id = match spot {
+            Spot::Track(_) => return Ok(()),
+            Spot::Bus(id) => id,
+            Spot::Folder(id) => self.folder(id).map_or(0, |f| f.bus),
+        };
+        let (Some(b), Some(of)) = (self.routing.bus(id), self.trim_ahead(spot)) else {
+            return Ok(());
+        };
+        let own = self.members(&self.types(), &of).buses.contains(&id);
+        ensure!(
+            own || !b.sends.iter().any(|s| s.pre),
+            "A send of {} leaves ahead of its fader, and the trim of its type would come behind \
+             that. Bounce it with its folder sends instead",
+            name(self, spot)
+        );
+        Ok(())
+    }
     /// The output that all of a folder leaves on, if that is one of the device.
     /// One new track cannot play on several, also not if the folder has a bus
     /// and some of its tracks go past it.
@@ -738,7 +761,10 @@ impl Session {
             let mixed = all.iter().filter(|s| !matches!(s, Spot::Track(_)));
             mixed
                 .filter(|s| !self.rests(**s))
-                .try_for_each(|s| self.sends_on(*s, order.point))?;
+                .try_for_each(|s| {
+                    self.sends_on(*s, order.point)?;
+                    self.sends_trimmed(*s)
+                })?;
         }
         let there = tracks.into_iter().filter(|i| *i < self.tracks.len());
         there
@@ -813,128 +839,9 @@ impl Session {
             Job::Slot(i, j, ..) => self.tracks[*i].lane.slot(*j).map_or(0, |c| c.len * 3),
         }
     }
-    /// The project without the trim that printed sound is going to have again,
-    /// which would turn it down twice. Only what is printed goes without it: a
-    /// device or a patch may listen to others of the same type, and hears them
-    /// as before. Other trims are printed.
-    fn untrimmed(&self, spots: &[Spot]) -> Cow<'_, Self> {
-        let Some(of) = spots.iter().find_map(|s| self.trim_ahead(*s)) else {
-            return Cow::Borrowed(self);
-        };
-        let printed = self.printed(spots);
-        let parts = trim::Parts::new(self);
-        let all = parts.of.iter().enumerate();
-        let kept = all.filter_map(|(i, n)| {
-            let t = &parts.types[(*n)?];
-            (*t != of || !printed[i]).then(|| (self.owner(i), t.clone()))
-        });
-        let kept = kept.collect();
-        let mut s = self.clone();
-        s.routing.master.trims.lend(kept);
-        Cow::Owned(s)
-    }
-    /// Tracks come first and then buses.
-    fn owner(&self, i: usize) -> Owner {
-        match i.checked_sub(self.tracks.len()) {
-            None => Owner::Track(i),
-            Some(k) => Owner::Bus(self.routing.buses[k].id),
-        }
-    }
-    /// The strips whose sound is in what is printed of these: a track itself,
-    /// and of a folder or a bus all that gets into it behind a fader and all
-    /// that it plays and sends into, for its returns.
-    fn printed(&self, spots: &[Spot]) -> Vec<bool> {
-        let tracks = self.tracks.len();
-        let count = tracks + self.routing.buses.len();
-        // Where each strip goes, and whether that is behind its fader.
-        let ways = |i: usize| -> Vec<(usize, bool)> {
-            let (output, sends) = match i.checked_sub(tracks) {
-                None => {
-                    let r = &self.tracks[i].lane.routing;
-                    (r.output, &r.sends)
-                }
-                Some(k) => {
-                    let b = &self.routing.buses[k];
-                    (b.output, &b.sends)
-                }
-            };
-            let output = match output {
-                Output::Bus(id) => Some((id, true)),
-                _ => None,
-            };
-            let layers = self.tracks.get(i).map_or(vec![], |t| t.lane.layers());
-            let layers = layers.iter().flat_map(|l| &l.routing.sends);
-            let sends = sends.iter().chain(layers).map(|s| (s.bus, !s.pre));
-            let all = output.into_iter().chain(sends);
-            all.filter_map(|(id, behind)| Some((tracks + self.routing.index(id)?, behind)))
-                .collect()
-        };
-        let ways: Vec<_> = (0..count).map(ways).collect();
-        let mut into = vec![vec![]; count];
-        for (i, all) in ways.iter().enumerate() {
-            for (k, _) in all.iter().filter(|w| w.1) {
-                into[*k].push(i);
-            }
-        }
-        let mut out = vec![false; count];
-        for &spot in spots {
-            let mut own = vec![false; count];
-            let bus = match spot {
-                Spot::Track(i) => {
-                    out[i] = true;
-                    continue;
-                }
-                Spot::Bus(id) => id,
-                Spot::Folder(id) => {
-                    self.folder_tracks(id).for_each(|i| own[i] = true);
-                    self.folder(id).map_or(0, |f| f.bus)
-                }
-            };
-            if let Some(k) = self.routing.index(bus) {
-                own[tracks + k] = true;
-            }
-            let all = |own: &[bool]| (0..count).filter(|i| own[*i]).collect::<Vec<_>>();
-            let mut next = all(&own);
-            while let Some(k) = next.pop() {
-                let new = into[k].iter().filter(|i| !std::mem::replace(&mut own[**i], true));
-                next.extend(new);
-            }
-            let mut next = all(&own);
-            while let Some(i) = next.pop() {
-                let on = ways[i].iter().map(|w| w.0);
-                next.extend(on.filter(|k| !std::mem::replace(&mut own[*k], true)));
-            }
-            out.iter_mut().zip(own).for_each(|(o, x)| *o |= x);
-        }
-        out
-    }
-    /// Whether a device, a patch or a sidechain listens behind the fader of
-    /// something that is in what is printed of this.
-    fn listened(&self, spot: Spot) -> bool {
-        let printed = self.printed(&[spot]);
-        let mut keys = vec![];
-        self.clone().taps_mut(&mut |tap| {
-            keys.extend(tap.filter(|t| !t.pre && !t.first).map(|t| t.key));
-        });
-        // Followers and patches that go by the number of a track alone.
-        let loose = crate::audio::before::all(self).into_iter();
-        keys.extend(loose.filter_map(|(t, _)| t.plain()).map(Key::Track));
-        let tracks = self.tracks.iter().map(|t| &t.lane.routing.dynamics);
-        let buses = self.routing.buses.iter().map(|b| &b.dynamics);
-        keys.extend(tracks.chain(buses).filter(|d| !d.pre).map(|d| d.key));
-        keys.into_iter().any(|key| {
-            let at = match key {
-                Key::None | Key::Track(0) | Key::Input(_) | Key::Own => None,
-                Key::Track(id) => {
-                    let mut all = self.tracks.iter();
-                    all.position(|t| t.lane.routing.id == id)
-                }
-                Key::Bus(id) => self.routing.index(id).map(|k| self.tracks.len() + k),
-            };
-            at.is_some_and(|i| printed[i])
-        })
-    }
-    fn trim_ahead(&self, spot: Spot) -> Option<Type> {
+    /// The type whose trim a new track of this sound has ahead of it, if that
+    /// does anything.
+    pub(crate) fn trim_ahead(&self, spot: Spot) -> Option<Type> {
         let all = self.types();
         let of = match spot {
             Spot::Track(i) => all.tracks.get(i)?,
@@ -946,40 +853,6 @@ impl Session {
         };
         of.clone().filter(|t| trim::moves(self, t))
     }
-    /// Channels that leave out another trim are printed on their own, and so is
-    /// one that others listen to: they are to hear it with its trim.
-    fn by_trim(&self, jobs: Vec<Job>) -> Vec<Job> {
-        let mut out = vec![];
-        for job in jobs {
-            let Job::Song(s, parts) = job else {
-                out.push(job);
-                continue;
-            };
-            let mut groups: Vec<(Option<Type>, bool, Vec<_>)> = vec![];
-            for part in parts {
-                let spot = part.0.spot;
-                let of = self.trim_ahead(spot);
-                let alone = of.is_some() && self.listened(spot);
-                let own = |all: &[(Tap, _)]| all.iter().all(|p| p.0.spot == spot);
-                match groups
-                    .iter_mut()
-                    .find(|g| g.0 == of && (own(&g.2) || !g.1 && !alone))
-                {
-                    Some(g) => g.2.push(part),
-                    None => groups.push((of, alone, vec![part])),
-                }
-            }
-            for (_, _, parts) in groups {
-                let spots: Vec<Spot> = parts.iter().map(|p| p.0.spot).collect();
-                let new = match s.untrimmed(&spots) {
-                    Cow::Owned(new) => new.into(),
-                    Cow::Borrowed(_) => s.clone(),
-                };
-                out.push(Job::Song(new, parts));
-            }
-        }
-        out
-    }
     /// Render everything an order asks for, off the audio thread and without a
     /// change to the project. `inside` prepares it for `in_place`. Its audio is
     /// in scratch files in `dir` that go away with it.
@@ -990,7 +863,7 @@ impl Session {
         dir: &Path,
         progress: &Progress,
     ) -> Result<Vec<Take>> {
-        let jobs = self.by_trim(self.jobs(order, inside)?);
+        let jobs = self.jobs(order, inside)?;
         let total = jobs.iter().map(|j| self.weight(j)).sum();
         let mut done = 0;
         let range = match order.what {
@@ -1026,10 +899,9 @@ impl Session {
                         tail => Some(self.rest(at, tail) - at),
                     };
                     let seat = (track, slot);
-                    let own = self.untrimmed(&[Spot::Track(track)]);
                     let alone = inside && order.alone();
                     let at = (point, alone);
-                    let printed = bounce::take_slot(&own, seat, at, tail, dir, share, progress)?;
+                    let printed = bounce::take_slot(self, seat, at, tail, dir, share, progress)?;
                     out.push(Take {
                         side: self.tracks[track].lane.routing.side,
                         spot: Spot::Track(track),

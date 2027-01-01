@@ -29,6 +29,7 @@ fn tap(spot: Spot, point: Point, cuts: Vec<Cut>) -> Tap {
         point,
         returns: false,
         alone: false,
+        trim: None,
         cuts,
     }
 }

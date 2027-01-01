@@ -83,6 +83,7 @@ impl Session {
                 point,
                 returns: false,
                 alone: true,
+                trim: self.trim_ahead(Spot::Track(i)),
                 cuts: self.cuts_of(&parts, tail),
             };
             out.push(Job::Song(s.into(), vec![(tap, clips)]));

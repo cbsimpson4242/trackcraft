@@ -222,7 +222,8 @@ A trim never moves the fader of a track, and never writes to its lane. What you 
 ## What the trim acts on
 - It acts on the output of a member, on sends behind its fader and on keys that listen there. Sends ahead of the fader keep their level.
 - A bus counts as a member if nothing else of its type plays into it. Otherwise the same sound would be turned down twice.
-- Stems, exports and recordings of the mix have the trims in them. A [page.bounce|bounce] leaves out the trim of the type that the new track gets, because it still plays through that one.
+- Stems, exports and recordings of the mix have the trims in them. A [page.bounce|bounce] leaves out the trim of the type that the new track gets, because it still plays through that one. A device inside of a printed folder that listens to another member behind its fader hears that one with its trim, as in the song.
+- What is heard while its trim is all the way down has nothing left to be turned up again by, so a bounce stops there and says so. Sends ahead of the fader of a folder whose bus is no member cannot be printed along either; the message says what to do.
 ! view.stems
 
 # guide.wavetables

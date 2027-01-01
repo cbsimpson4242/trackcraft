@@ -211,6 +211,7 @@ mod tests {
             point: Point::Strip,
             returns: false,
             alone: false,
+            trim: None,
             cuts: vec![cut],
         });
         let bounced = |s: &Session| -> Result<Vec<f32>> {
