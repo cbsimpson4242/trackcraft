@@ -123,6 +123,10 @@ impl Player {
     }
     /// So many callbacks, with what is done before some of them.
     pub fn play(mut self, calls: usize, acts: &[(usize, Act)]) -> Result<Self> {
+        self.go_on(calls, acts)?;
+        Ok(self)
+    }
+    fn go_on(&mut self, calls: usize, acts: &[(usize, Act)]) -> Result<()> {
         for k in 0..calls {
             for (_, act) in acts.iter().filter(|a| a.0 == k) {
                 self.act(*act)?;
@@ -138,7 +142,7 @@ impl Player {
             self.p.faded();
         }
         assert_eq!(self.p.meter().1, 0, "the queue ran dry");
-        Ok(self)
+        Ok(())
     }
 }
 fn apart(a: &[Frame], b: &[Frame]) -> Option<(usize, Frame, Frame)> {
@@ -338,6 +342,84 @@ fn edits_leave_held_keys_alone() -> Result<()> {
                 assert!(after > before * 0.2 && least > before * 0.1, "{at}: {before} {least} {after}");
                 assert!(loud(690, 700) < 1e-4, "{at}: it hangs");
             }
+        }
+    }
+    Ok(())
+}
+/// While the song stands, tracks come and go among those that are played. What
+/// is held on one of them sounds on through all of that.
+#[test]
+fn a_held_note_sounds_on_while_other_tracks_come_and_go() -> Result<()> {
+    let mut s = song("Organ", vec![])?;
+    s.tracks.push(s.tracks[0].clone());
+    (s.tracks[0].lane.routing.id, s.tracks[1].lane.routing.id) = (1, 2);
+    const ALL: &[usize] = &[0, 1];
+    for (track, own, other) in [(0, &[0][..], &[1][..]), (1, &[1], &[0])] {
+        let mut p = Player::new(&s, 128)?;
+        // Tells how loud it is while these take over and for some time after.
+        let mut go = |tracks: &'static [usize], key: Option<Act>| -> Result<Vec<f32>> {
+            let from = p.heard.len();
+            p.act(Act::Join(tracks))?;
+            let want: Vec<u16> = tracks.iter().map(|t| *t as u16 + 1).collect();
+            let until = Instant::now() + Duration::from_secs(20);
+            while !p.out.plays(&want) {
+                anyhow::ensure!(Instant::now() < until, "nobody joins");
+                p.go_on(1, &[])?;
+            }
+            key.into_iter().try_for_each(|k| p.act(k))?;
+            p.go_on(40, &[])?;
+            let all = p.heard[from..].chunks_exact(512);
+            Ok(all.map(|x| x.iter().fold(0., |m: f32, x| m.max(x[0].abs()))).collect())
+        };
+        go(ALL, None)?;
+        go(own, None)?;
+        go(own, Some(Act::OnOther(track, 60)))?;
+        for tracks in [ALL, own, ALL] {
+            let held = go(tracks, None)?;
+            assert!(held.iter().all(|x| *x > 0.01), "{track}, {tracks:?}: {held:.3?}");
+        }
+        go(ALL, Some(Act::OffOther(track, 60)))?;
+        go(other, None)?;
+        let last = go(other, None)?;
+        assert!(last.iter().all(|x| *x < 1e-4), "{track} hangs: {last:.3?}");
+    }
+    Ok(())
+}
+/// The same in any order and within moments.
+#[test]
+fn a_held_note_sounds_on_however_quickly_tracks_come_and_go() -> Result<()> {
+    let mut s = song("Organ", vec![])?;
+    s.tracks.push(s.tracks[0].clone());
+    (s.tracks[0].lane.routing.id, s.tracks[1].lane.routing.id) = (1, 2);
+    const SETS: [&[usize]; 3] = [&[0, 1], &[0], &[1]];
+    for seed in 1..=40u64 {
+        let mut dice = seed;
+        let mut throw = |most: u64| {
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(11);
+            (dice >> 33) % most
+        };
+        let track = throw(2) as usize;
+        let mut p = Player::new(&s, 128)?;
+        for _ in 0..throw(4) {
+            p.act(Act::Join(SETS[[0, track + 1][throw(2) as usize]]))?;
+            p.go_on(throw(30) as usize, &[])?;
+        }
+        p.act(Act::OnOther(track, 60))?;
+        let mut from = None;
+        for _ in 0..12 {
+            // Whoever has the key is among them.
+            p.act(Act::Join(SETS[[0, track + 1][throw(2) as usize]]))?;
+            for _ in 0..throw(12) {
+                p.go_on(throw(6) as usize, &[])?;
+                std::thread::sleep(Duration::from_micros(throw(900)));
+            }
+            let loud = |f: &Frame| f[0].abs() > 0.01;
+            from = from.or_else(|| p.heard.iter().position(loud));
+        }
+        let heard = &p.heard[from.context("the key is not heard")?..];
+        for (k, x) in heard.chunks_exact(512).enumerate() {
+            let most = x.iter().fold(0f32, |m, x| m.max(x[0].abs()));
+            assert!(most > 0.01, "seed {seed}: silent after {} of {} frames", k * 512, heard.len());
         }
     }
     Ok(())

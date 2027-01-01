@@ -364,6 +364,12 @@ impl Rest {
             };
             let split = self.graph.joint.as_ref().map(|j| j.split.clone());
             self.pass(news, &split.unwrap_or_default(), report);
+            // Nothing is mixed here while the song stands, so the next block
+            // is not waited for. What ends softly in the last block of the
+            // callback would be silent until then.
+            if let Some((rest, media, turning)) = self.next.take_if(|_| self.idle) {
+                self.change(rest, media, turning)?;
+            }
         }
         Ok(())
     }

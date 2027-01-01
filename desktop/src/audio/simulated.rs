@@ -179,6 +179,12 @@ impl Output {
         self.settle();
         data
     }
+    /// These tracks, by their numbers, are played by now. True as well while
+    /// that is for another playback to do, which has to be heard first.
+    pub fn plays(&self, tracks: &[u16]) -> bool {
+        let next = self.speaker().relay.as_ref().and_then(|r| r.waiting());
+        next.is_some() || self.front().is_none_or(|f| f.plays(tracks))
+    }
     /// Wait until the renderer has nothing left to do.
     pub fn settle(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);

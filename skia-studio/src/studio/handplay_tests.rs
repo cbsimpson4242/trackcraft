@@ -61,8 +61,19 @@ impl Room {
             self.r.tick()?;
             let more = self.r.a.live.desk.as_ref().map_or(0, Vec::len);
             assert_eq!(more, 0, "another device is opened: {}", self.r.a.status);
+            self.settle();
         }
         Ok(all)
+    }
+    /// This device asks far more often than a real one, so what stands gets
+    /// the time to hear of the tracks that are played now.
+    fn settle(&self) {
+        let a = &self.r.a;
+        let stands = a.sounding().filter(|_| a.play.is_none());
+        let Some(p) = stands else { return };
+        let all = p.played(&a.now.session);
+        let all: Vec<u16> = all.into_iter().map(|i| audio::track_number(&a.now.session, i)).collect();
+        wait("nobody plays them", || self.out.plays(&all));
     }
     /// Bytes from the keyboard, which nobody but its thread has seen yet.
     pub fn send(&mut self, bytes: &[u8]) {
@@ -141,7 +152,8 @@ fn a_key_comes_up_on_the_track_that_has_it() -> Result<()> {
             m.on(60);
             m.run(20)?;
             m.r.a.now.track = to;
-            assert!(loud(&m.run(40)?) > 0.01, "it ends with the choice");
+            let sound = m.run(40)?;
+            assert!(least(&sound, 512) > 0.01, "it ends with the choice");
             m.on(67);
             assert!(loud(&m.run(40)?) > 0.01);
             m.off(60);
