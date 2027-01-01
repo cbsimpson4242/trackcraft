@@ -545,7 +545,6 @@ impl Studio {
                     p.kind.layout().param(2).show(p.at(2)),
                     false,
                 ));
-                let key = p.base() as usize + s.pad;
                 out.push(tool(
                     "Pad",
                     "Bank",
@@ -555,7 +554,7 @@ impl Studio {
                 out.push(tool(
                     "Pad",
                     "Pad",
-                    format!("{} {}", s.pad + 1, show_key(key.min(127) as u8)),
+                    format!("{} {}", s.pad + 1, show_key(p.key_of(s.pad))),
                     false,
                 ));
                 let name = sampler::pad_sound_name(sound);
@@ -973,7 +972,7 @@ impl Studio {
     fn inst_listen(&mut self) {
         let Some(s) = self.inst() else { return };
         let (key, velocity) = match s.page {
-            Page::Pads | Page::Mixer => ((s.patch.base() as usize + s.pad).min(127) as u8, 100),
+            Page::Pads | Page::Mixer => (s.patch.key_of(s.pad), 100),
             Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices => {
                 match s.patch.zones.get(s.zone) {
                     Some(z) => (z.root.clamp(z.low, z.high), z.loud.min(100).max(z.soft)),
@@ -1265,7 +1264,7 @@ impl Studio {
         if let Some(s) = self.inst() {
             self.status = match s.page {
                 Page::Pads | Page::Mixer => {
-                    let key = show_key((s.patch.base() as usize + s.pad).min(127) as u8);
+                    let key = show_key(s.patch.key_of(s.pad));
                     let name = s.patch.pad_name(s.pad).unwrap_or("Empty".into());
                     format!("Pad {}   •   {key}   •   {name}", s.pad + 1)
                 }

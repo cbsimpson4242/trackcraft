@@ -89,7 +89,9 @@ fn a_layer_or_pad_is_the_one_that_the_note_plays() {
     assert_eq!(sort(Tint::Layer, &t, base + 2, 100), Some(2));
     let own = crate::workspace::hit_name(&t, base).unwrap_or("Pad 1".into());
     assert_eq!(name(Tint::Layer, &t, base, 100), own);
-    assert_eq!(sort(Tint::Layer, &t, base - 1, 100), None);
+    // The key below the first pad plays the last one.
+    let last = instruments::PADS as u16 - 1;
+    assert_eq!(sort(Tint::Layer, &t, base - 1, 100), Some(last));
 }
 
 /// Pixels of notes in the roll and in the arrangement, against the colours

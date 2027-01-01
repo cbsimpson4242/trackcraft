@@ -163,6 +163,20 @@ pub(super) fn drag_mark(base: &Patch, grab: &Grab, by: [i32; 2]) -> Patch {
     }
     work
 }
+/// A text in full, or a frame with its title and what lies in it.
+pub fn mark_whole(p: &Patch, m: Mark) -> String {
+    match m {
+        Mark::Text(i) => p.remarks.get(i).map_or(String::new(), |r| {
+            format!("Text: {}", r.text.replace('\n', " "))
+        }),
+        Mark::Frame(i) => p.regions.get(i).map_or(mark_text(p, m), |f| {
+            let (nodes, _) = held(p, f);
+            let names = nodes.iter().map(|k| p.nodes[*k].title());
+            let all: Vec<&str> = [""].into_iter().chain(names).collect();
+            format!("{}{}", mark_text(p, m), all.join(", "))
+        }),
+    }
+}
 /// What the last text or frame is called in the status line.
 pub fn mark_text(p: &Patch, m: Mark) -> String {
     match m {
@@ -176,25 +190,98 @@ pub fn mark_text(p: &Patch, m: Mark) -> String {
             } else {
                 &f.title
             };
-            format!("Frame: {title}, {} modules", held(p, f).0.len())
+            match held(p, f).0.len() {
+                1 => format!("Frame: {title}, 1 module"),
+                n => format!("Frame: {title}, {n} modules"),
+            }
         }),
     }
 }
 
-/// Parts of a patch around the chosen nodes: with the frames whose modules are
-/// all chosen, and the texts in those.
-pub(super) fn piece(p: &Patch, ids: &[u16]) -> Patch {
-    let mut out = p.piece(ids);
-    for f in &p.regions {
-        let (nodes, texts) = held(p, f);
-        let all = nodes.iter().all(|k| ids.contains(&p.nodes[*k].id));
-        if all && !nodes.is_empty() {
-            out.regions.push(f.clone());
-            out.remarks
-                .extend(texts.iter().map(|k| p.remarks[*k].clone()));
+/// The texts and frames that go along with the chosen nodes, by position:
+/// frames whose modules are all chosen, and the texts in those and among the
+/// nodes. With all nodes goes all that is written.
+fn along(p: &Patch, ids: &[u16]) -> (Vec<usize>, Vec<usize>) {
+    if p.nodes.iter().all(|n| ids.contains(&n.id)) {
+        return (
+            (0..p.remarks.len()).collect(),
+            (0..p.regions.len()).collect(),
+        );
+    }
+    let mut room = [[i32::MAX; 2], [i32::MIN; 2]];
+    for (n, at) in p.nodes.iter().zip(places(p)) {
+        if ids.contains(&n.id) {
+            let s = shape(n.kind);
+            for (k, size) in [s.w, s.h].into_iter().enumerate() {
+                room[0][k] = room[0][k].min(at[k] as i32);
+                room[1][k] = room[1][k].max(at[k] as i32 + (size / GRID) as i32);
+            }
         }
     }
+    let among = |r: &Remark| (0..2).all(|k| (room[0][k]..room[1][k]).contains(&(r.at[k] as i32)));
+    let texts = p.remarks.iter().enumerate();
+    let mut texts: Vec<usize> = texts.filter(|t| among(t.1)).map(|t| t.0).collect();
+    let mut frames = vec![];
+    for (i, f) in p.regions.iter().enumerate() {
+        let (nodes, own) = held(p, f);
+        let all = nodes.iter().all(|k| ids.contains(&p.nodes[*k].id));
+        if all && !nodes.is_empty() {
+            frames.push(i);
+            texts.extend(own);
+        }
+    }
+    texts.sort_unstable();
+    texts.dedup();
+    (texts, frames)
+}
+/// Parts of a patch around the chosen nodes, with what is written there.
+pub(super) fn piece(p: &Patch, ids: &[u16]) -> Patch {
+    with_marks(p, ids, &along(p, ids))
+}
+fn with_marks(p: &Patch, ids: &[u16], (texts, frames): &(Vec<usize>, Vec<usize>)) -> Patch {
+    let mut out = p.piece(ids);
+    out.remarks = texts.iter().map(|k| p.remarks[*k].clone()).collect();
+    out.regions = frames.iter().map(|k| p.regions[*k].clone()).collect();
     out
+}
+/// Take these away again, in one go.
+fn without(p: &mut Patch, ids: &[u16], (texts, frames): &(Vec<usize>, Vec<usize>)) {
+    for id in ids {
+        if let Some(i) = p.index_of(*id) {
+            p.remove(i);
+        }
+    }
+    let mut k = 0..;
+    p.remarks.retain(|_| !k.next().is_some_and(|k| texts.contains(&k)));
+    let mut k = 0..;
+    p.regions.retain(|_| !k.next().is_some_and(|k| frames.contains(&k)));
+}
+/// Cut the chosen nodes, and what `piece` takes along.
+pub(super) fn cut(p: &mut Patch, ids: &[u16]) {
+    let marks = along(p, ids);
+    without(p, ids, &marks);
+}
+/// What a text or frame is when it is copied by itself: a frame has all that
+/// lies in it.
+fn lifted(p: &Patch, mark: Mark) -> (Vec<u16>, (Vec<usize>, Vec<usize>)) {
+    match mark {
+        Mark::Text(i) => (vec![], (vec![i], vec![])),
+        Mark::Frame(i) => {
+            let (nodes, texts) = held(p, &p.regions[i]);
+            let ids = nodes.iter().map(|k| p.nodes[*k].id).collect();
+            (ids, (texts, vec![i]))
+        }
+    }
+}
+/// The upper left corner of a piece: that of its nodes, or of what is written
+/// if it has none.
+pub(super) fn corner(piece: &Patch) -> [i16; 2] {
+    let mut all: Vec<_> = piece.nodes.iter().filter_map(|n| n.at).collect();
+    if all.is_empty() {
+        all.extend(piece.remarks.iter().map(|r| r.at));
+        all.extend(piece.regions.iter().map(|f| f.at));
+    }
+    [0, 1].map(|k| all.iter().map(|a| a[k]).min().unwrap_or(0))
 }
 
 // ------------------------------------------------------------ drawn curves
@@ -486,7 +573,11 @@ impl Canvas {
         self.mark_on(Mark::Text(i.unwrap_or(next.remarks.len() - 1)));
         Ok(self.unless_same(label, p, next))
     }
-    fn mark_on(&mut self, m: Mark) {
+    /// Put the focus on a text or frame, and have it in sight.
+    pub(in crate::studio) fn mark_show(&mut self, m: Mark) {
+        self.mark_on(m);
+    }
+    pub(super) fn mark_on(&mut self, m: Mark) {
         (self.mark, self.focus, self.at) = (Some(m), None, At::Body);
         (self.panel, self.cable) = (None, None);
         self.chosen.clear();
@@ -605,6 +696,23 @@ impl Canvas {
                 }
                 self.mark = None;
                 "Removed"
+            }
+            (Key::Copy | Key::Cut | Key::Duplicate, _) => {
+                settle(&mut next);
+                let (ids, marks) = lifted(&next, mark);
+                let piece = with_marks(&next, &ids, &marks);
+                if k == Key::Duplicate {
+                    return self.insert(next, &piece, [3, 3], "Duplicated").map(Some);
+                }
+                let what = mark_text(p, mark);
+                (self.clip, self.pasted) = (Some(piece), 0);
+                if k == Key::Copy {
+                    let said = format!("{what} copied. Paste it here or in another patch");
+                    return Ok(Some(Outcome::Say(said)));
+                }
+                without(&mut next, &ids, &marks);
+                self.mark = None;
+                "Cut"
             }
             (Key::Move(..) | Key::Tab(_), _) => {
                 // Back to the nodes.

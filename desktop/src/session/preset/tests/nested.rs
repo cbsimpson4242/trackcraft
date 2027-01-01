@@ -638,3 +638,40 @@ fn what_is_deactivated_in_a_container_stays_so() {
     let new = moved(&s, Which::Notes(0), with(keys()), "note layers");
     assert!(effects(&new).0[0].chains[0].0[0].off);
 }
+
+/// Presets from before the loops of delays kept their time say nothing of it,
+/// and go on as they did. All others come back as they were.
+#[test]
+fn the_loop_of_a_delay_keeps_its_way() {
+    let all = Dev::ALL.into_iter().filter(|k| audio::sound::rounds::loops(*k));
+    let all: Vec<Dev> = all.collect();
+    assert_eq!(all.len(), 5);
+    for kind in all {
+        let last = kind.specs().len() - 1;
+        for (full, way) in [(true, 1.), (true, 0.), (false, 1.)] {
+            let mut m = Module::new(kind);
+            if full {
+                m.room(0).unwrap().push(gain());
+            }
+            m.params[last] = way;
+            let s = alone(m);
+            let id = sound(&s).modules[0].id;
+            let what = Which::Module(id);
+            let new = moved(&s, what, with(tone(0.25)), kind.name());
+            assert_eq!(nameless(sound(&s)), nameless(sound(&new)), "{kind:?}");
+            // As it was written before.
+            let rack = s.rack(T, what).unwrap();
+            let content = Content::Rack(kind_of(&rack, what), Box::new(rack));
+            let mut freight = Freight::default();
+            let mut map = content.tree(&mut freight).unwrap();
+            let device = map.get_mut("devices").unwrap();
+            let settings = device[0]["settings"].as_object_mut().unwrap();
+            assert!(settings.remove("In time").is_some());
+            let mut unknown = vec![];
+            let (kind_of, now) = (content.kind(), &mut unknown);
+            let old = Content::read(kind_of, map, &freight, now).unwrap();
+            let old = &rack_of(old).sound.modules[0];
+            assert_eq!(old.params[last], if full { 0. } else { 1. }, "{kind:?}");
+        }
+    }
+}

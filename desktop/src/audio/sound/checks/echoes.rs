@@ -613,7 +613,10 @@ fn four_taps_have_filters_and_feed_each_other() {
 
 /// A delay with devices in its Feedback and Wet places.
 fn around(m: &Module, back: Vec<Module>, wet: Vec<Module>) -> Module {
+    // These tests are about the way that older projects have; the other one has
+    // tests of its own in `rounds.rs`.
     let mut m = m.clone();
+    *m.params.last_mut().unwrap() = 0.;
     m.chains = vec![back, wet];
     for (i, m) in m.chains.iter_mut().flatten().enumerate() {
         m.id = 50 + i as u16;

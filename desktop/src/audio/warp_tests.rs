@@ -258,7 +258,7 @@ fn a_sliced_kit_replays_the_recording() -> Result<()> {
 
 #[test]
 fn slices_go_to_pads_of_the_drum_machine_and_replay_the_recording() -> Result<()> {
-    use instruments::{Kind, PADS};
+    use instruments::Kind;
     let left = |x: &[f32]| x.iter().step_by(2).copied().collect::<Vec<_>>();
     let power = |x: &[f32]| x.iter().map(|x| x * x).sum::<f32>();
     let mut s = drums(6)?;
@@ -266,30 +266,26 @@ fn slices_go_to_pads_of_the_drum_machine_and_replay_the_recording() -> Result<()
     s.tracks[0].lane.clips[0].start = 5000;
     s.tracks[0].lane.clips[0].level.gain = 0.7;
     let a = left(&render(&s)?);
-    // On the pads, and on keys of the sampler once there are more slices.
+    // Also on more than the pads that kits had first.
     let onsets = s.cuts(0, 0, Cut::Onsets, &Progress::default())?;
     let many: Vec<u64> = (1..100).map(|k| 5000 + k * 2_880).collect();
-    for (cuts, kind) in [(onsets, Kind::Drums), (many, Kind::Sampler)] {
+    for cuts in [onsets, many] {
         let mut s = s.clone();
         let kit = s.slice_pads(0, 0, &cuts)?;
         let seq = kit.lane.sequence.clone().context("No notes")?;
         let patch = seq.patch.as_ref().context("No instrument")?;
         let count = cuts.len() + 1;
-        assert_eq!((patch.kind, kit.bank.len()), (kind, count));
+        assert_eq!((patch.kind, kit.bank.len()), (Kind::Drums, count));
         assert_eq!(seq.notes.len(), count);
         assert!(seq.notes.windows(2).all(|w| w[0].key + 1 == w[1].key));
-        if kind == Kind::Drums {
-            assert!(count <= PADS && seq.percussive());
-            for (i, n) in seq.notes.iter().enumerate() {
-                assert_eq!(patch.pad_of(n.key), Some(i));
-                let pad = patch.pad(i);
-                assert_eq!(
-                    (pad.sample, pad.name),
-                    (Some(i as u16), format!("Slice {}", i + 1))
-                );
-            }
-        } else {
-            assert_eq!(patch.zones.len(), count);
+        assert!(seq.percussive());
+        for (i, n) in seq.notes.iter().enumerate() {
+            assert_eq!(patch.pad_of(n.key), Some(i));
+            let pad = patch.pad(i);
+            assert_eq!(
+                (pad.sample, pad.name),
+                (Some(i as u16), format!("Slice {}", i + 1))
+            );
         }
         s.tracks[0].lane.mute = true;
         s.tracks.push(kit);
@@ -305,10 +301,10 @@ fn slices_go_to_pads_of_the_drum_machine_and_replay_the_recording() -> Result<()
                 dot(x, y) / (dot(x, x) * dot(y, y)).sqrt()
             };
             let best = (-28..=28).map(score).fold(0f32, f32::max);
-            assert!(best > 0.999, "{kind:?} {cut}: {best}");
+            assert!(best > 0.999, "{count} {cut}: {best}");
         }
         let most = power(&b) / power(&a);
-        assert!((most - 1.).abs() < 0.02, "{kind:?}: {most}");
+        assert!((most - 1.).abs() < 0.02, "{count}: {most}");
         // It opens again with its samples, and one pad can be replaced alone.
         let dir = tempdir()?;
         let path = dir.path().join("kit.tcs");

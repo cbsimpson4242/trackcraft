@@ -111,9 +111,9 @@ pub fn reaches(param: &Param) -> bool {
 #[derive(Clone, Debug, Default)]
 struct Names {
     cell: u16,
-    /// The gate, and the chains it knows, whose layers follow it.
+    /// The gate, and the chains it knows, whose layers follow it, each so far on.
     gate: u16,
-    cells: Vec<u16>,
+    cells: Vec<(u16, u16)>,
     selects: bool,
     effects: Vec<(u16, u16)>,
     modulators: Vec<(u16, u16)>,
@@ -165,9 +165,9 @@ impl Names {
                 param: k as u16 - 1,
             },
             Param::Edge { cell, edge } => {
-                let at = self.cells.iter().position(|c| *c == cell)?;
+                let at = self.cells.iter().find(|c| c.0 == cell)?.1;
                 Param::Notes {
-                    effect: self.gate + 1 + at as u16,
+                    effect: self.gate + 1 + at,
                     kind: notefx::Kind::Layer,
                     param: layer::LOW as u16 + edge as u16,
                 }
@@ -187,9 +187,12 @@ fn gate(rig: &Rig, mine: usize, id: u16) -> notefx::Device {
             out.put(k as u16, rig.params[k + 1].round() as i16);
         }
     }
-    out.put(select::MINE as u16, mine as i16);
+    // No pad needs to know of the other chains, of which there may be very many.
+    let lone = rig.kind == Kind::Pads;
+    out.put(select::MINE as u16, if lone { 0 } else { mine as i16 });
     out.put(select::ALL as u16, i16::from(rig.kind != Kind::Selector));
-    let layers = rig.cells.iter().enumerate().map(|(i, c)| {
+    let all = rig.cells.iter().enumerate();
+    let layers = all.filter(|(i, _)| !lone || *i == mine).map(|(i, c)| {
         let mut l = notefx::Device::layer(vec![]);
         (l.id, l.on) = (id + 1 + i as u16, c.on);
         for (k, v) in c.bounds.into_iter().enumerate() {
@@ -202,7 +205,7 @@ fn gate(rig: &Rig, mine: usize, id: u16) -> notefx::Device {
 }
 /// The key of a pad of the drum machine on this track.
 fn pad_key(kit: Option<&instruments::Patch>, pad: u8) -> u8 {
-    kit.map_or(36, |k| k.base()).saturating_add(pad).min(127)
+    instruments::pad_key(kit.map_or(36, |k| k.base()), pad.into())
 }
 /// Let only the notes of one pad through, and those that choke it.
 fn single(gate: &mut notefx::Device, rig: &Rig, mine: usize, kit: Option<&instruments::Patch>) {
@@ -210,8 +213,8 @@ fn single(gate: &mut notefx::Device, rig: &Rig, mine: usize, kit: Option<&instru
         return;
     };
     gate.put(select::PADS as u16, 1);
-    for (l, c) in gate.chains[0].0.iter_mut().zip(&rig.cells) {
-        let key = pad_key(kit, c.pad.unwrap_or(0)) as i16;
+    for l in &mut gate.chains[0].0 {
+        let key = pad_key(kit, pad) as i16;
         l.put(layer::LOW as u16, key);
         l.put(layer::HIGH as u16, key);
     }
@@ -219,7 +222,7 @@ fn single(gate: &mut notefx::Device, rig: &Rig, mine: usize, kit: Option<&instru
     let Some(kit) = kit.filter(|k| k.kind == instruments::Kind::Drums) else {
         return;
     };
-    let choke = |i: usize| kit.values()[instruments::pad_place(i, instruments::CHOKING)] as u8;
+    let choke = |i: usize| kit.at(instruments::pad_place(i, instruments::CHOKING)) as u8;
     let group = choke(pad.into());
     if group > 0 {
         gate.steps = vec![Default::default(); 128];
@@ -249,7 +252,9 @@ fn stage(outer: &session::Track, mine: usize) -> Result<(session::Lane, Names)> 
     let names = Names {
         cell: id,
         gate: gate_id,
-        cells: rig.cells.iter().map(|c| c.id).collect(),
+        cells: (rig.cells.iter().map(|c| c.id).zip(0..))
+            .filter(|c| rig.kind != Kind::Pads || c.0 == id)
+            .collect(),
         selects: rig.kind == Kind::Selector,
         effects: around.iter().copied().zip(base..).collect(),
         modulators: list.iter().map(|m| m.id).zip(last + 1..).collect(),

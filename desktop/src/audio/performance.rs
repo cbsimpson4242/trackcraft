@@ -1014,6 +1014,7 @@ impl Source {
             let mut at = span.start;
             let mut scratch = [0f32; BLOCK * 2];
             self.run_up(delay as u64);
+            self.rack.run_up(delay as usize);
             while at < span.start + delay {
                 let n = (span.start + delay - at).min(BLOCK as i64);
                 let buf = &mut scratch[..n as usize * 2];
@@ -1039,6 +1040,7 @@ impl Source {
             let mut scratch = [0f32; BLOCK * 2];
             let mut at = 0;
             self.run_up(delay);
+            self.rack.run_up(delay as usize);
             (self.next, self.played) = (None, None);
             while at < delay {
                 let n = (delay - at).min(BLOCK as u64);

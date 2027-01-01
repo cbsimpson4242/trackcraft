@@ -355,6 +355,8 @@ pub struct Studio {
     saying: Option<String>,
     /// Why the last edit was taken back, for whoever builds the mix next.
     refused: Option<String>,
+    /// What the last edit did besides what was asked for.
+    slowed: Option<String>,
     /// The window waits for open projects to be saved or let go.
     closing: bool,
     /// This tab closes once it is saved.
@@ -495,6 +497,7 @@ impl Studio {
             mixer: Default::default(),
             saying: None,
             refused: None,
+            slowed: None,
             closing: false,
             leaving: false,
             done: false,
@@ -721,6 +724,10 @@ impl Studio {
         self.piano_tick();
         self.windows_tick();
         self.help_tick();
+        // Behind whatever the command said that did it.
+        if let Some(text) = self.slowed.take() {
+            self.status = text;
+        }
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
@@ -848,6 +855,7 @@ impl Studio {
             self.tidy();
             return;
         }
+        self.slowed = nest::loops::slowed(&base.session, &self.now.session);
         let base = self.trial_base(base);
         self.strand_left();
         if !self.absorb(&base) {

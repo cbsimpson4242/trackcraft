@@ -34,12 +34,12 @@ use crate::{
         modular,
         modulation::kinds,
         plugins::{live::HANG, twice::Prefer},
-        sound::{nest, tools::SWEEP, contour, eq, midi_out::control},
+        sound::{self, nest, tools::SWEEP, contour, eq, midi_out::control},
         wavetable,
     },
     session::{
         control::SLOTS,
-        library::Facet,
+        library::Facet, rig,
         sequence::PPQ,
         stems, stretch,
         takes::{rounds, MAX_TAKES},
@@ -212,7 +212,8 @@ fn counted() -> Vec<Counted> {
             vec![facts("instrument.Organ").iter().filter(|f| f.name.ends_with('\'')).count()],
         ),
         ("instrument.Sampler", "five ways", vec![Way::ALL.len()]),
-        ("instrument.Drums", "Sixty-four pads in four banks", vec![PADS, PADS / 16]),
+        ("instrument.Drums", "128 pads in eight banks", vec![PADS, PADS / 16]),
+        ("container.Pads", "Each of the 128 pads", vec![*rig::Kind::Pads.room().end()]),
         ("instrument.Drums", "The six knobs", vec![percussion::knobs(1).len()]),
         ("instrument.Drum", "the six knobs", vec![percussion::knobs(1).len()]),
         ("modulator.Path", "120 beats", vec![120]),
@@ -244,6 +245,7 @@ fn counted() -> Vec<Counted> {
         ("module.Math", "the five sums", vec![choices("module.Math", "Do")]),
         ("module.Sub", "Three more waves", vec![choices("module.Sub", "More shapes") - 1]),
         ("module.Colour", "five colors", vec![choices("module.Colour", "Colour")]),
+        ("page.modular", "room for 256 texts", vec![modular::MAX_REMARKS]),
         ("module.Sample", "twenty seconds", vec![modular::many::MAX_NUMBERS / 2 / 48000]),
         (
             "module.Svf",
@@ -560,6 +562,9 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
         (
             "How a design is built, compared with its code when this was written.",
             &[
+                ("guide.devices-inside", "0.4 ms for devices of this program and 5.4 ms"),
+                ("guide.devices-inside", "Hardware needs 176 ms and"),
+                ("guide.devices-inside", "at 0 dBFS or below"),
                 // The tests of the laws and of the true peak hold these.
                 ("page.mixer-meters", "from -54 dB to +6 dB"),
                 ("page.mixer-meters", "Even, down to -90"),
@@ -840,5 +845,18 @@ fn what_the_help_counts_is_what_the_program_has() {
     // The only one that is no whole number.
     let near = format!("within {} milliseconds", deck::LIMIT * 1e3);
     let mut set = all.iter().filter(|t| t.0.id == "page.audio-set");
+    assert!(set.any(|t| t.2.contains(&near)), "{near}");
+    // And what the devices in the loop of a delay need.
+    let least = |inside: sound::Kind| {
+        let mut m = sound::Module::new(sound::Kind::Echo);
+        m.room(0).unwrap().push(sound::Module::new(inside));
+        m.least_round(crate::session::Rate::FILE).unwrap()
+    };
+    let (own, block) = (least(sound::Kind::Gain), least(sound::Kind::Receiver));
+    let near = format!("{own:.1} ms for devices of this program and {block:.1} ms with");
+    let mut set = all.iter().filter(|t| t.0.id == "guide.devices-inside");
+    assert!(set.any(|t| t.2.contains(&near)), "{near}");
+    let near = format!("Hardware needs {:.0} ms and", least(sound::Kind::HardwareFx));
+    let mut set = all.iter().filter(|t| t.0.id == "guide.devices-inside");
     assert!(set.any(|t| t.2.contains(&near)), "{near}");
 }

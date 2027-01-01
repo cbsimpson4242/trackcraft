@@ -140,6 +140,12 @@ impl Studio {
                 self.patch.mark = None;
                 (self.patch.focus, self.patch.at) = (Some(*id), *at);
             }
+            Way::Mark(m) => {
+                self.focus_panel();
+                let p = self.patch_shown().context(GONE)?;
+                ensure!(!patch::mark_text(p, *m).is_empty(), GONE);
+                self.patch.mark_show(*m);
+            }
             Way::Palette(i) => {
                 let p = self.desk.palette.as_mut().context(GONE)?;
                 p.at = (*i).min(p.rows.len().saturating_sub(1));
@@ -360,6 +366,11 @@ impl Studio {
                     patch::At::Body => Ok(()),
                     _ => self.patch_key(patch::Key::Enter, false),
                 }
+            }
+            // What it says can be changed.
+            Way::Mark(_) => {
+                self.access_go(spot)?;
+                self.patch_key(patch::Key::Enter, false)
             }
             Way::Folder(id) => {
                 let here = self.arrange.folder == Some(*id);
