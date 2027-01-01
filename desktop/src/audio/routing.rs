@@ -1406,6 +1406,13 @@ impl Router {
         Ok(Some(router))
     }
 
+    /// Some node takes its input at another place of a block than the same one
+    /// of a part does.
+    #[cfg(test)]
+    pub fn shifted(&self, part: &Self) -> bool {
+        let both = self.nodes.iter().zip(&part.nodes).filter(|(_, b)| !b.away);
+        both.into_iter().any(|(a, b)| !a.waits.own.abs_diff(b.waits.own).is_multiple_of(BLOCK))
+    }
     /// Hand the mixer what it still does for each track: everything except
     /// solo, and the fader where this router needs the signal ahead of it.
     pub fn prepare(&self, mixer: &mut BlockMixer) {
