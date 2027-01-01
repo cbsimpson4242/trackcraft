@@ -110,8 +110,9 @@ impl Rig {
             left -= n;
             self.tick()?;
         }
-        // The thread that sends the notes goes by the time since the last block.
-        std::thread::sleep(Duration::from_millis(30));
+        // The threads that send go by the time since the last block.
+        self.a.control.external.played(480);
+        self.a.sync.played(480);
         self.told();
         Ok(())
     }

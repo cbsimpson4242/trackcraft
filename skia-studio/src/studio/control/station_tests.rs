@@ -39,10 +39,16 @@ fn write(r: &Rig, file: &str, text: &str) -> Result<()> {
     std::fs::create_dir_all(&dir)?;
     Ok(std::fs::write(dir.join(file), text)?)
 }
-/// Let the program look at the folder and go on.
+/// Let the program look at the folder, which it does now and then, and go on.
 fn look(r: &mut Rig) -> Result<()> {
-    std::thread::sleep(Duration::from_millis(950));
-    r.tick()
+    let last = r.control.stations.looked;
+    let end = Instant::now() + Duration::from_secs(20);
+    while r.control.stations.looked == last {
+        assert!(Instant::now() < end, "it never looks");
+        std::thread::sleep(Duration::from_millis(5));
+        r.tick()?;
+    }
+    Ok(())
 }
 /// A program with a script of the user's own on its one device.
 pub(super) fn own(a: Studio, text: &str) -> Result<Rig> {
@@ -251,15 +257,17 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
         (Some(127), Some(0))
     );
     r.run(RATE as usize + 4_800)?;
-    std::thread::sleep(Duration::from_millis(40));
-    r.tick()?;
-    let back = r.back();
-    // Two beats in: the digit of the beat, with its point.
-    assert!(has(&back, &[0xb0, 0x45, b'3' | 0x40]), "{back:x?}");
-    assert!(
-        back.windows(2).any(|w| w[0] == 0xd0 && w[1] & 15 > 0),
-        "meters"
-    );
+    // Two beats in: the digit of the beat, with its point, and meters. They are
+    // told now and then.
+    let digit = |b: &[u8]| has(b, &[0xb0, 0x45, b'3' | 0x40]);
+    let meter = |b: &[u8]| b.windows(2).any(|w| w[0] == 0xd0 && w[1] & 15 > 0);
+    let (end, mut back) = (Instant::now() + Duration::from_secs(20), vec![]);
+    while !(digit(&back) && meter(&back)) {
+        assert!(Instant::now() < end, "{back:x?}");
+        std::thread::sleep(Duration::from_millis(5));
+        r.tick()?;
+        back.extend(r.back());
+    }
     r.send(&[0x90, 93, 127, 0x90, 93, 0])?;
     assert!(r.play.is_none() && r.cursor == 0);
     r.send(&[

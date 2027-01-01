@@ -420,7 +420,7 @@ pub struct Stations {
     serial: u64,
     /// Goes up when another project comes on show.
     pub epoch: u64,
-    looked: Option<Instant>,
+    pub(super) looked: Option<Instant>,
     saved: Option<Kept>,
 }
 impl Default for Stations {

@@ -734,18 +734,21 @@ fn displays_say_which_page_the_knobs_have_come_to() -> Result<()> {
         while r.remote_page().is_none_or(|p| p.0.name != "Blend") {
             r.remote_turn(1)?;
         }
-        r.tick()?;
-        r.tick()?;
-        std::thread::sleep(Duration::from_millis(1600));
-        r.back();
-        r.tick()?;
-        r.tick()?;
         let knob = r.remote(0).context("a knob")?;
         assert_eq!(knob.value, at_volume(&r));
         // A cell has room for the number, and not always for what it counts.
         let number: String = knob.text.chars().take(4).collect();
+        r.tick()?;
+        r.tick()?;
         let back = r.back();
-        assert!(has(&back, &number), "{built_in} {number:?} {back:x?}");
+        assert!(has(&back, "Blend") && !has(&back, &number), "{built_in} {back:x?}");
+        let (end, mut back) = (Instant::now() + Duration::from_secs(20), vec![]);
+        while !has(&back, &number) {
+            assert!(Instant::now() < end, "{built_in} {number:?} {back:x?}");
+            std::thread::sleep(Duration::from_millis(5));
+            r.tick()?;
+            back.extend(r.back());
+        }
     }
     Ok(())
 }

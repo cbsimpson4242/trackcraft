@@ -988,8 +988,14 @@ fn thousands_of_events_are_drawn_and_edited_as_quickly_as_clips() -> Result<()> 
                 a.span = span;
                 a.wave.whole = span == all;
                 a.wave.span = span as f64;
+                // Until nothing is worked out beside the program any more.
+                let end = Instant::now() + Duration::from_secs(60);
                 frame(&mut a)?;
-                std::thread::sleep(Duration::from_millis(300));
+                while a.animating() {
+                    assert!(Instant::now() < end, "{tab:?} never rests");
+                    std::thread::sleep(Duration::from_millis(5));
+                    frame(&mut a)?;
+                }
                 frame(&mut a)?;
                 times.push(timed(21, || frame(&mut a))?);
             }

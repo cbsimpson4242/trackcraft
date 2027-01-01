@@ -118,6 +118,8 @@ int main(int count, char **args) {
         continue;
       int takes = strcmp(mode, "refuse") != 0;
       reply(from, "XdndStatus", takes, takes ? atom("XdndActionCopy") : None);
+      if (moved == 1)
+        puts("SAID");
     } else if (kind == atom("XdndLeave")) {
       puts("LEAVE");
     } else if (kind == atom("XdndDrop")) {

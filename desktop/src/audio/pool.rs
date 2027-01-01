@@ -674,7 +674,10 @@ mod tests {
         let tasks = Tasks::new(&vec![vec![]; 12]).unwrap();
         for round in 0..30 {
             if round % 3 == 0 {
-                thread::sleep(Duration::from_millis(3));
+                let helpers = &pool.shared.helpers;
+                crate::audio::tests::wait("they do not park", || {
+                    helpers.iter().all(|h| h.asleep.load(Relaxed))
+                });
             }
             let sum = AtomicUsize::new(0);
             pool.run(&tasks, &|i| {

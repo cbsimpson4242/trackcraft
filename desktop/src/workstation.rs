@@ -1011,12 +1011,13 @@ mod pixel_tests {
             // Held at the edge, the grid scrolls towards the rest.
             app.press(b.x + b.w - 8., b.y + 8.)?;
             let area = find(&app, Part::Area);
-            for _ in 0..3 {
+            let end = Instant::now() + Duration::from_secs(20);
+            while app.view().live.left == 0 {
+                assert!(Instant::now() < end, "it does not scroll");
                 app.motion(area.x + area.w - 1., b.y + 8.);
-                std::thread::sleep(Duration::from_millis(130));
+                std::thread::sleep(Duration::from_millis(5));
                 frame(&mut app, window, density)?;
             }
-            assert!(app.view().live.left > 0);
             app.grid_key(Key::Escape, false)?;
             assert_eq!(app.view().session.tracks[3].lane.slot(7), held.as_ref());
 
