@@ -436,6 +436,10 @@ impl Hold {
         lock(&pool().list).held += 1;
         Self
     }
+    /// Somebody holds the writers.
+    pub fn on() -> bool {
+        lock(&pool().list).held > 0
+    }
 }
 #[cfg(test)]
 impl Drop for Hold {

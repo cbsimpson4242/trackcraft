@@ -108,3 +108,25 @@ fn the_draw_key_puts_another_tool_away() -> Result<()> {
     }
     Ok(())
 }
+/// With no track there is one way alone to a first sequence, in another place
+/// of its page. The palette and the help lead to it all the same.
+#[test]
+fn a_first_sequence_is_found_by_its_name() -> Result<()> {
+    let find = |a: &mut Studio| {
+        a.help_open(help::Place::topic("instrument.Drums"));
+        a.help_show()
+    };
+    let palette = |a: &mut Studio| {
+        let id = commands::index("midi.sequence.new-sequence");
+        a.command_run(id, 1)
+    };
+    for lead in [palette as fn(&mut Studio) -> Result<()>, find] {
+        let mut a = fresh(0)?;
+        lead(&mut a)?;
+        see(&mut a);
+        assert_eq!(a.now.session.tracks.len(), 0);
+        key(&mut a, "Enter")?;
+        assert_eq!((a.now.session.tracks.len(), steps(&a)), (1, 1));
+    }
+    Ok(())
+}

@@ -268,9 +268,8 @@ impl Studio {
     }
     /// Keep the tracks that are played in step with what is chosen.
     pub(super) fn hand_tick(&mut self) -> Result<()> {
-        // Most tests have no device at all.
         #[cfg(test)]
-        if self.live.desk.is_none() {
+        if self.silent_test() {
             return Ok(());
         }
         self.handplay.heed(&self.play);
@@ -408,15 +407,19 @@ impl Studio {
         self.sway_hold();
         Ok(())
     }
+    /// Most tests have no device at all. One that starts the whole program has
+    /// the card that its home names.
+    #[cfg(test)]
+    pub(super) fn silent_test(&self) -> bool {
+        self.live.desk.is_none() && std::env::var_os(crate::carry::tests::PROGRAM).is_none()
+    }
     fn hand_open(&mut self, s: &Session, roll: Roll) -> Result<Playback> {
         #[cfg(test)]
-        {
-            let desk = self.live.desk.as_mut().context("No device in this test")?;
+        if let Some(desk) = &mut self.live.desk {
             let (play, out) = Playback::simulated_roll(s, 0, false, RATE, None, roll)?;
             desk.push(out);
-            Ok(play)
+            return Ok(play);
         }
-        #[cfg(not(test))]
         Playback::on(&self.rig(), s, 0, false, None, roll).context("Check the audio output")
     }
     /// In tests, the device is that of the playback that came last.

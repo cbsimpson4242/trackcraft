@@ -587,6 +587,42 @@ fn notes_and_collected_copies() -> Result<()> {
     Ok(())
 }
 
+/// The collected file is there to be given away: what is changed and saved
+/// afterwards goes to the project's own file. A project that has none yet goes
+/// on in the collected one, under its name.
+#[test]
+fn a_collected_copy_leaves_the_project_in_its_own_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = songs(dir.path())?;
+    a.file = None;
+    a.collect("First")?;
+    settle(&mut a)?;
+    assert_eq!((a.title.as_str(), a.dirty()), ("First", false));
+    let own = dir.path().join("Skia/First.tcs");
+    assert_eq!(a.file.as_ref(), Some(&own));
+    let name = |a: &mut Studio, name: &str| {
+        a.arrange_change("Name", |s| {
+            s.tracks[0].lane.name = name.into();
+            Ok(())
+        })
+    };
+    name(&mut a, "Given")?;
+    a.collect("Whole")?;
+    settle(&mut a)?;
+    assert!(a.status.starts_with("Collected and checked"), "{}", a.status);
+    let given = dir.path().join("Skia/Whole.tcs");
+    assert_eq!(a.file.as_ref(), Some(&own));
+    assert_eq!(a.title, "First");
+    assert!(a.dirty(), "its own file does not have the last change");
+    assert!(a.recent_files().contains(&given));
+    name(&mut a, "Later")?;
+    a.save()?;
+    settle(&mut a)?;
+    let first = |p: &Path| Ok::<_, anyhow::Error>(Session::open(p)?.tracks[0].lane.name.clone());
+    assert_eq!((first(&own)?, first(&given)?), ("Later".into(), "Given".into()));
+    Ok(())
+}
+
 /// The newer devices, a patch that hears another track, curves on both and on
 /// the notes, and pages of knobs: whole tracks take all of it along, and so do
 /// copied devices and clips.
