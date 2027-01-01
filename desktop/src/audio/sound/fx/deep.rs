@@ -19,6 +19,10 @@ pub(super) trait Form: Send {
     fn tick(&mut self, p: &[f32], t: &Tick);
     /// `key` is the note played last, or zero.
     fn run(&mut self, p: &Ramp, buf: &mut [f32], key: u8);
+    #[cfg(test)]
+    fn turn(&self) -> f64 {
+        0.
+    }
 }
 /// One place for each of two forms that overlap.
 pub(super) struct Deep {
@@ -53,6 +57,10 @@ impl Deep {
     /// True if the first form is needed for the next frames.
     pub fn plain(&self) -> bool {
         self.now.is_none() || self.fade < 1. && self.old.is_none()
+    }
+    #[cfg(test)]
+    pub fn turn(&self) -> Option<f64> {
+        Some(self.units[self.now?].turn())
     }
     pub fn busy(&self) -> bool {
         self.now.is_some() || self.fade < 1.

@@ -441,9 +441,20 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
         } else {
             DIM
         };
-        let label = fit(d, name.as_deref().unwrap_or("Empty"), 11., bw - 12.);
-        d.text(px + 7., py + bh / 2. - 5., 11., &label, ink);
-        let key = key_name((s.patch.base() as usize + pad).min(127) as u8);
+        // The smallest pads only show their key. Names that somebody gave may
+        // be cut, those of the sounds only get smaller.
+        let room = bw - 12.;
+        let label = name.as_deref().unwrap_or("Empty");
+        let given = s.patch.pads.get(pad).is_some_and(|p| !p.name.is_empty());
+        let (label, size) = if given && room >= d.measure("Wm…", 11.) {
+            (fit(d, label, 11., room), 11.)
+        } else {
+            let size = largest(11., |s| d.measure(label, s) <= room);
+            let whole = d.measure(label, size) <= room;
+            (if whole { label.into() } else { String::new() }, size)
+        };
+        d.text(px + 7., py + bh / 2. - 5., size, &label, ink);
+        let key = key_name(s.patch.key_of(pad));
         d.text(
             px + 7.,
             py + bh / 2. + 9.,
@@ -577,7 +588,7 @@ pub(super) fn describe(v: &View<'_>, i: usize) -> String {
     };
     match s.page {
         Page::Pads | Page::Mixer | Page::PadStretch => {
-            let key = key_name((s.patch.base() as usize + i).min(127) as u8);
+            let key = key_name(s.patch.key_of(i));
             let name = s.patch.pad_name(i).unwrap_or("Empty".into());
             format!(
                 "Pad {} on {key}: {name}. Click to hear, drop a sample to use it",

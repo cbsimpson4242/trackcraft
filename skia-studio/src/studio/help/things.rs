@@ -179,7 +179,9 @@ impl Thing {
                 // The pads of the drum machine are alike, and one stands for all.
                 let others = |i: &usize| {
                     let pads = instruments::pad_place(1, 0)..instruments::pad_place(PADS, 0);
-                    k != instruments::Kind::Drums || !pads.contains(i)
+                    // The voice stack of the kit stands between them.
+                    let stack = layout.id(*i).starts_with("stack");
+                    k != instruments::Kind::Drums || stack || !pads.contains(i)
                 };
                 let row = |i| Fact {
                     group: Some(layout.title(i).into()),

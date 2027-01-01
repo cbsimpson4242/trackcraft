@@ -237,6 +237,7 @@ Files in the SFZ and SF2 formats bring all their zones along. A sampler can have
 title: Pads and pad mixer
 see: page.instruments, instrument.Drums, page.piano, page.sampler
 The pads of the drum machine in banks of sixteen, and a mixer with a strip for each of them. Every pad plays a drum voice or a sample.
+Pads on the [page.keys|Keys page] and pads of controllers with a [page.stations|script] go to the bank that is shown here. Notes that a keyboard sends always play the pad of their key.
 Click a pad to hear and choose it. Drop a sample on a pad to use it there. “Sound” chooses the drum voice, and the knobs under Character shape it; each voice has knobs of its own.
 A pad can hold several samples. Set “Files together” to “In turn” or “At random” and drop the files on it at once: each hit then plays the next one, or any. “Apart” puts them on one pad after the other instead. “Add variant” adds a single file, a right click there takes the last one away, and “Chosen” changes how a hit picks its sample.
 The page “Stretch” keeps the length of a sample when you turn “Tune”, in one of the ways in which clips are stretched. With “Lasts beats” a hit lasts that many quarter notes at the tempo at which it begins. Zero leaves it as long as it is. See [sampler-mode.Stretched|Stretched] for what the modes do there and how many of them can sound.
@@ -252,6 +253,9 @@ A patch needs an “Audio out” to be heard. Without “Audio in” it is an in
 - With one voice and Legato on, a key that is pressed while another is down moves the note on instead of striking it again.
 - “Ends” names the envelope that decides when a note is over. Usually a note waits until all its envelopes have closed; the envelope of the loudness is enough where nothing sounds after it.
 - Each module has a topic of its own. Put the focus on it and press <help.focus>.
+- <patch.text> writes a text on the canvas, and <patch.frame> puts a colored frame around the chosen modules, or an empty one. Neither changes the sound. <patch.next-mark> goes through them. On one of them <patch.enter> changes the words, <patch.raise> and <patch.lower> the size of a text or the color of a frame, and <patch.extend-right> makes a frame wider.
+- A frame moves all modules and texts in it along, by its title or with <patch.nudge-right>. Copied, it takes them with it. A text among the modules that you copy comes along, and so does a frame if you chose all modules in it.
+- A patch has room for 256 texts and as many frames. They are kept with the project and with patches that you save.
 ! go.patch
 ## Move and choose
 ! patch.left patch.right patch.up patch.down patch.extend-* patch.toggle patch.all patch.next patch.previous patch.next-cable patch.whole patch.escape

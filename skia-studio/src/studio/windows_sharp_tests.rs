@@ -114,7 +114,7 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 57] = [
+pub const SHOWN: [(&str, Way); 60] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -216,6 +216,15 @@ pub const SHOWN: [(&str, Way); 57] = [
         run(a, "clips.pattern")
     }),
     ("keys", |a| run(a, "go.keys")),
+    ("pads for fingers", |a| {
+        kit(a)?;
+        a.prefs.set.board = settings::Board::Kit;
+        run(a, "go.keys")
+    }),
+    ("last bank of pads", |a| {
+        kit(a)?;
+        a.open_instrument()
+    }),
     ("touch and pen", |a| run(a, "go.touch")),
     ("ring", |a| run(a, "touch.ring")),
     ("lanes", |a| {
@@ -267,6 +276,11 @@ pub const SHOWN: [(&str, Way); 57] = [
     ("pictures of curves", |a| {
         drawn_curve(a)?;
         a.curves_key(curves::Key::Side)
+    }),
+    ("texts and frames", |a| {
+        written(a)?;
+        run(a, "patch.fit")?;
+        run(a, "patch.next-mark")
     }),
     ("wavetable window", |a| wavetable(a, tables::Face::Wave)),
     ("pictures of wavetables", |a| {
@@ -387,6 +401,55 @@ fn steps(a: &mut Studio, kind: session::notefx::Kind) -> Result<()> {
     a.now.track = 0;
     a.midi_effects_for_test([kind])?;
     run(a, "rows.open")
+}
+/// A drum machine with a sound on every pad, and its last bank chosen.
+fn kit(a: &mut Studio) -> Result<()> {
+    use crate::audio::instruments::{self, PADS};
+    let mut p = instruments::Patch::new(instruments::Kind::Drums);
+    (0..PADS).for_each(|i| p.dress(i, 1 + i % 20));
+    let mut seq = session::Sequence::new(120, 2);
+    seq.play_with(p);
+    a.now.session.tracks[0] =
+        session::sequence::instrument_track("Kit".into(), seq, 0, vec![])?;
+    a.now.track = 0;
+    a.midi.inst.pad = PADS - 1;
+    a.tidy();
+    Ok(())
+}
+/// A patch with modules, two texts and two frames.
+fn written(a: &mut Studio) -> Result<()> {
+    use crate::audio::modular::{Kind, Node, Patch, Region, Remark};
+    let mut p = Patch {
+        enabled: true,
+        ..Patch::default()
+    };
+    for (i, kind) in [Kind::Saw, Kind::Vca, Kind::Output].into_iter().enumerate() {
+        let mut n = Node::new(kind);
+        n.at = Some([i as i16 * 20, 12]);
+        p.add(n)?;
+    }
+    let text = |at, text: &str, large| Remark {
+        at,
+        text: text.into(),
+        large,
+    };
+    p.remarks = vec![
+        text([0, 0], "Strings", true),
+        text([24, 0], "Open it slowly\nin the second half", false),
+    ];
+    let frame = |at, title: &str, colour| Region {
+        at,
+        size: [18, 20],
+        colour,
+        title: title.into(),
+    };
+    p.regions = vec![frame([-1, 8], "Source", 1), frame([19, 8], "", 4)];
+    a.now.track = 0;
+    a.now.session.tracks[0].lane.modular = p;
+    run(a, "go.patch")?;
+    seen(a);
+    seen(a);
+    Ok(())
 }
 /// So many commands on the bar.
 fn pinned(a: &mut Studio, count: usize) -> Result<()> {

@@ -54,8 +54,11 @@ impl Turn {
         }
     }
     /// The tape moves one way and the head the other, twice as far apart.
-    fn read(&self, tape: &Tape, sway: f64, ch: usize, nearest: f64) -> f32 {
-        let at = |place: f64| tape.far((place.round() * 2. + 3. + sway).max(nearest), ch);
+    fn read(&self, tape: &Tape, sway: f64, ch: usize, nearest: f64, behind: usize) -> f32 {
+        let at = |place: f64| {
+            let d = (place.round() * 2. + 3. + sway).max(nearest);
+            tape.behind(d, behind, ch)
+        };
         let new = at(self.now);
         if self.fade < 1. {
             let old = at(self.old);
@@ -80,6 +83,11 @@ pub(super) struct Heads {
     turns: [Turn; TAPS],
     /// Nothing is read closer to the end of the tape than this.
     pub nearest: f64,
+    /// How much sooner the tape is read, for what still has to go through
+    /// devices, and how many frames have been written since the one that it is
+    /// read for. Both are zero on the plain way; see `late.rs`.
+    pub early: f64,
+    pub behind: usize,
     fresh: bool,
     /// Share of the way with every frame, step of a crossfade, and the overlap
     /// of reversed pieces.
@@ -96,6 +104,8 @@ impl Heads {
             fade: [1.; TAPS],
             turns: [Turn::default(); TAPS],
             nearest: 3.,
+            early: 0.,
+            behind: 0,
             fresh: true,
             glide: pole64(rate, 90.),
             step: 1. / fading(rate),
@@ -142,9 +152,9 @@ impl Heads {
     }
     #[inline]
     fn at(&self, tape: &Tape, i: usize, ch: usize, place: impl Fn(f64) -> f64) -> f32 {
-        let new = tape.far(place(self.now[i]), ch);
+        let new = tape.behind(place(self.now[i]), self.behind, ch);
         if self.fade[i] < 1. {
-            let old = tape.far(place(self.old[i]), ch);
+            let old = tape.behind(place(self.old[i]), self.behind, ch);
             old + (new - old) * smooth(self.fade[i])
         } else {
             new
@@ -152,10 +162,12 @@ impl Heads {
     }
     #[inline]
     pub fn read(&self, tape: &Tape, i: usize, sway: [f32; 2], ch: usize) -> f32 {
-        self.at(tape, i, ch, |d| (d + sway[ch] as f64).max(self.nearest))
+        self.at(tape, i, ch, |d| {
+            (d - self.early + sway[ch] as f64).max(self.nearest)
+        })
     }
     pub fn reversed(&self, tape: &Tape, i: usize, sway: [f32; 2], ch: usize) -> f32 {
-        self.turns[i].read(tape, sway[ch] as f64, ch, self.nearest)
+        self.turns[i].read(tape, sway[ch] as f64, ch, self.nearest, self.behind)
     }
     /// What came a round ago, frame for frame.
     pub fn held(&self, tape: &Tape, i: usize, ch: usize) -> f32 {

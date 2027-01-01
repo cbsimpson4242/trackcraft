@@ -109,7 +109,7 @@ impl Studio {
         };
         let mut out = match s.page {
             Page::PadStretch => {
-                let key = (s.patch.base() as usize + s.pad).min(127) as u8;
+                let key = s.patch.key_of(s.pad);
                 let bank = format!("{} of {}", s.pad / BANK + 1, PADS / BANK);
                 let pad = format!("{} {}", s.pad + 1, show_key(key));
                 vec![

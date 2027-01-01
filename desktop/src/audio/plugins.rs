@@ -93,6 +93,8 @@ mod process;
 pub mod rank;
 mod room;
 #[cfg(test)]
+mod round_tests;
+#[cfg(test)]
 mod separation_tests;
 #[cfg(test)]
 mod sides_tests;

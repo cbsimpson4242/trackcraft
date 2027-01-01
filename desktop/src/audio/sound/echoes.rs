@@ -9,7 +9,8 @@
 //! comes in; and the freeze, which has the last word. So the limiter also holds
 //! what those devices make louder, and a frozen tape goes round without them.
 //! What is heard is taken ahead of the feedback, forwards or reversed, and goes
-//! through the devices in the place called Wet.
+//! through the devices in the place called Wet. `late.rs` takes the time that
+//! the devices in the loop need out of the delay.
 use super::{
     kit::{choice, on, pole64, Cell, Tape},
     *,
@@ -18,8 +19,11 @@ use std::f32::consts::{PI, TAU};
 
 #[path = "echoes/heads.rs"]
 mod heads;
+#[path = "echoes/late.rs"]
+pub(super) mod late;
 #[path = "echoes/veil.rs"]
 mod veil;
+use super::rounds::{Trip, Trips};
 use heads::{smooth, Back, Guard, Heads, Way};
 use veil::{Veil, BLURS};
 
@@ -53,8 +57,9 @@ macro_rules! delay {
             // On top of the feedback, held by a limiter in the loop.
             lin("Loop boost", 0., 6., 0., Db).later(),
             $($later.later(),)*
-            // Comes last in all of them.
+            // These two come last in all of them.
             pick("Blur", BLURS, 0).later(),
+            super::rounds::TIMELY,
         ]
     };
 }
@@ -67,7 +72,7 @@ const BOOST: usize = 4;
 /// More ways to dissolve the repeats than the character has. If it is not zero,
 /// it takes the place of that.
 pub(super) fn blur(kind: Kind) -> usize {
-    kind.specs().len() - 1
+    kind.specs().len() - 2
 }
 pub(super) fn character(kind: Kind) -> usize {
     kind.first() + CHARACTER
@@ -265,6 +270,10 @@ pub(super) struct Echoes {
     level: f32,
     last: [f32; 2],
     fresh: bool,
+    /// Whatever goes round is at least this many frames long.
+    least: f64,
+    /// For a loop that keeps its time.
+    late: Option<Box<late::Late>>,
 }
 /// Sine of a phase in cycles. A call of its own, which keeps the loop over
 /// frames around it short enough for the compiler to do it well.
@@ -274,12 +283,15 @@ fn sine(phase: f32) -> f32 {
 }
 impl Echoes {
     pub fn new(kind: Kind, rate: Rate) -> Self {
+        // Memory the delay never reaches is never touched either.
+        Self::on(Tape::new(SECONDS * rate.usize() + 1024), kind, rate)
+    }
+    fn on(tape: Tape, kind: Kind, rate: Rate) -> Self {
         Self {
             kind,
             common: kind.first() - COMMON,
             later: kind.first(),
-            // Memory the delay never reaches is never touched either.
-            tape: Tape::new(SECONDS * rate.usize() + 1024),
+            tape,
             heads: Heads::new(rate),
             back: Back::new(rate),
             side: Back::new(rate),
@@ -295,6 +307,8 @@ impl Echoes {
             level: 0.,
             last: [0.; 2],
             fresh: true,
+            least: 0.,
+            late: None,
         }
     }
     /// The first half of the way round, for one frame: `x` comes in, `back` was
@@ -408,6 +422,9 @@ impl Echoes {
 }
 impl Device for Echoes {
     fn tick(&mut self, p: &[f32], t: &Tick) {
+        if let Some(late) = &mut self.late {
+            late.tick(t);
+        }
         let c = &p[self.common..];
         if self.last != [c[0], c[1]] {
             self.last = [c[0], c[1]];
@@ -445,6 +462,11 @@ impl Device for Echoes {
             }
             _ => aim[0] = frames(0, 2, 1, 3),
         }
+        if self.least > 0. {
+            for i in (0..TAPS).filter(|&i| late::turns(self.kind, p, i)) {
+                (aim[i], exact[i]) = (aim[i].max(self.least), exact[i].max(self.least));
+            }
+        }
         self.heads.tick(exact, t);
         self.step = c[4] as f64 / t.rate.f64();
         if t.jumped {
@@ -468,8 +490,60 @@ impl Device for Echoes {
     fn run_around(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue, around: super::nest::Around) {
         self.echo(p, buf, Some(around));
     }
+    fn round_trip(&mut self, trip: Trip) {
+        self.around(trip);
+    }
+    fn trips(&mut self) -> Option<&mut dyn Trips> {
+        match self.late {
+            Some(_) => Some(self),
+            None => None,
+        }
+    }
+    fn echoes(&mut self) -> Option<&mut Echoes> {
+        Some(self)
+    }
 }
 impl Echoes {
+    /// Everything that moves along the tape, from another one of its kind.
+    fn step_in(&mut self, old: &mut Self) {
+        std::mem::swap(&mut self.heads, &mut old.heads);
+        // Where it reads beside that is its own.
+        std::mem::swap(&mut self.heads.early, &mut old.heads.early);
+        std::mem::swap(&mut self.heads.nearest, &mut old.heads.nearest);
+        std::mem::swap(&mut self.heads.behind, &mut old.heads.behind);
+        std::mem::swap(&mut self.back, &mut old.back);
+        std::mem::swap(&mut self.side, &mut old.side);
+        std::mem::swap(&mut self.guard, &mut old.guard);
+        std::mem::swap(&mut self.taps, &mut old.taps);
+        (self.open, self.tuned) = (old.open, old.tuned);
+        (self.held, self.turned) = (old.held, old.turned);
+        (self.phase, self.step, self.sway) = (old.phase, old.step, old.sway);
+        (self.level, self.last, self.fresh) = (old.level, old.last, old.fresh);
+    }
+    /// Go on with the tape of another one. What is heard goes on as it was,
+    /// whether the loops of both have devices in them or not.
+    pub(super) fn go_on(&mut self, old: &mut Self) {
+        if self.kind != old.kind {
+            return;
+        }
+        std::mem::swap(&mut self.tape, &mut old.tape);
+        match (self.late.take(), old.late.take()) {
+            (Some(mut a), Some(mut b)) => {
+                self.step_in(old);
+                a.heard.step_in(&mut b.heard);
+                (self.late, old.late) = (Some(a), Some(b));
+            }
+            (Some(mut a), None) => {
+                a.heard.step_in(old);
+                self.late = Some(a);
+            }
+            (None, Some(mut b)) => {
+                self.step_in(&mut b.heard);
+                old.late = Some(b);
+            }
+            (None, None) => self.step_in(old),
+        }
+    }
     fn echo(&mut self, p: &Ramp, buf: &mut [f32], around: Option<super::nest::Around>) {
         // What goes round through other devices is put back a tick late at
         // most, so nothing may be read sooner than that.

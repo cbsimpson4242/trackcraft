@@ -476,7 +476,8 @@ fn every_setting_of_every_instrument_has_an_address() -> Result<()> {
             // Empty pads and knobs without a use are not offered.
             let patch = plain.tracks[0].lane.sequence.as_ref().unwrap();
             let patch = patch.patch.as_ref().unwrap();
-            let pad = layout.id(i).strip_prefix("pad").map(|x| x[..2].to_string());
+            let id = layout.id(i);
+            let pad = id.strip_prefix("pad").and_then(|x| x.split('.').next());
             let quiet = pad.is_some_and(|n| {
                 let pad = n.parse::<usize>().unwrap() - 1;
                 patch.pad_name(pad).is_none() || {

@@ -48,11 +48,15 @@ fn plain(text: &str) -> bool {
     text.chars().count() <= MAX_TEXT && !text.contains(|c: char| c.is_control() && c != '\n')
 }
 impl Patch {
-    pub(super) fn check_remarks(&self) -> Result<()> {
+    fn room_for(texts: usize, frames: usize) -> Result<()> {
         ensure!(
-            self.remarks.len() <= MAX_REMARKS && self.regions.len() <= MAX_REMARKS,
+            texts.max(frames) <= MAX_REMARKS,
             "A patch has up to {MAX_REMARKS} texts and as many frames"
         );
+        Ok(())
+    }
+    pub(super) fn check_remarks(&self) -> Result<()> {
+        Self::room_for(self.remarks.len(), self.regions.len())?;
         let good = |r: &Note| placed(&r.at) && plain(&r.text) && !r.text.is_empty();
         ensure!(self.remarks.iter().all(good), "A text cannot be shown");
         let good = |f: &Frame| {
@@ -65,21 +69,23 @@ impl Patch {
         Ok(())
     }
     /// Take over what is written on another patch, moved by some grid units.
-    pub(super) fn join_remarks(&mut self, piece: &Self, by: [i16; 2]) {
+    pub(super) fn join_remarks(&mut self, piece: &Self, by: [i16; 2]) -> Result<()> {
+        let texts = self.remarks.len() + piece.remarks.len();
+        Self::room_for(texts, self.regions.len() + piece.regions.len())?;
         let shift = |at: [i16; 2]| {
             let fit = |v: i16, d: i16| v.saturating_add(d).clamp(-MAX_PLACE, MAX_PLACE);
             [fit(at[0], by[0]), fit(at[1], by[1])]
         };
-        let room = |n: usize| MAX_REMARKS.saturating_sub(n);
-        let texts = piece.remarks.iter().take(room(self.remarks.len()));
+        let texts = piece.remarks.iter();
         self.remarks.extend(texts.map(|r| Note {
             at: shift(r.at),
             ..r.clone()
         }));
-        let frames = piece.regions.iter().take(room(self.regions.len()));
+        let frames = piece.regions.iter();
         self.regions.extend(frames.map(|f| Frame {
             at: shift(f.at),
             ..f.clone()
         }));
+        Ok(())
     }
 }
