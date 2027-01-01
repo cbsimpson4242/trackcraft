@@ -44,6 +44,9 @@ pub struct Glance {
     pub tempo: u64,
     /// The tempo changes on the way.
     pub moves: bool,
+    /// What its engine runs at.
+    #[serde(skip_serializing_if = "is_file")]
+    pub rate: Rate,
     pub tracks: usize,
     pub title: String,
     pub author: String,
@@ -60,11 +63,16 @@ impl Glance {
             tempo: m.bpm.micros(),
             moves: m.tempo.points.iter().any(|p| later(p.bpm))
                 || m.markers.iter().any(|p| later(p.bpm)),
+            rate: m.rate,
             tracks: m.tracks.len(),
             title: m.info.title.clone(),
             author: m.info.author.clone(),
             comment: m.info.comments.clone(),
         }
+    }
+    /// Its rate in words, unless that is the usual one.
+    pub fn rate_name(&self) -> Option<String> {
+        (self.rate != Rate::FILE).then(|| self.rate.name())
     }
     pub fn bpm(&self) -> Bpm {
         Bpm::of_micros(self.tempo.min(u32::MAX as u64) as u32)

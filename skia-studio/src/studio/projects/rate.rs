@@ -25,14 +25,16 @@ impl Studio {
             Ok(())
         })?;
         self.rate_tick();
-        let own = rate.name();
-        self.status = match self.converted() {
-            None => format!("The project works at {own}   •   Ctrl+Z to undo"),
-            Some(device) => format!(
-                "The project works at {own}, the device at {}   •   Ctrl+Z to undo",
-                audio::khz(device)
-            ),
-        };
+        let mut said = format!("The project works at {}", rate.name());
+        if let Some(device) = self.converted() {
+            said += &format!(", the device at {}", audio::khz(device));
+        }
+        match self.now.session.converted() {
+            0 => {}
+            1 => said += "   •   The audio of 1 track is converted",
+            n => said += &format!("   •   The audio of {n} tracks is converted"),
+        }
+        self.status = said + "   •   Ctrl+Z to undo";
         Ok(())
     }
     /// Converts the audio of the open project while nothing plays. Playback does

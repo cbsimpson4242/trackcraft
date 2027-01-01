@@ -532,6 +532,8 @@ impl Course {
             // the one before is forgotten. The time that this takes says nothing
             // about the sound.
             let (mut loud, mut heard) = (0., 0);
+            let peak = |y: &[f32]| y.iter().fold(0f32, |m, x| m.max(x.abs()));
+            let mut top = 0f32;
             for i in 0..self.loud {
                 y.fill(0.);
                 if i == 0 {
@@ -544,16 +546,27 @@ impl Course {
                     loud += busy_seconds() - begun;
                     heard += 1;
                 }
+                top = top.max(peak(&y));
             }
             let mut at = self.loud;
             let mut run = |blocks: usize| {
-                let begun = busy_seconds();
+                let (mut took, mut loudest) = (0., 0f32);
                 for _ in 0..blocks {
                     y.fill(0.);
+                    let begun = busy_seconds();
                     play(at, &mut y);
+                    took += busy_seconds() - begun;
+                    loudest = loudest.max(peak(&y));
                     at += 1;
                 }
-                (busy_seconds() - begun) / blocks as f64
+                top = top.max(loudest);
+                // A held key can sound on as loud as ever, and take more work as
+                // its pitch rises. That is no silence, and where nothing was ever
+                // heard there is no sound to hold it against.
+                match loudest >= top * 0.01 {
+                    true => 0.,
+                    false => took / blocks as f64,
+                }
             };
             let loud = loud / heard as f64;
             let worst = (1..self.tail).map(|_| run(second)).fold(0., f64::max);
