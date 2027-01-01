@@ -10,7 +10,11 @@ use crate::{
         sound::Kind,
     },
     display::outgoing::desk_tests::{Run, Sway, Xvfb},
-    session::{create, Session, RATE},
+    session::{
+        create, interchange,
+        sequence::{sequence_track, Note, Sequence},
+        Session, Track, Voice, RATE,
+    },
     studio::shell_tests::render,
 };
 use std::{
@@ -272,6 +276,36 @@ fn a_first_plugin(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     let first = heard.iter().position(|x| x.abs() > loudest / 2.);
     assert!(loudest > 0.01 && first.unwrap() < 50, "{loudest} {first:?}");
 }
+/// A song with notes and sound leaves the program in three ways. The files of
+/// other programs, opened again, are the song that was exported.
+fn a_first_exchange(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    press(&["ctrl+k", "d", "a", "w", "p", "r", "o", "j", "e", "c", "t", "Return"]);
+    let said = app.until("STATUS Exported");
+    assert!(said.contains(".dawproject"), "{said}");
+    press(&["ctrl+k", "a", "l", "l", "space", "m", "i", "d", "i", "Return"]);
+    let said = app.until("STATUS Exported");
+    assert!(said.contains(".mid"), "{said}");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let all = std::fs::read_dir(home.join("Music/TrackCraft/Skia")).unwrap();
+    let all: Vec<_> = all.flatten().map(|f| f.path()).collect();
+    let file = |end: &str| {
+        let fits = |p: &&PathBuf| p.extension().is_some_and(|e| e == end);
+        all.iter().find(fits).expect("an export")
+    };
+    let progress = Default::default();
+    let back = interchange::open(file("dawproject"), &progress).unwrap();
+    let heard = as_exported(home, &back.session);
+    assert!(heard.iter().any(|x| x.abs() > 0.05));
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let music = interchange::read_midi(file("mid"), &s, false, Default::default(), &progress).unwrap();
+    let notes = |t: &Track| t.lane.sequence.as_ref().unwrap().notes.clone();
+    assert_eq!(music.tracks.len(), 1);
+    assert_eq!(notes(&music.tracks[0]), notes(&s.tracks[1]));
+}
 
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
@@ -285,6 +319,26 @@ fn tone(home: &Path) -> PathBuf {
     };
     let path = home.join("mix.tcs");
     s.save(&path, false).unwrap();
+    path
+}
+/// The tone, and a track with a few notes.
+fn song(home: &Path) -> PathBuf {
+    let path = tone(home);
+    let mut s = Session::open(&path).unwrap();
+    let mut q = Sequence::new(120, 1);
+    q.notes = [(0, 60), (480, 64), (960, 67)]
+        .map(|(tick, key)| Note {
+            tick,
+            key,
+            len: 400,
+            velocity: 90,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .into();
+    let t = sequence_track("Lead".into(), q, Voice::Saw, 0, &[]).unwrap();
+    s.tracks.push(t);
+    s.save(&path, true).unwrap();
     path
 }
 fn home() -> Option<(tempfile::TempDir, PathBuf)> {
@@ -467,4 +521,23 @@ fn a_plugin_crashes_and_comes_back_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&tone(home.path())));
     a_first_plugin(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_song_goes_out_and_comes_back_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let app = on_x(&x, home.path(), Some(&song(home.path())));
+    a_first_exchange(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_song_goes_out_and_comes_back_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&song(home.path())));
+    a_first_exchange(home.path(), app, |keys| by_hand(&mut hand, keys));
 }
