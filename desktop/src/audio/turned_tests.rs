@@ -33,7 +33,7 @@ fn bused() -> Result<Session> {
     own.sends = vec![Send { bus: back, level: 0.5, pre: false }];
     Ok(s)
 }
-fn blocks(graph: &mut Graph, count: usize, out: &mut Vec<f32>) -> Result<()> {
+pub(super) fn blocks(graph: &mut Graph, count: usize, out: &mut Vec<f32>) -> Result<()> {
     let mut buf = [[0.; 2]; BLOCK];
     for _ in 0..count {
         let n = graph.block(&mut buf)?;
@@ -42,9 +42,10 @@ fn blocks(graph: &mut Graph, count: usize, out: &mut Vec<f32>) -> Result<()> {
     Ok(())
 }
 /// Hand the song over to another graph, as playback does.
-fn hand_over(graph: &mut Graph, mut next: Graph, out: &mut Vec<f32>) -> Result<Graph> {
+pub(super) fn hand_over(graph: &mut Graph, mut next: Graph, out: &mut Vec<f32>) -> Result<Graph> {
     let turning = next.marks.against(&graph.marks);
-    if !turning.is_empty() {
+    let leaps = graph.finish(&mut next);
+    if !turning.is_empty() || leaps {
         graph.veil(&turning, [1., 0.]);
         blocks(graph, 1, out)?;
     }
@@ -53,8 +54,9 @@ fn hand_over(graph: &mut Graph, mut next: Graph, out: &mut Vec<f32>) -> Result<G
     let found = next.cursor.seek(place);
     found.map_err(|_| anyhow!("Lost the place"))?;
     next.adopt_router(graph);
+    next.inherit(graph);
     next.follow_strips(graph);
-    next.lead_inserts(graph);
+    next.follow_inserts(graph);
     next.veil(&turning, [0., 1.]);
     Ok(next)
 }

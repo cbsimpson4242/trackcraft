@@ -241,8 +241,18 @@ impl Effect {
         }
     }
 
-    /// What another one of the same kind still holds sounds on in this one.
+    fn on(&self) -> bool {
+        match self {
+            Effect::Filter { enabled, .. } | Effect::Drive { enabled, .. } | Effect::Delay { enabled, .. } => *enabled,
+        }
+    }
+    /// What another one of the same kind still holds sounds on in this one, and
+    /// settings that were changed go over from those that it has.
+    /// One that is off stands still, and has nothing that is heard now.
     pub fn follow(&mut self, old: &mut Self) {
+        if !self.on() || !old.on() {
+            return;
+        }
         match (self, old) {
             (Effect::Filter { z, way, .. }, Effect::Filter { z: was, way: old, .. }) if z.len() == was.len() => {
                 std::mem::swap(z, was);
@@ -260,23 +270,7 @@ impl Effect {
         }
     }
 
-    /// Settings that were changed go over from those of another one of the same
-    /// kind, which has played the same until now.
-    pub fn lead(&mut self, old: &mut Self) {
-        match (self, old) {
-            (Effect::Filter { b, a, z, way, .. }, Effect::Filter { b: d, a: c, z: was, way: old, .. }) => {
-                // What a filter holds goes with its settings.
-                if z.len() == was.len() && ((*b, *a) != (*d, *c) || old.moving()) {
-                    std::mem::swap(z, was);
-                    way.follow(old);
-                }
-            }
-            (Effect::Drive { way, .. }, Effect::Drive { way: old, .. }) => way.follow(old),
-            (Effect::Delay { way, .. }, Effect::Delay { way: old, .. }) => way.follow(old),
-            _ => {}
-        }
-    }
-    /// The same for somebody who moves the settings from frame to frame.
+    /// `process` for somebody who moves the settings from frame to frame.
     pub fn step(&mut self, x: &mut [f32], ch: usize) {
         match self {
             Effect::Filter { way, .. } => way.forget(),

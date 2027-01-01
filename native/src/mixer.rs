@@ -156,6 +156,13 @@ impl Strip {
             }
         }
         let input = &mut strip.input[..frames * strip.channels];
+        if let Some([from, to]) = strip.veil.filter(|_| !strip.effects.is_empty()) {
+            // An echo would say a step again later.
+            for (i, f) in input.chunks_exact_mut(strip.channels).enumerate() {
+                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                f.iter_mut().for_each(|x| *x *= gain);
+            }
+        }
         for effect in &mut strip.effects {
             effect.process(input, strip.channels);
         }
@@ -413,15 +420,6 @@ impl BlockMixer {
         }
         let pairs = new.effects.iter_mut().zip(&mut old.effects);
         pairs.for_each(|(new, old)| new.follow(old));
-    }
-    /// Inserts whose settings were changed go over from those of another mixer.
-    pub fn lead_sound(&mut self, track: usize, old: &mut Self) {
-        let strips = self.strips.get_mut(track).zip(old.strips.get_mut(track));
-        let Some((new, old)) = strips else { return };
-        if new.effects.len() == old.effects.len() {
-            let pairs = new.effects.iter_mut().zip(&mut old.effects);
-            pairs.for_each(|(new, old)| new.lead(old));
-        }
     }
     /// Take the next block of a track from one gain to another.
     pub fn veil(&mut self, track: usize, from: f32, to: f32) {

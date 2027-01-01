@@ -4213,7 +4213,8 @@ impl Insert {
         }
     }
 }
-pub(super) struct Inserts(Vec<Insert>);
+/// With what goes into them in the next block, from one gain to another.
+pub(super) struct Inserts(Vec<Insert>, Option<[f32; 2]>);
 impl Inserts {
     /// None leaves the devices to the mixer. `effects` prepares the enabled
     /// ones with their identities.
@@ -4271,20 +4272,12 @@ impl Inserts {
                 next: None,
             }
         });
-        Some(Self(list.collect()))
+        Some(Self(list.collect(), None))
     }
     /// What others still hold sounds on in these.
     pub fn follow(&mut self, old: &mut Self) {
         for (new, old) in self.0.iter_mut().zip(&mut old.0) {
             new.effect.follow(&mut old.effect);
-        }
-    }
-    /// Settings that were changed go over from those of others.
-    pub fn lead(&mut self, old: &mut Self) {
-        if self.0.len() == old.0.len() {
-            for (new, old) in self.0.iter_mut().zip(&mut old.0) {
-                new.effect.lead(&mut old.effect);
-            }
         }
     }
     pub fn visit(&mut self, f: Visit) {
@@ -4293,9 +4286,19 @@ impl Inserts {
         }
     }
     pub fn process(&mut self, dst: &mut [f32], start: u64) {
+        if let Some([from, to]) = self.1.take() {
+            let frames = dst.len() / 2;
+            for (i, f) in dst.chunks_exact_mut(2).enumerate() {
+                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                f.iter_mut().for_each(|x| *x *= gain);
+            }
+        }
         for i in &mut self.0 {
             i.run(dst, start);
         }
+    }
+    pub fn brim(&mut self, gains: Option<[f32; 2]>) {
+        self.1 = gains;
     }
 }
 
