@@ -134,6 +134,12 @@ fn every_line_about_the_device_has_both_states() {
     let fast = AudioConfig { rate: 96_000, ..io.clone() };
     let all = device(&good(), &fast, &shape(96_000, 128));
     assert!(all.iter().all(|l| !l.bad), "{all:?}");
+    // Neither is wrong, but the page says when sound is converted.
+    is(&ok, "Project rate", ("48 kHz", false, "nothing is resampled"));
+    is(&all, "Project rate", ("48 kHz, converted", false, "set to another rate"));
+    let auto = AudioConfig { rate: 0, near: crate::session::Rate::ALL[3], ..io.clone() };
+    is(&device(&good(), &auto, &shape(96_000, 128)), "Project rate", ("96 kHz", false, "nothing"));
+    is(&device(&good(), &auto, &shape(48_000, 64)), "Project rate", ("96 kHz, converted", false, "exported without"));
     // A server decides about both.
     let server = AudioConfig { system: Kind::Jack, ..io.clone() };
     let all = device(&good(), &server, &shape(44_100, 1_024));

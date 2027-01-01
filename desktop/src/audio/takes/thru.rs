@@ -50,13 +50,18 @@ pub struct Thru {
     /// Tells its plug-in instances from those of the playback.
     tenant: u64,
 }
-/// A project with one track on it that plays only what it is given.
+/// A project with one track on it that plays only what it is given, for the
+/// engine.
 fn alone(s: &Session, track: usize) -> Result<Session> {
+    let alone = bare(s, track)?;
+    Ok(alone.at_own().into_owned())
+}
+fn bare(s: &Session, track: usize) -> Result<Session> {
     let t = s.tracks.get(track).context("Choose a track")?;
     let mut t = t.clone();
     t.lane = session::Lane {
         clips: vec![Clip {
-            start: s.rate.most() - 1,
+            start: MAX_FRAMES - 1,
             ..Clip::blank()
         }],
         slots: None,
@@ -86,7 +91,7 @@ fn alone(s: &Session, track: usize) -> Result<Session> {
             ..Default::default()
         },
         master: s.master,
-        rate: s.rate,
+        chosen: s.chosen,
         ..Session::default()
     })
 }
@@ -152,7 +157,7 @@ impl Thru {
             known.push(own);
         }
         let (pipe, drain) = Pipe::new(picks, line.rate as usize / 4);
-        let own = line.own;
+        let own = s.chosen;
         let (tx, speaker, _) = monitor(own.hz(), rate, own);
         let halt = Arc::new(AtomicBool::new(false));
         let (changes, news) = mpsc::channel();

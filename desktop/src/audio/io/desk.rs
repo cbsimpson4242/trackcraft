@@ -52,7 +52,7 @@ impl Desk {
     /// For a device with nothing but one stereo output.
     pub fn plain(s: &Session) -> Self {
         Self {
-            rate: s.rate,
+            rate: s.chosen,
             feeds: vec![Feed::Master],
             stats: Default::default(),
             ports: ports(s),
@@ -65,7 +65,7 @@ impl Desk {
     /// The same for another playback that goes on in the same queue, if it can.
     pub fn twin(&self, s: &Session) -> Option<Self> {
         (!self.bound() && self.fits(s)).then(|| Self {
-            rate: s.rate,
+            rate: s.chosen,
             feeds: self.feeds.clone(),
             stats: Default::default(),
             ports: self.ports.clone(),
@@ -87,7 +87,7 @@ impl Desk {
         desk.part_cue();
         desk.feeds.extend(desk.ports.iter().map(|j| Feed::Port(*j)));
         if wired(s) {
-            let (crane, holes) = bay::connect(s, rig, rate, &desk.stats, print)?;
+            let (crane, holes) = bay::connect(&s.at_own(), rig, rate, &desk.stats, print)?;
             desk.feeds.extend(crane.bay.feeds());
             desk.bay = Some(crane.bay.clone());
             (desk.crane, desk.holes) = (Some(crane), holes);
@@ -113,7 +113,7 @@ impl Desk {
     /// Whether another version of the project can go on with the same strands.
     pub fn fits(&self, s: &Session) -> bool {
         let hardware = match &self.bay {
-            Some(bay) => bay.fits(s),
+            Some(bay) => bay.fits(&s.at_own()),
             None => self.fold || !wired(s),
         };
         self.ports == ports(s) && hardware

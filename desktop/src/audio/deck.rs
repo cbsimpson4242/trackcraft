@@ -20,9 +20,9 @@ use super::{
 use session::{
     carried::Carry,
     events::Pass,
-    follow,
     launcher::{
-        rounds::{line_after, Wait, Ways},
+        road::Road,
+        rounds::{Wait, Ways},
         After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND,
     },
     notefx::{Play, Song},
@@ -420,6 +420,8 @@ pub(super) struct Deck {
     /// What random choices and fills of its events go by.
     pub play: Play,
     sections: Arc<[Section]>,
+    /// The beats that launches wait for.
+    pub road: Road,
     state: State,
     rise: Option<u64>,
     even: bool,
@@ -487,6 +489,7 @@ impl Deck {
             follow,
             quantum: s.launch_quantum(),
             play: s.play,
+            road: Road::of(s, cycle, &map),
             sections: map,
             state: State::Arrangement,
             rise: None,
@@ -522,11 +525,11 @@ impl Deck {
     /// The next launch point after a performance frame. The loop point counts
     /// as one, since the bars start over there.
     pub fn boundary(&self, after: u64, q: Quantum) -> u64 {
-        line_after(&self.sections, self.lap, after, q)
+        self.road.line_after(after, q)
     }
     /// The performance frame so many bars and beats after another.
     pub fn after(&self, at: u64, bars: u16, beats: u8) -> u64 {
-        follow::after(&self.sections, self.lap, at, bars, beats)
+        self.road.after(at, bars, beats)
     }
     /// Whether something waits for this frame or a later one.
     pub fn claimed(&self, frame: u64) -> bool {
@@ -777,6 +780,7 @@ impl Deck {
     pub fn beside(&self) -> Self {
         Self {
             sections: self.sections.clone(),
+            road: self.road.clone(),
             bank: self.bank.clone(),
             state: self.state.clone(),
             tails: Vec::with_capacity(8),
@@ -897,8 +901,7 @@ impl Deck {
     /// What its waits go by.
     fn ways(&self) -> Ways<'_> {
         Ways {
-            map: &self.sections,
-            lap: self.lap,
+            road: &self.road,
             quantum: self.quantum,
             follow: self.follow,
         }

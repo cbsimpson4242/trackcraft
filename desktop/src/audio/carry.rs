@@ -11,8 +11,8 @@ use session::launcher::Motion;
 use std::{collections::BTreeMap, time::Instant};
 
 /// How long an edit may take to get ready. What is not done by then is made
-/// while it plays.
-const PATIENCE: Duration = Duration::from_millis(40);
+/// while it plays. Without optimization everything takes many times as long.
+const PATIENCE: Duration = Duration::from_millis(if cfg!(debug_assertions) { 400 } else { 40 });
 /// Until when a graph may take to get ready.
 fn patience() -> Instant {
     // Where a test compares stretched sound to the bit, nothing may stand in for
@@ -67,18 +67,21 @@ impl Playback {
         let place = self.place(heard.get(&track), now);
         bank.prepare(place, patience())
     }
+    /// For the engine, by what was told in frames of the project.
     fn place(&self, last: Option<&Launch>, now: u64) -> Option<Place> {
+        let own = |at| self.own.long(at);
         match last {
             Some(e) if e.stop => None,
-            Some(e) if e.slot.is_some() => Some(Place::Slot(e.slot?, e.reached(now)?.pos)),
-            _ => Some(Place::Timeline(match self.lap() {
+            Some(e) if e.slot.is_some() => Some(Place::Slot(e.slot?, own(e.reached(now)?.pos))),
+            _ => Some(Place::Timeline(own(match self.lap() {
                 Some(lap) => lap.timeline(now),
                 None => now,
-            })),
+            }))),
         }
     }
 }
-/// What a playback that takes over goes on with, and where it was.
+/// What a playback that takes over goes on with, and where it was. All of it
+/// counts as the project does.
 pub struct Carried {
     /// What each track and row played last, and what waits.
     on: Heard,
@@ -97,7 +100,7 @@ impl Playback {
         let place = count.max(0.) as u64;
         let place = self.lap().map_or(place, |lap| lap.timeline(place));
         let bpm = session::tempo::at(&self.sections, place).bpm_at(place);
-        let slip = slip * 60. / bpm.f64() * self.own.f64();
+        let slip = slip * 60. / bpm.f64() * Rate::FILE.f64();
         let at = (count + slip).max(0.).round() as u64;
         let on: Heard = self.feedback.playing(at);
         let waiting: Vec<_> = {

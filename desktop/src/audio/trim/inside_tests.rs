@@ -171,6 +171,30 @@ fn who_listens_inside_of_a_printed_folder_hears_the_trim() -> Result<()> {
     Ok(())
 }
 #[test]
+fn a_trim_is_taken_out_again_at_other_rates_as_well() -> Result<()> {
+    for rate in [Rate::ALL[0], Rate::ALL[3]] {
+        for ear in ["sidechain", "follower"] {
+            let (mut s, kit) = kit(ear)?;
+            s.run_at(rate);
+            for (how, gain, curves) in stands() {
+                trim(&mut s, Type::Drums, gain);
+                s.routing.master.curves = curves;
+                let was = render(&s.at_own())?;
+                for (spot, point) in [
+                    (Spot::Folder(kit), At::Devices),
+                    (Spot::Folder(kit), At::Strip),
+                    (Spot::Track(0), At::Strip),
+                ] {
+                    let new = beside(&s, spot, point, false)?;
+                    let off = far(&render(&new.at_own())?, &was);
+                    assert!(off < 2e-5, "{ear}, {how}, {spot:?}, {point:?}, {rate:?}: {off}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+#[test]
 fn what_is_printed_of_a_track_is_what_its_trim_had_to_the_bit() -> Result<()> {
     for ear in ["sidechain", "device", "follower"] {
         let (mut s, _) = kit(ear)?;

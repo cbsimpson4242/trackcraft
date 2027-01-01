@@ -359,7 +359,7 @@ fn a_late_plugin_does_not_move_what_is_at_the_speakers() -> Result<()> {
     set(&mut s, seat, 0, 4096.);
     // It says how late it is when it is opened with that setting.
     let new = plugin(&s, seat).refresh()?.refresh()?;
-    assert_eq!(new.latency(), 4096);
+    assert_eq!(new.latency(Rate::FILE), 4096);
     *s.plugin_mut(seat).context("gone")? = new;
     let base = Instant::now() + Duration::from_secs(60);
     let wait = 9_000.;

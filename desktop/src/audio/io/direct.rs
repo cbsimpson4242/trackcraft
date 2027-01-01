@@ -115,7 +115,7 @@ fn plans(input: bool, config: &AudioConfig) -> Result<Vec<Plan>> {
         if fit.is_empty() || done {
             continue;
         }
-        let (rate, option) = negotiate(input, &fit, config.rate)?;
+        let (rate, option) = negotiate(input, &fit, (config.rate, config.near))?;
         let (mut stream, format) = settle(option, rate, config);
         stream.channels = count as u16;
         plans.push(Plan {
@@ -374,6 +374,7 @@ impl Cards for Direct {
             ins: wish.channels as u16,
             outs: wish.channels as u16,
             rate: wish.rate,
+            near: wish.near,
             buffer: wish.buffer,
             ..AudioConfig::default()
         };

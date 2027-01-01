@@ -10,7 +10,7 @@ use crate::{
         simulated::Output,
         Frame, Playback, BLOCK,
     },
-    session::{LiveMidi, Note, STEP},
+    session::{LiveMidi, Note, Rate, STEP},
 };
 use std::time::{Duration, Instant};
 
@@ -66,7 +66,7 @@ impl Player {
     }
     /// The same, played in another way.
     pub fn with(s: &Session, block: usize, roll: fn(bool) -> Roll) -> Result<Self> {
-        let hz = s.rate.hz();
+        let hz = s.chosen.hz();
         let (p, out) = Playback::simulated_roll(&s.still(0), 0, false, hz, None, roll(true))?;
         Ok(Self {
             s: s.clone(),
@@ -83,7 +83,7 @@ impl Player {
     fn strike(&self, track: usize, message: LiveMidi) {
         let id = super::board::number(&self.s, track);
         // In the middle of the block before.
-        let at = (self.sat as f64 - self.block as f64 / 2.) / self.s.rate.f64();
+        let at = (self.sat as f64 - self.block as f64 / 2.) / self.s.chosen.f64();
         let at = self.began + Duration::from_secs_f64(at.max(0.));
         assert!(self.p.strike(id, message, at));
     }
@@ -138,7 +138,7 @@ impl Player {
                 self.act(*act)?;
             }
             self.out.waits(self.block);
-            let at = self.sat as f64 / self.s.rate.f64();
+            let at = self.sat as f64 / self.s.chosen.f64();
             let mut data = vec![0f32; self.block * 2];
             let asked = memory::asked();
             self.out.fill_at(&mut data, self.began + Duration::from_secs_f64(at));
@@ -160,8 +160,16 @@ const NAMES: [&str; 3] = ["Polysynth", "Organ", "FM synth"];
 
 #[test]
 fn a_held_note_sounds_on_over_start_and_stop() -> Result<()> {
+    sounds_on(Rate::FILE)
+}
+#[test]
+fn it_does_so_at_other_rates_as_well() -> Result<()> {
+    OTHERS.into_iter().try_for_each(sounds_on)
+}
+fn sounds_on(chosen: Rate) -> Result<()> {
     for name in NAMES {
         let mut s = song(name, vec![])?;
+        s.chosen = chosen;
         s.tracks[0].lane.send = 0.4;
         let hold = [(10, Act::On(60)), (30, Act::On(67)), (130, Act::Off(60)), (140, Act::Off(67))];
         let still = Player::new(&s, 256)?.play(180, &hold)?;
@@ -171,7 +179,7 @@ fn a_held_note_sounds_on_over_start_and_stop() -> Result<()> {
         let moved = Player::new(&s, 256)?.play(180, &all)?;
         // Notes that end are counted from another frame then, which rounds.
         let most = far(&still.heard, &moved.heard);
-        assert!(most < 1e-6, "{name}: {most}");
+        assert!(most < 1e-6, "{name}, {chosen:?}: {most}");
     }
     Ok(())
 }

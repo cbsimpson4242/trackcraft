@@ -53,7 +53,7 @@ pub fn render_parts(
             "Two files would be called {name}. Choose other names"
         );
     }
-    let kernel = converter(s.rate, opts.spec.rate)?;
+    let kernel = converter(s.chosen, opts.spec.rate)?;
     let plan = |p: &Part| {
         let opts = Options {
             range: Some((p.from, p.to)),
@@ -66,7 +66,7 @@ pub fn render_parts(
     let from = plans.iter().map(|p| p.from).min().unwrap_or(0);
     let to = plans.iter().map(|p| p.to).max().unwrap_or(0);
     let whole = Plan {
-        own: s.rate,
+        own: s.chosen,
         from,
         to,
         kernel,

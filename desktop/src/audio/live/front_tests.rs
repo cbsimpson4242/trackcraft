@@ -3,7 +3,7 @@
 use super::{split_tests::{far, Two}, *};
 use crate::{
     audio::{automation::Param, io::desk::Desk, graph_tests::song, notes::curve_tests::{session, track}, takes::Roll, Frame, Playback, BLOCK},
-    session::LiveMidi,
+    session::{LiveMidi, Rate},
 };
 use std::time::{Duration, Instant};
 
@@ -38,12 +38,30 @@ fn bits_apart(a: &[Frame], b: &[Frame]) -> Option<(usize, Frame, Frame)> {
 }
 #[test]
 fn a_song_sounds_the_same_while_a_track_is_live() -> Result<()> {
+    let count = sounds_the_same(Rate::FILE, if cfg!(debug_assertions) { 2 } else { 10 })?;
+    assert!(cfg!(debug_assertions) || count > 10, "{count}");
+    Ok(())
+}
+#[test]
+fn it_sounds_the_same_at_other_rates_as_well() -> Result<()> {
+    let seeds = if cfg!(debug_assertions) { 1 } else { 6 };
+    for rate in OTHERS {
+        let count = sounds_the_same(rate, seeds)?;
+        assert!(cfg!(debug_assertions) || count > 4, "{rate:?}: {count}");
+    }
+    Ok(())
+}
+/// Plays so many songs at this rate, on a device that has it and on another
+/// one. Returns how often both were the same to the bit.
+fn sounds_the_same(chosen: Rate, seeds: u64) -> Result<usize> {
     let mut count = 0;
-    for seed in 1..=if cfg!(debug_assertions) { 2 } else { 10 } {
-        let s = plain(seed)?;
+    for seed in 1..=seeds {
+        let mut s = plain(seed)?;
+        s.chosen = chosen;
+        let other = if chosen.hz() == 44_100 { 48_000 } else { 44_100 };
         let some = seed as usize % s.tracks.len();
         let mut same = false;
-        for rate in [s.rate.hz(), 44_100] {
+        for rate in [chosen.hz(), other] {
             let start = if seed.is_multiple_of(2) { 0 } else { s.end().saturating_sub(20_000) };
             let hear = |roll: Roll| -> Result<Vec<Frame>> {
                 let (p, mut out) = Playback::simulated_roll(&s, start, false, rate, None, roll)?;
@@ -59,7 +77,7 @@ fn a_song_sounds_the_same_while_a_track_is_live() -> Result<()> {
             };
             let (a, b) = (hear(Roll::default())?, hear(live(&[some]))?);
             let apart = bits_apart(&a, &b);
-            if rate == s.rate.hz() {
+            if rate == chosen.hz() {
                 same = apart.is_none();
             } else if !same {
                 continue;
@@ -68,7 +86,7 @@ fn a_song_sounds_the_same_while_a_track_is_live() -> Result<()> {
             if apart.is_some() {
                 // Voices are not to the bit what was stored of them. Then it is
                 // what the same parts give in whole blocks.
-                let mut two = Two::new(&s, start, false, s.launcher.seed, &[some])?;
+                let mut two = Two::new(&s.at_own(), chosen.long(start), false, s.launcher.seed, &[some])?;
                 let strands = Desk::plain(&s).strands(rate);
                 let (mut own, mut buf) = (vec![], [[0.; 2]; BLOCK]);
                 while own.len() < a.len() {
@@ -87,8 +105,7 @@ fn a_song_sounds_the_same_while_a_track_is_live() -> Result<()> {
             assert!(a[n..].iter().chain(&b[n..]).all(|f| *f == [0.; 2]), "seed {seed}");
         }
     }
-    assert!(cfg!(debug_assertions) || count > 10, "{count}");
-    Ok(())
+    Ok(count)
 }
 
 #[test]
