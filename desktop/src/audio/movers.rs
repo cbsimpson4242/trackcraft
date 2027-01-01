@@ -251,7 +251,7 @@ impl Graph {
                 None => deck.busy(),
             };
             let frame = deck.boundary(after, deck.quantum_of(slot));
-            if !there || deck.lap.is_none() && frame >= MAX_FRAMES {
+            if !there || deck.lap.is_none() && frame >= self.rate.most() {
                 continue;
             }
             deck.report = Some(tx.clone());
@@ -314,7 +314,7 @@ impl Graph {
             false => deck.quantum_of(Some(slot)),
         };
         let frame = deck.boundary(after, q);
-        if deck.lap.is_some() || frame < MAX_FRAMES {
+        if deck.lap.is_some() || frame < self.rate.most() {
             deck.report = Some(tx.clone());
             deck.again(from, frame);
         }
@@ -371,7 +371,7 @@ impl Playback {
         if !later {
             self.feedback.banked.borrow_mut().push(rail.number());
         }
-        let stock = Stock::of(s, rail, later);
+        let stock = Stock::of(&s.at_own(), rail, later);
         self.command(performance::Command::Sweep(Box::new(stock)))
     }
 }

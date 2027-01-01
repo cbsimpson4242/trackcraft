@@ -60,6 +60,10 @@ impl Pass {
             n => Self(hash(n, 0xD1CE) as u32),
         }
     }
+    /// The same for frames of an engine at some rate.
+    pub fn heard(frames: u64, rate: Rate) -> Self {
+        Self::time(rate.back(frames))
+    }
     pub fn and(self, other: Self) -> Self {
         Self(self.0.wrapping_add(other.0))
     }

@@ -703,6 +703,8 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "file.open",
         "project.close",
         "project.collect",
+        "project.rate-up",
+        "project.rate-down",
         "project.recent",
         "network.toggle",
         "controllers.reload",

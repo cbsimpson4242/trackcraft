@@ -261,6 +261,104 @@ fn a_graph_that_takes_over_is_ready_for_its_place() -> Result<()> {
     Ok(())
 }
 
+/// An engine at another rate converts what is made as it plays. It plays what it
+/// reads once all is written, on any number of threads, and is ready where it
+/// takes over in the middle.
+#[test]
+fn clips_still_being_written_play_what_is_exported_at_other_rates() -> Result<()> {
+    let _hold = Hold::new();
+    for (i, mode) in Mode::ALL.into_iter().enumerate() {
+        if mode == Mode::Mix || cfg!(debug_assertions) && mode != Mode::Stretch {
+            continue;
+        }
+        let s = song(2, mode, 96_000)?;
+        let [now, later] = at_tempos(&s, curve)?;
+        for rate in [[44_100, 96_000], [88_200, 192_000]][i % 2] {
+            let rate = Rate::try_from(rate).unwrap();
+            let what = format!("{mode:?} at {}", rate.name());
+            let (now, later) = (now.at_rate(rate), later.at_rate(rate));
+            let want = play(&now, 1, None)?;
+            let haste = Haste::default();
+            for threads in [1, 3] {
+                let got = play(&later, threads, Some(&haste))?;
+                assert!(later.tracks.iter().all(|t| t.media.pending()), "{what}");
+                assert!(got == want, "{what} on {threads} threads");
+            }
+            let from = rate.long(30_000);
+            let mut g = Graph::new(&later, from, false)?;
+            g.play_live(&haste)?;
+            let until = Instant::now() + Duration::from_secs(5);
+            for s in &mut g.sources {
+                s.prepare(Some(carry::Place::Timeline(from)), until)?;
+            }
+            haste.live(false);
+            let (mut out, mut got) = ([[0.; 2]; BLOCK], vec![]);
+            for _ in 0..rate.of(20) {
+                g.block(&mut out)?;
+                got.extend_from_slice(out.as_flattened());
+            }
+            let want = &want[from as usize * 2..][..got.len()];
+            let same = got.iter().zip(want).skip(rate.of(2 * BLOCK)).all(|(a, b)| a == b);
+            assert!(same || cfg!(debug_assertions), "{what} from the middle");
+        }
+        // An export waits for what it reads.
+        let rate = Rate::try_from(88_200).unwrap();
+        let [now, later] = [&now, &later].map(|s| play(&s.at_rate(rate), 1, None));
+        assert!(now? == later?, "{mode:?}");
+    }
+    Ok(())
+}
+/// The same where one playback follows another at a new tempo.
+#[test]
+fn another_tempo_is_heard_at_once_at_another_rate() -> Result<()> {
+    if cfg!(debug_assertions) {
+        return Ok(());
+    }
+    let _hold = Hold::new();
+    for (mode, hertz) in [(Mode::Stretch, 44_100), (Mode::Hits, 96_000)] {
+        let (what, rate) = (format!("{mode:?} at {hertz}"), Rate::try_from(hertz).unwrap());
+        let mut s = hits(mode)?;
+        s.chosen = rate;
+        let [now, later] = at_tempos(&s, |s| {
+            let tempo = Point {
+                at: 0,
+                bpm: 96f64.into(),
+                ramp: false,
+            };
+            let meters = s.meters();
+            s.retime(&[tempo], &meters).map(drop)
+        })?;
+        let (count, to) = (60_000u64, session::tempo::frame(&later.sections(), 2.5));
+        let want = play(&now.at_own(), 1, None)?;
+        let (mut a, mut out) = Playback::simulated(&s, 0, false, hertz)?;
+        let base = Instant::now() + Duration::from_secs(60);
+        let mut played = 0;
+        let mut run = |out: &mut simulated::Output, blocks: usize| {
+            let mut heard = vec![];
+            for _ in 0..blocks {
+                out.waits(io::bay::QUEUE * 3 / 4);
+                let at = base + Duration::from_secs_f64(played as f64 / rate.f64());
+                heard.extend(out.play(512, at));
+                played += 512;
+            }
+            heard
+        };
+        let mut got = run(&mut out, rate.of(100));
+        let (start, begin) = (to - BLEND, (count - BLEND) as f64);
+        let b = a.hand_over(&later, start, false, None, Default::default(), begin)?;
+        let _b = b.context("nothing followed")?;
+        got.extend(run(&mut out, rate.of(100)));
+        assert!(later.tracks[0].media.pending(), "{what}");
+        let left: Vec<f32> = want.iter().step_by(2).copied().collect();
+        let new = &got[rate.long(count) as usize + 2..];
+        let want = &left[rate.long(to) as usize + 2..];
+        // Where the two meet may be rounded to the frame beside it.
+        let same = |by: usize| (0..new.len() - 2).all(|i| new[i + by / 2] == want[i + by % 2]);
+        assert!((0..3).any(same), "{what}: not what is exported");
+    }
+    Ok(())
+}
+
 /// Eight hits half a second apart over a held note, in a clip that follows the
 /// tempo.
 fn hits(mode: Mode) -> Result<Session> {

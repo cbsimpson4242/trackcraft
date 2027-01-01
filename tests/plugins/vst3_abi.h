@@ -172,3 +172,5 @@ typedef struct { BASE
     int32_t (*endEdit)(void *, uint32_t);
     int32_t (*restartComponent)(void *, int32_t);
 } HandlerV;
+/* The rates that a project can have. */
+static inline int runs_at(double rate) { return rate == 44100 || rate == 48000 || rate == 88200 || rate == 96000 || rate == 176400 || rate == 192000; }

@@ -143,7 +143,7 @@ static int32_t p_arrange(void *p, uint64_t *in, int32_t ins, uint64_t *out, int3
 static int32_t p_arrangement(void *p, int32_t dir, int32_t i, uint64_t *o) { if (FROM(processor, p)->kind == SPEAK && !dir) { *o = i ? 1u << 19 : 3; return 0; } if (FROM(processor, p)->kind == SIDES && !dir && i) { *o = side_at(FROM(processor, p), i) == 1 ? 1u << 19 : 3; return 0; } *o = FROM(processor, p)->kind == MULTI && dir && i == 1 ? 1u << 19 : 3; return 0; }
 static int32_t p_can(void *p, int32_t size) { (void)p; return size; }
 static uint32_t p_latency(void *p) { return FROM(processor, p)->delay; }
-static int32_t p_setup(void *p, Setup *s) { need(!FROM(processor, p)->active); return s->sampleRate != 48000 || s->maxSamplesPerBlock != 256; }
+static int32_t p_setup(void *p, Setup *s) { need(!FROM(processor, p)->active); return !runs_at(s->sampleRate) || s->maxSamplesPerBlock != 256; }
 static int32_t p_processing(void *p, uint8_t on) { (void)p; (void)on; return 3; }
 static int32_t p_process(void *p, Data *d) {
     struct object *o = FROM(processor, p);

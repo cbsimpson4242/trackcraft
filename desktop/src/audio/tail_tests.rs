@@ -18,7 +18,7 @@ use super::{
     },
     sound::{self, Module, Rack, Route, Source},
 };
-use crate::session::{Rate, RATE};
+use crate::session::Rate;
 use trackcraft_native::{
     dsp::{Effect, Meter},
     project::Device,
@@ -26,7 +26,13 @@ use trackcraft_native::{
 
 const BLOCK: usize = 256;
 /// Blocks of a second.
-const SECOND: usize = RATE as usize / BLOCK;
+const fn second(rate: Rate) -> usize {
+    rate.usize() / BLOCK
+}
+/// The rates beside that of files at which devices ring out, and the settings
+/// that they have there: as they come, all of them high, and any.
+const OTHERS: [Rate; 2] = [Rate::ALL[0], Rate::ALL[3]];
+const FEWER: [u64; 3] = [0, 1, 3];
 /// Blocks in which nothing has had the time to decay: 21 ms.
 const FIRST: usize = 4;
 /// How much longer a second of silence may take than one of the sound.
@@ -505,6 +511,7 @@ fn clean_memory() {
 /// how many seconds it rings out, and whether the first tells how long the
 /// second may take. Some settings may move shortly before the first is over.
 struct Course {
+    rate: Rate,
     loud: usize,
     tail: usize,
     timed: bool,
@@ -514,6 +521,7 @@ impl Course {
     /// What is wrong with the device that `make` gives, if anything.
     fn judge<P: FnMut(usize, &mut [f32])>(&self, make: impl Fn() -> P) -> Option<String> {
         let mut slow = f64::MAX;
+        let second = second(self.rate);
         // What only this machine was slow with is not slow each time.
         for _ in 0..3 {
             clean_memory();
@@ -548,12 +556,21 @@ impl Course {
                 (busy_seconds() - begun) / blocks as f64
             };
             let loud = loud / heard as f64;
-            let worst = (1..self.tail).map(|_| run(SECOND)).fold(0., f64::max);
+            let worst = (1..self.tail).map(|_| run(second)).fold(0., f64::max);
             let (mut met, mut given) = (0, 0);
             let mut which = 0;
-            for i in at..at + SECOND {
+            // What does not rest is there in every block, and what still fades
+            // after so many seconds does not pass the whole range below the
+            // normal one within a tenth of another. To stop the processor at what
+            // is allowed takes most of the time, so at the other rates only some
+            // blocks are looked at, all over the same second.
+            let apart = if self.rate == Rate::FILE { 1 } else { 16 };
+            for i in at..at + second {
                 y.fill(0.);
-                met += usize::from(below::meets(|| play(i, &mut y)));
+                match (i - at) % apart {
+                    0 => met += usize::from(below::meets(|| play(i, &mut y))),
+                    _ => play(i, &mut y),
+                }
                 if which == 0 {
                     which = below::which();
                 }
@@ -565,7 +582,7 @@ impl Course {
                     false => "",
                 };
                 return Some(format!(
-                    "works with numbers below the normal range in {met} of {SECOND} blocks, \
+                    "works with numbers below the normal range in {met} of {second} blocks, \
                      and gives {given}, for instance {which:#010x}{more}. The last: {}",
                     below::last()
                 ));
@@ -581,7 +598,9 @@ impl Course {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn a_level_that_never_rests_is_found() {
+    let rate = Rate::FILE;
     let course = Course {
+        rate,
         loud: 20,
         tail: 12,
         timed: false,
@@ -633,7 +652,7 @@ fn place(round: u64, seed: u64, i: usize) -> f32 {
 }
 
 /// Eight keys, for a moment or for as long as anybody listens.
-fn keys(name: &str, p: &instruments::Patch, all: &mut Report) {
+fn keys(name: &str, p: &instruments::Patch, rate: Rate, all: &mut Report) {
     let base = match p.kind {
         instruments::Kind::Drums => p.base(),
         _ => 48,
@@ -641,13 +660,14 @@ fn keys(name: &str, p: &instruments::Patch, all: &mut Report) {
     let wave = || Wave::Memory((0..96_000).map(noise).collect());
     for held in [false, true] {
         let course = Course {
+            rate,
             loud: 20,
             tail: 12,
             timed: true,
             moved: false,
         };
         let wrong = course.judge(|| {
-            let mut host = Host::new(Program::new(p, vec![wave()], 7, 120).unwrap());
+            let mut host = Host::new(Program::at_rate(p, vec![wave()], 7, 120, rate).unwrap());
             move |i, y: &mut [f32]| {
                 for k in 0..8 {
                     let act = match i {
@@ -681,16 +701,36 @@ fn keys(name: &str, p: &instruments::Patch, all: &mut Report) {
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_instrument_comes_to_rest() {
     let mut all = Report::default();
+    instruments_ring_out(Rate::FILE, &mut all);
+    all.close(instruments::Kind::ALL.len() * 8);
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_instrument_comes_to_rest_at_the_lowest_rate() {
+    let mut all = Report::default();
+    instruments_ring_out(OTHERS[0], &mut all);
+    all.close(instruments::Kind::ALL.len() * 4);
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_instrument_comes_to_rest_at_twice_the_rate() {
+    let mut all = Report::default();
+    instruments_ring_out(OTHERS[1], &mut all);
+    all.close(instruments::Kind::ALL.len() * 4);
+}
+fn instruments_ring_out(rate: Rate, all: &mut Report) {
     for kind in instruments::Kind::ALL {
         let mut one = |name: String, mut p: instruments::Patch| {
             if kind == instruments::Kind::Sampler {
                 p.zones = vec![instruments::Zone::new("A".into(), 0, 48_000, 60)];
                 p.zones[0].repeat = Some((10_000, 40_000));
             }
-            keys(&format!("{kind:?} {name}"), &p, &mut all);
+            keys(&format!("{kind:?} {name} at {}", rate.name()), &p, rate, all);
         };
         one("as it comes".into(), instruments::Patch::new(kind));
-        for p in instruments::factory(kind) {
+        // At the other rates one sound of each is enough.
+        let fewer = if rate == Rate::FILE { usize::MAX } else { 1 };
+        for p in instruments::factory(kind).into_iter().take(fewer) {
             one(p.name.clone(), p);
         }
         if kind == instruments::Kind::Parts {
@@ -711,7 +751,6 @@ fn every_instrument_comes_to_rest() {
             one(format!("at random {round}"), p);
         }
     }
-    all.close(instruments::Kind::ALL.len() * 8);
 }
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
@@ -720,9 +759,11 @@ fn every_drum_comes_to_rest() {
     for m in 1..instruments::percussion::MODELS.len() {
         let mut p = instruments::Patch::new(instruments::Kind::Drum);
         p.dress_alone(m);
-        keys(&format!("drum {m}"), &p, &mut all);
+        for rate in [Rate::FILE, OTHERS[m % 2]] {
+            keys(&format!("drum {m} at {}", rate.name()), &p, rate, &mut all);
+        }
     }
-    all.close(instruments::percussion::MODELS.len() * 2 - 2);
+    all.close(instruments::percussion::MODELS.len() * 4 - 4);
 }
 
 /// Settings that move to other places while there is something to hear.
@@ -733,9 +774,10 @@ fn moves(round: u64) -> Option<u64> {
         _ => None,
     }
 }
-fn effect(kind: sound::Kind, all: &mut Report) {
+fn effect(kind: sound::Kind, rate: Rate, all: &mut Report) {
     let seed = kind as u64;
-    for round in 0..8 {
+    let fewer = |round: &u64| rate == Rate::FILE || FEWER.contains(round);
+    for round in (0..8).filter(fewer) {
         let mut m = Module::new(kind);
         let specs = kind.specs();
         if round > 0 {
@@ -761,13 +803,14 @@ fn effect(kind: sound::Kind, all: &mut Report) {
         }
         assert!(p.valid(), "{kind:?} {round}");
         let course = Course {
+            rate,
             loud: 50,
             tail: 20,
             timed: moves(round).is_none(),
             moved: moves(round).is_some(),
         };
         let wrong = course.judge(|| {
-            let mut rack = Rack::new(&p, 120).unwrap();
+            let mut rack = Rack::at(&p, 120, rate).unwrap();
             move |i, y: &mut [f32]| {
                 if i < 50 {
                     hiss(i, y);
@@ -788,16 +831,34 @@ fn effect(kind: sound::Kind, all: &mut Report) {
                 rack.process(y, (i * BLOCK) as u64);
             }
         });
-        all.add(format!("{kind:?} {round}"), wrong);
+        all.add(format!("{kind:?} {round} at {}", rate.name()), wrong);
     }
 }
 /// A third of the effects, so that a machine can do several at a time.
 fn effects(third: usize) {
     let mut all = Report::default();
     for kind in sound::Kind::ALL.into_iter().skip(third).step_by(3) {
-        effect(kind, &mut all);
+        effect(kind, Rate::FILE, &mut all);
     }
     all.close(8 * (sound::Kind::ALL.len() / 3));
+}
+/// Every effect at another rate.
+fn effects_at(rate: Rate) {
+    let mut all = Report::default();
+    for kind in sound::Kind::ALL {
+        effect(kind, rate, &mut all);
+    }
+    all.close(FEWER.len() * sound::Kind::ALL.len());
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_effect_comes_to_rest_at_the_lowest_rate() {
+    effects_at(OTHERS[0]);
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_effect_comes_to_rest_at_twice_the_rate() {
+    effects_at(OTHERS[1]);
 }
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
@@ -818,8 +879,14 @@ fn every_third_effect_of_three_comes_to_rest() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn the_mixer_comes_to_rest() {
+    for rate in [Rate::FILE, OTHERS[0], OTHERS[1]] {
+        mixer(rate);
+    }
+}
+fn mixer(rate: Rate) {
     let mut all = Report::default();
     let course = Course {
+        rate,
         loud: 50,
         tail: 30,
         timed: true,
@@ -843,7 +910,7 @@ fn the_mixer_comes_to_rest() {
                 .collect(),
         };
         let wrong = course.judge(|| {
-            let mut effect = Effect::new(&device, RATE, 120., 2);
+            let mut effect = Effect::new(&device, rate.hz(), 120., 2);
             move |i, y: &mut [f32]| {
                 if i < 50 {
                     hiss(i, y);
@@ -854,7 +921,7 @@ fn the_mixer_comes_to_rest() {
         all.add(format!("{kind} {set:?}"), wrong);
     }
     let wrong = course.judge(|| {
-        let mut meter = Meter::new(RATE, 2, false);
+        let mut meter = Meter::new(rate.hz(), 2, false);
         move |i, y: &mut [f32]| {
             if i < 50 {
                 hiss(i, y);
@@ -865,7 +932,7 @@ fn the_mixer_comes_to_rest() {
     all.add("the meter".into(), wrong);
     for n in 0..=sound::PRESETS.len() {
         let wrong = course.judge(|| {
-            let mut rack = Rack::new(&sound::Patch::preset(n), 120).unwrap();
+            let mut rack = Rack::at(&sound::Patch::preset(n), 120, rate).unwrap();
             move |i, y: &mut [f32]| {
                 if i < 50 {
                     hiss(i, y);
@@ -916,19 +983,31 @@ fn around(n: Node) -> Option<(modular::Patch, u16)> {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_patch_module_comes_to_rest() {
+    patches(Rate::FILE);
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_patch_module_comes_to_rest_at_other_rates() {
+    for rate in OTHERS {
+        patches(rate);
+    }
+}
+fn patches(rate: Rate) {
+    let fewer = |round: &u64| rate == Rate::FILE || FEWER.contains(round);
     let mut all = Report::default();
     let mut one = |name: String, p: &modular::Patch, turn: Option<(u16, modular::Kind)>| {
-        if Engine::wide(p, 120, Rate::FILE, false).is_err() {
+        if Engine::wide(p, 120, rate, false).is_err() {
             return;
         }
         let course = Course {
+            rate,
             loud: 50,
             tail: 15,
             timed: turn.is_none(),
             moved: turn.is_some(),
         };
         let wrong = course.judge(|| {
-            let mut engine = Engine::wide(p, 120, Rate::FILE, false).unwrap();
+            let mut engine = Engine::wide(p, 120, rate, false).unwrap();
             move |i, y: &mut [f32]| {
                 if i < 50 {
                     hiss(i, y);
@@ -952,7 +1031,7 @@ fn every_patch_module_comes_to_rest() {
         one(format!("patch {i}"), &modular::Patch::preset(i), None);
     }
     for &kind in modular::Kind::ALL {
-        for round in 0..6 {
+        for round in (0..6).filter(fewer) {
             let mut n = Node::new(kind);
             if round > 0 {
                 for (i, s) in kind.info().params.iter().enumerate() {
@@ -966,12 +1045,18 @@ fn every_patch_module_comes_to_rest() {
             }
         }
     }
-    all.close(modular::Kind::ALL.len() * 5);
+    let rounds = if rate == Rate::FILE { 5 } else { 2 };
+    all.close(modular::Kind::ALL.len() * rounds);
 }
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_modulator_comes_to_rest() {
+    for rate in [Rate::FILE, OTHERS[0], OTHERS[1]] {
+        modulators(rate);
+    }
+}
+fn modulators(rate: Rate) {
     /// Looks at the clock in a block, and frames between them.
     const LOOKS: usize = 16;
     let mut all = Report::default();
@@ -984,6 +1069,7 @@ fn every_modulator_comes_to_rest() {
                 }
             }
             let course = Course {
+                rate,
                 loud: 100,
                 tail: 30,
                 // Some have next to nothing to do until something happens.
@@ -992,9 +1078,9 @@ fn every_modulator_comes_to_rest() {
             };
             let p = &m.params;
             let wrong = course.judge(|| {
-                let mut s = State::default();
+                let mut s = State::at(rate);
                 move |i, y: &mut [f32]| {
-                    let tempo = 2. / RATE as f64;
+                    let tempo = 2. / rate.f64();
                     for (t, y) in y.as_chunks_mut::<2>().0.iter_mut().enumerate().take(LOOKS) {
                         let frame = ((i * LOOKS + t) * LOOKS) as f64;
                         let now = Moment {

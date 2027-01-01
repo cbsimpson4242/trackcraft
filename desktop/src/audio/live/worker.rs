@@ -133,6 +133,7 @@ pub(in crate::audio) fn join(
     let apart = Apart {
         ears: Ears {
             own: live.rate,
+            gauge: tail.ears.gauge,
             taps: rest,
             peaks: tail.ears.peaks.clone(),
             routes: tail.ears.routes.clone(),
@@ -159,7 +160,8 @@ pub(in crate::audio) fn join(
 /// Give a live part room for what it needs of the rest at a time, and return
 /// how many parcels that are.
 fn furnish(live: &mut Graph) -> usize {
-    memory::prepare(OWN + VOICES * live.instruments());
+    // Delay lines are as much longer at a high rate.
+    memory::prepare((OWN + VOICES * live.instruments()) * live.rate.fold());
     let Some(j) = &mut live.joint else { return 0 };
     let (back, ahead) = j.reach();
     let held = (ahead - back) as usize / BLOCK + 4;
@@ -195,10 +197,10 @@ impl Back {
         }
         while let Ok(word) = self.words.pop() {
             match word {
-                Word::Pulse(p) => push(&board.midi, p, SAID),
-                Word::Letter(seat, l) => push(&board.letters, (seat, l), SAID),
+                Word::Pulse(p) => push(&board.midi, board.told_pulse(p), SAID),
+                Word::Letter(seat, l) => push(&board.letters, (seat, board.told_letter(l)), SAID),
                 Word::Sent(s) if board.recording.load(Relaxed) => {
-                    push(&board.heard, s, SAID)
+                    push(&board.heard, board.told_sent(s), SAID)
                 }
                 Word::Sent(_) => {}
                 Word::Fault(e) => return Err(e),

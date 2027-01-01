@@ -74,6 +74,30 @@ fn nothing_that_follows_the_song_moves_otherwise_after_a_bounce() -> Result<()> 
     Ok(())
 }
 
+/// The same in an engine at another rate.
+#[test]
+fn what_follows_the_song_stays_at_other_rates_as_well() -> Result<()> {
+    let (mut s, count) = followed()?;
+    for rate in [Rate::ALL[0], Rate::ALL[3]] {
+        s.run_at(rate);
+        let only = |s: &Session| -> Result<Vec<f32>> {
+            let mut s = s.clone();
+            let from = s.tracks.len() - count;
+            s.tracks[..from].iter_mut().for_each(|t| t.lane.mute = true);
+            render(&s.at_own())
+        };
+        let (was, alone) = (render(&s.at_own())?, only(&s)?);
+        let o = whole(0, Point::Devices, Tail::Silent);
+        for new in [inside(&s, &o)?, beside(&s, &o)?] {
+            assert!(new.end() > s.end(), "{rate:?}: no tail");
+            assert_eq!(new.course(), s.end(), "{rate:?}");
+            near(&render(&new.at_own())?, &was, 1e-5, &format!("{rate:?}"));
+            assert!(only(&new)?[..alone.len()] == alone, "{rate:?}");
+        }
+    }
+    Ok(())
+}
+
 /// What is rendered is a part of the song, and has less of it. Whoever follows
 /// the song is where that is all the same.
 #[test]
