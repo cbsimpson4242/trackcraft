@@ -878,9 +878,15 @@ impl Studio {
         mut roll: audio::takes::Roll,
     ) -> Result<Playback> {
         roll.begin = self.meet_start(roll.intro, false);
+        self.hand_roll(&mut roll);
         let alone = self.lanes_heard()?;
-        let s = alone.as_ref().unwrap_or(&self.now.session);
         let (at, cycle) = (self.cursor, self.looping);
+        let s = alone.unwrap_or_else(|| self.now.session.clone());
+        let s = &s;
+        let roll = match self.hand_begin(s, (at, cycle), opening, roll)? {
+            Ok(play) => return Ok(play),
+            Err(roll) => roll,
+        };
         #[cfg(test)]
         if let Some(desk) = &mut self.live.desk {
             let (play, out) = Playback::simulated_roll(s, at, cycle, RATE, opening, roll)?;

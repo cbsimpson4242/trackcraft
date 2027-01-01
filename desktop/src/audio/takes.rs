@@ -814,6 +814,14 @@ impl Tap {
         let (pipe, reel) = Reel::start(keep, s.chosen.hz(), &[lane], s.chosen)?;
         Ok((Self { point, pipe }, reel))
     }
+    /// The node that it records, in a project with so many tracks.
+    pub(super) fn node(&self, tracks: usize) -> Option<usize> {
+        match self.point {
+            Point::Track(i) => Some(i),
+            Point::Bus(k) => Some(tracks + k),
+            Point::Master => None,
+        }
+    }
     /// Take over a finished block, which begins with performance frame `own` of
     /// the engine, and that is `at` for the project.
     pub(super) fn hear(&mut self, graph: &Graph, (at, own): (u64, u64), mix: &[Frame]) {
@@ -866,6 +874,14 @@ pub struct Roll {
     /// The first and the last track that clips open on, if those are neither
     /// one nor all.
     pub among: Option<((usize, usize), Option<u16>)>,
+    /// Tracks that are played live, which are made in the callback of the
+    /// device with everything behind them.
+    pub live: Vec<usize>,
+    /// The song stands still, see `Session::still`, and only what is played
+    /// live is heard.
+    pub stand: bool,
+    /// The playback before it, whose plug-ins go on in this one.
+    pub tenant: Option<u64>,
     /// Beats by which launched clips are moved where one playback follows
     /// another that was not quite on the beat.
     pub slip: f64,

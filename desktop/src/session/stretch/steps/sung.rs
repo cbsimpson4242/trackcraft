@@ -310,7 +310,13 @@ impl Sung {
                 let to = (from + TURNS).min(self.times.len());
                 let ends = (least, s1 - (land - lead + lead * 1.4));
                 for i in from..to {
-                    out.push_back(planner.sing(marks(&run), &self.times, i, ends));
+                    let mut g = planner.sing(marks(&run), &self.times, i, ends);
+                    if i == 0 {
+                        // What is laid down before all of the run is known must
+                        // not hear it any sooner.
+                        g.rise = (run.enter, g.at);
+                    }
+                    out.push_back(g);
                 }
                 self.stage = match to == self.times.len() {
                     true => Stage::Join(run, 1),

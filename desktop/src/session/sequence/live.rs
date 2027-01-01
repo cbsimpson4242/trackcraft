@@ -478,7 +478,7 @@ impl Live {
             heads: Vec::with_capacity(HEADS),
         });
         let source = match seq.sample {
-            Some(s) => t.media.samples(seq.frames_at(rate), s.len)?,
+            Some(s) => t.media.samples(seq.frames(), s.len)?,
             None => vec![],
         };
         let total = seq.frames_at(rate);

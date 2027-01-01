@@ -237,6 +237,22 @@ impl Effect {
         }
     }
 
+    /// What another one of the same kind still holds sounds on in this one.
+    pub fn follow(&mut self, old: &mut Self) {
+        match (self, old) {
+            (Effect::Filter { z, .. }, Effect::Filter { z: was, .. }) if z.len() == was.len() => {
+                std::mem::swap(z, was);
+            }
+            (Effect::Delay { buf, pos, .. }, Effect::Delay { buf: was, pos: at, .. }) => {
+                if buf.len() == was.len() && buf[0].len() == was[0].len() {
+                    std::mem::swap(buf, was);
+                    *pos = *at;
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Process interleaved audio in place.
     pub fn process(&mut self, x: &mut [f32], ch: usize) {
         match self {

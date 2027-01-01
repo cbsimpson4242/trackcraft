@@ -59,10 +59,10 @@ impl Graph {
         track: usize,
         from: Option<u64>,
         now: bool,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) {
         let after = self.now + self.delay();
-        let Some(source) = self.sources.get_mut(track) else {
+        let Some(source) = self.sources.get_mut(track).filter(|s| !s.away) else {
             return;
         };
         let deck = &mut source.deck;
@@ -111,7 +111,7 @@ impl Source {
     }
     /// Lay the bank that waits under what plays, if this is the frame for it.
     /// Returns how far there is nothing to do after that, `limit` at most.
-    pub(super) fn held_until(&mut self, now: u64, limit: u64) -> u64 {
+    pub(in crate::audio) fn held_until(&mut self, now: u64, limit: u64) -> u64 {
         let Some(held) = &self.held else { return limit };
         if self.deck.decided(now) {
             // Another graph reads this for the second time.

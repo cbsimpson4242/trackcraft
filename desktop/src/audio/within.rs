@@ -114,12 +114,21 @@ impl Within {
         })
     }
     /// The renderer passes on what was played in a block of `n` frames.
-    pub(super) fn hear(&self, sources: &mut [Source], n: usize, rate: Rate) {
+    pub(super) fn hear(
+        &self,
+        sources: &mut [Source],
+        n: usize,
+        rate: Rate,
+        here: impl Fn(usize) -> bool,
+    ) {
         let k = 1. - (-(n as f32) / (rate.f32() * WINDOW)).xexp();
         for s in &self.slots {
             let Some((serial, who)) = s.who() else {
                 continue;
             };
+            if !here(who.track) {
+                continue;
+            }
             let source = sources.get_mut(who.track);
             let found = source.and_then(|s| s.look(&who, n));
             // Nothing here plays the pads of a drum track that was rendered.
