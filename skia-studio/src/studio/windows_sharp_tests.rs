@@ -109,8 +109,25 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.track = 0;
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
+/// The launcher with every setting in use, and this page of them.
+fn launching(a: &mut Studio, page: usize) -> Result<()> {
+    use crate::session::launcher::After;
+    a.now.track = 0;
+    a.now.clip = 0;
+    run(a, "launcher.pin")?;
+    a.now.session.edit_slot(0, 0, |c| {
+        c.set_cue(|q| (q.next, q.chance) = (Some(After::Random), 50))
+    })?;
+    a.now.session.launcher.take_bars = 16;
+    a.now.session.launcher.rounds = session::takes::rounds::Rounds::Count(16);
+    a.prefs.set.edits = settings::Edits::Round;
+    a.live.capture = true;
+    run(a, "go.launcher")?;
+    a.live.leaf = page;
+    Ok(())
+}
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 57] = [
+pub const SHOWN: [(&str, Way); 62] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -292,6 +309,18 @@ pub const SHOWN: [(&str, Way); 57] = [
     ("help", |a| run(a, "help.manual")),
     ("browser", |a| keys(a, "Ctrl+B")),
     ("comment", |a| run(a, "comment.track")),
+    ("launcher", |a| launching(a, 0)),
+    ("launcher, further settings", |a| launching(a, 1)),
+    ("launcher, last settings", |a| launching(a, 2)),
+    ("launcher, settings of a scene", |a| {
+        launching(a, 0)?;
+        run(a, "launcher.previous-track")
+    }),
+    ("launcher, a slot that records", |a| {
+        launching(a, 0)?;
+        run(a, "launcher.next")?;
+        run(a, "launcher.arm")
+    }),
 ];
 /// The second of two events moves the volume of its track.
 fn carrying(a: &mut Studio) -> Result<()> {

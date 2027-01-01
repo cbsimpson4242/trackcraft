@@ -4,7 +4,7 @@
 use super::*;
 use crate::session::launcher::sweeps::Rail;
 use crate::studio::launch::groups::{numbers, rows_of, Row};
-use crate::studio::launch::{Knob, Layout, Live, Now, Part};
+use crate::studio::launch::{Chip, Knob, Layout, Live, Now, Part};
 
 #[path = "launcher/comp.rs"]
 mod comp;
@@ -706,6 +706,36 @@ fn bars_of(
     }
 }
 
+/// How wide chips are in a row that has `each` for every one of them. One that
+/// needs more gets it from those that need less.
+fn widths(d: &Draw<'_>, chips: &[Chip], each: f32) -> Vec<f32> {
+    let need = |c: &Chip| match c.knob {
+        // What somebody wrote may be shortened.
+        Knob::Name | Knob::SceneName => 0.,
+        knob => {
+            // The colour stands behind its name.
+            let hue = match knob {
+                Knob::Color | Knob::SceneColor => 14.,
+                _ => 0.,
+            };
+            let value = d.measure(&c.value, 10.) + hue;
+            d.measure(c.label, 9.).max(value).ceil() + 17.
+        }
+    };
+    let needs: Vec<f32> = chips.iter().map(need).collect();
+    let over: f32 = needs.iter().map(|n| (n - each).max(0.)).sum();
+    let spare: f32 = needs.iter().map(|n| (each - n).max(0.)).sum();
+    if over == 0. || spare == 0. {
+        return vec![each; chips.len()];
+    }
+    let (give, take) = ((over / spare).min(1.), (spare / over).min(1.));
+    let fit = |n: &f32| match *n > each {
+        true => each + (n - each) * take,
+        false => each - (each - n) * give,
+    };
+    needs.iter().map(fit).collect()
+}
+
 /// Settings of the focused slot or scene, then the project's own.
 fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
     let chips = &v.live.chips;
@@ -736,15 +766,19 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
         );
         put(d, part, x, y, w, h);
     }
+    let ours = widths(d, &chips[own..], w);
+    let clips = widths(d, &chips[shown.clone()], each);
+    let (mut ours_x, mut clips_x) = (right, l.x);
     for (k, c) in chips.iter().enumerate() {
         if !c.global && !shown.contains(&k) {
             continue;
         }
         let (x, w) = if c.global {
-            (right + (k - own) as f32 * w, w)
+            (&mut ours_x, ours[k - own])
         } else {
-            (l.x + (k - shown.start) as f32 * each, each)
+            (&mut clips_x, clips[k - shown.start])
         };
+        let x = std::mem::replace(x, *x + w);
         let part = Part::Chip(k);
         let w = w - 3.;
         if v.live.chip == Some(k) {
