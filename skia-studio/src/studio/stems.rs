@@ -246,9 +246,11 @@ impl Studio {
         let first = made.first().and_then(|m| m.1.first()).copied();
         (self.now.track, self.now.clip) = (first.unwrap_or(0), 0);
         self.reveal_row(session::folders::Row::Track(self.now.track));
+        let notes = r.plan.prints().is_some();
         self.status = match split.mono {
-            0 if r.plan.prints().is_some() => "Split into stems   •   The notes were bounced for it and are silenced   •   Ctrl+Z to undo",
+            0 if notes => "Split into stems   •   The notes were bounced for it and are silenced   •   Ctrl+Z to undo",
             0 => "Split into stems   •   The original is silenced   •   Ctrl+Z to undo",
+            _ if notes => "Split into stems   •   The notes were bounced for it   •   It is mono, so the voice is told by its overtones alone, which is weak",
             _ => "Split into stems   •   This sound is mono, so the voice is told from the rest by its overtones alone, which is weak",
         }
         .into();

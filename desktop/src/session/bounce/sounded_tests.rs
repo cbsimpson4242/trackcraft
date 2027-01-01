@@ -299,6 +299,7 @@ fn notes_that_ring_into_the_next_clip_are_printed_as_they_sound_alone() -> Resul
     // Both together are what they were, to the bit.
     let order = s.sound_order(&[(0, 0), (0, 1)])?;
     let by = s.sounded(&order, &[(0, 0), (0, 1)], dir.path(), &Default::default())?;
-    same(&render(&by.session)?, &was, "both");
+    // The echoes that the song cut off at its end go on.
+    same(&render(&by.session)?[..was.len()], &was, "both");
     Ok(())
 }
