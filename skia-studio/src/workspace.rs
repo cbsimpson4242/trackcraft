@@ -1967,7 +1967,7 @@ fn corners(d: &mut Draw<'_>, (x, y, w, h): (f32, f32, f32, f32), c: u32) {
 /// What is off is a ring and not only darker.
 fn hollow(d: &mut Draw<'_>, x: f32, y: f32, r: f32) {
     d.circle(x, y, r, MID);
-    d.circle(x, y, r - 1.2, WELL);
+    d.circle(x, y, r - 1., WELL);
 }
 
 // ------------------------------------------------------------ lower panel

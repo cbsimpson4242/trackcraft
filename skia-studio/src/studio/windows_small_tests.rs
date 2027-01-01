@@ -285,6 +285,21 @@ fn arrange(a: &mut Studio, profile: &str) -> Result<()> {
     seen(a);
     Ok(())
 }
+/// The same with the page that was open, which an arrangement puts away.
+fn arrange_page(a: &mut Studio, profile: &str) -> Result<()> {
+    let (tab, sheet, mixes) = (a.tab, a.sheet(), a.layout.mixing());
+    arrange(a, profile)?;
+    if mixes || a.tab == tab && a.sheet() == sheet {
+        return Ok(());
+    }
+    match sheet {
+        Some(s) => a.open_sheet(s)?,
+        None => a.action(Action::Tab(tab))?,
+    }
+    a.windows_settle();
+    seen(a);
+    Ok(())
+}
 
 /// The page as it is, and with the bar of pinned commands, which takes some of
 /// its height.
@@ -368,7 +383,7 @@ pub fn every_panel(profile: &str, look: Look) -> Result<()> {
         look(&mut a, &what)?;
     }
     for (name, mut a) in touch::sizes::pages()? {
-        arrange(&mut a, profile)?;
+        arrange_page(&mut a, profile)?;
         look(&mut a, &format!("{name} {profile:?}"))?;
     }
     Ok(())
@@ -614,7 +629,7 @@ pub fn every_hint(look: Look) -> Result<()> {
             }
         }
         for (name, mut a) in touch::sizes::pages()? {
-            arrange(&mut a, profile)?;
+            arrange_page(&mut a, profile)?;
             a.prefs.set.fingers = settings::Fingers::On;
             a.touch_window(1160., 740.);
             look(&mut a, &format!("{name} for fingers {profile:?}"))?;

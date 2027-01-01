@@ -330,7 +330,7 @@ fn line(
     ink: u32,
 ) {
     let hot = heat(v, a);
-    let rim = if focus { TEXT } else { mix(EDGE, FAINT, hot) };
+    let rim = if focus { TEXT } else { mix(KEY_EDGE, MID, hot) };
     d.bezel(x, y, w, line_h() - 2., 2., rim, WELL);
     if let Some(l) = level {
         d.rect(
@@ -687,7 +687,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         let (kx, hot) = (ix + iw - 18., heat(v, a));
         let (label, ink, rim) = match s.side {
             Some(side) => (side.name(), HOT, HOT),
-            None => ("–", mix(DIM, TEXT, hot * 2.), mix(EDGE, FAINT, hot)),
+            None => ("–", mix(DIM, TEXT, hot * 2.), mix(KEY_EDGE, MID, hot)),
         };
         if !s.lane.inner() {
             d.bezel(kx, at, 18., line_h() - 2., 2., rim, WELL);

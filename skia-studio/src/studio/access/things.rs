@@ -792,16 +792,15 @@ impl Studio {
             palette::Mode::Ask { at, .. } | palette::Mode::ResetAll { at } => Some(*at),
             _ => None,
         };
-        if let Some(mine) = mine {
+        if mine.is_some() {
             let (asks, about) = e.question(map).unwrap_or_default();
             let at = s.room(at, &room("shortcut question", Role::Dialog, asks));
-            s.tree.nodes[at].about = about;
+            s.tree.nodes[at].about = about.clone();
             for (n, name) in choices.iter().enumerate() {
                 let mut b = s.node(&format!("choice {n}"), Role::Button, *name);
-                b.about = answers::about(name, &e.note);
+                b.about = answers::about(name, &about);
                 s.put(at, b, Way::Choice(n));
             }
-            return Some(Focus::Key(format!("choice {mine}")));
         }
         s.entry(at, "shortcut search", "Find an action", &e.query);
         let names = all.categories();
@@ -825,8 +824,13 @@ impl Studio {
             row
         });
         for (n, name) in palette::BUTTONS.iter().enumerate() {
-            let b = s.node(&format!("shortcut button {n}"), Role::Button, *name);
+            let mut b = s.node(&format!("shortcut button {n}"), Role::Button, *name);
+            b.about = answers::about(name, "");
             s.put(at, b, Way::Hit(Overlay(Spot::Button(n as u8))));
+        }
+        // The question lies over the list, which can still be read.
+        if let Some(mine) = mine {
+            return Some(Focus::Key(format!("choice {mine}")));
         }
         if !e.typing() {
             // It waits for a key.

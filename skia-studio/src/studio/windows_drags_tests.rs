@@ -9,8 +9,74 @@ use super::{
 };
 use std::collections::BTreeMap;
 
-/// What is dragged and which commands do the same.
-const DRAGS: &[(&str, &[&str])] = &[];
+/// What is dragged and which commands do the same. A control that turns while
+/// it is dragged goes by the keys of whatever has the focus.
+const DRAGS: &[(&str, &[&str])] = &[
+    ("Arrange(Block(, ))", &["blocks.earlier", "blocks.later", "blocks.lane-up", "blocks.start-later", "blocks.end-later"]),
+    ("Arrange(Field)", &["arrange.more-next", "arrange.more-down", "arrange.range-right"]),
+    ("Arrange(Height())", &["track.taller", "track.shorter"]),
+    ("Arrange(Strand(Graph()))", &["automation.up", "automation.later", "automation.extend-next", "automation.insert"]),
+    ("Arrange(Time)", &["arrange.range-left", "arrange.range-right", "view.zoom-range"]),
+    ("Carried(Area)", &["curves.up", "curves.later", "curves.add", "curves.extend-next"]),
+    ("Clip(, )", &["arrange.nudge-left", "arrange.nudge-right", "arrange.carry-up", "arrange.copy"]),
+    ("Curve", &["automation.up", "automation.later", "automation.extend-next", "automation.insert"]),
+    ("Curves(Canvas)", &["board.up", "board.later", "board.add", "board.line"]),
+    ("Event(Area)", &["events.slide-later", "events.point-up", "events.extend-next", "events.split"]),
+    ("Event(Bar)", &["events.scroll-left", "events.zoom-in"]),
+    ("Event(Knob(Act(Chance)))", &["events.chance-up", "focus.raise"]),
+    ("Event(Knob(Act(Loudness)))", &["events.louder", "focus.raise"]),
+    ("Event(Knob(Act(Passes)))", &["events.passes-more", "focus.raise"]),
+    ("Event(Knob(Act(Rate)))", &["events.rate-up", "focus.raise"]),
+    ("Event(Knob(Act(Repeats)))", &["events.repeats-more", "focus.raise"]),
+    ("Event(Knob(Act(Timing)))", &["events.timing-up", "focus.raise"]),
+    ("Event(Knob(Cross))", &["events.cross-longer", "events.cross-shorter"]),
+    ("Event(Knob(Formant))", &["events.formant-up", "events.formant-down"]),
+    ("Event(Knob(Gain))", &["events.gain-up", "events.gain-down"]),
+    ("Event(Knob(Pan))", &["events.pan-left", "events.pan-right"]),
+    ("Event(Knob(Pitch))", &["events.pitch-up", "events.pitch-down"]),
+    ("Event(Knob(Sense))", &["events.onsets-more", "events.onsets-fewer"]),
+    ("Event(Knob(Strength))", &["events.strength-up", "events.strength-down"]),
+    ("Event(Marks)", &["events.next-onset", "events.earlier", "events.add"]),
+    ("FadeIn(, )", &["inspector.raise", "inspector.lower"]),
+    ("FadeOut(, )", &["inspector.raise", "inspector.lower"]),
+    ("Grid(Across)", &["launcher.page-left", "launcher.page-right"]),
+    ("Grid(Cell(, ))", &["launcher.carry-left", "launcher.carry-down", "launcher.copy"]),
+    ("Grid(Down)", &["launcher.page-up", "launcher.page-down"]),
+    ("Grid(Scene())", &["launcher.carry-left", "launcher.carry-right"]),
+    ("Inspect(Edge)", &["view.side-wider", "view.side-narrower"]),
+    ("Inspect(Row())", &["inspector.raise", "inspector.lower"]),
+    ("Left(, )", &["audio.start-left", "audio.start-right", "inspector.raise"]),
+    ("Library(Row())", &["browse.use", "browse.use-new"]),
+    ("Nest(Row())", &["tree.up", "tree.down", "tree.into", "tree.out"]),
+    ("Pan()", &["mixer.up", "inspector.raise"]),
+    ("Resize", &["view.dock-taller", "view.dock-shorter"]),
+    ("Right(, )", &["audio.end-left", "audio.end-right", "inspector.raise"]),
+    ("Roll(Grid)", &["notes.nudge-right", "notes.transpose-up", "notes.extend-right", "notes.lengthen", "notes.insert"]),
+    ("Roll(Keys)", &["notes.listen", "keys.panel"]),
+    ("Roll(Ruler)", &["notes.locate", "notes.left", "notes.right"]),
+    ("Roll(TimeBar)", &["notes.scroll-left", "notes.scroll-right", "notes.zoom-in"]),
+    ("Roll(Velocity)", &["notes.louder", "notes.softer", "notes.ramp"]),
+    ("Rows(Cell(, ))", &["rows.raise", "rows.toggle", "rows.tie"]),
+    ("Seek", &["arrange.cursor-left", "arrange.cursor-right", "marker.next"]),
+    ("Strip(Pan())", &["mixer.next-part", "mixer.up"]),
+    ("Strip(View(Edge))", &["mixer.lanes-higher", "mixer.lanes-lower"]),
+    ("Strip(Volume())", &["mixer.up", "mixer.down"]),
+    ("Tables(Level)", &["bench.up", "bench.zero"]),
+    ("Tables(Phase)", &["bench.up", "bench.zero"]),
+    ("Tables(Wave)", &["bench.up", "bench.zero"]),
+    ("Tempo(Speed)", &["tempo.up", "tempo.down", "tempo.type"]),
+    ("Volume()", &["mixer.up", "inspector.raise"]),
+    ("Wave(Bar)", &["audio.scroll-left", "audio.zoom-in"]),
+    ("Wave(Knob(Gain))", &["audio.gain-up", "audio.gain-down"]),
+    ("Wave(Knob(Pan))", &["audio.pan-left", "audio.pan-right"]),
+    ("Wave(Knob(Pitch))", &["audio.pitch-up", "audio.pitch-down"]),
+    ("Wave(Knob(Sense))", &["audio.onsets-more", "audio.onsets-fewer"]),
+    ("Wave(Knob(Strength))", &["audio.strength-up", "audio.strength-down"]),
+    ("Wave(Wave)", &["audio.extend-left", "audio.extend-right", "audio.point-up"]),
+];
+/// Buttons are pressed and not dragged. What moves in the window while one is
+/// held goes on by itself.
+const BUTTONS: [&str; 3] = ["Do(", "Pick(", "Tab("];
 
 #[derive(Default)]
 struct Pulls {
@@ -29,26 +95,55 @@ fn look(a: &mut Studio) -> Vec<u8> {
 impl Pulls {
     fn go(&mut self, a: &mut Studio, what: &str) -> Result<()> {
         look(a);
-        let all: Vec<Hit> = a.hits.clone();
+        let (sheet, all) = (a.sheet(), a.hits.clone());
         for h in all {
+            if let (true, Some(s)) = (a.sheet() != sheet, sheet) {
+                a.open_sheet(s)?;
+                look(a);
+            }
             let kind: String = format!("{:?}", h.action).chars().filter(|c| !c.is_ascii_digit()).collect();
+            if BUTTONS.iter().any(|b| kind.contains(b)) {
+                continue;
+            }
             let tried = self.tried.entry(kind.clone()).or_default();
             *tried += 1;
             if *tried > 2 || self.drags.contains_key(&kind) {
                 continue;
             }
-            let (x, y) = (h.x + h.w / 2., h.y + h.h / 2.);
-            if a.press(x, y).is_err() {
+            // Something may have opened over it, or it lies somewhere else now.
+            let free = |&(x, y): &(f32, f32)| {
+                let on = |o: &&Hit| x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h;
+                a.hits.iter().rev().find(on).is_some_and(|o| o.action == h.action)
+            };
+            let at = |n: usize| [0.5, 0.25, 0.75, 0.1, 0.9][n];
+            let mut all = (0..25).map(|n| (h.x + h.w * at(n % 5), h.y + h.h * at(n / 5)));
+            let Some((x, y)) = all.find(free) else {
+                println!("covered: {kind}, {what}");
+                *tried -= 1;
+                continue;
+            };
+            if let Err(e) = a.press(x, y) {
+                println!("refused: {kind}, {what} {e}");
                 let _ = a.release();
                 continue;
             }
+            look(a);
             let before = look(a);
+            if look(a) != before {
+                // It moves by itself.
+                println!("moves by itself: {kind}, {what}");
+                let _ = a.release();
+                continue;
+            }
             let mut moved = false;
             for d in [8., 16., 24.] {
                 let _ = a.motion(x + d, y + d * 0.75);
                 moved |= look(a) != before;
             }
             let _ = a.release();
+            if !moved {
+                println!("still: {kind}, {what} at {x} {y} {}", a.status);
+            }
             if moved {
                 self.drags.insert(kind, what.into());
             }
@@ -59,8 +154,20 @@ impl Pulls {
 }
 #[test]
 fn whatever_is_dragged_has_a_command() -> Result<()> {
+    let ids = DRAGS.iter().flat_map(|d| d.1);
+    let gone: Vec<_> = ids.filter(|id| commands::registry().find(id).is_none()).collect();
+    anyhow::ensure!(gone.is_empty(), "no such commands: {gone:?}");
     let mut all = Pulls::default();
-    every_place(PROFILES[0], &mut |a, what| all.go(a, what))?;
+    // The other pages are one program that goes from one to the next.
+    every_place(PROFILES[0], &mut |a, what| match what.starts_with("go.") {
+        true => all.go(a, what),
+        false => Ok(()),
+    })?;
+    // Windows with several panes.
+    every_place(PROFILES[3], &mut |a, what| match what.starts_with("go.mixer") {
+        true => all.go(a, what),
+        false => Ok(()),
+    })?;
     every_panel(PROFILES[0], &mut |a, what| all.go(a, what))?;
     let known: BTreeMap<_, _> = DRAGS.iter().copied().collect();
     let missing: Vec<_> = all.drags.iter().filter(|(k, _)| !known.contains_key(k.as_str())).collect();
