@@ -93,6 +93,7 @@ mod tests {
         // Nothing that the program says by itself waits for the next key.
         rests(&mut r, "the tick of a clock is drawn for ever");
         r.desk.unplug("dev");
+        wait("nobody saw it go", || !r.control.ports.reads("dev"));
         r.control.ports.refresh();
         r.tick()?;
         assert!(r.status.contains("disconnected"), "{}", r.status);
