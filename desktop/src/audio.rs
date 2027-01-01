@@ -84,6 +84,8 @@ mod tempo_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
+mod stretch_live_tests;
+#[cfg(test)]
 mod warp_tests;
 
 pub(crate) mod before;
@@ -91,6 +93,7 @@ pub mod audition;
 pub mod automation;
 pub mod bounce;
 mod aside;
+mod carry;
 mod cells;
 pub mod click;
 mod crew;
@@ -832,8 +835,19 @@ impl Graph {
         cycle: bool,
         ahead: (usize, usize),
     ) -> Result<Self> {
+        Self::open_at(s, start, cycle, ahead, false)
+    }
+    /// The same, which may begin `past` the arrangement where launched clips go
+    /// on there.
+    fn open_at(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        ahead: (usize, usize),
+        past: bool,
+    ) -> Result<Self> {
         hosted::neighbours(s);
-        Self::cut(s, start, cycle, ahead, None)
+        Self::cut(s, start, cycle, ahead, past, None)
     }
     /// The same for one part of a project.
     fn cut(
@@ -841,6 +855,7 @@ impl Graph {
         start: u64,
         cycle: bool,
         (lead, spare): (usize, usize),
+        past: bool,
         part: Option<&live::Part>,
     ) -> Result<Self> {
         let mut marks = rest::Marks::of(s);
@@ -850,7 +865,8 @@ impl Graph {
         let tail = hosted::longest(s, cycle);
         let own = part.map(|p| p.split.part(s, p.side));
         let s = own.as_ref().unwrap_or(s);
-        ensure!(start < end, "Move the cursor inside the arrangement");
+        ensure!(start < end || past, "Move the cursor inside the arrangement");
+        let reach = end.max(start + 1);
         s.check_posts()?;
         allow_open_files();
         // Tracks outside the groups share the first entry without reading it.
@@ -862,7 +878,7 @@ impl Graph {
             .collect();
         numbers.sort_unstable();
         numbers.dedup();
-        let mut cursor = Transport::new(0..end as i64).unwrap();
+        let mut cursor = Transport::new(0..reach as i64).unwrap();
         cursor.seek(start as i64).unwrap();
         if cycle {
             let (from, to) = s.cycle_range();
@@ -999,7 +1015,7 @@ impl Graph {
             marks.pace(i, [s.rack.delay(), s.rack.ahead(), host]);
         }
         if tail > 0 {
-            cursor = Transport::new(0..(end + tail) as i64).unwrap();
+            cursor = Transport::new(0..reach.max(end + tail) as i64).unwrap();
             cursor.seek(start as i64).unwrap();
         }
         for (i, t) in s.tracks.iter().enumerate() {
@@ -1672,6 +1688,8 @@ pub struct Playback {
     end: u64,
     /// Timeline frames of the count-in before `start`.
     intro: u64,
+    /// What the sounds that are still being written go by.
+    haste: session::stretch::Haste,
     cycle: bool,
     /// What repeats while `cycle` is set.
     range: (u64, u64),
@@ -1781,6 +1799,7 @@ impl Playback {
             live: played,
             tenant: shared_by,
             lean,
+            carried,
             ..
         } = roll;
         let tenant = shared_by.unwrap_or_else(plugins::live::fresh);
@@ -1795,10 +1814,14 @@ impl Playback {
         let own = s.rate;
         let s = &*s.at_rate(own);
         let spare = if shifts { io::bay::SPARE * own.fold() } else { 0 };
+        let past = carried.is_some();
         let (mut graph, mut front) = match played.is_empty() || desk.bound() {
-            true => (Graph::leading(s, start, cycle, (0, spare))?, None),
+            true => (Graph::open_at(s, start, cycle, (0, spare), past)?, None),
             false => {
-                let hold = Default::default();
+                let hold = live::change::Hold {
+                    past,
+                    ..Default::default()
+                };
                 let s = match lean {
                     true => s.without_late(&played, &hold)?,
                     false => std::borrow::Cow::Borrowed(s),
@@ -1807,6 +1830,9 @@ impl Playback {
                 (rest, Some(live))
             }
         };
+        // The live part plays what the rest makes of such sound.
+        let haste = session::stretch::Haste::default();
+        graph.play_live(&haste)?;
         drop((on_stage, bay));
         let lead = front.as_ref().unwrap_or(&graph).lead();
         let both = front.iter_mut().chain([&mut graph]);
@@ -1828,6 +1854,9 @@ impl Playback {
         match among.zip(opening) {
             Some((rows, (_, slot))) => graph.open_among(rows, slot, &events),
             None => graph.open_with(opening, &events),
+        }
+        if let Some(carried) = &carried {
+            graph.carry_on(carried, &(&events).into());
         }
         let patches = patching::Bench::default();
         let both = front.iter_mut().chain([&mut graph]);
@@ -1877,9 +1906,14 @@ impl Playback {
         let (apart, mut front) = match front {
             Some(graph) => {
                 line.set(live::front::Keys(struck));
-                let open = |g: &mut Graph, tx: &live::report::Report| match among.zip(opening) {
-                    Some((rows, (_, slot))) => g.open_among(rows, slot, tx),
-                    None => g.open_with(opening, tx),
+                let open = |g: &mut Graph, tx: &live::report::Report| {
+                    match among.zip(opening) {
+                        Some((rows, (_, slot))) => g.open_among(rows, slot, tx),
+                        None => g.open_with(opening, tx),
+                    }
+                    if let Some(carried) = &carried {
+                        g.carry_on(carried, tx);
+                    }
                 };
                 let media = (Arc::new(s.clone()), &played[..]);
                 let (apart, front) =
@@ -1890,6 +1924,7 @@ impl Playback {
         };
         // The name is what the check of the system looks for.
         let named = thread::Builder::new().name("playback".into());
+        let pressed = haste.clone();
         let worker = named.spawn(move || -> Result<()> {
             let mut _media = Box::new(snapshot);
             let mut tail = match apart {
@@ -1910,6 +1945,8 @@ impl Playback {
                         looked: vec![],
                         shown,
                         idle: stand,
+                        haste: pressed,
+                        made: 0,
                     };
                     return rest.run();
                 }
@@ -1977,6 +2014,8 @@ impl Playback {
                         looked,
                         shown,
                         idle: false,
+                        haste: pressed,
+                        made: 0,
                     };
                     return rest.run();
                 }
@@ -2071,6 +2110,10 @@ impl Playback {
                     buf[..early as usize].fill([0.; 2]);
                     n
                 } else {
+                    // What is made before anything is heard may take its time.
+                    if startup.is_none() {
+                        pressed.live(queue - tail.tx.slots() < queue / 3);
+                    }
                     meter.block(&mut graph, &mut buf, startup.is_none())?
                 };
                 shared.publish(&graph, &news, &tell);
@@ -2138,6 +2181,7 @@ impl Playback {
             end: s.end(),
             intro: whole,
             cycle,
+            haste,
             range: s.cycle_range(),
             lead: lead.into(),
             crew,
@@ -2205,7 +2249,7 @@ impl Playback {
         // Both ways are made from the copy at the rate of the engine.
         let own = s.at_rate(s.rate);
         let apart = self.keys.open() || !played.is_empty() && !self.desk.bound();
-        let (next, parts) = match apart {
+        let (mut next, mut parts) = match apart {
             true => {
                 let (rest, live) = self.parts(&own, cycle, played)?;
                 (live, Some(rest))
@@ -2216,6 +2260,9 @@ impl Playback {
                 (next, None)
             }
         };
+        let reads = parts.as_mut().unwrap_or(&mut next);
+        reads.play_live(&self.haste)?;
+        self.prepare_graph(reads)?;
         drop((on_stage, bay));
         if self.desk.bound() && next.lead() != self.lead.get() {
             // The hardware is that far ahead already.

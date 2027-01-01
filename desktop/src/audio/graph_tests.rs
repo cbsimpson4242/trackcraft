@@ -163,7 +163,8 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
     p.set("more.layers", 1. + d.of(7) as f32);
     for i in 0..2 + d.of(6) {
         let mut z = Zone::new(format!("{i}"), d.of(2) as u16, 40_000, 40 + d.of(30) as u8);
-        z.way = d.pick(&Way::ALL);
+        // Zones that stretch as clips do come from `marks`.
+        z.way = d.pick(&Way::ALL[..5]);
         z.low = d.of(50) as u8;
         z.high = z.low.max(60 + d.of(60) as u8);
         z.repeat = d.one(2).then_some((8_000, 30_000));
@@ -181,6 +182,7 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
         ensure!(z.valid(), "a zone that cannot be");
         p.zones.push(z);
     }
+    marks::stretches(&mut p);
     Ok((p, bank))
 }
 fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
@@ -964,7 +966,7 @@ pub(super) fn played_once(s: &Session, seed: u64, frames: usize) -> Result<[Vec<
 /// The number of threads makes no difference, and neither does changing it on
 /// the way.
 /// Tells whether there was anything to hear.
-pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) -> Result<bool> {
+pub(crate) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) -> Result<bool> {
     let one = play(s, seed, &[1], frames)?;
     let crews: [&[usize]; 4] = [&[2], &[4], &[8], &[3, 1, 8, 2]];
     for round in 0..rounds {

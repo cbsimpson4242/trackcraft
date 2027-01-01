@@ -679,6 +679,11 @@ impl Front {
         let wanted = (frames as f64 * self.ratio).ceil() as usize + BLOCK;
         self.ends.full.is_abandoned() || there >= self.graph.now as usize + joint.reach().1 as usize + wanted
     }
+    /// What was told of other tracks has come, and these are played.
+    pub fn plays(&self, tracks: &[u16]) -> bool {
+        let quiet = self.next.is_none() && self.due.is_empty() && self.ends.news.is_empty();
+        quiet && self.hands.iter().map(|h| h.1.track).eq(tracks.iter().copied())
+    }
     /// A live part with so many tracks is there, or begins in time.
     pub fn joined(&self, tracks: usize) -> bool {
         let turns = |d: &(u64, Due)| matches!(d.1, Due::Take(_));

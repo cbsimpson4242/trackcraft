@@ -10,6 +10,11 @@
 //! pages of files that it comes across go to the callback in a queue, and there
 //! a file is looked up in them.
 //!
+//! Stretched sound may still have to be written when it is played. The scout
+//! then makes it, as the engine does elsewhere, and hands over the very frames
+//! that it got, as pages of a file that only the two of them know (`made`).
+//! Nothing is stretched in the callback, and nothing there waits for a writer.
+//!
 //! What is not there is silent and is counted. That does not happen as long as
 //! both do the same, which the tests see to.
 use crate::audio::BLOCK;
@@ -40,13 +45,34 @@ type Place = (u64, u64);
 /// Bytes of a file. Its last page is shorter.
 pub(in crate::audio) struct Page {
     place: Place,
+    /// Only this is in it, and comes to what is there already.
+    part: Option<(usize, usize)>,
     len: usize,
     data: [u8; PAGE],
 }
 impl Page {
+    /// With these bytes from `at` on and nothing else.
+    fn of(place: Place, at: usize, bytes: impl Iterator<Item = u8>) -> Arc<Self> {
+        let mut page = Arc::new(Self {
+            place,
+            part: None,
+            len: PAGE,
+            data: [0; PAGE],
+        });
+        if let Some(page) = Arc::get_mut(&mut page) {
+            let mut end = at;
+            for (to, b) in page.data[at..].iter_mut().zip(bytes) {
+                *to = b;
+                end += 1;
+            }
+            page.part = Some((at, end));
+        }
+        page
+    }
     fn read(file: &File, place: Place) -> Result<Arc<Self>> {
         let mut page = Arc::new(Self {
             place,
+            part: None,
             len: 0,
             data: [0; PAGE],
         });
@@ -80,6 +106,16 @@ impl Shelf {
         }
     }
     pub fn put(&mut self, (page, until): Sheet) {
+        if let Some((from, to)) = page.part {
+            if let Some((old, last)) = self.all.get_mut(&page.place) {
+                // Nobody else has it.
+                if let Some(old) = Arc::get_mut(old) {
+                    old.data[from..to].copy_from_slice(&page.data[from..to]);
+                    *last = until.max(*last);
+                    return;
+                }
+            }
+        }
         self.all.insert(page.place, (page, until));
     }
     /// Let go of what nobody needs from this frame on.
@@ -168,6 +204,40 @@ impl Drop for Reading<'_> {
 /// ahead.
 pub(crate) fn aside() -> bool {
     FROM.get().is_some()
+}
+/// Whether it notes down what it reads for somebody else.
+pub(crate) fn scouts() -> bool {
+    matches!(FROM.get(), Some(From::Trail(_)))
+}
+/// Do something that reads files as everybody does.
+pub(crate) fn openly<T>(f: impl FnOnce() -> T) -> T {
+    let _back = Reading {
+        before: FROM.replace(None),
+        _it: Default::default(),
+    };
+    f()
+}
+/// The number for what a scout makes in the place of a file.
+pub(crate) fn made(number: u64) -> u64 {
+    number | 1 << 63
+}
+/// Hand over what would be read from there.
+pub(crate) fn tell(number: u64, byte: u64, all: &[f32]) {
+    let Some(From::Trail(trail)) = FROM.get() else {
+        return;
+    };
+    // SAFETY: as in `read_at`.
+    let trail = unsafe { &mut *trail };
+    let (mut done, total) = (0, all.len() * 4);
+    while done < total {
+        let at = byte + done as u64;
+        let (page, first) = (at / PAGE as u64, at as usize % PAGE);
+        let n = (PAGE - first).min(total - done);
+        let bytes = (done..done + n).map(|k| all[k / 4].to_le_bytes()[k % 4]);
+        let page = Page::of((number, page), first, bytes);
+        trail.news.push((page, trail.now + KEEP));
+        done += n;
+    }
 }
 /// Read from a file, which has this number, as `FileExt::read_at` does.
 pub(crate) fn read_at(file: &File, number: u64, out: &mut [u8], byte: u64) -> Result<usize> {

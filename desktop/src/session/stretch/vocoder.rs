@@ -11,6 +11,7 @@ use super::{
     cells::{Cell, Chart},
     *,
 };
+use super::steps::kernel;
 use crate::audio::exact::Exact;
 
 /// Every size of this mode, from the rate alone.
@@ -626,7 +627,7 @@ impl Renderer {
         let part = cell.part();
         let chart = Chart::new(recipe, cell, mix.size.before, mix.size.after);
         let (span, end) = (part.span() as i64, chart.end());
-        let sinc = self.sincs.get(chart.clock.fastest());
+        let sinc = kernel(chart.clock.fastest());
         let n = mix.size.long as i64;
         let pad = n + mix.size.hop * 4 + sinc.half;
         let mut data = vec![0.; (span + 2 * pad) as usize * 2];
@@ -658,15 +659,12 @@ impl Renderer {
         }
         looks.push(len);
 
-        let formants = recipe.style.formants && recipe.tuned(&part) || recipe.shaped(&part);
+        let formants = recipe.holds(&part) || recipe.shaped(&part);
         let source = |u: f64| part.s.0 as f64 + chart.source(u.clamp(0., end));
         // How far resonances have to move ahead of the change of pitch.
         let resonance = |u: f64| {
             let s = source(u);
-            let kept = match recipe.style.formants {
-                true => 2f64.xpowf(recipe.cents_at(s) / 1200.),
-                false => 1.,
-            };
+            let kept = recipe.held_at(s);
             match recipe.shaped(&part) {
                 true => kept / recipe.shape_at(s),
                 false => kept,

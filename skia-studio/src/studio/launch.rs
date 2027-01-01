@@ -279,6 +279,23 @@ pub struct Chip {
     /// Belongs to the project rather than to the focused slot.
     pub global: bool,
 }
+impl Chip {
+    /// Everything that a setting of the project can say, so that its place
+    /// does not move while it is changed. Numbers are as wide as zeros.
+    pub fn sayings(&self) -> Vec<String> {
+        let mut all: Vec<String> = match self.knob {
+            Knob::Global => Quantum::ALL.iter().map(|q| q.name().into()).collect(),
+            Knob::Rounds => session::takes::rounds::Rounds::ALL.iter().map(|r| r.name()).collect(),
+            Knob::Edits => settings::Edits::ALL.iter().map(|e| e.name().into()).collect(),
+            Knob::TakeBars => vec!["Open end".into(), "00 bars".into()],
+            Knob::Print => vec!["On stop".into()],
+            _ => vec![],
+        };
+        let zeros = |c: char| if c.is_ascii_digit() { '0' } else { c };
+        all.push(self.value.chars().map(zeros).collect());
+        all
+    }
+}
 
 #[derive(Clone)]
 pub enum Clipboard {
@@ -296,6 +313,10 @@ pub struct Grab {
     pub moved: bool,
     scrolled: Instant,
 }
+
+/// What has the focus: the selected track, whole scenes, or those of a folder
+/// or of a bus.
+pub(super) type Chosen = (usize, bool, Option<u16>, Option<u16>);
 
 #[derive(Default)]
 pub struct Live {
@@ -321,6 +342,8 @@ pub struct Live {
     pub left: usize,
     /// Rows that had room when the grid was last drawn.
     room: usize,
+    /// Whose row it last showed.
+    pub(super) shown: Option<Chosen>,
     pub armed: Vec<bool>,
     pub chips: Vec<Chip>,
     pub help: bool,
@@ -359,24 +382,27 @@ impl Live {
         self.now = play.performed();
         self.ground_on(play);
         for e in play.drain_launches() {
-            self.leave_to(&e);
-            self.turn_to(&e);
-            if let Some(dub) = &mut self.dub {
-                dub.follow(&e);
-            }
-            self.heard.insert(e.track, e.clone());
-            if self.capture {
-                if self.events.len() < 60_000 {
-                    self.events.push(e)
-                } else {
-                    self.overflow = true
-                }
-            }
+            self.hear(e);
         }
         self.announced = play.queued();
         let (tracks, from) = play.drain_banked();
         self.turn_with(tracks, from);
         self.turn_on();
+    }
+    fn hear(&mut self, e: Launch) {
+        self.leave_to(&e);
+        self.turn_to(&e);
+        if let Some(dub) = &mut self.dub {
+            dub.follow(&e);
+        }
+        self.heard.insert(e.track, e.clone());
+        if self.capture {
+            if self.events.len() < 60_000 {
+                self.events.push(e)
+            } else {
+                self.overflow = true
+            }
+        }
     }
     /// Remember what a hand has done, for the print. More of the same movement
     /// takes the place of what is known of it.
@@ -617,6 +643,16 @@ impl Studio {
         live.top = live.top.min(rows.saturating_sub(l.rows));
         self.slot_lanes_follow();
     }
+    /// A track that was chosen anywhere else comes into view, once. Then the
+    /// grid can be scrolled away from it.
+    pub(super) fn grid_follow(&mut self) {
+        self.grid_tidy();
+        let l = &self.live;
+        let now = Some((self.now.track, l.head, l.folder, l.bus));
+        if std::mem::replace(&mut self.live.shown, now) != now && self.grid_row().is_some() {
+            self.grid_reveal();
+        }
+    }
     /// Scroll as little as possible to show the focused slot.
     fn grid_reveal(&mut self) {
         self.grid_settle();
@@ -754,7 +790,10 @@ impl Studio {
             return false;
         }
         match (&self.play, r) {
-            (Some(p), Some(r)) => p.carries(&r.session),
+            (Some(p), Some(r)) => {
+                let tempo = || !r.session.time_same(&self.now.session);
+                p.carries(&r.session) || self.tempo_bound().is_none() && tempo()
+            }
             _ => true,
         }
     }
@@ -1517,12 +1556,12 @@ impl Studio {
                     then: Then::ALL[k],
                     bars: now.map_or(4, |f| f.bars),
                 });
-                self.grid_change("Scene follow action changed", |s| {
+                self.grid_change("Scene next action changed", |s| {
                     s.scenes_mut()[j].follow = next;
                     Ok(())
                 })
             }
-            Knob::SceneBars => self.grid_change("Scene follow action changed", |s| {
+            Knob::SceneBars => self.grid_change("Scene next action changed", |s| {
                 if let Some(f) = &mut s.scenes_mut()[j].follow {
                     let by = if coarse { 4 * d } else { d };
                     f.bars = (f.bars as i32 + by).clamp(1, MAX_BARS as i32) as u16;
@@ -1875,6 +1914,11 @@ impl Studio {
             let to = to.context("This folder has no bus. Choose one of its tracks")?;
             return self.sweep_move(from, (to, j), copy);
         }
+        // Whatever lies there, such as a clip, a lane or a curve over the clips.
+        let timeline = matches!(target, Some(Seek | Clip(..)))
+            || self.field().is_some_and(|h| {
+                (h.x..h.x + h.w).contains(&x) && (h.y..h.y + h.h).contains(&y)
+            });
         match (g.part, target) {
             (Part::Cell(..), Some(Grid(Part::Rail(..) | Part::Group(..)))) => {
                 anyhow::bail!(sweeps::TRACK)
@@ -1907,16 +1951,9 @@ impl Studio {
                 self.grid_reveal();
                 Ok(())
             }
-            (
-                part @ (Part::Cell(..) | Part::Scene(_) | Part::Group(..) | Part::Rail(..)),
-                Some(
-                    Seek
-                    | Clip(..)
-                    | Left(..)
-                    | Right(..)
-                    | Action::Arrange(super::arrange::Part::Field | super::arrange::Part::Block(..)),
-                ),
-            ) => {
+            (part @ (Part::Cell(..) | Part::Scene(_) | Part::Group(..) | Part::Rail(..)), _)
+                if timeline =>
+            {
                 let at = self.at(x);
                 match part {
                     Part::Cell(i, j) => self.arrange(i, j, at),

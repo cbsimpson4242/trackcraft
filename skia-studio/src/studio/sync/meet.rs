@@ -390,6 +390,11 @@ impl Studio {
         }
         self.sync.meet.again = false;
         if self.play.is_some() && !self.go_on(None)? {
+            let waits = self.live.running && !self.meet_bound();
+            if waits && self.play.as_ref().is_some_and(|p| !p.done()) {
+                self.sync.meet.again = true;
+                return Ok(());
+            }
             self.pause()?;
             self.start_playing()?;
         }
@@ -549,7 +554,7 @@ impl Studio {
             self.meet_waits(waited, "Another tempo waits until the recording ends");
             return Ok(());
         }
-        if self.live.running {
+        if self.live.running && self.tempo_bound().is_some() {
             self.meet_waits(waited, "Another tempo waits until the performance ends");
             return Ok(());
         }
@@ -716,7 +721,7 @@ impl Studio {
     fn meet_bound(&self) -> bool {
         let live = &self.live;
         let taken = live.take.is_some() || live.overdubbing();
-        self.capturing() || self.master_rolling() || live.running || taken
+        self.capturing() || self.master_rolling() || live.running && live.capture || taken
     }
     /// Go on with the song as it is now on the same device, without a gap: from
     /// a beat of the session, or as soon as that can be. False if playback has
@@ -769,18 +774,21 @@ impl Studio {
         };
         // The beat of the song by then, and its place in it.
         let (their, mut to) = theirs.map_or((None, old), |(b, to)| (Some(b), to));
+        let rounds = clock.lap.map_or(0., |lap| {
+            let round =
+                beats(&clock.sections, lap.to as f64) - beats(&clock.sections, lap.from as f64);
+            let whole = count.max(0.) as u64;
+            (whole - lap.timeline(whole)) as f64 / lap.len() as f64 * round
+        });
         if let Some(beat) = led {
             to = beat;
         } else if theirs.is_none() {
             // Without others it goes on where the old tempo has got to.
-            let rounds = clock.lap.map_or(0., |lap| {
-                let round =
-                    beats(&clock.sections, lap.to as f64) - beats(&clock.sections, lap.from as f64);
-                let whole = count.max(0.) as u64;
-                (whole - lap.timeline(whole)) as f64 / lap.len() as f64 * round
-            });
             to -= rounds;
         }
+        // What was launched comes as much closer to the beat of the others.
+        let slip = to - (old - rounds);
+        let slip = slip - slip.round();
         let s = &self.now.session;
         let map = s.sections();
         let mut frame = frame_of(&map, to).round();
@@ -793,7 +801,9 @@ impl Studio {
             }
         }
         let lead = audio::BLEND as f64;
-        if frame < lead || frame >= s.end() as f64 {
+        // Clips that were launched go on behind the end of the song.
+        let over = frame >= s.end() as f64 && (self.looping || !self.live.running);
+        if frame < lead || over {
             return Ok(false);
         }
         let begun = Instant::now();
@@ -803,6 +813,7 @@ impl Studio {
             click: self.control.click,
             beat: self.phones.beat,
             live: self.hand_tracks(),
+            slip,
             ..Default::default()
         };
         let (start, looping) = ((frame - lead) as u64, self.looping);
@@ -852,24 +863,26 @@ impl Studio {
             p.click(self.control.click);
             self.listening_play(p);
         }
-        self.live.base = Some(self.now.session.clone());
+        match &self.play {
+            Some(p) if self.live.running => self.live.turn_over(p, &self.now.session),
+            _ => self.live.base = Some(self.now.session.clone()),
+        }
         // What is written to a curve goes on being written.
         self.hold_on();
         self.hosted_arrive(hosted);
         self.midi.idle_cue = None;
         Ok(true)
     }
-    /// The song has changed in a way that needs another playback. True if one
-    /// goes on in place of the old one.
+    /// The song has changed in a way that needs another playback, such as its
+    /// tempo. True if one goes on in place of the old one.
     pub(in crate::studio) fn meet_rebuild(&mut self) -> Result<bool> {
-        if !self.sync.meet.joined() && !self.following() {
-            return Ok(false);
-        }
         // The beats of the new tempo count from now, not from the next refresh.
         self.meet_say(self.moment());
         let mut on = self.go_on(None)?;
-        if !on && !self.sync.meet.fading.is_empty() && !self.meet_bound() {
-            // Several changes within a moment. The last one counts.
+        let soon = !self.sync.meet.fading.is_empty() || self.live.running;
+        if !on && soon && !self.meet_bound() {
+            // Several changes within a moment. The last one counts. What was
+            // launched waits for a moment at which it can go on.
             (on, self.sync.meet.again) = (true, true);
         }
         if on {

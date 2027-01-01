@@ -154,8 +154,12 @@ static void enter(void *_, struct wl_data_device *v, uint32_t serial, struct wl_
 static void leave(void *_, struct wl_data_device *v) { puts("LEAVE"); }
 static void motion(void *_, struct wl_data_device *v, uint32_t t, wl_fixed_t x,
                    wl_fixed_t y) {
-  if (!moved++)
+  if (!moved++) {
     puts("OVER");
+    /* What was said to the offer is out. */
+    wl_display_flush(d);
+    puts("SAID");
+  }
 }
 static void drop(void *_, struct wl_data_device *v) {
   puts("DROP");

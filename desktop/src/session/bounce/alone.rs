@@ -72,7 +72,7 @@ impl Session {
                 out.extend(own.iter().filter_map(slot));
                 continue;
             }
-            let mut s = self.clone();
+            let mut s = self.copied();
             s.tracks[i].cut_covered((0, MAX_FRAMES));
             for (j, c) in s.tracks[i].lane.clips.iter_mut().enumerate() {
                 c.silent |= !clips.contains(&j);
@@ -83,6 +83,7 @@ impl Session {
                 point,
                 returns: false,
                 alone: true,
+                trim: self.trim_ahead(Spot::Track(i)),
                 cuts: self.cuts_of(&parts, tail),
             };
             out.push(Job::Song(s.into(), vec![(tap, clips)]));

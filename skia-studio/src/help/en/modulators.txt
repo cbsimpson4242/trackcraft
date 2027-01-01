@@ -419,7 +419,7 @@ Knows where the song is. Its outputs follow the position, the bar, the beat and 
 = Tempo from: Tempo that gives the bottom value.
 = Tempo to: Tempo that gives the top value.
 = Range
-> Song: Rises from the beginning of the song to its end.
+> Song: Rises from the beginning of the song to its end. What a [page.bounce|bounce] rings on for behind that end does not count.
 > Bars: Rises over the number of bars set above.
 > Beat: Rises over each beat.
 > Tempo: Follows the tempo between the two limits.

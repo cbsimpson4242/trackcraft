@@ -840,6 +840,11 @@ pub struct Roll {
     pub lean: bool,
     /// The playback before it, whose plug-ins go on in this one.
     pub tenant: Option<u64>,
+    /// Beats by which launched clips are moved where one playback follows
+    /// another that was not quite on the beat.
+    pub slip: f64,
+    /// Clips and scenes that go on from another playback.
+    pub carried: Option<super::carry::Carried>,
 }
 
 #[cfg(test)]

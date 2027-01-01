@@ -420,7 +420,7 @@ fn one_page_at_a_time_stands_beside_the_events() -> Result<()> {
 }
 
 #[test]
-fn a_curve_cannot_have_what_is_stretched_ahead() -> Result<()> {
+fn what_stretches_is_not_among_the_curves_for_the_track() -> Result<()> {
     let mut a = stage(true)?;
     choose(&mut a, &[0]);
     key(&mut a, "Alt+K")?;
@@ -431,7 +431,7 @@ fn a_curve_cannot_have_what_is_stretched_ahead() -> Result<()> {
         for id in ["stretch.mode-mix", "stretch.keep", "events.mode-next", "events.formant-up", "events.pitch-up"] {
             let e = a.perform(commands::index(id)).map_err(|e| e.to_string());
             let why = e.err().unwrap_or_else(|| a.status.clone());
-            assert!(why.contains("before it plays"), "{id}: {why}");
+            assert!(why.contains("curves of their own"), "{id}: {why}");
         }
         Ok(())
     })?;

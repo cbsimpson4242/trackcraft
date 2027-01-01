@@ -77,6 +77,7 @@ title: Engine page
 see: page.session, page.mixer
 How hard the processor works, and which tracks and buses that goes to. The load is the time that a block of sound takes, measured against the time that it lasts. Above 100 percent there are gaps in the sound.
 Click a track to select it, or a bus to open its page. To bring the load down, choose a larger buffer on the Session page, mix on more cores, switch devices off that you do not hear, or [page.bounce|bounce] a finished track to audio. What you do not need now can be [page.rest|deactivated].
+“Simple stretch” tells for how long a plainer sound stood in for stretched clips, all clips added up. Clips are stretched while they play until their sound is written, which happens beside the song and heals this by itself. Where the processor cannot keep up with that, there is no gap: the clip goes on with short pieces of its recording, at the right moment and the right pitch.
 A single long chain of devices cannot be shared between cores, so one heavy track sets a limit of its own.
 What you [guide.playing|play yourself] is worked out beside the mix, in the time of one block of the device. The load is that of the two which is nearer to its limit, and it counts while the song stands as well.
 A mix on more than one core asks the system for real-time priority, so that it goes ahead of everything ordinary. Plug-ins that run outside of this program get it as well, one step below the mix, for as long as they answer in time. Where the system does not allow this, all of it works without. When you change “Cores” the status line says which it is, once something has played.
@@ -377,9 +378,9 @@ Turns what is played live into audio: clips, a marked time, whole tracks, folder
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
 - “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. With clips selected, only those are turned into audio, [guide.mixed-tracks|beside all others], and the devices stay on for the rest: what was taken behind them comes in behind them. “Old clip” removes what they were made of, or keeps it there, switched off. In the launcher the old clip goes to the next free slot below. Folders and buses have no clips of their own and go to a new track.
 - “To files” writes audio files and leaves the project as it is.
-- “Join selected” makes one clip out of several. Notes stay notes.
-- “Split into stems” takes a recording apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
-“Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. In place, a tail that goes on past the end of the song makes the song longer. If a modulator follows the whole song, as [modulator.Song|Song] can, it would then move otherwise, so the program refuses and says so: choose no tail there.
+- “Join selected” makes one clip out of several. Notes stay notes, unless there is audio among them: then [guide.mixed-tracks|all of it becomes audio].
+- “Split into stems” takes a recording, or what the notes of a clip play, apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
+“Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. A tail that goes on past the end of the song makes the song longer. A modulator that follows the whole song, as [modulator.Song|Song] can, still moves as before: for it, the song ends where it ended, and the tail does not count. The program says so after the bounce. If you move, cut or stretch the new clip, its tail stays a tail. Without a tail, and as files, nothing of this matters.
 With “Folder sends” on, a folder or bus is taken together with the reverbs and echoes that it sends to.
 ## Hardware and outputs
 What goes through a [device.HardwareFx|hardware effect] or a [device.HardwareSynth|hardware instrument] cannot be bounced faster than it plays. The program asks whether to play the song once from start to end, and bounces after that. If the song has just been played for an export, the bounce takes what was heard then. A slot of the launcher has no place in the song, so it cannot be bounced through hardware.
@@ -456,6 +457,7 @@ A point on the curve holds a tempo. From one point to the next the tempo jumps o
 The tempo goes from 20 to 666.
 ## What moves along
 Notes, automation and markers keep their beats. So do audio clips that follow the tempo, which are stretched again. Other audio keeps its speed; only its start stays on its beat.
+While the song plays, the new tempo is heard at once. Clips that you have launched go on where they are, with the rounds that they have played. While a performance is printed or recorded the tempo stays.
 While the program follows a clock from outside, the tempo comes from there and cannot be changed here. In a shared [page.sync|session] a song with one tempo takes over that of the others, and a change here is one for all.
 ! tempo.*
 ! meter.*

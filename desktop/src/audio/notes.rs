@@ -1013,7 +1013,7 @@ impl Live {
         };
         let program = match hosted {
             true => None,
-            false => seq.program(&t.bank, rate)?,
+            false => seq.program(&t.bank, rate, plan.sections())?,
         };
         let program = program.map(|mut p| {
             p.chain(session::rig::chained(&t.lane));

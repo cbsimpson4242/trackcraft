@@ -245,6 +245,7 @@ fn a_change_between_two_late_blocks_does_not_click() {
         all.extend(pcm.iter().step_by(2).copied());
     };
     let change = || {
+        // Longer than a block can be away.
         thread::sleep(Duration::from_millis(80));
         let _change = room.change();
         room.reopen(1024);

@@ -21,7 +21,7 @@ use crate::{
         performance::{Board, Command},
         rest::Turning, routing, takes::Tap, Frame, Graph, Update, BLOCK,
     },
-    session::Session,
+    session::{stretch::Haste, Session},
 };
 use anyhow::Result;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -213,6 +213,14 @@ impl Back {
         memory::sweep();
         Ok(())
     }
+    /// Hardly anything is left of what was made beforehand.
+    /// Somebody who has just taken over has the queue of the one before, and
+    /// so many parcels are `made` since.
+    fn low(&self, made: usize) -> bool {
+        let most = self.bond.parcels.load(Relaxed).saturating_sub(self.held);
+        let ahead = most.saturating_sub(self.free.len());
+        ahead < most / 3 && made > most / 3 + self.held
+    }
     fn gone(&self) -> bool {
         self.full.is_abandoned() || self.bond.over.load(Relaxed)
     }
@@ -279,6 +287,10 @@ pub(in crate::audio) struct Rest {
     pub next: Option<(Graph, Arc<Session>, Turning)>,
     /// The song stands still, and nothing of it is mixed.
     pub idle: bool,
+    /// How much time there is for stretched sound that is not written yet.
+    pub haste: Haste,
+    /// Parcels that were made here.
+    pub made: usize,
 }
 impl Rest {
     pub fn run(mut self) -> Result<()> {
@@ -307,11 +319,16 @@ impl Rest {
                 continue;
             };
             parcel.frames = 0;
+            self.made += 1;
             if let Some(j) = &mut self.graph.joint {
                 j.parcel = Some(parcel);
             }
             let mut buf = [[0.; 2]; BLOCK];
             let on = self.ready.is_none();
+            // What is made before anything is heard may take its time.
+            if on {
+                self.haste.live(self.apart.back.low(self.made));
+            }
             let n = self.meter.time(&mut self.graph, on, |g| g.turn(&mut buf))?;
             let parcel = self.graph.joint.as_mut().and_then(|j| j.parcel.take());
             if let Some(n) = self.graph.due(n) {
@@ -347,6 +364,12 @@ impl Rest {
             };
             let split = self.graph.joint.as_ref().map(|j| j.split.clone());
             self.pass(news, &split.unwrap_or_default(), report);
+            // Nothing is mixed here while the song stands, so the next block
+            // is not waited for. What ends softly in the last block of the
+            // callback would be silent until then.
+            if let Some((rest, media, turning)) = self.next.take_if(|_| self.idle) {
+                self.change(rest, media, turning)?;
+            }
         }
         Ok(())
     }
@@ -417,8 +440,8 @@ impl Rest {
                 }
                 self.graph.command(command, report);
             }
-            (Update::Live(command), To::One(Side::Live)) => {
-                if let Command::Bank(b) = &command {
+            (Update::Live(mut command), To::One(Side::Live)) => {
+                if let Command::Bank(b) = &mut command {
                     self.graph.stock_scout(b);
                 }
                 self.send(News::At(now, Due::Command(command)))

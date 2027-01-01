@@ -117,6 +117,9 @@ pub struct Outgoing {
     wayland: bool,
     /// SDL takes the button to be down.
     stuck: bool,
+    /// How often the thread has looked around.
+    #[cfg(test)]
+    rounds: Arc<std::sync::atomic::AtomicU64>,
 }
 impl Outgoing {
     /// On the X display that `name` tells, or the usual one.
@@ -147,7 +150,11 @@ impl Outgoing {
             bell: heard,
             news: tell,
             wake,
+            #[cfg(test)]
+            rounds: Default::default(),
         };
+        #[cfg(test)]
+        let rounds = line.rounds.clone();
         let thread = std::thread::Builder::new()
             .name("dragging out".into())
             .spawn(move || run(line))
@@ -159,6 +166,8 @@ impl Outgoing {
             thread: Some(thread),
             wayland,
             stuck: false,
+            #[cfg(test)]
+            rounds,
         })
     }
     /// The display system says by itself where the pointer is, and this
@@ -208,6 +217,14 @@ impl Outgoing {
         self.say(Order::Clipboard(files, tell));
         told.recv_timeout(Duration::from_secs(1)).unwrap_or(false)
     }
+    /// Wait until the thread has looked around a few times from now on.
+    #[cfg(test)]
+    fn look_around(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let from = self.rounds.load(SeqCst);
+        let gone = || self.rounds.load(SeqCst) >= from + 5;
+        crate::audio::tests::wait("it does not look around", gone);
+    }
     /// SDL says that the button is up. Other versions of it do.
     pub fn up(&mut self) {
         self.stuck = false;
@@ -236,6 +253,8 @@ struct Line {
     bell: UnixStream,
     news: mpsc::Sender<News>,
     wake: Wake,
+    #[cfg(test)]
+    rounds: Arc<std::sync::atomic::AtomicU64>,
 }
 impl Line {
     fn tell(&self, news: News) {
@@ -254,6 +273,8 @@ impl Line {
     /// Wait for an order, for something to read, or for `most`. True if there
     /// is something to read.
     fn wait(&self, fd: RawFd, most: Option<Duration>) -> bool {
+        #[cfg(test)]
+        self.rounds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         #[repr(C)]
         struct Poll {
             fd: c_int,

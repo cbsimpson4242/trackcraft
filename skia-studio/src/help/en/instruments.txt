@@ -270,8 +270,8 @@ Nine drawbars add pure tones to each key, with percussion, key click and a turni
 
 # instrument.Sampler
 share: filter, lfo, sway, voices, touch, amp, stack
-see: page.sampler, sampler-mode.Repitch, sampler-mode.Texture, page.instruments
-Plays your own recordings over the keyboard. Each recording gets a zone of keys and velocities, and every zone chooses one of five ways to play.
+see: page.sampler, sampler-mode.Repitch, sampler-mode.Texture, sampler-mode.Stretched, page.instruments
+Plays your own recordings over the keyboard. Each recording gets a zone of keys and velocities, and every zone chooses one of six ways to play.
 Drop files on the page or load a folder; note names in the file names place them by themselves. Zones, loops and slices are edited on the sampler pages.
 = [Playback] Tune: Pitch of all zones in semitones.
 = [Playback] Fine: Pitch of all zones in cents.
@@ -397,3 +397,11 @@ Give the zone its length in beats and set Follows to Song tempo. Where the song 
 see: instrument.Sampler, sampler-mode.Texture, device.Spectrum
 Takes the sound apart into its frequencies and builds it again at another speed or pitch. It stretches chords and whole mixes smoothly.
 A long window is best for held sounds, a short one for rhythm. At speed zero it freezes the moment. It needs more power than the other ways.
+
+# sampler-mode.Stretched
+see: instrument.Sampler, page.stretch, page.sampler, page.pads
+Stretches the recording in one of the ways in which audio clips are stretched, so it has the same length on every key. It is the same sound as that of a clip with this mode, pitch and length, to the bit. In Raw the pitch follows the speed, as it does in a clip, so there a key changes the length.
+Choose the mode on the instrument page “Stretch”, for the zone or pad that is chosen beside it. “Setting” goes through the settings of the mode and “Value” turns the one on show. Mix cannot be chosen, since it takes longer to make than it lasts.
+To follow the tempo, give the zone its length in quarter notes with “Lasts beats” and set “Follows” of the card Motion to Song tempo. A pad needs the length alone. A note goes by the tempo at which it begins, and a loop by the tempo at which each round begins. Where the tempo of the song glides, the nearest of up to 65 steps is taken. Speed and Position of Motion do not count here.
+A voice goes by the key that it began with. A glide, the pitch wheel and vibrato bend that sound as on tape, so they change its speed by as little as its pitch.
+An instrument sounds up to 16 of these voices at once, and one in the mode Stretch counts as 2. The first that was let go makes way for the next. Other voices do not count.

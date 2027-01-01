@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no" ?>
-<NML VERSION="19"><HEAD COMPANY="www.native-instruments.com" PROGRAM="Traktor"></HEAD>
+<NML VERSION="19"><HEAD COMPANY="example.com" PROGRAM="Sample"></HEAD>
 <COLLECTION ENTRIES="2">
 <ENTRY TITLE="Test Tone One" ARTIST="Fixture"><LOCATION DIR="/:music/:" FILE="tone-one.wav" VOLUME="disk"></LOCATION>
 <TEMPO BPM="120.000000" BPM_QUALITY="100.000000"></TEMPO>

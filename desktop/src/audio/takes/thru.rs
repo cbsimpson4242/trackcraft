@@ -97,6 +97,7 @@ fn graph(s: &Session, tenant: u64) -> Result<Box<Graph>> {
     let stage = plugins::live::Stage::enter(tenant);
     let mut g = Graph::new(s, 0, false)?;
     drop(stage);
+    session::stretch::warm();
     g.sources[0].outside = Some(Box::new([[0.; 2]; BLOCK]));
     Ok(Box::new(g))
 }
