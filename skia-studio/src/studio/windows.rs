@@ -120,7 +120,7 @@ struct Page {
     nest: nest::Sight,
     /// The side input and the list of listeners on show.
     sources: sources::Sight,
-    grid: (usize, usize),
+    grid: (usize, usize, Option<launch::Chosen>),
     /// The takes of a slot are on show below the grid, and their lanes.
     comp: (bool, takes::Lanes),
 }
@@ -360,7 +360,7 @@ impl Default for Page {
             patch: Default::default(),
             nest: Default::default(),
             sources: Default::default(),
-            grid: (0, 0),
+            grid: (0, 0, None),
             comp: Default::default(),
         }
     }
@@ -831,6 +831,7 @@ impl Studio {
         swap(&mut self.sources.sight, &mut o.sources);
         swap(&mut self.live.left, &mut o.grid.0);
         swap(&mut self.live.top, &mut o.grid.1);
+        swap(&mut self.live.shown, &mut o.grid.2);
         swap(&mut self.live.comp, &mut o.comp.0);
         swap(&mut self.live.lanes, &mut o.comp.1);
         // All windows hear the same.

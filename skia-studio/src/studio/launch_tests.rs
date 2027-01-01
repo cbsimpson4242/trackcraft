@@ -376,6 +376,52 @@ fn stop_keys_are_quantized_and_show_what_is_about_to_happen() -> Result<()> {
     Ok(())
 }
 
+/// The keys of the grid work on the selected track, so it has to be in view
+/// whenever it was chosen somewhere else.
+#[test]
+fn the_grid_shows_a_track_that_was_chosen_elsewhere() -> Result<()> {
+    let mut app = studio()?;
+    let plain = app.now.session.tracks[1].clone();
+    app.now.session.tracks.resize(60, plain);
+    app.tab = Tab::Tools(0);
+    app.now.track = 40;
+    app.refresh_tools(260.);
+    app.tab = Tab::Tools(9);
+    app.refresh_tools(260.);
+    let rows = app.grid_layout().rows;
+    let seen = |a: &Studio| (a.live.top..a.live.top + rows).contains(&a.now.track);
+    assert!(seen(&app), "{} at {}", app.now.track, app.live.top);
+    // Somebody looks at the first tracks, and nothing is taken away from them.
+    app.grid_wheel(Part::Area, 0., 1000.)?;
+    app.refresh_tools(260.);
+    assert_eq!(app.live.top, 0);
+    app.now.track = 30;
+    app.refresh_tools(260.);
+    assert!(seen(&app), "{} at {}", app.now.track, app.live.top);
+    Ok(())
+}
+/// A right click on the chosen slot clears it, and nobody is told otherwise.
+#[test]
+fn the_hint_of_a_slot_says_what_a_right_click_does() -> Result<()> {
+    use crate::paint::audit;
+    let mut app = studio()?;
+    let hint = |a: &mut Studio| -> String {
+        a.hover = Some(Grid(Part::Cell(0, 0)));
+        audit::begin();
+        super::shell_tests::see(a);
+        let all = audit::end().into_iter().map(|t| t.0);
+        all.filter(|t| t.contains("right-click")).collect()
+    };
+    app.grid_focus(1, 0);
+    assert!(hint(&mut app).contains("right-click for settings"));
+    app.grid_secondary(Part::Cell(0, 0))?;
+    assert_eq!(filled(&app, 0), [0]);
+    let says = hint(&mut app);
+    assert!(says.contains("right-click to clear"), "{says}");
+    app.grid_secondary(Part::Cell(0, 0))?;
+    assert!(filled(&app, 0).is_empty());
+    Ok(())
+}
 #[test]
 fn focus_moves_over_the_whole_project_and_stays_in_view() -> Result<()> {
     let mut app = studio()?;
@@ -540,6 +586,24 @@ fn slots_go_to_the_arrangement_at_the_cursor_and_back() -> Result<()> {
     Ok(())
 }
 
+/// A lane below the track, or its curve over the clips, is the timeline too.
+#[test]
+fn a_slot_can_be_dropped_on_a_curve_in_the_arrangement() -> Result<()> {
+    use super::{arrange::Part as Spot, shell_tests::*, strands};
+    use audio::automation::{Owner, Param};
+    let mut app = studio()?;
+    app.strand_show(Owner::Track(0), Param::Volume)?;
+    see(&mut app);
+    let graph = |a: &Action| matches!(a, Action::Arrange(Spot::Strand(strands::Part::Graph(_))));
+    let to = middle(*app.hits.iter().rfind(|h| graph(&h.action)).expect("a lane"));
+    let from = middle(find(&app, Grid(Part::Cell(0, 0))));
+    let before = app.now.session.tracks[0].lane.clips.len();
+    drag(&mut app, from, to)?;
+    assert!(app.status.starts_with("Slot written"), "{}", app.status);
+    let clips = &app.now.session.tracks[0].lane.clips;
+    assert!(clips.len() > before && clips.iter().any(|c| c.start > 0 && c.offset == 0));
+    Ok(())
+}
 #[test]
 fn settings_step_both_ways_and_survive_reopening() -> Result<()> {
     let mut app = studio()?;
@@ -1621,6 +1685,36 @@ fn an_audio_take_keeps_what_a_hand_wrote_meanwhile() -> Result<()> {
 
 /// More settings than there is room for are on pages, and the one with the
 /// focus is always on show.
+/// The settings of the project share their row by need, and by what they can
+/// say: a click that makes one longer leaves all of them in their places.
+#[test]
+fn settings_of_the_project_stay_under_the_pointer() -> Result<()> {
+    use super::shell_tests::{click, look};
+    let mut app = studio()?;
+    for size in [(1160, 740), (1440, 900)] {
+        for label in ["Default", "Record for", "Edits", "Print", "Overdub"] {
+            look(&mut app, size);
+            let places = |a: &Studio| -> Vec<(f32, f32)> {
+                let chips = a.grid_chips();
+                let ours = chips.iter().enumerate().filter(|(_, c)| c.global);
+                let hit = |k| a.hits.iter().find(move |h| h.action == Grid(Part::Chip(k)));
+                ours.filter_map(|(k, _)| hit(k)).map(|h| (h.x, h.w)).collect()
+            };
+            let chips = app.grid_chips();
+            let k = chips.iter().position(|c| c.label == label);
+            let k = k.with_context(|| format!("no setting {label}"))?;
+            let there = places(&app);
+            assert!(there.len() > 5, "{size:?}");
+            for _ in 0..10 {
+                // One that cannot be changed now says why, and stays as well.
+                let _ = click(&mut app, Grid(Part::Chip(k)));
+                look(&mut app, size);
+                assert_eq!(places(&app), there, "{label} at {size:?}");
+            }
+        }
+    }
+    Ok(())
+}
 #[test]
 fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()> {
     use super::shell_tests::{click, find, keys, look, middle, steps};

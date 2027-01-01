@@ -280,7 +280,8 @@ pub(super) fn told(v: &View<'_>, (rail, j): (Rail, usize), x: &Sweep) -> String 
         None => is,
     };
     let what = about(s, rail, x);
-    format!("automation of {what}, {is}{mode}, right-click for settings")
+    let more = super::secondary(v, rail, j);
+    format!("automation of {what}, {is}{mode}, {more}")
 }
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let (Part::Rail(id, _) | Part::RailLabel(id) | Part::RailStop(id) | Part::RailBack(id)) = part
