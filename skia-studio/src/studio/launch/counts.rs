@@ -167,9 +167,11 @@ impl Live {
         for (&i, t) in &mut self.turns {
             // A chance may have been missed more than once while nothing was
             // drawn, but not forever.
-            // What happens with the frame that is next has not been told as heard.
+            // What is announced for the next frame is still to come.
+            let coming = self.announced.iter().any(|e| e.track == i && e.frame == self.now);
             for _ in 0..64 {
-                let Some(due) = t.due.filter(|due| *due < self.now) else {
+                let gone = |due: &u64| *due < self.now || *due == self.now && !coming;
+                let Some(due) = t.due.filter(gone) else {
                     break;
                 };
                 let ways = Self::ways(&self.ground, base, i);
