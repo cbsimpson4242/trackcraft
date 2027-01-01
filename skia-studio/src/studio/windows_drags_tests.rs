@@ -52,6 +52,22 @@ const DRAGS: &[(&str, &[&str])] = &[
     ("Inspect(Row())", &["inspector.raise", "inspector.lower"]),
     ("Left(, )", &["audio.start-left", "audio.start-right", "inspector.raise"]),
     ("Library(Row())", &["browse.use", "browse.use-new"]),
+    ("Sampler(Cut())", &["focus.raise", "focus.lower"]),
+    ("Sampler(Edge(, High))", &["zones.high-up", "zones.high-down"]),
+    ("Sampler(Edge(, Loud))", &["zones.loud-up", "zones.loud-down"]),
+    ("Sampler(Edge(, Low))", &["zones.low-up", "zones.low-down"]),
+    ("Sampler(Edge(, Soft))", &["zones.soft-up", "zones.soft-down"]),
+    ("Sampler(Mark(End))", &["sample.carry-left", "sample.carry-right", "sample.end"]),
+    ("Sampler(Mark(Slice()))", &["sample.carry-left", "sample.carry-right"]),
+    ("Sampler(Mark(Start))", &["sample.carry-left", "sample.carry-right", "sample.start"]),
+    ("Sampler(Root())", &["zones.root-up", "zones.root-down"]),
+    ("Sampler(Strip(, Level))", &["focus.raise", "focus.lower"]),
+    ("Sampler(Strip(, Pan))", &["focus.raise", "focus.lower"]),
+    ("Sampler(Wave)", &["sample.left", "sample.right"]),
+    ("Sampler(Whole)", &["sample.left", "sample.zoom-out"]),
+    ("Sampler(Worth(, ))", &["focus.raise", "focus.lower"]),
+    ("Sampler(Zone())", &["zones.left", "zones.up", "zones.next"]),
+    ("Device(Handle())", &["device.up", "device.right", "device.wider"]),
     ("Master", &["mixer.up", "mixer.down"]),
     ("Nest(Row())", &["tree.up", "tree.down", "tree.into", "tree.out"]),
     ("Pan()", &["mixer.up", "inspector.raise"]),
@@ -104,10 +120,13 @@ fn look(a: &mut Studio) -> Vec<u8> {
 impl Pulls {
     fn go(&mut self, a: &mut Studio, what: &str) -> Result<()> {
         look(a);
-        let (sheet, all) = (a.sheet(), a.hits.clone());
+        let (sheet, now, all) = (a.sheet(), a.now.clone(), a.hits.clone());
+        let mut last = String::new();
         for h in all {
             if let (true, Some(s)) = (a.sheet() != sheet, sheet) {
-                a.open_sheet(s)?;
+                // What took its place may have changed the song as well.
+                a.now = now.clone();
+                a.open_sheet(s).with_context(|| format!("{what}, after {last}"))?;
                 look(a);
             }
             let kind: String = format!("{:?}", h.action).chars().filter(|c| !c.is_ascii_digit()).collect();
@@ -141,6 +160,7 @@ impl Pulls {
                 let _ = a.release();
                 continue;
             }
+            last = kind.clone();
             let mut moved = false;
             for d in [8., 16., 24.] {
                 let _ = a.motion(x + d, y + d * 0.75);
@@ -184,14 +204,15 @@ fn whatever_is_dragged_has_a_command() -> Result<()> {
 /// above does not come to it.
 #[test]
 fn the_line_between_two_panes_moves_by_keys() -> Result<()> {
-    let mut a = sharp::made(PROFILES[5], crate::theme::Theme::Dark)?;
-    let (w, _) = a.windows.here();
+    let mut a = sharp::made("dual-edit", crate::theme::Theme::Dark)?;
     let line = |h: &Hit| matches!(h.action, Action::Window(Part::Divider(_)));
-    anyhow::ensure!(a.windows.list[w].over.iter().any(line), "no line");
+    let split = a.windows.list.iter().position(|w| w.over.iter().any(line));
+    let w = split.context("no line")?;
+    a.shown_enter((w, 0));
     let high = |a: &Studio| a.windows.list[w].panes.iter().map(|p| p.rect.h).collect::<Vec<_>>();
     let before = high(&a);
     a.perform(commands::index("view.dock-taller"))?;
-    look(&mut a);
+    seen(&mut a);
     let after = high(&a);
     assert_ne!(before, after);
     assert_eq!(before.iter().sum::<f32>(), after.iter().sum::<f32>());

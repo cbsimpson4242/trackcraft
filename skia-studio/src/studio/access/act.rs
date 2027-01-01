@@ -259,6 +259,8 @@ impl Studio {
             | Way::Marker(_)
             | Way::Cable(..)
             | Way::Zone(..)
+            | Way::Cut(_)
+            | Way::Slice(..)
             | Way::Band(..)
             | Way::Wire(_) => bail!(NO),
         }
@@ -419,6 +421,8 @@ impl Studio {
             | Way::Point(..)
             | Way::Marker(_)
             | Way::Zone(..)
+            | Way::Cut(_)
+            | Way::Slice(..)
             | Way::Band(..)
             | Way::Wire(_) => self.access_go(spot),
             // To its other end, and there is the way back.

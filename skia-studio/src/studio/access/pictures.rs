@@ -123,6 +123,7 @@ impl Studio {
             self.tell_cables(s);
         }
         self.tell_zones(s);
+        self.tell_cuts(s);
         self.tell_bands(s);
     }
     fn tell_curve_points(&self, s: &mut Sheet) {
@@ -289,6 +290,8 @@ impl Studio {
                 self.patch.cable = Some(c);
             }
             Way::Zone(i, _) => self.zone_go(*i)?,
+            Way::Cut(m) => self.mark_go(*m)?,
+            Way::Slice(i, _) => self.cut_go(*i)?,
             Way::Band(i, _) => self.band_go(*i)?,
             Way::Wire(to) => self.wire_go(*to)?,
             _ => return Ok(false),
@@ -316,6 +319,8 @@ impl Studio {
                 self.patch_key(patch::Key::Adjust(d, false), false)?;
             }
             Way::Zone(i, c) => self.zone_step(*i, *c, d)?,
+            Way::Cut(m) => self.mark_step(*m, d)?,
+            Way::Slice(i, c) => self.cut_step(*i, *c, d)?,
             Way::Band(i, c) => self.band_step(*i, *c, d)?,
             _ => return Ok(false),
         }

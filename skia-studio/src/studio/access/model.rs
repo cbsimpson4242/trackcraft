@@ -82,6 +82,9 @@ pub(super) enum Way {
     Cable(u16, u8, u16, u8),
     /// A zone of a sampler, and the column of its table, from one on.
     Zone(usize, usize),
+    /// A marker of its recording, and a slice with the column of its table.
+    Cut(sampler::Mark),
+    Slice(usize, usize),
     /// The same of a point in the graph of a device.
     Band(usize, usize),
     /// The strip at the other end of a connection.

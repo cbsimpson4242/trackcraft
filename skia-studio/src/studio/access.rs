@@ -19,6 +19,8 @@ mod act;
 mod bands;
 #[path = "access/bus.rs"]
 pub mod bus;
+#[path = "access/cuts.rs"]
+mod cuts;
 #[path = "access/front.rs"]
 mod front;
 #[path = "access/grid.rs"]

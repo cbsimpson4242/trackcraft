@@ -318,3 +318,59 @@ fn what_moves_a_control_is_told_with_it() {
     let all = format!("Moved by its automation curve, {title} by 25% and the controller {control}.");
     assert!(pan(&mut s).ends_with(&all), "{} and not {all}", pan(&mut s));
 }
+
+/// The recording of a zone is a list of its markers, and its slices are a table.
+#[test]
+fn markers_and_slices_are_lists_that_keys_change() {
+    let mut a = song();
+    let mut patch = Patch::new(Instrument::Sampler);
+    let mut z = Zone::new("Hits".into(), 0, 48_000, 48);
+    z.marks = vec![12_000, 24_000];
+    patch.zones.push(z);
+    let mut seq = session::Sequence::new(120, 2);
+    seq.play_with(patch);
+    let bank = vec![session::bank::keep(&vec![0.; 96_000]).unwrap()];
+    a.now.session.tracks[0] =
+        session::sequence::instrument_track("Notes".into(), seq, 0, bank).unwrap();
+    a.now.track = 0;
+    a.open_instrument().unwrap();
+    let mut s = Stage::new(a);
+    let zone = |s: &Stage| {
+        let t = &s.a.now.session.tracks[0];
+        t.lane.sequence.as_ref().unwrap().patch.as_ref().unwrap().zones[0].clone()
+    };
+    // Two pages on is the recording.
+    for _ in 0..2 {
+        s.a.midi_tool(0, 1).unwrap();
+    }
+    s.settle();
+    let list = s.find("list", "Markers of Hits");
+    let names: Vec<_> = s.all().into_iter().filter(|t| t.parent == list.path).collect();
+    let said: Vec<_> = names.iter().map(|t| t.name.as_str()).collect();
+    let want = [
+        "Start, 0 seconds",
+        "End, 1 second",
+        "Slice 2, 0.25 seconds",
+        "Slice 3, 0.5 seconds",
+    ];
+    assert_eq!(said, want);
+    let n = steps(&s.a);
+    s.act(&names[2], "increment");
+    s.settle();
+    assert_eq!(steps(&s.a), n + 1);
+    // A hundredth of what is in view.
+    assert_eq!(zone(&s).marks, [12_480, 24_000]);
+    for _ in 0..2 {
+        s.a.midi_tool(0, 1).unwrap();
+    }
+    s.settle();
+    let t = s.find("table", "Slices of Hits");
+    assert_eq!(s.size(&t), [4, 4]);
+    let value = s.cell(&t, 2, 1);
+    assert_eq!((value.name.as_str(), s.head(&value, false).as_str()), ("0%", "Value 1"));
+    assert_eq!(s.head(&value, true), "Slice 2, 0.26 seconds to 0.5 seconds");
+    s.act(&value, "increment");
+    s.settle();
+    assert_eq!(zone(&s).worth(1)[0], 0.05);
+    assert_eq!(steps(&s.a), n + 2);
+}

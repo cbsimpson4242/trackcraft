@@ -261,10 +261,14 @@ fn trace(d: &mut Draw<'_>, curve: &[(f32, f32)], c: u32, bold: bool) {
             i += 1;
         }
         let part = &curve[from..i];
+        let mut line = |w: f32, c: u32| {
+            let (part, w) = d.level(part.to_vec(), w);
+            d.path(&part, w, c);
+        };
         if bold {
-            d.path(part, 5., mix(WELL, c, 0.3));
+            line(5., mix(WELL, c, 0.3));
         }
-        d.path(part, if bold { 2. } else { 1.4 }, c);
+        line(if bold { 2. } else { 1.4 }, c);
     }
 }
 
@@ -343,12 +347,18 @@ pub(super) fn graph(
     }
     // The chosen point lies on top, where it can be reached.
     let chosen = |i: usize| s.module.kind == Kind::EqPlus && i == v.device.set;
-    for top in [false, true] {
-        for (i, h) in s.handles.iter().enumerate() {
-            if chosen(i) == top {
-                handle(d, v, s, &p, i, h, accent);
-            }
-        }
+    let mut order: Vec<usize> = (0..s.handles.len()).collect();
+    order.sort_by_key(|i| chosen(*i));
+    let places: Vec<_> = s.handles.iter().map(|h| place(d, s, &p, h)).collect();
+    for (k, i) in order.iter().copied().enumerate() {
+        let Some(at) = places[i] else { continue };
+        // The number of one that lies below another would look out beside it.
+        let over = |j: &usize| {
+            let far = |(x, y): (f32, f32)| (x - at.0).hypot(y - at.1);
+            (s.handles[*j].on || chosen(*j)) && places[*j].is_some_and(|q| far(q) < 15.)
+        };
+        let below = order[k + 1..].iter().any(over);
+        handle(d, v, s, at, i, &s.handles[i], accent, below);
     }
 }
 
@@ -501,8 +511,14 @@ fn response(
             _ => COOL,
         };
         if i == 0 && s.module.on {
-            let base = if single { zero } else { p.b };
+            let base = d.py(if single { zero } else { p.b });
+            // Where the curve is level its shade ends on a whole pixel too.
             let mut all = points.clone();
+            for i in 1..all.len() {
+                if (points[i - 1].1 - points[i].1).abs() < 0.01 {
+                    (all[i - 1].1, all[i].1) = (d.py(points[i].1), d.py(points[i].1));
+                }
+            }
             all.extend([(p.r, base), (p.l, base)]);
             d.glaze(&all, RED, 0.13);
         }
@@ -1122,8 +1138,8 @@ fn vector(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
 
 // ------------------------------------------------------------------ handles
 
-#[allow(clippy::too_many_arguments)]
-fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Handle, accent: u32) {
+/// Where a point of a graph lies.
+fn place(d: &Draw<'_>, s: &Shown, p: &Plot, h: &Handle) -> Option<(f32, f32)> {
     let (x, y) = match &s.picture {
         Picture::Response { range, .. } => {
             let y = if h.up.is_some() || s.module.kind == Kind::DeEsser {
@@ -1150,9 +1166,21 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
             (q.x(1. - h.x / low), q.y(1. - h.y.min(0.) / low))
         }
         Picture::Pad { .. } => (p.x(h.x), p.y(h.y)),
-        _ => return,
+        _ => return None,
     };
-    let (x, y) = (d.px(x), d.py(y));
+    Some((d.px(x), d.py(y)))
+}
+#[allow(clippy::too_many_arguments)]
+fn handle(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    s: &Shown,
+    (x, y): (f32, f32),
+    i: usize,
+    h: &Handle,
+    accent: u32,
+    below: bool,
+) {
     let part = Part::Handle(i);
     let held = v.device.grabbed() == Some(i);
     let hot = held || v.hover == Some(Action::Device(part));
@@ -1178,10 +1206,11 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
     let face = if h.on { accent } else { FAINT };
     let face = if hot { mix(face, LIFT, 0.25) } else { face };
     d.circle(x, y, r, face);
-    if s.handles.len() > 1 {
+    let many = s.handles.len() > 1;
+    if many && !below {
         let size = if i >= 9 { 9. } else { 10. };
         d.center(x, y, size, &(i + 1).to_string(), ink_on(face));
-    } else {
+    } else if !many {
         d.circle(x, y, 2.5, TEXT);
     }
     put(d, part, x - 12., y - 12., 24., 24.);
