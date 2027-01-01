@@ -130,6 +130,12 @@ impl Run {
         writeln!(input, "{line}").unwrap();
         self.until("OK");
     }
+    /// Holds the program still, as if it were busy, or lets it go on.
+    pub fn hold(&self, still: bool) {
+        let id = self.child.id().to_string();
+        let how = if still { "-STOP" } else { "-CONT" };
+        assert!(Command::new("kill").args([how, &id]).status().unwrap().success());
+    }
     /// Without a word, as a crash or a power cut does it.
     pub fn kill(&mut self) {
         let _ = self.child.kill();

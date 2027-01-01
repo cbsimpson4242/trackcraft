@@ -280,7 +280,10 @@ fn a_first_plugin(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
 /// other programs, opened again, are the song that was exported.
 fn a_first_exchange(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     app.until("STATUS ");
+    // Typed while the program is busy, so that all keys wait for it at once.
+    app.hold(true);
     press(&["ctrl+k", "d", "a", "w", "p", "r", "o", "j", "e", "c", "t", "Return"]);
+    app.hold(false);
     let said = app.until("STATUS Exported");
     assert!(said.contains(".dawproject"), "{said}");
     press(&["ctrl+k", "a", "l", "l", "space", "m", "i", "d", "i", "Return"]);
