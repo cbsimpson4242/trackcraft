@@ -2012,3 +2012,24 @@ fn a_clip_recorded_with_automation_is_looped_moved_saved_and_exported() -> Resul
     }
     Ok(())
 }
+
+/// The bottom line says that it counts for as long as it does, and not longer.
+#[test]
+fn the_bottom_line_says_when_counting_ends() -> Result<()> {
+    for punch in [None, Some((96_000, 192_000))] {
+        let mut r = Rig::new(vec![track("Voice", 480_000, |_| 0.3)])?;
+        r.arm(&[0])?;
+        (r.panel.punch_in, r.panel.punch_out) = punch.unzip();
+        r.recorder_set(|s| s.count_in = 1);
+        r.toggle_record()?;
+        while r.play.as_ref().unwrap().counting() > 0 {
+            assert!(r.status.starts_with("Counting in"), "{}", r.status);
+            r.turn()?;
+        }
+        r.turn()?;
+        assert!(r.status.starts_with("Recording"), "{}", r.status);
+        assert_eq!(r.status.contains("punch"), punch.is_some());
+        r.finish()?;
+    }
+    Ok(())
+}

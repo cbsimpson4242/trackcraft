@@ -10,7 +10,7 @@ use crate::{
 };
 use std::{cell::RefCell, process::Command};
 
-const PROGRAM: &str = "TRACKCRAFT_TEST_PROGRAM";
+pub const PROGRAM: &str = "TRACKCRAFT_TEST_PROGRAM";
 const LEN: u64 = 480_000;
 
 fn ramp(i: u64) -> [f32; 2] {
@@ -72,7 +72,10 @@ fn program(dir: &Path) -> Command {
 fn the_program_itself() {
     if std::env::var_os(PROGRAM).is_some() {
         println!();
-        crate::run().unwrap();
+        let path = std::env::args_os().nth(1).map(PathBuf::from);
+        // Started with nothing, as from a menu.
+        let path = path.filter(|p| p != Path::new("--exact"));
+        crate::run(path).unwrap();
     }
 }
 
