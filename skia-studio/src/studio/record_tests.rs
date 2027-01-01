@@ -2033,3 +2033,31 @@ fn the_bottom_line_says_when_counting_ends() -> Result<()> {
     }
     Ok(())
 }
+/// Nothing was to be recorded yet, so nothing is missing and nothing is left.
+#[test]
+fn a_recording_can_end_while_it_counts_in() -> Result<()> {
+    for turns in [0, 1, 20] {
+        let mut r = Rig::new(vec![track("Voice", 480_000, |_| 0.3)])?;
+        r.arm(&[0])?;
+        r.recorder_set(|s| s.count_in = 1);
+        let before = format!("{:?}", r.now.session.tracks[0].lane.clips);
+        r.toggle_record()?;
+        for _ in 0..turns {
+            r.turn()?;
+        }
+        assert!(r.play.as_ref().unwrap().counting() > 0);
+        r.finish()?;
+        assert_eq!(r.status, "Nothing was recorded in this time", "{turns}");
+        assert_eq!(
+            format!("{:?}", r.now.session.tracks[0].lane.clips),
+            before
+        );
+        // The next start of the program has nothing to ask about.
+        r.takes_settled(None);
+        let dir = r.place("Takes")?;
+        let left = std::fs::read_dir(dir)?.flatten();
+        let notes = left.filter(|f| f.path().extension().is_some_and(|x| x == "journal"));
+        assert_eq!(notes.count(), 0, "{turns}");
+    }
+    Ok(())
+}

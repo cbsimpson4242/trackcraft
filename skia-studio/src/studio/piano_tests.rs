@@ -270,6 +270,10 @@ fn drawn_keys_play_with_the_pointer_and_show_what_arrives() -> Result<()> {
 #[test]
 fn takes_hear_the_letters_like_any_keyboard() -> Result<()> {
     let mut a = Studio::new(None)?;
+    // Its first track still has notes of the oldest kind, which play as well.
+    a.piano_toggle()?;
+    assert!(a.status.starts_with("Letters play notes"));
+    a.piano_toggle()?;
     a.action(New)?;
     a.piano_toggle()?;
     assert!(a.status.contains("plain tone"));
