@@ -240,3 +240,35 @@ impl Waves {
         (first..end).for_each(|frame| self.put(to, frame, old.at(from, frame)));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A track that is late reads what was written some time ago. Where time is
+    /// counted anew, a wave that turns it down must not let go for that long.
+    #[test]
+    fn where_time_is_counted_anew_a_wave_keeps_its_last_value() {
+        let waves = Waves::new(2, 2_048);
+        waves.begin(0);
+        for frame in 0..5_000 {
+            waves.put(0, frame, -0.5 - frame as f32 * 1e-5);
+            waves.put(1, frame, 1.);
+        }
+        waves.done(5_000);
+        let last = waves.at(0, 4_999);
+        for now in [70_000, 64] {
+            waves.stand(now, |lane| lane == 0);
+            for back in 1..=2_048 {
+                assert_eq!((waves.at(0, now - back), waves.at(1, now - back)), (last, 0.), "{back}");
+            }
+            // Nothing is known of what is still to come.
+            assert_eq!(waves.at(0, now), 0.);
+            waves.put(0, now, -0.25);
+            waves.put(1, now, 0.75);
+            waves.done(now + 1);
+            assert_eq!((waves.at(0, now), waves.at(0, now - 1), waves.at(1, now)), (-0.25, last, 0.75));
+            waves.put(0, now, last);
+        }
+    }
+}

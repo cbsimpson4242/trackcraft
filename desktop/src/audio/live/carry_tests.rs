@@ -169,43 +169,6 @@ fn a_held_note_sounds_on_over_start_and_stop() -> Result<()> {
     }
     Ok(())
 }
-/// A wave that turns a track down goes on doing so behind a device that looks
-/// ahead, which is still late with what came before.
-#[test]
-fn a_level_that_is_turned_down_stays_down_over_start_and_stop() -> Result<()> {
-    use crate::audio::{
-        automation::{Owner, Param},
-        modulation::{self, fine, Home, Kind, Modulator},
-        sound,
-    };
-    let mut s = song("Organ", vec![])?;
-    let own = &mut s.tracks[0].lane.sound;
-    own.enabled = true;
-    own.insert(None, sound::Module::new(sound::Kind::TruePeak))?;
-    // One half of a wave so long that it stands at its lowest place all along.
-    let mut m = Modulator::new(Kind::Lfo, Home::Track);
-    let at = |name: &str| Kind::Lfo.specs().iter().position(|s| s.name == name);
-    m.params[at("Shape").context("no shape")?] = modulation::SHAPES.iter().position(|s| *s == "Square").context("no square")? as f32;
-    m.params[at("Phase").context("no phase")?] = 0.5;
-    (m.params[fine::EVERY], m.params[fine::OWN]) = (1., 64.);
-    let id = s.tracks[0].lane.modulation.add(m)?;
-    for to in [Param::Gain, Param::Volume] {
-        let mut s = s.clone();
-        let hold = [(10, Act::On(60))];
-        let loud = Player::new(&s, 256)?.play(140, &hold)?;
-        modulation::assign(&mut s, Owner::Track(0), id, 0, &to, 0.8)?;
-        s.tracks[0].lane.modulation.list[0].routes[0].down = true;
-        let still = Player::new(&s, 256)?.play(140, &hold)?;
-        let top = |p: &Player| p.heard.iter().fold(0f32, |a, f| a.max(f[0].abs()));
-        assert!(top(&loud) > 0.01 && top(&still) < top(&loud) * 0.3, "{to:?}");
-        let moves = [(50, Act::Start(0)), (90, Act::Stop), (110, Act::Start(0))];
-        let all: Vec<_> = hold.into_iter().chain(moves).collect();
-        let moved = Player::new(&s, 256)?.play(140, &all)?;
-        let most = far(&still.heard, &moved.heard);
-        assert!(most < 1e-6, "{to:?}: {most}");
-    }
-    Ok(())
-}
 /// A plug-in has one instance for all of it, and that one never hears a stretch
 /// of time twice, or its sound would be another one from there on.
 #[test]
