@@ -1,8 +1,8 @@
 {
   "format": 1,
-  "name": "Mackie Control",
+  "name": "Surface with 8 motor faders",
   "match": ["Mackie", "MCU Pro", "X-Touch", "Platform M"],
-  "protocol": "mackie",
+  "protocol": "motors",
   "notes": false,
   "follow": true
 }

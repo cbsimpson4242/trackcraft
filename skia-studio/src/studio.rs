@@ -93,6 +93,8 @@ mod gear_lanes_tests;
 mod joint_tests;
 #[path = "studio/names.rs"]
 mod names;
+#[path = "studio/older.rs"]
+mod older;
 #[path = "studio/launch.rs"]
 pub mod launch;
 #[cfg(test)]

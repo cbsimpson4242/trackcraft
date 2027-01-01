@@ -22,8 +22,8 @@ pub mod external;
 pub mod direct;
 #[path = "control/mapping.rs"]
 pub mod mapping;
-#[path = "control/mcu.rs"]
-pub mod mcu;
+#[path = "control/motors.rs"]
+pub mod motors;
 #[cfg(test)]
 #[path = "control/more_tests.rs"]
 mod more_tests;
@@ -264,7 +264,10 @@ impl Studio {
         self.control_profiles();
         if let Some(path) = self.control_file() {
             match control_read(&path) {
-                Ok(Some(s)) => {
+                Ok(Some(mut s)) => {
+                    for name in s.ports.values_mut().filter_map(|s| s.profile.as_mut()) {
+                        *name = profile::today(name).into();
+                    }
                     self.control.ports.setups = s.ports;
                     self.control.global = s.mappings;
                 }

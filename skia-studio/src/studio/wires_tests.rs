@@ -854,7 +854,10 @@ fn bounces_that_hardware_cannot_do_say_why() -> Result<()> {
     a.app.now.session.put_slot(1, 0, Some(c))?;
     a.app.now.track = 1;
     a.app.live.slot = 0;
-    let e = a.app.bounce_slot(To::Tracks).unwrap_err().to_string();
+    let before = (a.app.tab, a.app.arrange.focus);
+    a.app.action(Action::Tab(Tab::Tools(9)))?;
+    let e = a.app.bounce_go(To::Tracks).unwrap_err().to_string();
+    (a.app.tab, a.app.arrange.focus) = before;
     assert!(e.contains("not a slot"), "{e}");
     // The other track goes at once.
     a.app.show_track(0)?;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional one-way DeckCraft or Ableton Link clock bridge. Linux only."""
+"""Optional one-way clock bridge from DeckCraft or from the shared beat of a local network. Linux only."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 import json
