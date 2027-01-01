@@ -141,9 +141,12 @@ impl Graph {
         if old.costs.is_some() {
             self.crew_from(old);
         }
-        for (i, (new, was)) in self.sources.iter().zip(&old.sources).enumerate() {
+        for (i, (new, was)) in self.sources.iter_mut().zip(&old.sources).enumerate() {
             if !new.away && !was.away {
                 self.mixer.follow_track(i, &old.mixer);
+                if std::mem::take(&mut new.handed) {
+                    self.mixer.follow_sound(i, &mut old.mixer);
+                }
             }
         }
         Ok(true)
@@ -329,5 +332,6 @@ impl Source {
         }
         // What its automation follows is known here as well.
         self.told = None;
+        self.handed = true;
     }
 }

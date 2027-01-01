@@ -29,6 +29,7 @@ use crate::{
             Pulse,
         },
         performance::Command,
+        plugins,
         rest::Turning,
         Frame, Graph, Update, BLOCK,
     },
@@ -41,7 +42,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         Arc,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// Something played by hand, for a track by its number in the project.
@@ -148,6 +149,8 @@ pub(in crate::audio) struct Front {
     call: usize,
     /// Frames of the engine for one of the device.
     ratio: f64,
+    /// When this callback has to be done.
+    due_by: Instant,
     /// Entries in the queue that a step takes at most.
     room: usize,
     /// What is left of the count-in.
@@ -198,6 +201,7 @@ impl Front {
             calls: [0; CALLS],
             call: 0,
             ratio,
+            due_by: Instant::now(),
             room,
             counting,
             done: 0,
@@ -230,6 +234,8 @@ impl Front {
     /// `sat`, at this moment.
     pub fn call(&mut self, frames: usize, sat: u64, at: Instant) {
         let _own = Aside::enter();
+        let lasts = frames as f64 * self.ratio / self.tail.ears.own.f64();
+        self.due_by = Instant::now() + Duration::from_secs_f64(lasts);
         self.calls[self.call % CALLS] = frames;
         self.call += 1;
         // A device that asks for less at times still plays as late as ever.
@@ -253,6 +259,7 @@ impl Front {
             return false;
         }
         let _own = Aside::enter();
+        let _due = plugins::live::Due::by(self.due_by);
         let wanted = match self.tail.convert {
             Some(_) => (left as f64 * self.ratio).ceil() as usize + 1,
             None => left,

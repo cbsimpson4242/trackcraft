@@ -124,8 +124,6 @@ fn what_is_held_sounds_on_while_the_song_starts_and_stops() -> Result<()> {
         assert!(m.r.a.play.is_none());
         all.extend(m.run(40)?);
     }
-    let each: Vec<f32> = all.chunks_exact(480).map(loud).collect();
-    println!("RESULT {each:?}");
     assert!(least(&all, 480) > 0.02, "a gap: {}", least(&all, 480));
     m.off(60);
     m.quiet()
@@ -193,4 +191,129 @@ fn another_instrument_or_project_leaves_nothing_behind() -> Result<()> {
     m.r.a.midi.monitor = false;
     m.r.a.midi_hush();
     m.quiet()
+}
+
+/// Whatever has something to play is heard with that, and never with the plain
+/// tone of the cue, which a track that plays nothing still gets.
+#[test]
+fn patches_and_plugins_answer_with_their_own_sound() -> Result<()> {
+    let _setup = audio::plugins::tests::setup();
+    let mut patch = keys("Patch", Kind::Polysynth)?;
+    patch.lane.modular = audio::modular::Patch::preset(2);
+    let mut plugin = keys("Plug-in", Kind::Polysynth)?;
+    plugin.lane.plugin = Some(audio::plugins::studio_tests::studio("multi"));
+    for t in [patch, plugin] {
+        let name = t.lane.name.clone();
+        let mut m = Room::new(vec![t])?;
+        for playing in [false, true] {
+            if playing {
+                m.r.a.action(Action::Play)?;
+            }
+            m.on(60);
+            let first = m.hear(8);
+            assert!(loud(&first) > 1e-3, "{name} {playing}");
+            m.run(20)?;
+            assert!(m.r.a.hand_lives() && m.r.a.midi.idle_cue.is_none(), "{name}");
+            m.off(60);
+            m.quiet().context(name.clone())?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_key_that_moves_a_control_is_no_note() -> Result<()> {
+    let mut m = Room::new(vec![keys("Keys", Kind::Organ)?])?;
+    let pan = audio::automation::Param::Pan;
+    m.r.a.learn(audio::automation::Owner::Track(0), pan, 1)?;
+    m.run(1)?;
+    // While a control is learned, no key is a note.
+    m.on(40);
+    assert_eq!(loud(&m.run(10)?), 0., "it is heard while it is learned");
+    m.off(40);
+    m.run(4)?;
+    assert_eq!(m.r.a.now.session.mappings.len(), 1);
+    m.on(40);
+    assert_eq!(loud(&m.run(10)?), 0., "it moves the pan, and plays");
+    m.off(40);
+    m.on(60);
+    assert!(loud(&m.run(40)?) > 0.01);
+    m.off(60);
+    m.quiet()
+}
+
+#[test]
+fn letters_and_a_keyboard_that_is_pulled_out() -> Result<()> {
+    use super::piano::tests::{down, up};
+    let mut m = Room::new(vec![keys("Keys", Kind::Organ)?])?;
+    m.on(48);
+    m.run(20)?;
+    m.r.desk.unplug("keys");
+    wait("it stays", || {
+        m.r.tick().unwrap();
+        m.r.a.status.contains("disconnected")
+    });
+    m.r.desk.plug("keys", "Keys");
+    m.quiet()?;
+    m.r.a.piano_toggle()?;
+    down(&mut m.r.a, sdl2::keyboard::Scancode::A);
+    assert!(loud(&m.run(20)?) > 0.01, "a letter");
+    up(&mut m.r.a, sdl2::keyboard::Scancode::A);
+    m.quiet()
+}
+
+/// A knob that turns under held keys does not cut them off, and neither does
+/// another device.
+#[test]
+fn edits_are_heard_under_the_hands() -> Result<()> {
+    use audio::sound::{Kind as Sound, Module};
+    let mut t = keys("Keys", Kind::Organ)?;
+    t.lane.sound.enabled = true;
+    t.lane.sound.modules = vec![Module::new(Sound::Gain)];
+    let mut m = Room::new(vec![t])?;
+    m.on(60);
+    m.run(40)?;
+    let before = loud(&m.run(40)?);
+    // What is heard from the change on until it is as loud as that, which is as
+    // soon as the thread that prepares it gets to it.
+    let change = |m: &mut Room, f: &dyn Fn(&mut Session), want: f32| -> Result<Vec<f32>> {
+        let base = m.r.a.now.clone();
+        f(&mut m.r.a.now.session);
+        m.r.a.commit(base);
+        let (mut all, mut last) = (vec![], 0.);
+        for _ in 0..500 {
+            let now = m.run(20)?;
+            all.extend(&now);
+            last = loud(&now) / before;
+            if (last / want - 1.).abs() < 0.3 {
+                return Ok(all);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        anyhow::bail!("{last} instead of {want}, {}", m.r.a.status)
+    };
+    let down = change(&mut m, &|s| s.tracks[0].lane.sound.modules[0].params[0] = -12., 0.25)?;
+    assert!(least(&down, 480) > 0.005, "a gap");
+    let more = change(&mut m, &|s| {
+        let mut more = Module::new(Sound::Gain);
+        more.id = 1;
+        more.params[0] = 12.;
+        s.tracks[0].lane.sound.modules.push(more);
+    }, 1.)?;
+    assert!(least(&more, 480) > 0.005, "a gap");
+    m.off(60);
+    m.quiet()
+}
+
+/// Nobody plays: the song is one graph on the thread of the mix, as ever.
+#[test]
+fn a_song_that_nobody_plays_into_is_mixed_in_one() -> Result<()> {
+    let mut m = Room::new(vec![keys("Keys", Kind::Organ)?])?;
+    m.r.a.midi.monitor = false;
+    m.run(4)?;
+    assert!(m.r.a.sounding().is_none());
+    m.r.a.action(Action::Play)?;
+    let p = m.r.a.play.as_ref().context("it does not play")?;
+    assert!(!p.lives());
+    Ok(())
 }

@@ -549,4 +549,4 @@ pub fn shape(set: &settings::Settings, x: f32, y: f32, w: f32, h: f32) -> Keys {
 
 #[cfg(test)]
 #[path = "piano_tests.rs"]
-mod tests;
+pub(super) mod tests;

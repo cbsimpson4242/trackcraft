@@ -2214,8 +2214,8 @@ pub struct Rack {
     notes: NoteLog,
     /// What hosted plug-ins need on top, if there are any.
     hosted: Option<Box<hosted::Desk>>,
-    /// The patch as it stands, for one that is late and may have to go on in
-    /// place of another one.
+    /// The patch as it stands, for one that is late or played by hand, and may
+    /// have to go on in place of another one.
     made: Option<Box<Patch>>,
     failed: Option<Box<anyhow::Error>>,
     rate: Rate,
@@ -2233,6 +2233,7 @@ impl Rack {
         let patch = known.as_ref().unwrap_or(patch);
         let active = patch.enabled && !patch.is_empty();
         let latency = patch.latency_at(rate);
+        let by_hand = super::live::hands::Open::now();
         let ears = match active {
             true => ear::Ring::all(patch, latency),
             false => vec![],
@@ -2265,7 +2266,7 @@ impl Rack {
             .into(),
             failed: None,
             ticks: 0,
-            made: (active && latency > 0).then(|| Box::new(patch.clone())),
+            made: (active && (latency > 0 || by_hand)).then(|| Box::new(patch.clone())),
             hosted,
             key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
             ears,

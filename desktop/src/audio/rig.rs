@@ -1011,15 +1011,12 @@ impl Source {
                 new.move_on(anew.was, anew.now);
             }
         }
-        if anew.is_some() {
-            let inserts = self.inserts.iter_mut().zip(&mut old.inserts);
-            inserts.for_each(|(new, old)| new.follow(old));
-        }
         if self.mouth.is_some() && old.mouth.is_some() {
             std::mem::swap(&mut self.mouth, &mut old.mouth);
             self.mouth.iter_mut().for_each(|m| m.resume());
         }
-        if !self.rack.take_over(&mut old.rack) {
+        self.keep_hand(old, anew);
+        if !(self.handed && self.rack.go_on(&mut old.rack)) && !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
         }
         // A rack that goes on still speaks to the old followers.
@@ -1040,7 +1037,11 @@ impl Source {
             }
         }
         self.adopt_spouts(old);
-        self.keep_hand(old, anew);
+        // Nothing is run up for what goes on, so its inserts do as well.
+        if anew.is_some() || self.handed {
+            let inserts = self.inserts.iter_mut().zip(&mut old.inserts);
+            inserts.for_each(|(new, old)| new.follow(old));
+        }
         let Some(rig) = &mut self.rig else { return };
         for (ear, wait) in &mut rig.keys {
             let mut before = old.rig.iter_mut().flat_map(|r| &mut r.keys);

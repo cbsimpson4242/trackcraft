@@ -269,6 +269,9 @@ struct Source {
     cut: rig::Cut,
     /// Without any length: how it begins where it goes on at another moment.
     soft: sound::Wait,
+    /// What a hand plays here goes on from a graph before this one, and its
+    /// strip has yet to do so.
+    handed: bool,
 }
 
 impl Source {
@@ -433,6 +436,7 @@ impl Source {
             gauges: vec![],
             cut: rig::Cut::default(),
             soft: sound::Wait::default(),
+            handed: false,
         }))
     }
     /// Everything that follows the song does so with the sound that is there:

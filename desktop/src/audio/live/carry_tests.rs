@@ -44,6 +44,8 @@ pub(super) enum Act {
     Join(&'static [usize]),
     /// So late that the device plays on before they are.
     Joined,
+    /// The project is another one from here on.
+    Edit(fn(&mut Session)),
 }
 pub(super) struct Player {
     s: Session,
@@ -105,6 +107,10 @@ impl Player {
                 let s = still.as_ref().unwrap_or(&self.s);
                 let done = self.p.replace_live(s, false, tracks)?;
                 anyhow::ensure!(done, "nothing joins");
+            }
+            Act::Edit(edit) => {
+                edit(&mut self.s);
+                self.act(Act::Join(&[0]))?;
             }
             Act::Joined => wait("nobody joins", || self.out.front().unwrap().joined(2)),
             Act::Start(at) => self.go(at, false)?,
@@ -264,6 +270,75 @@ fn a_note_that_ends_where_it_begins_does_not_hang() -> Result<()> {
         let p = Player::new(&s, 256)?.play(500, &acts)?;
         let end = p.heard[490 * 256..].iter().fold(0f32, |m, f| m.max(f[0].abs()));
         assert!(end < 1e-4, "{name} hangs at {end}");
+    }
+    Ok(())
+}
+
+/// Whatever is changed under a held key, it goes on, and comes up.
+#[test]
+fn edits_leave_held_keys_alone() -> Result<()> {
+    use crate::{
+        audio::sound::{Kind, Module},
+        session::notefx::{Chain, Device},
+    };
+    fn phrases(s: &mut Session) {
+        s.use_phrases_everywhere().unwrap();
+    }
+    fn gain(s: &mut Session) {
+        s.tracks[0].lane.sound.modules[0].params[0] = -12.;
+    }
+    fn device(s: &mut Session) {
+        s.tracks[0].lane.sound.insert(None, Module::new(Kind::Gain)).unwrap();
+    }
+    fn octaves(s: &mut Session) {
+        phrases(s);
+        let chord = Device::new(crate::session::notefx::Kind::Chord);
+        s.tracks[0].lane.sequence.as_mut().unwrap().fx = Chain(vec![chord]);
+    }
+    fn patch(s: &mut Session) {
+        let seq = s.tracks[0].lane.sequence.as_mut().unwrap();
+        let other = crate::audio::instruments::Kind::Wavetable;
+        seq.patch = Some(crate::audio::instruments::Patch::new(other).into());
+    }
+    fn all(s: &mut Session) {
+        phrases(s);
+        gain(s);
+        device(s);
+    }
+    fn fader(s: &mut Session) {
+        s.tracks[0].lane.volume = 0.5;
+    }
+    for name in NAMES {
+        let mut s = song(name, vec![])?;
+        s.tracks[0].lane.sound.enabled = true;
+        device(&mut s);
+        for (edit, what) in [
+            (phrases as fn(&mut Session), "phrases"),
+            (gain, "gain"),
+            (device, "device"),
+            (all, "all"),
+            (fader, "fader"),
+            (octaves, "note effect"),
+            (patch, "instrument"),
+        ] {
+            for start in [None, Some((4, Act::Start(0)))] {
+                let acts = [(20, Act::On(60)), (40, Act::Edit(edit)), (150, Act::Off(60))];
+                let acts: Vec<_> = start.into_iter().chain(acts).collect();
+                let p = Player::new(&s, 256)?.play(700, &acts)?;
+                let loud = |lo: usize, hi: usize| {
+                    let all = p.heard[lo * 256..hi * 256].iter();
+                    all.fold(0f32, |m, f| m.max(f[0].abs()))
+                };
+                let at = format!("{name} {what} {}", start.is_some());
+                let (before, after) = (loud(34, 40), loud(140, 150));
+                let calls = p.heard[30 * 256..150 * 256].chunks(512);
+                let least = calls.map(|c| c.iter().fold(0f32, |m, f| m.max(f[0].abs())));
+                let least = least.fold(f32::MAX, f32::min);
+                assert!(before > 0.01, "{at}: {before}");
+                assert!(after > before * 0.2 && least > before * 0.1, "{at}: {before} {least} {after}");
+                assert!(loud(690, 700) < 1e-4, "{at}: it hangs");
+            }
+        }
     }
     Ok(())
 }

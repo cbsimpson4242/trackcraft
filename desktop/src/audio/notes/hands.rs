@@ -35,6 +35,22 @@ impl Live {
         self.left.swap_remove(i);
         true
     }
+    /// What a hand has struck so far plays on by itself, and what it strikes
+    /// from now on is another pass. That one may have other note effects and
+    /// another instrument. False if nothing can be kept.
+    pub(super) fn keep_hold(&mut self, can: bool) -> bool {
+        if !can || self.wheels.is_none() {
+            return false;
+        }
+        for r in &mut self.running {
+            if matches!(r.source, Some(Source::Open)) {
+                r.source = Some(Source::Left);
+            }
+        }
+        self.left.clear();
+        self.left.extend(&self.downs);
+        true
+    }
     /// What was held before gets nothing more from this frame on.
     pub(super) fn leave(&mut self, at: u64) {
         let late = self.late();
@@ -54,13 +70,7 @@ impl Live {
     pub(super) fn move_on(&mut self, was: u64, now: u64) {
         self.transition(was, Next::New);
         self.epoch = self.epoch + was - now;
-        for r in &mut self.running {
-            if matches!(r.source, Some(Source::Open)) {
-                r.source = Some(Source::Left);
-            }
-        }
-        self.left.clear();
-        self.left.extend(&self.downs);
+        self.keep_hold(true);
         if self.left.is_empty() {
             self.leave(now + self.epoch);
         }

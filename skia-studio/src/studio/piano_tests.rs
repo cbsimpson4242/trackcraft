@@ -5,10 +5,10 @@ use crate::studio::shell_tests::*;
 
 type Keys = Vec<(u8, u8)>;
 
-fn down(a: &mut Studio, code: S) -> bool {
+pub(in crate::studio) fn down(a: &mut Studio, code: S) -> bool {
     a.piano_key(Some(code), true, false, false)
 }
-fn up(a: &mut Studio, code: S) {
+pub(in crate::studio) fn up(a: &mut Studio, code: S) {
     a.piano_key(Some(code), false, false, false);
 }
 /// What was played, as key and velocity. Zero lets go.

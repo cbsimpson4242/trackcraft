@@ -1283,9 +1283,13 @@ impl Live {
         next.looked |= self.looked;
         next.downs = std::mem::take(&mut self.downs);
         next.carried = self.carried;
+        let kept = next.keep_hold(self.wheels.is_some() && self.hosted == next.hosted);
         let mut loose = [false; 128];
         for r in &mut next.running {
             r.old = true;
+            if kept && matches!(r.source, Some(Source::Left)) {
+                continue;
+            }
             // Rounds before this one ring on as they were.
             if r.source.take().is_none() || r.end <= at + 1 {
                 continue;
@@ -1304,6 +1308,9 @@ impl Live {
         next.loose = Some(loose);
         next.turned = Some((at, true));
         *self = next;
+        if kept && self.left.is_empty() {
+            self.leave(at);
+        }
     }
     /// Keys an instrument holds now.
     fn down(&self) -> Vec<u8> {

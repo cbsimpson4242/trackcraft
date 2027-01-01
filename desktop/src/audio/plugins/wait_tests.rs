@@ -11,7 +11,7 @@ use super::{
     live::{self, Instance, Status},
     live_tests::{failed, hear, left, plugin, LONG},
     rank,
-    studio_tests::{put, set, song, studio, track},
+    studio_tests::{notes, put, set, song, studio, track},
     tests::setup,
     *,
 };
@@ -19,10 +19,12 @@ use crate::{
     audio::{
         pace::worked,
         pool::{self, Away, Pool, Tasks, FORCED},
+        takes::Roll,
+        track_number,
         tests::render,
         Playback, RATE,
     },
-    session::Session,
+    session::{LiveMidi, Session},
 };
 use std::sync::{atomic::Ordering::Relaxed, Barrier};
 
@@ -91,6 +93,8 @@ fn wait_entry() {
     let done = match &*read("WHAT") {
         "answers" => answers(&s, cores),
         "silence" => silence(&s, cores),
+        "hands" => hands(&s, cores),
+        "deaf" => deaf(&s, cores),
         what => panic!("{what}"),
     };
     done.unwrap();
@@ -303,6 +307,137 @@ fn a_plugin_that_never_answers_holds_up_nobody_else() -> Result<()> {
 
 /// The thread that hands out the work leaves its core while another one waits
 /// for a plug-in, wakes up for what turns up meanwhile, and is there at the end.
+/// Somebody plays the first track, which is a plug-in, while the mix is busy
+/// with the plug-ins of all others. Gives how often that one was late, for how
+/// many milliseconds it was waited for at most, and what was heard.
+fn played(s: &Session, threads: usize) -> Result<(u64, f64, Vec<f32>)> {
+    FORCED.set(threads);
+    let roll = Roll {
+        live: vec![0],
+        ..Roll::default()
+    };
+    let (play, mut out) = Playback::simulated_roll(s, 0, false, RATE, None, roll)?;
+    let all = all(s);
+    all.iter().for_each(|i| i.hurry(100));
+    let own = live::find(s.tracks[0].lane.plugin.as_ref().unwrap().uid()).unwrap();
+    // The callback of a device is as urgent as the mix where that is allowed.
+    rank::resume(AUDIO);
+    let block = Duration::from_secs_f64(256. / RATE as f64);
+    let began = Instant::now();
+    let (mut heard, mut before) = (vec![], 0);
+    for k in 0..200 {
+        let at = began + block * k;
+        let on = k % 20 < 10;
+        if k % 10 == 0 {
+            let (channel, key) = (0, 60);
+            let m = match on {
+                true => LiveMidi::On { channel, key, velocity: 100 },
+                false => LiveMidi::Off { channel, key },
+            };
+            assert!(play.strike(track_number(s, 0), m, at));
+        }
+        heard.extend(out.play(256, at));
+        if k == 10 {
+            own.held.0.store(0, Relaxed);
+            before = own.misses.load(Relaxed);
+        }
+    }
+    rank::relax();
+    for i in &all[1..] {
+        assert_eq!(i.misses.load(Relaxed), 0, "{threads} threads");
+    }
+    let held = own.held.0.load(Relaxed) as f64 / 1000.;
+    Ok((own.misses.load(Relaxed) - before, held, heard))
+}
+fn hands(s: &Session, cores: usize) -> Result<()> {
+    let (.., want) = played(s, 1)?;
+    assert!(want.iter().any(|x| x.abs() > 0.01));
+    for threads in [1, 2, 4] {
+        let (missed, held, got) = played(s, threads)?;
+        eprintln!("MEASURE {cores} cores, {threads} threads, under keys: at most {held} ms");
+        // An ordinary thread may have to wait for the rest of a loaded machine.
+        if pool::granted() == Some(true) {
+            assert_eq!(missed, 0, "{threads} threads, at most {held} ms");
+            let same = |(a, b): (&f32, &f32)| a.to_bits() == b.to_bits();
+            assert_eq!(got.iter().zip(&want).position(|x| !same(x)), None, "{threads}");
+        }
+    }
+    Ok(())
+}
+/// What is played never answers. It is silent then, and the callback waits no
+/// longer than it may.
+fn deaf(s: &Session, cores: usize) -> Result<()> {
+    FORCED.set(2);
+    let roll = Roll {
+        live: vec![0, 1],
+        ..Roll::default()
+    };
+    let (play, mut out) = Playback::simulated_roll(s, 0, false, RATE, None, roll)?;
+    let all = all(s);
+    let (bad, rest) = all.split_first().unwrap();
+    rest.iter().for_each(|i| i.hurry(1000));
+    bad.hurry(100);
+    hear(&mut out, 10);
+    assert_eq!(bad.misses.load(Relaxed), 0);
+    // So long in the mix, and no longer than a block in the callback.
+    bad.hurry(20);
+    bad.held.0.store(0, Relaxed);
+    bad.set(1000, 2.);
+    rank::resume(AUDIO);
+    let block = Duration::from_secs_f64(256. / RATE as f64);
+    let began = Instant::now();
+    let mut blocks = 0;
+    while !matches!(bad.status(), Status::Failed(_)) {
+        out.play(256, Instant::now());
+        blocks += 1;
+        assert!(began.elapsed() < LONG);
+        thread::sleep(Duration::from_millis(5));
+    }
+    let held = Duration::from_micros(bad.held.0.load(Relaxed));
+    eprintln!("MEASURE {cores} cores, no answer under keys: held up for at most {held:?}, {blocks} blocks");
+    let room = if pool::granted() == Some(true) { 10 } else { 500 };
+    assert!(held < block + Duration::from_millis(room), "{held:?}");
+    // The other one is heard all the same.
+    let (channel, key, velocity) = (0, 60, 100);
+    let on = LiveMidi::On { channel, key, velocity };
+    assert!(play.strike(track_number(s, 1), on, Instant::now()));
+    let sound = hear(&mut out, 20);
+    rank::relax();
+    assert!(sound.iter().any(|x| x.abs() > 0.01));
+    for i in rest {
+        assert_eq!((i.status(), i.misses.load(Relaxed)), (Status::Running, 0));
+    }
+    live::retire(bad.uid());
+    Ok(())
+}
+#[test]
+fn a_plugin_that_never_answers_does_not_hold_up_who_plays() -> Result<()> {
+    allowed("a_plugin_that_never_answers_does_not_hold_up_who_plays");
+    let dir = setup();
+    let mut s = song(3, 2_000_000)?;
+    for t in &mut s.tracks[..2] {
+        *t = notes(&[])?;
+    }
+    put(&mut s, track(0), &studio("break"))?;
+    put(&mut s, track(2), &studio("wide"))?;
+    play_on(1, "deaf", &mut s, dir.path())?;
+    play_on(2, "deaf", &mut s, dir.path())
+}
+#[test]
+fn a_plugin_under_the_hands_answers_while_the_mix_is_busy() -> Result<()> {
+    allowed("a_plugin_under_the_hands_answers_while_the_mix_is_busy");
+    let dir = setup();
+    let mut s = song(7, 200_000)?;
+    for i in 1..7 {
+        put(&mut s, track(i), &studio("wide"))?;
+    }
+    s.tracks[0] = notes(&[])?;
+    s.tracks[0].lane.plugin = Some(studio("multi"));
+    s.settle_plugins();
+    play_on(1, "hands", &mut s, dir.path())?;
+    play_on(2, "hands", &mut s, dir.path())?;
+    play_on(4, "hands", &mut s, dir.path())
+}
 #[test]
 fn the_mix_keeps_no_core_busy_while_it_waits_for_a_plugin() {
     let mut pool = Pool::live(2).unwrap();
