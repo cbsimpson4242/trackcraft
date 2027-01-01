@@ -2091,7 +2091,7 @@ fn canvas(r: &mut Rows) {
 
     r.section("Patch: files and view", here, 0);
     r.add("patch.load", &["P"], "Load patch", "Choose a factory patch or one of your own", P(Nodes::Load));
-    r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in Music/TrackCraft/Skia/Patches", P(Nodes::Save));
+    r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in your library under a name", P(Nodes::Save));
     r.add("patch.home", &["Y"], "Note patch or track patch", "Show the patch among the track's note effects, which makes and changes notes, or the track's own", P(Nodes::Home)).loose(SHIFT);
     r.add("patch.full", &["O"], "Whole window", "Use the whole window for the canvas, or give the arrangement back", P(Nodes::Full)).loose(SHIFT);
     r.add("patch.list", &["V"], "Patch as rows of controls", "Edit the patch with rows of controls instead of the canvas", P(Nodes::List)).loose(SHIFT);
@@ -3271,8 +3271,13 @@ impl Studio {
             first.filter(|t| t.label == "Page").map(|t| t.value.clone())
         };
         let from = page(self);
+        // Or what stands for it where there is nothing yet.
+        let id = controls::find(sheet, group, label).map(|c| c.id());
+        let stands = |c: &controls::Control| c.sheet == sheet && id.as_deref() == c.alias();
+        let other = id.as_ref().and_then(|_| controls::all().find(stands));
         let k = loop {
-            if let Some(k) = self.control(sheet, group, label) {
+            let other = || other.and_then(|c| self.control(sheet, c.group, c.label));
+            if let Some(k) = self.control(sheet, group, label).or_else(other) {
                 break k;
             }
             ensure!(page(self).is_some(), "{label} is not on this page now");
