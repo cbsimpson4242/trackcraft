@@ -50,9 +50,13 @@ fn tape(frames: usize, start: u64) -> Result<Track> {
     t.lane.volume = 1.;
     Ok(t)
 }
+/// The second track is there to make the song long, and has nothing to say.
 fn alone() -> Result<Session> {
+    let quiet = session::create("Nothing".into(), |w| {
+        (0..400_000).try_for_each(|_| Ok(w.write_sample(0f32)?))
+    })?;
     Ok(Session {
-        tracks: vec![empty()?],
+        tracks: vec![empty()?, quiet],
         master: 1.,
         ..Session::default()
     })
@@ -89,8 +93,8 @@ fn an_input_is_heard_within_a_block() -> Result<()> {
 #[test]
 fn an_input_goes_the_way_of_a_clip() -> Result<()> {
     let way = way()?;
-    for (late, playing) in [(false, false), (false, true), (true, false), (true, true)] {
-        let mut s = studio(late)?;
+    for (behind, playing) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut s = studio(behind)?;
         if !playing {
             // The others have nothing to say while the song stands.
             for i in [1, 2] {
@@ -108,7 +112,10 @@ fn an_input_goes_the_way_of_a_clip() -> Result<()> {
         };
         let calls = SINGS + 100;
         let begun = if playing { STARTS } else { 0 };
-        let delay = s.routing.buses[3].effects.latency_at(s.chosen);
+        // It comes as late as its own devices and those behind it are.
+        let late = |p: &crate::audio::sound::Patch| p.latency_at(s.chosen);
+        let [folder, .., mix] = &s.routing.buses[..] else { unreachable!() };
+        let delay = late(&s.tracks[0].lane.sound) + late(&folder.effects) + late(&mix.effects);
         let start = (SINGS - begun) * N + way + delay;
         let (live, clip) = (dress(empty()?), dress(tape(120 * N, start as u64)?));
         s.tracks[0] = live;
@@ -117,7 +124,7 @@ fn an_input_goes_the_way_of_a_clip() -> Result<()> {
         let b = written(&s, (calls - begun) * N / BLOCK)?;
         // What comes before the first frame of a song that is late by then is
         // not there when something has sounded on.
-        same(&format!("late {late}, playing {playing}"), &a[begun * N..], &b);
+        same(&format!("late {behind}, playing {playing}"), &a[begun * N..], &b);
     }
     Ok(())
 }
@@ -140,7 +147,7 @@ fn an_input_comes_in_beside_what_plays_the_notes() -> Result<()> {
     put(&mut s, vec![note])?;
     s.tracks[0].adopt()?;
     let a = heard(&s, true, SINGS + 100)?;
-    let start = (SINGS - STARTS) * N + way;
+    let start = (SINGS - STARTS) * N + way + s.tracks[0].lane.sound.latency_at(s.chosen);
     let pace = s.pace();
     s.tracks[0].join_kinds(tape(120 * N, start as u64)?, pace)?;
     let b = written(&s, (SINGS + 100 - STARTS) * N / BLOCK)?;
