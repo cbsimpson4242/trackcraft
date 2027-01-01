@@ -12,14 +12,15 @@ use std::{borrow::Cow, cell::RefCell};
 
 thread_local! {
     /// The plug-ins that curves move, for the mix that is being prepared on this
-    /// thread. Each has what its curves come to where that mix begins.
-    static MOVED: RefCell<Vec<Plugin>> = const { RefCell::new(vec![]) };
+    /// thread: each as the project has it, and then with what its curves come to
+    /// where that mix begins.
+    static MOVED: RefCell<Vec<[Plugin; 2]>> = const { RefCell::new(vec![]) };
 }
 
 /// For as long as this is kept, plug-ins open as their curves have them here.
 /// The project stays as it is: the mix goes by its curves and its knobs, and
 /// relative curves would count twice over a knob that they moved already.
-pub struct Begun(Vec<Plugin>);
+pub struct Begun(Vec<[Plugin; 2]>);
 impl Begun {
     pub fn at(s: &Session, start: u64) -> Self {
         Self(MOVED.replace(moved(s, start)))
@@ -33,12 +34,14 @@ impl Drop for Begun {
 /// The plug-in with the settings that it opens with in this mix.
 pub(super) fn opened(plugin: &Plugin) -> Cow<'_, Plugin> {
     MOVED.with_borrow(|all| {
-        let new = all.iter().find(|p| p.uid() == plugin.uid());
-        new.map_or(Cow::Borrowed(plugin), |p| Cow::Owned(p.clone()))
+        // The number alone does not do: a copy may have that of another one.
+        let same = |was: &Plugin| was.uid() == plugin.uid() && was == plugin;
+        let new = all.iter().find(|[was, _]| same(was));
+        new.map_or(Cow::Borrowed(plugin), |[_, now]| Cow::Owned(now.clone()))
     })
 }
 
-fn moved(s: &Session, start: u64) -> Vec<Plugin> {
+fn moved(s: &Session, start: u64) -> Vec<[Plugin; 2]> {
     if live::on_stage() {
         return vec![];
     }
@@ -70,5 +73,6 @@ fn moved(s: &Session, start: u64) -> Vec<Plugin> {
     }
     let all = s.seats().into_iter().zip(new.seats());
     let all = all.filter(|((_, _, was), (_, _, now))| was.params != now.params);
-    all.map(|(_, (_, _, now))| now.clone()).collect()
+    all.map(|((_, _, was), (_, _, now))| [was.clone(), now.clone()])
+        .collect()
 }
