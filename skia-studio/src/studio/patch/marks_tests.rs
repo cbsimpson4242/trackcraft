@@ -398,16 +398,19 @@ fn families_narrow_the_list_of_modules() {
     // A name is searched within the family.
     d.type_in("scope");
     assert_eq!(d.c.popup.as_ref().unwrap().rows.len(), 2);
-    // By pointer: the seventh line of the column.
-    let a = d.c.popup.as_ref().unwrap().area;
+    // By pointer: the seventh line of the column, from its top.
+    let at = d.c.popup.as_ref().unwrap().area.x + 30.;
+    d.c.popup_wheel(at, 9.);
+    let p = d.c.popup.as_ref().unwrap();
+    let (a, head) = (p.area, p.head());
     assert!(!d
         .c
-        .popup_press(a.x + 30., a.y + Popup::HEAD + Popup::LINE * 0.5));
+        .popup_press(a.x + 30., a.y + head + Popup::LINE * 0.5));
     assert_eq!(d.c.popup.as_ref().unwrap().family, None);
     d.c.popup.as_mut().unwrap().text.clear();
     assert!(!d
         .c
-        .popup_press(a.x + 30., a.y + Popup::HEAD + Popup::LINE * 7.5));
+        .popup_press(a.x + 30., a.y + head + Popup::LINE * 7.5));
     assert_eq!(sides(&d), ["Filters"]);
 }
 
