@@ -404,7 +404,7 @@ fn held(d: &mut Draw<'_>, v: &View<'_>, n: usize, (x, y, w): (f32, f32, f32), l:
     } else {
         mix(WELL, FAINT, hot * 0.4)
     };
-    d.bezel(x, y, w, 16., 2., if l.clip { RED } else { EDGE }, face);
+    d.bezel(x, y, w, 16., 2., if l.clip { RED } else { KEY_EDGE }, face);
     let text = match l.hold {
         x if x < 0.002 => "-inf".to_string(),
         x => format!("{:.1}", 20. * x.log10() + 0.),
@@ -680,7 +680,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         let (kx, hot) = (ix + iw - 18., heat(v, a));
         let (label, ink, rim) = match s.side {
             Some(side) => (side.name(), HOT, HOT),
-            None => ("–", mix(DIM, TEXT, hot * 2.), mix(RULE, FAINT, hot)),
+            None => ("–", mix(DIM, TEXT, hot * 2.), mix(EDGE, FAINT, hot)),
         };
         if !s.lane.inner() {
             d.bezel(kx, at, 18., line_h() - 2., 2., rim, WELL);

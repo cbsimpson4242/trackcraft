@@ -22,7 +22,7 @@ use skia_safe::{AlphaType, Bitmap, ColorType, ImageInfo, Rect};
 use std::collections::BTreeMap;
 
 const BACK: f32 = 3.;
-/// Less than this is no edge, but the ground under a text.
+/// Less than this is no edge.
 const NONE: f32 = 1.2;
 fn edge(t: Theme, contrast: i8) -> f32 {
     match t {
@@ -58,16 +58,39 @@ impl Look<'_> {
             u32::from_le_bytes(self.0[i..i + 4].try_into().unwrap()) & 0xFF_FFFF
         })
     }
+    /// Whether it has a frame or a field: something changes at its left and
+    /// at its right, halfway down.
+    fn framed(&self, h: &crate::bridge::Hit) -> bool {
+        let y = (h.y + h.h / 2.) as i32;
+        let (l, r) = (h.x.floor() as i32 - 1, (h.x + h.w).ceil() as i32 + 1);
+        let row: Vec<u32> = (l..r).filter_map(|x| self.at(x, y)).collect();
+        let (a, b) = row.split_at(row.len() / 2);
+        let changes = |s: &[u32]| s.windows(2).any(|w| theme::ratio(w[0], w[1]) > NONE);
+        changes(a) && changes(b)
+    }
     /// The best contrast of anything in this area with what lies beside it.
     fn mark(&self, h: &crate::bridge::Hit) -> Option<f32> {
         let (x, y) = (h.x.floor() as i32, h.y.floor() as i32);
         let (r, b) = ((h.x + h.w).ceil() as i32, (h.y + h.h).ceil() as i32);
         let (mx, my) = ((x + r) / 2, (y + b) / 2);
-        let around = [(mx, y - 2), (mx, b + 1), (x - 2, my), (r + 1, my)];
+        let around = [
+            (mx, y - 2),
+            (mx, b + 1),
+            (x - 2, my),
+            (r + 1, my),
+            (x - 2, y - 2),
+            (r + 1, y - 2),
+            (x - 2, b + 1),
+            (r + 1, b + 1),
+        ];
         let mut grounds: Vec<u32> = around.iter().filter_map(|p| self.at(p.0, p.1)).collect();
         grounds.sort_unstable();
-        // What most sides have, or else the first.
-        let most = |c: &u32| grounds.iter().filter(|d| *d == c).count();
+        // What most sides have, or else what is most like the page.
+        let base = theme::lookup(theme::BASE);
+        let most = |c: &u32| {
+            let like = (theme::ratio(*c, base) * -100.) as i32;
+            (grounds.iter().filter(|d| *d == c).count(), like)
+        };
         let ground = *grounds.iter().max_by_key(|c| most(c))?;
         let mut known: BTreeMap<u32, f32> = BTreeMap::new();
         for y in y..b {
@@ -96,15 +119,24 @@ impl Found {
     fn look(&mut self, a: &mut Studio, (theme, contrast): (Theme, i8), what: &str) {
         a.dress(theme, contrast);
         let _ = a.tick();
+        // What lights up below the pointer is no edge that anybody finds.
+        a.hover = None;
+        let dir = std::env::var("SEEN_DIR").ok();
         for (w, id) in a.window_ids().into_iter().enumerate() {
-            shot(a, id);
+            let whole = shot(a, id);
             audit::begin();
             shot(a, id);
+            let spots = texts(&marked(a, id, 1.));
             for (text, color, r) in audit::end() {
                 self.texts += 1;
                 let need = if color == FAINT { BACK } else { least(theme) };
                 if r < need {
                     let plain: String = text.chars().filter(|c| !c.is_ascii_digit()).collect();
+                    let t = spots.iter().find(|t| t.text == text).map(|t| t.at);
+                    if let (Some(d), Some(t)) = (&dir, t) {
+                        let data = whole.as_image().encode(None, skia_safe::EncodedImageFormat::PNG, None).unwrap();
+                        std::fs::write(format!("{d}/T{text}-{}-{}-{}-{}.png", t.left, t.top, t.width(), t.height()).replace(' ', ""), data.as_bytes()).unwrap();
+                    }
                     self.keep(format!("text {plain:?} {color:x}"), r, what);
                 }
             }
@@ -113,7 +145,7 @@ impl Found {
             audit::leave_out(false);
             let pixels = bare.pixmap().bytes().unwrap().to_vec();
             let look = Look(&pixels, bare.row_bytes(), (bare.width(), bare.height()));
-            let texts: Vec<_> = texts(&marked(a, id, 1.)).into_iter().map(|t| t.at).collect();
+            let texts: Vec<_> = spots.iter().map(|t| t.at).collect();
             for (name, role, h) in Judge::new(a).controls(w) {
                 self.marks += 1;
                 let Some(r) = look.mark(&h) else { continue };
@@ -122,11 +154,17 @@ impl Found {
                     x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h
                 };
                 // A name is enough for what has no edge.
-                if r < NONE && texts.iter().any(on) {
+                if !look.framed(&h) && texts.iter().any(on) {
                     continue;
                 }
                 if r < edge(theme, contrast) {
                     let at = format!("{role}, at {:.0} {:.0}, {what}", h.x, h.y);
+                    if let (Some(d), false) = (&dir, self.poor.contains_key(&format!("control {name}"))) {
+                        let i = bare.as_image();
+                        let data = i.encode(None, skia_safe::EncodedImageFormat::PNG, None).unwrap();
+                        let f: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+                        std::fs::write(format!("{d}/{f}-{}-{}-{}-{}.png", h.x, h.y, h.w, h.h), data.as_bytes()).unwrap();
+                    }
                     self.keep(format!("control {name}"), r, &at);
                 }
             }

@@ -63,9 +63,13 @@ fn by_keys() -> Result<Session> {
     go(&mut s, "Insert 'satur Enter", Role::TreeItem, "Saturator");
     s.key("Shift+U");
     s.find("list item", "LFO 1");
-    for k in ["U", "Tab", "Up", "Up", "Esc"] {
+    for k in ["U", "Tab", "Up", "Up"] {
         s.key(k);
     }
+    let knob = s.focused();
+    assert_eq!((&*knob.role, &*knob.name), ("slider", "Sound 1 Saturator, Drive"));
+    assert!(knob.about.contains("LFO 1"), "{}", knob.about);
+    s.key("Esc");
     // Two modules, and a cable from one to the other.
     go(&mut s, "F12", Role::Panel, "Patch canvas, no modules yet");
     go(&mut s, "A 'noise Enter", Role::ListItem, "Noise");
@@ -91,26 +95,58 @@ fn by_keys() -> Result<Session> {
         r.until(60_000)?;
         r.finish()
     })?;
-    s.a.piano_toggle()?;
+    go(&mut s, "Ctrl+K 'letters_play Enter", Role::ListItem, "Instrument 1, armed");
+    assert!(!s.a.playing.on);
     s.find("list item", "Instrument 1, armed, 1 clip");
-    // Two points of the curve of the gain.
-    s.key("F11");
-    s.a.locate(0)?;
-    go(&mut s, "N", Role::Panel, "point 1 of 1, bar 1, 0 decibels");
-    s.a.locate(48_000)?;
-    go(&mut s, "N", Role::Panel, "point 2 of 2, bar 1 beat 3");
+    // Two points of the curve of the gain. The first goes two beats on, and
+    // then the other one is put where the song begins.
+    s.key("Home");
+    go(&mut s, "F11 N", Role::Panel, "point 1 of 1, bar 1, 0 decibels");
     for _ in 0..10 {
         s.key("Down");
     }
-    println!("{:?}", s.focused());
+    for _ in 0..8 {
+        s.key("Ctrl+Right");
+    }
+    go(&mut s, "N", Role::Panel, "point 1 of 2, bar 1, -1.9 decibels");
+    for _ in 0..10 {
+        s.key("Up");
+    }
+    go(&mut s, "Right", Role::Panel, "point 2 of 2, bar 1 beat 3, -1.9 decibels");
+    go(&mut s, "Left", Role::Panel, "point 1 of 2, bar 1, 0 decibels");
     // Saved and exported.
     go(&mut s, "Ctrl+S", Role::Entry, "Save project as");
-    go(&mut s, "'keys Enter", Role::Panel, "Automation curve");
-    println!("{}", s.a.status);
-    let path = r._dir.path().join("Skia/keys.tcs");
+    go(&mut s, "'song Enter", Role::Panel, "Automation curve");
+    while s.a.busy() {
+        s.a.tick()?;
+    }
+    s.settle();
+    s.heard();
     s.key("Ctrl+E");
-    s.until("the export", |s| s.a.status.starts_with("Exported"));
-    Session::open(&path)
+    while s.a.mastering_busy() {
+        s.a.mastering_tick()?;
+        s.settle();
+    }
+    // What goes by itself is said a little later.
+    s.until("word of the export", |s| s.r.announced("Exported"));
+    kept(&r)
+}
+/// What was saved. Letters do not say how fast a key comes up and the pointer
+/// does, by where it is on the key, so that alone is set aside.
+fn kept(r: &Rig) -> Result<Session> {
+    let mut s = Session::open(&r._dir.path().join("Skia/song.tcs"))?;
+    let mut notes = 0;
+    for t in &mut s.tracks {
+        let all = t.lane.sequence.iter_mut().flat_map(|q| &mut q.notes);
+        let takes = t.lane.clips.iter_mut().filter_map(|c| c.takes.as_mut());
+        let takes = takes.flat_map(|t| &mut t.takes).flat_map(|t| &mut t.notes);
+        for n in all.chain(takes) {
+            n.expression.lift = None;
+            notes += 1;
+        }
+    }
+    ensure!(notes == 2, "{notes} notes, in the clip and in its take");
+    Ok(s)
 }
 
 /// Press and let go on the last text that says this.
@@ -124,6 +160,15 @@ fn on_text(a: &mut Studio, text: &str) -> Result<()> {
     });
     let at = found.with_context(|| format!("“{text}” is not on show: {}", a.status))?;
     a.press(at.center_x(), at.center_y())?;
+    a.release()
+}
+/// Press and let go on a part of a page.
+fn on_part(a: &mut Studio, part: &str) -> Result<()> {
+    see(a);
+    let found = a.hits.iter().find(|h| format!("{:?}", h.action) == part);
+    let hit = *found.with_context(|| format!("{part} is not on show: {}", a.status))?;
+    let (x, y) = middle(hit);
+    a.press(x, y)?;
     a.release()
 }
 /// The same song by somebody who points at what there is to see. Letters are
@@ -142,29 +187,24 @@ fn by_pointer(other: &Session) -> Result<Session> {
     }
     // A device, and what moves its first setting.
     click(a, Tab(Tab::Devices))?;
-    on_text(a, "Add")?;
+    on_part(a, "Nest(Do(Add))")?;
     a.type_text("satur")?;
     on_text(a, "Saturator")?;
     click(a, Action::Sway(modulation::Part::Add))?;
-    println!("{}", a.status);
     click(a, Action::Sway(modulation::Part::Handle(1)))?;
-    println!("{}", a.status);
     click(a, Tab(Tab::Tools(6)))?;
     see(a);
-    println!("{} {:?}", a.status, a.panel.tools.iter().map(|t| &t.label).collect::<Vec<_>>());
     let i = a.panel.tools.iter().position(|t| t.label == "Drive").context("no drive")?;
     let h = find(a, Tool(i));
     drag(a, middle(h), (middle(h).0, middle(h).1 - 15.5))?;
-    println!("{}", a.status);
     click(a, Action::Sway(modulation::Part::Handle(1)))?;
     // Two modules, and a cable from one to the other.
     click(a, Tab(Tab::Tools(11)))?;
     for name in ["Noise", "Filter"] {
-        on_text(a, "Add")?;
+        on_part(a, "Patch(Do(Add))")?;
         a.type_text(&name.to_lowercase())?;
         on_text(a, name)?;
-        println!("{}", a.status);
-    }
+        }
     see(a);
     let p = &a.now.session.tracks[0].lane.modular;
     let port = |n: usize, out: bool| {
@@ -176,7 +216,6 @@ fn by_pointer(other: &Session) -> Result<Session> {
     };
     let (from, to) = (port(0, true), port(1, false));
     drag(a, from, to)?;
-    println!("{}", a.status);
     // A note on the drawn keys.
     a.piano_panel()?;
     see(a);
@@ -207,25 +246,40 @@ fn by_pointer(other: &Session) -> Result<Session> {
         let x = h.x + h.w * ((p.at - start) as f64 / span as f64) as f32;
         a.press(x + 0.5, h.y + h.h * (1. - p.value))?;
         a.release()?;
-        println!("{}", a.status);
-    }
+        }
     click(a, Save)?;
-    a.type_text("pointer")?;
-    on_text(a, "Save")?;
-    println!("{}", a.status);
+    a.type_text("song")?;
+    on_part(a, "Overlay(Choice(0))")?;
+    while a.busy() {
+        a.tick()?;
+    }
     click(a, Export)?;
-    println!("{}", a.status);
-    Session::open(&r._dir.path().join("Skia/pointer.tcs"))
+    while a.mastering_busy() {
+        a.mastering_tick()?;
+    }
+    assert!(a.status.starts_with("Exported"), "{}", a.status);
+    kept(&r)
 }
 
 #[test]
-fn explore() -> Result<()> {
-    let s = by_keys()?;
-    println!("{:#?}", s.tracks[0].lane.modulation);
-    println!("{:?}", s.tracks[0].sequence()?.notes);
-    println!("{:?}", s.tracks[0].lane);
-    let t = by_pointer(&s)?;
-    println!("{}", s.tracks[0].lane == t.tracks[0].lane);
-    println!("{:?}", t.tracks[0].lane);
+fn a_song_made_by_ear_is_the_one_made_by_pointer() -> Result<()> {
+    let by_ear = by_keys()?;
+    let by_eye = by_pointer(&by_ear)?;
+    let lane = &by_ear.tracks[0].lane;
+    assert_eq!(lane.modular.cables.len(), 1);
+    assert_eq!(lane.modulation.list[0].routes.len(), 1);
+    assert_eq!(lane.sequence.iter().map(|q| q.notes.len()).sum::<usize>(), 1);
+    let gain = auto::points(&by_ear, auto::Owner::Track(0), &auto::Param::Gain);
+    let gain: Vec<u64> = gain.into_iter().flatten().map(|p| p.at).collect();
+    assert_eq!(gain, [0, 48_000]);
+    // To the last byte of the file.
+    let dir = tempfile::tempdir()?;
+    let [a, b] = [("ear.tcs", by_ear), ("eye.tcs", by_eye)].map(|(name, s)| {
+        let path = dir.path().join(name);
+        s.save(&path, false).and_then(|()| Ok(std::fs::read(path)?))
+    });
+    let (a, b) = (a?, b?);
+    assert!(a.len() > 1_000);
+    assert!(a == b, "{} and {} bytes", a.len(), b.len());
     Ok(())
 }

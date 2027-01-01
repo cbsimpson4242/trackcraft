@@ -117,7 +117,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         // What has no effect now steps back, but can still be set.
         let param = v.device.param(n, first);
         if param.is_some_and(|p| idle(m, p)) && v.focus != Some(FIXED + n) {
-            d.haze(px, py, wide - 6., each - 4., 0.45);
+            d.haze(px, py, wide - 6., each - 4., 0.25);
         }
     }
 
@@ -757,6 +757,9 @@ fn decay(
     }
     if labels && curves.len() == 3 {
         let y = p.t + 7.;
+        // The curves pass behind the names.
+        let wide = d.measure("Middle", 9.).max(d.measure("Treble", 9.)) + 8.;
+        d.rect(p.r - wide, p.t, wide, 38., 3., WELL);
         d.right(p.r - 4., y, 9., "Middle", accent);
         d.right(p.r - 4., y + 12., 9., "Treble", COOL);
         d.right(p.r - 4., y + 24., 9., "Bass", ORANGE);
@@ -933,7 +936,11 @@ fn bars(d: &mut Draw<'_>, p: &Plot, all: &[Option<f32>], accent: u32, small: boo
 fn waiting(d: &mut Draw<'_>, p: &Plot) {
     let (x, y) = ((p.l + p.r) / 2., (p.t + p.b) / 2.);
     if p.r - p.l > 150. {
-        d.center(x, y, 11., "Play to see the signal", DIM);
+        let label = "Play to see the signal";
+        let w = d.measure(label, 11.) + 12.;
+        // No line of the grid goes through it.
+        d.rect(x - w / 2., y - 9., w, 18., 3., WELL);
+        d.center(x, y, 11., label, DIM);
     }
 }
 fn scope(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
@@ -1162,10 +1169,11 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
     }
     d.circle(x, y, r + 1., INK);
     let face = if h.on { accent } else { FAINT };
-    d.circle(x, y, r, if hot { mix(face, LIFT, 0.25) } else { face });
+    let face = if hot { mix(face, LIFT, 0.25) } else { face };
+    d.circle(x, y, r, face);
     if s.handles.len() > 1 {
         let size = if i >= 9 { 9. } else { 10. };
-        d.center(x, y, size, &(i + 1).to_string(), INK);
+        d.center(x, y, size, &(i + 1).to_string(), ink_on(face));
     } else {
         d.circle(x, y, 2.5, TEXT);
     }

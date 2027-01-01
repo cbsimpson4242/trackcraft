@@ -140,7 +140,17 @@ impl Judge {
     pub fn controls(&self, w: usize) -> Vec<(String, String, Hit)> {
         let t = &self.sheet.tree;
         let own = self.sheet.met.iter().filter(|m| m.window == w);
-        let all = own.filter_map(|m| Some((m.node?, m.hit)));
+        let own: Vec<_> = own.collect();
+        // What lies under a panel or its shade is out of reach.
+        let under = |k: usize, h: &Hit| {
+            let (x, y) = (h.x + h.w / 2., h.y + h.h / 2.);
+            own[k + 1..].iter().map(|m| m.hit).any(|o| {
+                let on = x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h;
+                on && o.action != h.action && o.w * o.h > h.w * h.h
+            })
+        };
+        let all = own.iter().enumerate().filter(|(k, m)| !under(*k, &m.hit));
+        let all = all.filter_map(|(_, m)| Some((m.node?, m.hit)));
         let used = |r: Role| {
             use Role::*;
             [Button, Toggle, Slider, Spin, Entry, Tab].contains(&r)

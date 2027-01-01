@@ -60,7 +60,7 @@ pub(super) fn label(
         if on { 0.2 } else { 0.08 },
     );
     let face = mix(base, LIFT, warm(v, part) * 0.1);
-    d.bezel(x, y, w, h, 3., if on { c } else { RULE }, face);
+    d.bezel(x, y, w, h, 3., if on { c } else { EDGE }, face);
     d.rect(x + 1., y + 1., if on { 6. } else { 4. }, h - 2., 0., c);
     put(d, part, x, y, w, h);
     let cy = y + h / 2.;
@@ -140,7 +140,7 @@ pub(super) fn scene(
         true => mix(WELL, FAINT, hot * 0.1),
         false => mix(FOLDER, LIFT, if lit { 0.12 } else { 0. } + hot * 0.12),
     };
-    let rim = if lit { HOT } else { RULE };
+    let rim = if lit { HOT } else { EDGE };
     d.rect(sx, sy, sw, sh, 3., rim);
     d.rect(sx + ux, sy + uy, sw - 2. * ux, sh - 2. * uy, 2., face);
     let idle = now == Now::Idle;

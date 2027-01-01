@@ -565,6 +565,7 @@ impl Studio {
                 self.tell_opened(&mut sheet, &hits);
                 if (w, p) == seat {
                     let own = self.tell_focus(&mut sheet, page);
+                    let own = self.assigned(&hits).or(own);
                     let own = over.take().or(own);
                     // The bar of pinned commands lies around the panes, where
                     // there is more than one.

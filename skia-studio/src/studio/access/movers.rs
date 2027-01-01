@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     audio::{
         automation::{Owner, Param},
-        modulation as model,
+        modulation,
     },
     session::rig::Way,
 };
@@ -19,6 +19,15 @@ pub(super) struct Moved {
 }
 
 impl Studio {
+    /// The setting that the keys are on while a modulator is assigned.
+    pub(super) fn assigned(&self, hits: &[Hit]) -> Option<model::Focus> {
+        if self.layers_below().first() != Some(&commands::Context::Assigning) {
+            return None;
+        }
+        let on = |a: Action| self.sway_mark(a).is_some_and(|m| m.focus && m.open.is_some());
+        let at = hits.iter().map(|h| h.action).find(|a| on(*a));
+        at.map(model::Focus::Hit)
+    }
     pub(super) fn moved_by(&self, a: Action) -> Moved {
         let Some((owner, param)) = self.sway_address(a) else {
             return Moved::default();
@@ -35,7 +44,7 @@ impl Studio {
         }
         let mut level = Some((Way::default(), param));
         while let Some((at, p)) = level {
-            if let Some(list) = model::all_in(s, owner, at) {
+            if let Some(list) = modulation::all_in(s, owner, at) {
                 for (m, r) in list.reaching(p) {
                     let amount = say::value(&format!("{:.0}%", r.amount * 100.));
                     let off = if m.on && r.on { "" } else { ", switched off" };
