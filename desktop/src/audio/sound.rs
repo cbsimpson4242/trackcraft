@@ -2109,6 +2109,11 @@ impl Piece {
         let origin = s.beats * 60. * s.rate.f64() / s.bpm.f64() - s.frame as f64;
         (origin, s.bpm)
     }
+    /// A bar line, and how long the bars are from there, in quarter notes.
+    fn bars(&self) -> [f64; 2] {
+        let s = &self.section;
+        [s.beats - s.lead, s.measure()]
+    }
 }
 /// What came in lately. A module behind a latency still works on the end of a
 /// loop, or of a tempo, when the next one has begun.
@@ -2414,6 +2419,7 @@ impl Rack {
             sources,
             frame,
             origin,
+            bar: piece.bars(),
             bpm: bpm.f64(),
             snap,
             jumped,

@@ -76,8 +76,12 @@ impl Fx {
         self.late.as_deref_mut().map(|l| l as &mut dyn Trips)
     }
     /// Go on with the line of another one. What is heard goes on as it was,
-    /// whether the loops of both have devices in them or not.
+    /// whether the loops of both have devices in them or not. A sweep goes on
+    /// whole.
     pub fn go_on(&mut self, old: &mut Self) {
+        if self.sweeps().is_some() && self.sweeps() == old.sweeps() {
+            return std::mem::swap(self, old);
+        }
         let (State::Echo(line, low, high), State::Echo(line2, low2, high2)) =
             (&mut self.state, &mut old.state)
         else {

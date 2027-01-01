@@ -10,6 +10,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 pub(super) mod crush;
 mod deep;
 mod late;
+pub(super) mod pace;
 pub(super) mod shift;
 pub(super) mod swirl;
 
@@ -68,6 +69,9 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     pick("Character", swirl::CHORUS, 0).later(),
                     pick("Sweep", swirl::SWEEPS, 0).later(),
                     POSITION,
+                    SYNC.later(),
+                    pace::BEATS,
+                    pace::PHASE,
                 ]
             }
         }
@@ -83,6 +87,9 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     pick("Character", swirl::FLANGER, 0).later(),
                     pick("Sweep", swirl::SWEEPS, 0).later(),
                     POSITION,
+                    SYNC.later(),
+                    pace::BEATS,
+                    pace::PHASE,
                 ]
             }
         }
@@ -101,6 +108,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     pick("Character", swirl::PHASER, 0).later(),
                     pick("Sweep", swirl::VOWELS, 0).later(),
                     POSITION,
+                    pace::PHASE,
                 ]
             }
         }
@@ -114,6 +122,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     lin("Depth", 0., 1., 0.7, Percent),
                     lin("Shape", 0., 1., 0., Percent),
                     lin("Stereo", 0., 1., 0., Percent),
+                    pace::PHASE,
                 ]
             }
         }
@@ -234,6 +243,8 @@ pub(super) struct Tick {
     pub frame: u64,
     /// Beat-aligned frame offset of the current tempo section.
     pub origin: f64,
+    /// A bar line and the length of the bars from there, in quarter notes.
+    pub bar: [f64; 2],
     pub bpm: f64,
     pub snap: bool,
     pub jumped: bool,
@@ -504,18 +515,22 @@ impl Fx {
         let rate = t.rate.f64();
         // Free-running oscillators are placed from the absolute frame after a
         // jump. Audio-rate carriers and pitch heads only on the first tick.
-        let (step, beats, place) = match &mut self.state {
-            State::Chorus(_) | State::Flanger(_) => ([p[1] as f64 / rate; 2], None, t.jumped),
-            State::Phaser(..) | State::Tremolo => ([p[1] as f64 / rate; 2], synced(p), t.jumped),
-            State::RingMod => ([p[1] as f64 / rate; 2], None, t.snap),
+        if let Some(kind) = self.sweeps() {
+            let pace = pace::Pace::of(kind, p, t);
+            let (phase, step) = pace.go(self.phase[0], pace.step, t, t.jumped);
+            (self.phase, self.step) = ([phase; 2], [step; 2]);
+            return;
+        }
+        let (step, place) = match &mut self.state {
+            State::RingMod => ([p[1] as f64 / rate; 2], t.snap),
             State::FreqShift(..) => {
                 let shift = (p[1] + p[2]) as f64 / rate;
-                ([shift, shift * (1. - 2. * p[4] as f64)], None, t.snap)
+                ([shift, shift * (1. - 2. * p[4] as f64)], t.snap)
             }
             State::Pitch(_) => {
                 let ratio = ((p[1] + p[2] / 100.) as f64 / 12.).xexp2();
                 let step = (1. - ratio) / (p[3] as f64 * rate / 1000.);
-                ([step; 2], None, false)
+                ([step; 2], false)
             }
             State::Echo(_, low, high) => {
                 low.pass(t.rate, Kind::Highpass, p[5], FRAC_1_SQRT_2);
@@ -534,12 +549,7 @@ impl Fx {
             _ => return,
         };
         self.step = step;
-        if let Some(beats) = beats {
-            self.step = [t.bpm / (60. * rate * beats as f64); 2];
-            self.phase = self
-                .step
-                .map(|s| ((t.frame as f64 + t.origin) * s).rem_euclid(1.));
-        } else if place {
+        if place {
             self.phase = self.step.map(|s| (t.frame as f64 * s).rem_euclid(1.));
         }
     }

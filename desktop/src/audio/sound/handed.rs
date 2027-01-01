@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Repeats that go on when the mix is made again while it plays. A rack for the
+//! Repeats that go on when the mix is made again while it plays, and sweeps that
+//! no song position would lead back to where they were. A rack for the
 //! same sound goes on as a whole. In one that was changed, each delay that is
 //! still there goes on with all that is inside of it, and one that was changed
 //! itself, or has other devices in its places now, keeps at least its tape and
@@ -8,19 +9,23 @@
 //! All of this is worked out between two blocks, without memory of its own.
 use super::{hosted::Slot, *};
 
+/// Whether it has to go on, as it repeats what it heard or runs free.
+fn goes_on(m: &Module) -> bool {
+    rounds::loops(m.kind) || fx::pace::free(m)
+}
 impl Patch {
-    /// Whether anything in it repeats what it hears.
+    /// Whether anything in it has to go on.
     pub(super) fn repeats(&self) -> bool {
         fn any(list: &[Module]) -> bool {
             let mut on = list.iter().filter(|m| m.on);
-            on.any(|m| rounds::loops(m.kind) || m.chains.iter().any(|c| any(c)))
+            on.any(|m| goes_on(m) || m.chains.iter().any(|c| any(c)))
         }
         self.enabled && any(&self.modules)
     }
 }
 impl Rack {
     /// Go on as a whole in front of a run-up, which is not to be heard again.
-    /// Only what repeats needs that.
+    /// Only what repeats or runs free needs that.
     pub(super) fn resume_ahead(&mut self, old: &mut Self) {
         let alone = self.key.is_none() && self.ears.is_empty();
         let same = self.latency == old.latency && self.rate == old.rate;
@@ -61,7 +66,7 @@ impl Rack {
     fn keep_list(&mut self, old: &mut Self, list: &[Module], before: &Patch) {
         for m in list.iter().filter(|m| m.on) {
             let was = before.index_of(m.id).and_then(|i| before.module(i));
-            let was = was.filter(|w| rounds::loops(m.kind) && w.kind == m.kind && w.on);
+            let was = was.filter(|w| goes_on(m) && w.kind == m.kind && w.on);
             if was.is_some_and(|was| self.keep(old, m, was)) {
                 continue;
             }

@@ -398,6 +398,10 @@ impl Swirl {
     }
 }
 impl Form for Swirl {
+    #[cfg(test)]
+    fn turn(&self) -> f64 {
+        self.turns[0]
+    }
     fn wanted(&self, p: &[f32]) -> usize {
         let (character, sweep) = of(self.kind, p);
         character + 4 * sweep
@@ -420,20 +424,13 @@ impl Form for Swirl {
         self.fresh = true;
     }
     fn tick(&mut self, p: &[f32], t: &Tick) {
-        let rate = t.rate.f64();
-        let beats = (self.kind == Kind::Phaser).then(|| synced(p)).flatten();
-        let step = match beats {
-            Some(beats) => t.bpm / (60. * rate * beats as f64),
-            None => p[1] as f64 / rate,
-        };
+        let pace = pace::Pace::of(self.kind, p, t);
+        let step = pace.step;
         // Strings tremble nine times as fast, and what wanders goes slower.
         let quick = if self.character == 1 { 9.3 } else { 0.367 };
-        self.steps = [step, step * 0.618, step * quick];
-        let from = if beats.is_some() { t.origin } else { 0. };
-        if beats.is_some() || t.jumped || self.fresh {
-            self.turns = self
-                .steps
-                .map(|s| ((t.frame as f64 + from) * s).rem_euclid(1.));
+        for (i, step) in [step, step * 0.618, step * quick].into_iter().enumerate() {
+            let fresh = t.jumped || self.fresh;
+            (self.turns[i], self.steps[i]) = pace.go(self.turns[i], step, t, fresh);
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: u8) {

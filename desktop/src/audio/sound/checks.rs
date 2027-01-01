@@ -17,6 +17,7 @@ mod five;
 mod forms;
 pub(in crate::audio) mod kept;
 mod nest;
+mod paces;
 mod parted;
 mod picture;
 mod pitch;
