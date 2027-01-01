@@ -213,7 +213,7 @@ impl Studio {
             }
             22 => return self.wave_extend_next(),
             23 => return self.wave_consolidate(),
-            24..=27 => return self.bounce_row(k - 24),
+            24..=28 => return self.bounce_row(k - 24),
             _ => {}
         }
         let at = self.cursor;

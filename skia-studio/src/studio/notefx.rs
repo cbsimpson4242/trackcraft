@@ -854,7 +854,7 @@ impl Studio {
     fn fx_browse(&mut self, at: usize) -> Result<()> {
         self.midi.fx.wanted = Some((self.now.track, at));
         self.browse(home()?)?;
-        self.status = "Choose a Scala file, ending in .scl".into();
+        self.status = "Choose a file of a scale, ending in .scl".into();
         Ok(())
     }
     /// A scale that was chosen from the file list or dropped while a tuning is

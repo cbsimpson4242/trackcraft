@@ -1398,28 +1398,10 @@ fn modulators(s: &Session) -> impl Iterator<Item = &Modulator> {
     let all = lanes.map(|l| &l.modulation).chain(buses).chain(master);
     all.flat_map(|m| &m.list)
 }
-/// Who has a modulator that follows how far the song is between its two ends,
-/// and so moves otherwise in a song that is longer.
-pub(crate) fn spans(s: &Session) -> Option<String> {
-    let used = |all: &Modulators| {
-        let on = || all.list.iter().filter(|m| m.on);
-        let taken = |id: u16| {
-            let mut inputs = on().flat_map(|m| m.inputs.iter().chain(&m.more).flatten());
-            inputs.any(|i| i.modulator == id && i.output == 0)
-        };
-        let moves = |m: &Modulator| m.routes.iter().any(|r| r.on && r.output == 0);
-        let mut songs = on().filter(|m| m.kind == Kind::Song);
-        songs.any(|m| moves(m) || taken(m.id))
-    };
-    let s = s.awake();
-    let lane = |l: &Lane| l.lanes().into_iter().any(|l| used(&l.modulation));
-    if let Some(t) = s.tracks.iter().find(|t| lane(&t.lane)) {
-        return Some(t.lane.name.clone());
-    }
-    if let Some(b) = s.routing.buses.iter().find(|b| used(&b.modulation)) {
-        return Some(b.name.clone());
-    }
-    used(&s.routing.master.modulation).then(|| "the project".into())
+/// Whether a modulator can follow how far the song is between its two ends, and
+/// so moves otherwise in a song that is longer.
+pub(crate) fn spans(s: &Session) -> bool {
+    modulators(s).any(|m| m.kind == Kind::Song)
 }
 /// Whether a modulator anywhere has a place at this track as its source.
 pub(crate) fn followed(s: &Session, id: u16) -> bool {

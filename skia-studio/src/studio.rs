@@ -872,6 +872,7 @@ impl Studio {
         }
         self.renew_changed(&base.session);
         self.arrange_follow(&base.session);
+        let base = self.first_base(base);
         self.undo.push(base, label);
         self.redo.clear();
         self.serial += 1;

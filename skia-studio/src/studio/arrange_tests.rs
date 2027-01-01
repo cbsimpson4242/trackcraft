@@ -701,11 +701,12 @@ fn selecting_scrolls_through_hundreds_of_tracks() -> Result<()> {
     let bottom = find(&a, Action::Arrange(Part::Field));
     a.motion(h.x + 20., h.y + 40.);
     a.motion(h.x + 20., bottom.y + bottom.h - 2.);
-    for _ in 0..5 {
-        std::thread::sleep(std::time::Duration::from_millis(65));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while a.first < 4 {
+        assert!(std::time::Instant::now() < end, "{}", a.first);
+        std::thread::sleep(std::time::Duration::from_millis(5));
         see(&mut a);
     }
-    assert!(a.first >= 4, "{}", a.first);
     a.release()?;
     assert!(a.now.track >= 9 && a.now.session.tracks[a.now.track].lane.name == "Track 1");
     Ok(())

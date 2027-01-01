@@ -618,6 +618,7 @@ impl Clip {
             .brace
             .map(|(a, b)| (place(a), place(b)))
             .filter(|b| b.0 < b.1);
+        self.tail = old.tail.map(place);
     }
     /// The end of a printed hand-over is there for its audio only, and so is
     /// the odd frame that keeps a loop in time.

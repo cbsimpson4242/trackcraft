@@ -971,7 +971,7 @@ pub(super) fn played_once(s: &Session, seed: u64, frames: usize) -> Result<[Vec<
 /// The number of threads makes no difference, and neither does changing it on
 /// the way.
 /// Tells whether there was anything to hear.
-pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) -> Result<bool> {
+pub(crate) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) -> Result<bool> {
     let one = play(s, seed, &[1], frames)?;
     let crews: [&[usize]; 4] = [&[2], &[4], &[8], &[3, 1, 8, 2]];
     for round in 0..rounds {

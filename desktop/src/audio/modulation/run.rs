@@ -1195,7 +1195,7 @@ impl Engine {
             tide: Arc::new(Tide::new(&plan, 0)),
             knobs,
             songs,
-            end: s.end().max(1) as f64,
+            end: s.course().max(1) as f64,
             fill: s.play.fill,
             roll: Roll::new(),
             counted: false,

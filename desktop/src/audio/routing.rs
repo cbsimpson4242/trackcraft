@@ -793,6 +793,9 @@ struct Node {
     gains: Option<Box<[f32; BLOCK]>>,
     /// The signal ahead of a mute that moves, if a bounce wants that.
     bare: Option<Vec<f32>>,
+    /// The signal behind the fader and ahead of the trim, if a bounce wants
+    /// that.
+    plain: Option<Vec<f32>>,
     /// The trim of its stem type.
     trim: trim::Hold,
 }
@@ -1009,6 +1012,9 @@ impl Node {
             if !to.1 {
                 n.trim.pass(&master.trims, n.waits.own, x);
             }
+        }
+        if let Some(plain) = &mut n.plain {
+            plain.copy_from_slice(&n.post);
         }
         n.trim.apply(&master.trims, n.waits.own, &mut n.post);
         n.level = [0.; 2];
@@ -1360,6 +1366,7 @@ impl Router {
                 apart: false,
                 gains: None,
                 bare: None,
+                plain: None,
                 trim: trims.hold(i),
             });
         }
@@ -1811,6 +1818,22 @@ impl Router {
     pub fn bare(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
         n.bare.as_deref().unwrap_or(&n.pre)
+    }
+    /// Whether a node is turned down by the trim of this type itself, and not
+    /// only by what comes into it.
+    pub(super) fn trimmed(&self, i: usize, of: &crate::session::stemtypes::Type) -> bool {
+        self.nodes[i].trim.is(of)
+    }
+    /// Keep what a node has ahead of that.
+    pub fn lay_plain(&mut self, i: usize) {
+        let n = &mut self.nodes[i];
+        n.plain = Some(vec![0.; n.post.len()]);
+    }
+    /// It in this block, silent if the node is not heard.
+    pub fn plain(&self, i: usize) -> &[f32] {
+        let n = &self.nodes[i];
+        let heard = n.plain.as_deref().filter(|_| n.open);
+        heard.unwrap_or(&self.silence)
     }
     /// Frames that a node is behind the cursor, and how many of them it waits
     /// on its way from the mixer.

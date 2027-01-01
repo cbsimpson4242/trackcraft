@@ -28,6 +28,9 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// Highest gain, as of any fader.
 pub const MOST: f32 = 2.;
+/// The lowest gain of a trim, -80 dB, in a render whose sound goes through that
+/// trim again. What was turned down further could not be turned up again.
+const LEAST: f32 = 1e-4;
 /// Types that the meters have room for. More of them play, but show nothing.
 pub const METERS: usize = 64;
 
@@ -172,6 +175,9 @@ impl Hold {
     pub fn of(&self) -> Option<usize> {
         self.of.as_ref().map(|o| o.0)
     }
+    pub fn is(&self, of: &Type) -> bool {
+        self.of.as_ref().is_some_and(|o| o.1 == *of)
+    }
     pub fn apply(&mut self, all: &Bank, late: usize, post: &mut [f32]) {
         self.gain = self.pass(all, late, post);
         self.from = None;
@@ -248,6 +254,9 @@ struct Way {
     /// What the members play, each at its own moment. The meter reads what all
     /// of them have added to.
     sum: Box<[Frame]>,
+    /// In some bounces, where the gain is never lower than `LEAST`: what it
+    /// would be in the song, for as many frames as `past` has.
+    meant: Box<[f32]>,
 }
 /// All of them.
 pub(super) struct Bank {
@@ -279,6 +288,7 @@ impl Bank {
                 same: size,
                 last: gain,
                 sum: vec![[0.; 2]; size].into(),
+                meant: Box::default(),
             }
         });
         Self {
@@ -289,6 +299,26 @@ impl Bank {
             frames: 0,
             heard: 0,
         }
+    }
+    /// Never turn a type down so far that it could not be turned up again. Says
+    /// where it is.
+    pub fn hold_up(&mut self, of: &Type) -> Option<usize> {
+        let at = self.ways.iter().position(|w| w.of == *of)?;
+        let w = &mut self.ways[at];
+        if w.meant.is_empty() {
+            w.meant = w.past.clone();
+            w.past.iter_mut().for_each(|x| *x = x.max(LEAST));
+            w.last = w.last.max(LEAST);
+        }
+        Some(at)
+    }
+    /// The gains of such a type in the last block, and what they would be in the
+    /// song.
+    pub fn held(&self, of: usize) -> impl Iterator<Item = (f32, f32)> + '_ {
+        let first = self.made.wrapping_sub(self.frames);
+        let w = &self.ways[of];
+        let at = move |i: usize| first.wrapping_add(i) & (w.past.len() - 1);
+        (0..self.frames).map(move |i| (w.past[at(i)], w.meant[at(i)]))
     }
     pub fn tie(&mut self, m: &Engine) {
         self.ways.iter_mut().for_each(|w| m.tie(&mut w.line));
@@ -323,6 +353,13 @@ impl Bank {
                         }
                     };
                     gain = Some(next);
+                    let next = match w.meant.get_mut(at_ & mask) {
+                        Some(meant) => {
+                            *meant = next;
+                            next.max(LEAST)
+                        }
+                        None => next,
+                    };
                     w.same = if next == w.last { w.same + 1 } else { 1 };
                     w.last = next;
                     w.past[at_ & mask] = next;

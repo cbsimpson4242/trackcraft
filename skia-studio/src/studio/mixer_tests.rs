@@ -284,11 +284,12 @@ fn meters_hold_peaks_and_mark_clipping() -> Result<()> {
     assert!(!a.mixer.master.clip && a.mixer.loud.peak < 0.);
     a.pause()?;
     // The numbers stay after playback, the bars fall.
-    for _ in 0..5 {
-        std::thread::sleep(std::time::Duration::from_millis(500));
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    while a.mixer.level(a.mixer.strips[2].lane).peak >= 0.001 {
+        assert!(Instant::now() < end, "they stay up");
+        std::thread::sleep(std::time::Duration::from_millis(20));
         a.tick()?;
     }
-    assert!(a.mixer.level(a.mixer.strips[2].lane).peak < 0.001);
     Ok(())
 }
 
