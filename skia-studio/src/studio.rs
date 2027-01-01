@@ -670,6 +670,15 @@ impl Studio {
             || self.peaks.iter().any(|v| *v > 0.001)
     }
     pub fn tick(&mut self) -> Result<()> {
+        let shown = |a: &Self| (a.now.id, a.now.track, a.now.clip, a.cursor, a.tab);
+        let (before, said) = (shown(self), self.status.clone());
+        let done = self.look_after();
+        if done.is_err() || before != shown(self) || said != self.status {
+            self.stirs();
+        }
+        done
+    }
+    fn look_after(&mut self) -> Result<()> {
         session::expression::restock();
         self.panel_tick()?;
         self.snap_tick();
@@ -691,7 +700,7 @@ impl Studio {
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
         self.meter_time = Instant::now();
         for (i, m) in self.peaks.iter_mut().enumerate() {
-            *m = (*m * decay).max(self.play.as_ref().map_or(0., |p| p.track_peak(i)))
+            *m = (*m * decay).max(self.handplay.sounding(&self.play).map_or(0., |p| p.track_peak(i)))
         }
         self.master_peak *= decay;
         if let Some(p) = &self.play {
@@ -712,6 +721,8 @@ impl Studio {
                 self.status = "Stopped".into();
             }
             self.follow_playhead();
+        } else if let Some(p) = self.sounding() {
+            self.master_peak = self.master_peak.max(p.meter().0);
         }
         self.left_on();
         self.mixer_tick(decay);

@@ -288,6 +288,7 @@ fn play_as<T: SizedSample + FromSample<f32>>(
     Ok(plan.device.build_output_stream(
         &plan.config,
         move |data: &mut [T], info| {
+            crate::audio::live::urgent::serves();
             let t = info.timestamp();
             let late = t.playback.duration_since(&t.callback);
             let late = late.map(|d| (d.as_secs_f64() * rate).round() as u32);

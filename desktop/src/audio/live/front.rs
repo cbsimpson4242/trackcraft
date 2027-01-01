@@ -156,8 +156,6 @@ pub(in crate::audio) struct Front {
     room: usize,
     /// What is left of the count-in.
     counting: u64,
-    /// Frames of this block that belong to the song.
-    done: usize,
     /// Put in the place of the queue once the song is over.
     dead: Option<Producer<Frame>>,
     over: bool,
@@ -176,7 +174,7 @@ pub(in crate::audio) struct Front {
 impl Front {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        graph: Graph,
+        mut graph: Graph,
         media: Arc<Session>,
         tail: Tail,
         ends: Ends,
@@ -187,6 +185,8 @@ impl Front {
         fed: bool,
     ) -> Self {
         let (ratio, room) = (tail.ears.own.f64() / f64::from(rate), tail.block());
+        graph.costs = Some(tail.hand.costs.clone());
+        graph.mixer.time();
         Self {
             graph: Box::new(graph),
             media,
@@ -206,7 +206,6 @@ impl Front {
             due_by: Instant::now(),
             room,
             counting,
-            done: 0,
             dead: Some(RingBuffer::new(1).0),
             over: false,
             fed,
@@ -236,8 +235,11 @@ impl Front {
     /// `sat`, at this moment.
     pub fn call(&mut self, frames: usize, sat: u64, at: Instant) {
         let _own = Aside::enter();
+        super::urgent::hurry();
         let lasts = frames as f64 * self.ratio / self.tail.ears.own.f64();
-        self.due_by = Instant::now() + Duration::from_secs_f64(lasts);
+        let lasts = Duration::from_secs_f64(lasts);
+        self.due_by = Instant::now() + lasts;
+        self.tail.hand.next(lasts);
         self.calls[self.call % CALLS] = frames;
         self.call += 1;
         // A device that asks for less at times still plays as late as ever.
@@ -284,6 +286,13 @@ impl Front {
             tail.send(&buf[..n]);
             return true;
         }
+        let began = Instant::now();
+        let done = self.step(wanted, sat, &mut buf);
+        self.tail.hand.add(began);
+        done
+    }
+    /// The same once the song has begun.
+    fn step(&mut self, wanted: usize, sat: u64, buf: &mut [Frame; BLOCK]) -> bool {
         self.begin();
         self.news();
         self.parcels();
@@ -293,7 +302,7 @@ impl Front {
             return false;
         }
         self.strike(n, sat);
-        let (stepped, valid) = self.turn(n, &mut buf);
+        let (stepped, valid) = self.turn(n, buf);
         let Some(valid) = valid else {
             return true;
         };
@@ -427,6 +436,7 @@ impl Front {
     fn turn(&mut self, n: usize, buf: &mut [Frame; BLOCK]) -> (usize, Option<usize>) {
         let graph = &mut *self.graph;
         let at = graph.joint.as_ref().map_or(0, |j| j.beat.at);
+        let n = graph.ahead.room(n);
         if let Some(j) = &mut graph.joint {
             j.beat.most = n;
         }
@@ -446,16 +456,18 @@ impl Front {
                 return (0, Some(0));
             }
         };
+        if let Some(costs) = &graph.costs {
+            let here = graph.sources.iter().enumerate().filter(|s| !s.1.away);
+            here.for_each(|(i, _)| costs.count(i, graph.mixer.spent(i)));
+        }
         let stepped = graph.stepped;
-        let valid = graph.ahead.part(at, stepped, now);
+        let valid = graph.due(now);
         if at == 0 {
             self.loud = [0., self.loud[0]];
         }
         let all = buf[..stepped].as_flattened().iter();
         self.loud[0] = all.fold(self.loud[0], |m, x| m.max(x.abs()));
-        self.done += now;
         if at + stepped >= BLOCK {
-            graph.due(std::mem::take(&mut self.done));
             self.turned = None;
             self.ends.bond.busy.store(graph.busy(), Relaxed);
         }

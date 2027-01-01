@@ -56,13 +56,18 @@ pub(super) struct Player {
     /// What the device has asked for.
     sat: usize,
     stands: bool,
+    roll: fn(bool) -> Roll,
     pub heard: Vec<Frame>,
 }
 impl Player {
     /// The song stands at its beginning.
     pub fn new(s: &Session, block: usize) -> Result<Self> {
+        Self::with(s, block, live)
+    }
+    /// The same, played in another way.
+    pub fn with(s: &Session, block: usize, roll: fn(bool) -> Roll) -> Result<Self> {
         let hz = s.chosen.hz();
-        let (p, out) = Playback::simulated_roll(&s.still(0), 0, false, hz, None, live(true))?;
+        let (p, out) = Playback::simulated_roll(&s.still(0), 0, false, hz, None, roll(true))?;
         Ok(Self {
             s: s.clone(),
             p,
@@ -71,6 +76,7 @@ impl Player {
             block,
             sat: 0,
             stands: true,
+            roll,
             heard: vec![],
         })
     }
@@ -83,7 +89,7 @@ impl Player {
     }
     fn go(&mut self, start: u64, stand: bool) -> Result<()> {
         let s = if stand { self.s.still(start) } else { self.s.clone() };
-        let next = self.p.change_over(&s, start, false, None, live(stand))?;
+        let next = self.p.change_over(&s, start, false, None, (self.roll)(stand))?;
         self.p = next.context("no other playback")?;
         self.stands = stand;
         Ok(())

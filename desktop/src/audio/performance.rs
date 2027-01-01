@@ -831,9 +831,6 @@ impl Graph {
         if !busy && self.limit == end && !apart || self.sources.iter().any(|s| s.deck.lap.is_some()) {
             return;
         }
-        // Blocks may have been run past the end already to get buses in time.
-        let past = if busy { self.ahead.past } else { 0 };
-        let at = (self.cursor.position() + past) as u64;
         let limit = self
             .decks()
             .map(|deck| match deck.busy() {
@@ -842,12 +839,16 @@ impl Graph {
                 false => deck.turned(),
             })
             .fold(end, u64::max)
-            .max(at)
             .min(most);
+        // The other part is told when the song ends, and not where this one is.
         let (limit, busy) = match &mut self.joint {
             Some(j) => j.agree(self.now, most, (limit, busy)),
             None => (limit, busy),
         };
+        // Blocks may have been run past the end already to get buses in time.
+        let past = if busy { self.ahead.past } else { 0 };
+        let at = (self.cursor.position() + past) as u64;
+        let limit = limit.max(at).min(most);
         if limit != self.limit {
             if busy {
                 self.ahead.go_on();
