@@ -133,6 +133,11 @@ pub fn relax() -> i32 {
     }
     was
 }
+/// This thread has to go ahead of everything ordinary from now on. False if
+/// the system does not allow it. One that is ahead already stays as it is.
+pub fn lead(priority: i32) -> bool {
+    of(MINE).is_some_and(|n| n > 0) || give(MINE, priority)
+}
 /// Somebody does after all.
 pub fn resume(was: i32) {
     if was > 0 {

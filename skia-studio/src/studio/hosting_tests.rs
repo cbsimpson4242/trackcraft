@@ -123,32 +123,75 @@ fn a_reload_brings_back_the_sound_from_before_the_crash() -> Result<()> {
     Ok(())
 }
 
+/// The plug-in with side inputs in its other format, and the file of that.
+fn sides(folder: &std::path::Path) -> Result<(std::path::PathBuf, Plugin)> {
+    use crate::audio::plugins::tests::compile_with;
+    let there = compile_with(folder, "studio_vst3.c", "Studio.vst3", "-DPLAIN");
+    let all = Plugin::approve_all(&there)?;
+    let twin = all.into_iter().find(|p| p.name() == "Sides");
+    Ok((there, twin.context("no Sides")?))
+}
+/// A list of plug-ins on this computer with that one alone.
+fn known(path: &std::path::Path, twin: &Plugin) -> Result<crate::audio::plugins::census::Census> {
+    use crate::audio::plugins::census::{Census, Found};
+    let found = Found {
+        id: twin.id().into(),
+        name: "Sides".into(),
+        maker: "TrackCraft tests".into(),
+        ..Found::default()
+    };
+    let mark = serde_json::json!({
+        "path": path, "binary": path, "inode": 1, "size": 1,
+        "modified": [1, 0], "changed": [1, 0],
+    });
+    let entry = serde_json::json!({ "mark": mark, "found": [found] });
+    Ok(Census {
+        files: vec![serde_json::from_value(entry)?],
+        ..Census::default()
+    })
+}
+
+/// The page shows what plays in the place that it was opened for, whichever way
+/// the history goes, and not the first plug-in of the chain.
+#[test]
+fn the_page_stays_with_the_place_of_a_plugin_that_changes_its_format() -> Result<()> {
+    let dir = setup();
+    let (there, twin) = sides(&std::fs::canonicalize(dir.path())?)?;
+    let mut a = project(&["late", "sides", "late"])?;
+    a.hosted.census.list = known(&there, &twin)?.into();
+    let seats = |a: &Studio| -> Vec<u64> {
+        a.now.session.seats().iter().map(|x| x.2.uid()).collect()
+    };
+    let shown = |a: &Studio| a.hosted_seat().map(|x| x.2.uid());
+    let before = seats(&a);
+    a.show_plugin(before[1])?;
+    a.perform(commands::index("plugin.exchange"))?;
+    until(&mut a, &mut None, "the check", |a| seats(a) != before)?;
+    let after = seats(&a);
+    assert_eq!((after[0], after[2]), (before[0], before[2]));
+    assert_eq!(shown(&a), Some(after[1]));
+    for _ in 0..2 {
+        a.action(Undo)?;
+        assert_eq!((seats(&a), shown(&a)), (before.clone(), Some(before[1])));
+        a.action(Redo)?;
+        assert_eq!((seats(&a), shown(&a)), (after.clone(), Some(after[1])));
+    }
+    // The same by a jump in the history. One that stays is shown on.
+    let now = a.history().1;
+    a.history_jump(now - 1)?;
+    assert_eq!(shown(&a), Some(before[1]));
+    a.show_plugin(before[2])?;
+    a.history_jump(now)?;
+    assert_eq!(shown(&a), Some(after[2]));
+    Ok(())
+}
 /// The same plug-in in the two formats that both test files have.
 #[test]
 fn the_other_format_takes_the_place_of_one_that_is_missing() -> Result<()> {
-    use crate::audio::plugins::{
-        census::{Census, Found},
-        tests::compile_with,
-    };
     let dir = setup();
     let folder = std::fs::canonicalize(dir.path())?;
-    let there = compile_with(&folder, "studio_vst3.c", "Studio.vst3", "-DPLAIN");
-    let twin = Plugin::approve_all(&there)?;
-    let twin = twin.iter().find(|p| p.name() == "Sides").context("no Sides")?;
+    let (there, twin) = sides(&folder)?;
     let mut a = project(&["sides"])?;
-    let entry = |path: &std::path::Path, id: &str| -> Result<_> {
-        let found = Found {
-            id: id.into(),
-            name: "Sides".into(),
-            maker: "TrackCraft tests".into(),
-            ..Found::default()
-        };
-        let mark = serde_json::json!({
-            "path": path, "binary": path, "inode": 1, "size": 1,
-            "modified": [1, 0], "changed": [1, 0],
-        });
-        Ok(serde_json::from_value(serde_json::json!({ "mark": mark, "found": [found] }))?)
-    };
     let command = |a: &mut Studio| a.perform(commands::index("plugin.exchange"));
     while value(&a, "Page") != "Hosting" {
         click(&mut a, "Page", 1)?;
@@ -156,11 +199,7 @@ fn the_other_format_takes_the_place_of_one_that_is_missing() -> Result<()> {
     // Nothing is known of another one.
     assert_eq!(value(&a, "Other format"), "Not here");
     assert!(a.twin_refusal().is_some() && click(&mut a, "Other format", 1).is_err());
-    let known = Census {
-        files: vec![entry(&there, twin.id())?],
-        ..Census::default()
-    };
-    a.hosted.census.list = known.into();
+    a.hosted.census.list = known(&there, &twin)?.into();
     a.refresh_tools(900.);
     assert_eq!(value(&a, "Other format"), "VST3 is here, too");
     let first = a.now.session.seats()[0].2.clone();

@@ -848,7 +848,7 @@ impl Studio {
             Some(Owner::Track(i)) => count + self.carried_moved(i).len(),
             _ => count,
         };
-        let Some((play, owner)) = self.play.as_ref().zip(owner) else {
+        let Some((play, owner)) = self.handplay.sounding(&self.play).zip(owner) else {
             self.sway.live.clear();
             self.sway.trail.clear();
             return;
@@ -920,7 +920,7 @@ impl Studio {
     }
     /// A graph that has just been prepared does not know where the wheels are.
     pub(super) fn sway_hold(&self) {
-        let Some(play) = &self.play else { return };
+        let Some(play) = self.handplay.sounding(&self.play) else { return };
         for (owner, way, m) in self.sway_wheels() {
             let at = self.sway.wheels.iter().rev();
             if let Some((_, v)) = at.clone().find(|w| hears(m, &w.0)) {
@@ -980,7 +980,7 @@ impl Studio {
         for (owner, param) in moved {
             if self.strand_writes(owner) {
                 self.controller(owner, param, v, ago);
-            } else if let Some(play) = &self.play {
+            } else if let Some(play) = self.handplay.sounding(&self.play) {
                 play.tweak_modulator(owner, &param, v);
             }
         }
@@ -1113,7 +1113,7 @@ impl Studio {
             route,
         };
         let to = to.under(way);
-        if let Some(play) = &self.play {
+        if let Some(play) = self.handplay.sounding(&self.play) {
             play.tweak_modulator(owner, &to, (amount.clamp(-1., 1.) + 1.) / 2.);
         }
         Ok(())
@@ -1191,7 +1191,7 @@ impl Studio {
         if let Some(m) = all.and_then(|all| all.get_mut(id)) {
             m.params[param] = v;
         }
-        if let Some(play) = &self.play {
+        if let Some(play) = self.handplay.sounding(&self.play) {
             play.tweak_modulator(owner, &address, norm);
         }
     }

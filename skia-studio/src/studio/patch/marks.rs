@@ -922,7 +922,7 @@ impl Studio {
         else {
             return;
         };
-        if let Some(p) = self.play.as_ref().filter(|p| !p.done()) {
+        if let Some(p) = self.sounding().filter(|p| !p.done()) {
             // Playback may end at any moment, and nobody misses it then.
             let _ = p.control(self.now.track, channel % 16, control, value);
         }

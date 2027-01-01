@@ -110,7 +110,6 @@ impl Board {
         out
     }
     /// How many keys are down.
-    #[cfg(test)]
     pub fn down(&self) -> usize {
         self.get().down.len()
     }

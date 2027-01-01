@@ -467,7 +467,17 @@ fn the_row_scrolls_through_inserts_and_modules() -> Result<()> {
         assert!(turns < 40);
     }
     assert!(seen.iter().all(|s| *s), "{seen:?}");
-    // The last device lies wholly in view, and its power key works there.
+    // The last card, which is that of the last insert, lies wholly in view.
+    let inserts = a.now.session.tracks[0].lane.chain.len();
+    assert!(inserts > 0);
+    find(&a, ToggleFx(inserts - 1));
+    // The power key of the last module works, one card after the other back.
+    for _ in 0..inserts {
+        if !a.hits.iter().any(|h| h.action == Device(Part::Power(19))) {
+            press(&mut a, "Shift+Left")?;
+            draw(&mut a, 1160., 740.)?;
+        }
+    }
     let power = find(&a, Device(Part::Power(19)));
     a.press(middle(power).0, middle(power).1)?;
     a.release()?;

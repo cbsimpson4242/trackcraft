@@ -149,7 +149,10 @@ pub mod wavetable;
 pub use deck::Launch;
 pub use handover::{Begin, BLEND};
 pub use hosted::Sent;
-pub use live::board::{number as track_number, Board, Ear};
+pub use live::{
+    board::{number as track_number, Board, Ear},
+    urgent::granted as device_granted,
+};
 pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
 /// The tests hear the engine at the rate of files.
@@ -1003,6 +1006,7 @@ impl Graph {
         if let Some(router) = &mut router {
             router.prepare(&mut mixer);
             router.spare = spare;
+            router.exact = part.is_some_and(|p| p.side == live::Side::Live);
             router.floor = part.map_or(vec![], |p| p.floor.clone());
             ahead = router.line_up(&mut sources, lead);
         }
@@ -1624,6 +1628,7 @@ impl Speaker {
         Ok(d.build_output_stream(
             c,
             move |data: &mut [T], info| {
+                live::urgent::serves();
                 let t = info.timestamp();
                 if let Some(late) = t.playback.duration_since(&t.callback) {
                     let late = (late.as_secs_f64() * rate).round() as u32;
@@ -1731,6 +1736,8 @@ pub struct Playback {
     /// Those tracks, and what other graphs have to keep of these.
     live: std::cell::RefCell<Vec<u16>>,
     hold: std::cell::RefCell<live::change::Hold>,
+    /// What is late is left out behind them.
+    lean: bool,
 }
 impl Playback {
     #[allow(dead_code)] // Only Classic plays without a shared device.
@@ -1819,6 +1826,7 @@ impl Playback {
             among,
             live: played,
             tenant: shared_by,
+            lean,
             carried,
             ..
         } = roll;
@@ -1848,7 +1856,11 @@ impl Playback {
                     past,
                     ..Default::default()
                 };
-                let [rest, live] = Graph::parted(s, start, cycle, &played, &hold)?;
+                let s = match lean {
+                    true => s.without_late(&played, &hold)?,
+                    false => std::borrow::Cow::Borrowed(s),
+                };
+                let [rest, live] = Graph::parted(&s, start, cycle, &played, &hold)?;
                 (rest, Some(live))
             }
         };
@@ -1883,7 +1895,7 @@ impl Playback {
         let patches = patching::Bench::default();
         let both = front.iter_mut().chain([&mut graph]);
         both.for_each(|g| patches.connect(&mut g.sources));
-        let (crew, mut meter) = crew::Crew::hire(&mut graph);
+        let (crew, mut meter, hand) = crew::Crew::hire(&mut graph);
         let (changes, updates) = mpsc::channel();
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
@@ -1914,6 +1926,7 @@ impl Playback {
                 levels: levels::Tap::new(levels.clone(), own),
                 made: first,
             },
+            hand,
         };
         let room = tail.block();
         let hold = live::change::Hold::of(&graph, front.as_ref().unwrap_or(&graph));
@@ -2214,6 +2227,7 @@ impl Playback {
             warm,
             keys: line,
             hold: hold.into(),
+            lean,
             live: live::board::numbers(s, &played).into(),
         };
         // A song at a high rate has as much more to work out first.
