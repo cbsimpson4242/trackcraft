@@ -567,21 +567,23 @@ impl Studio {
             sheet.apart = around.iter().any(|h| h.action == Action::Play);
             let page = |h: &Hit| matches!(h.action, Action::Window(windows::Part::Page(_)));
             sheet.paged = around.iter().any(page);
-            for p in 0..seen.panes {
+            for (p, part) in parts.iter_mut().enumerate() {
                 // Parts of a window one above the other hold things of the same
                 // name, so each of them is a group.
                 let hits = self.shown_hits(w, p);
                 if seen.panes > 1 && !hits.is_empty() {
                     let name = format!("Part {} of {}", p + 1, seen.panes);
                     let n = Node::new(mark(&format!("part {id} {p}")), Role::Panel, name);
-                    parts[p] = sheet.tree.add(frame, n);
+                    *part = sheet.tree.add(frame, n);
                 }
-                sheet.frame = parts[p];
+                sheet.frame = *part;
                 let first = sheet.met.len();
                 sheet.pane = p;
                 sheet.scope = format!("{id}/{p}/");
-                let page = self.shown_page(w, p);
-                let page = page.then(|| self.tell_page(&mut sheet, &hits)).unwrap_or_default();
+                let page = match self.shown_page(w, p) {
+                    true => self.tell_page(&mut sheet, &hits),
+                    false => Default::default(),
+                };
                 self.tell_strands(&mut sheet, &hits);
                 self.tell_opened(&mut sheet, &hits);
                 if (w, p) != front {
@@ -617,8 +619,8 @@ impl Studio {
                 self.tell_status(&mut sheet);
             }
             sheet.settle();
-            for p in 0..seen.panes {
-                (sheet.scope, sheet.frame) = (format!("{id}/{p}/"), parts[p]);
+            for (p, part) in parts.into_iter().enumerate() {
+                (sheet.scope, sheet.frame) = (format!("{id}/{p}/"), part);
                 let hits = self.shown_hits(w, p);
                 self.tell_meters(&mut sheet, &hits);
                 self.tell_wires(&mut sheet, &hits);

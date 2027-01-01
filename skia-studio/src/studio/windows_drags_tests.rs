@@ -163,7 +163,7 @@ impl Pulls {
             last = kind.clone();
             let mut moved = false;
             for d in [8., 16., 24.] {
-                let _ = a.motion(x + d, y + d * 0.75);
+                a.motion(x + d, y + d * 0.75);
                 moved |= look(a) != before;
             }
             let _ = a.release();
