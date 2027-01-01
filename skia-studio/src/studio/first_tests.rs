@@ -55,8 +55,10 @@ fn the_sound_page_opens_with_the_devices() -> Result<()> {
     let mut a = fresh(1)?;
     key(&mut a, "F7")?;
     let all = words(&mut a);
-    // Only this sheet has the chain, which the first guide sends one to.
-    assert!(all.iter().any(|t| t == "Chain"), "{all:?}");
+    // Both sheets have buttons of the same names for their own lists, so the
+    // choice of the sheet tells which one it is.
+    let at = all.iter().position(|t| t == "Page").context("no choice")?;
+    assert_eq!(all[at + 1], "Device");
     assert!(all.iter().any(|t| t == "Add or remove"), "{all:?}");
     Ok(())
 }
