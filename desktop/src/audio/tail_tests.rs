@@ -706,12 +706,17 @@ fn every_instrument_comes_to_rest() {
 }
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
-fn every_instrument_comes_to_rest_at_other_rates() {
+fn every_instrument_comes_to_rest_at_the_lowest_rate() {
     let mut all = Report::default();
-    for rate in OTHERS {
-        instruments_ring_out(rate, &mut all);
-    }
-    all.close(instruments::Kind::ALL.len() * 8);
+    instruments_ring_out(OTHERS[0], &mut all);
+    all.close(instruments::Kind::ALL.len() * 4);
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_instrument_comes_to_rest_at_twice_the_rate() {
+    let mut all = Report::default();
+    instruments_ring_out(OTHERS[1], &mut all);
+    all.close(instruments::Kind::ALL.len() * 4);
 }
 fn instruments_ring_out(rate: Rate, all: &mut Report) {
     for kind in instruments::Kind::ALL {
