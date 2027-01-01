@@ -439,6 +439,8 @@ pub struct Roll {
     pub groove: Option<Lean>,
     /// The expression lane.
     pub feel: feel::Feel,
+    /// For so many pictures more, chosen notes that went out of view come back.
+    pub(in crate::studio) seek: u8,
     /// Scroll with playback until the user scrolls elsewhere.
     pub follow: bool,
 }
@@ -486,6 +488,7 @@ impl Default for Roll {
             parts: vec![],
             groove: None,
             feel: Default::default(),
+            seek: 0,
             follow: true,
         }
     }
@@ -1225,11 +1228,7 @@ impl Roll {
                         to: from as i32,
                     }
                 } else {
-                    let open = if many && self.mods.add() {
-                        self.picked.clone()
-                    } else {
-                        self.unshielded()
-                    };
+                    let open = self.unshielded();
                     Gesture::Line {
                         from: (at.0, v),
                         to: (at.0, v),
@@ -1285,9 +1284,13 @@ impl Roll {
         self.cursor = (self.meters.floor(tick, self.step()), self.rows.within(at.1));
         self.anchor = None;
     }
-    /// Notes a velocity line may change: all but unselected notes that share
-    /// their start with a selected one.
+    /// Notes a velocity line may change: the selected ones if there are
+    /// several, or else all but unselected notes that share their start with
+    /// the selected one. A note that was just drawn is selected too.
     fn unshielded(&self) -> Vec<bool> {
+        if self.count() > 1 {
+            return self.picked.clone();
+        }
         let mut open = vec![true; self.notes.len()];
         let mut a = 0;
         while a < self.notes.len() {
@@ -2286,6 +2289,30 @@ mod tests {
         assert!(go(&mut r, (0., 10), (1920., 110)));
         let v: Vec<_> = r.notes.iter().map(|n| n.velocity).collect();
         assert_eq!(v, [10, 101, 90, 60, 64]);
+    }
+    /// What the help says: with several notes selected, only those follow.
+    #[test]
+    fn a_line_begun_beside_the_selection_leaves_the_others_alone() {
+        for brush in [false, true] {
+            let mut r = sample();
+            r.tools.brush = brush;
+            r.picked = vec![true, false, false, true, false];
+            let f = r.frame(GRID);
+            let y = |v| LANE.y + LANE.h - level(&LANE, v);
+            r.press(Part::Velocity, LANE, GRID, f.x(1920.), y(110));
+            for i in 1..=8 {
+                let tick = 1920. * (1. - i as f64 / 8.);
+                r.motion(LANE, GRID, f.x(tick), y(110));
+            }
+            assert!(up(&mut r), "{brush}");
+            let v: Vec<_> = r.notes.iter().map(|n| n.velocity).collect();
+            assert_eq!(v, [110, 80, 60, 110, 20], "{brush}");
+            // One note alone, as after drawing it, is no fence.
+            r.only(0);
+            r.press(Part::Velocity, LANE, GRID, f.x(1920.), y(90));
+            assert!(up(&mut r), "{brush}");
+            assert_eq!(r.notes[4].velocity, 90, "{brush}");
+        }
     }
     #[test]
     fn escape_restores_notes_and_selection() {

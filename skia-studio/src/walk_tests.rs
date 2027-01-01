@@ -342,6 +342,43 @@ fn a_first_habit(home: &Path, start: impl Fn() -> Run, mut press: impl FnMut(&[&
     assert_eq!(s.tracks.len(), 4);
 }
 
+/// Notes get louder and letters write two more by step input. What is saved,
+/// drawn and exported is the same.
+fn a_first_melody(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("CLIP");
+    press(&["grave"]);
+    app.until("STATUS Keys go to the arrangement");
+    press(&["Down", "3", "ctrl+a", "alt+Up"]);
+    app.until("STEPS 1");
+    // To the fourth beat, and then the letters of the computer keyboard.
+    press(&["Right"; 12]);
+    press(&["d", "shift+d"]);
+    app.until("STATUS Step input");
+    press(&["ctrl+alt+p", "a", "h"]);
+    app.until("STEPS 3");
+    press(&["Escape", "Escape"]);
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    press(&["ctrl+e"]);
+    app.until("STATUS Exported");
+    drop(app);
+
+    let mut s = Session::open(&home.join("mix.tcs")).unwrap();
+    as_exported(home, &s);
+    let notes = s.tracks[1].lane.sequence.as_ref().unwrap().notes.clone();
+    let all: Vec<_> = notes.iter().map(|n| (n.tick, n.key)).collect();
+    assert_eq!(all, [(0, 60), (480, 64), (960, 67), (1440, 60), (1560, 69)]);
+    assert!(notes[..3].iter().all(|n| n.velocity == 98));
+    // Every note begins where it is drawn, and it is silent ahead of it.
+    s.tracks.remove(0);
+    let heard = render(&s).unwrap();
+    for n in &notes[..4] {
+        let at = n.tick as usize * 50;
+        let loud = |x: &[f32]| x.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(loud(&heard[at..at + 2400]) > 0.02, "{}", n.tick);
+        assert!(at == 0 || loud(&heard[at - 480..at]) < 0.01, "{}", n.tick);
+    }
+}
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
     let track = create("Tone".into(), |w| {
@@ -418,6 +455,7 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             "Down" => 108,
             "1" => 2,
             "2" => 3,
+            "3" => 4,
             "Escape" => 1,
             "Tab" => 15,
             "Right" => 106,
@@ -576,6 +614,25 @@ fn a_song_goes_out_and_comes_back_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&song(home.path())));
     a_first_exchange(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_melody_is_changed_and_written_on_x11() {
+    let Some(x) = Xvfb::open("1500x950x24") else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let app = on_x(&x, home.path(), Some(&song(home.path())));
+    a_first_melody(home.path(), app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_melody_is_changed_and_written_on_wayland() {
+    let Some(mut w) = Sway::sized(1500, 950) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&song(home.path())));
+    a_first_melody(home.path(), app, |keys| by_hand(&mut hand, keys));
 }
 #[test]
 fn a_key_and_a_button_are_kept_on_x11() {

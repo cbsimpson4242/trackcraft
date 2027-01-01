@@ -1033,11 +1033,16 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
             d.text(15., mid, 9., &label, ink_on(face));
         } else {
             let spare = if f.drums { 18. } else { 6. };
-            let (label, size) = match track.filter(|t| drums && of_a_sound(t, key as u8)) {
-                Some(_) => brief(d, &label, w - spare),
-                None => (fit(d, &label, 9., w - spare), 9.),
+            // The names in a kit are told apart by their first words, which
+            // would be all that is left of them.
+            let short = drums.then(|| brief(d, &label, w - spare));
+            let (short, size) = short.filter(|s| !s.0.is_empty()).unwrap_or_default();
+            let own = track.is_some_and(|t| drums && of_a_sound(t, key as u8));
+            let (label, size) = match (short.is_empty(), own) {
+                (false, _) => (short, size),
+                (_, true) => (note_name(key as u8, tonal), 9.),
+                _ => (fit(d, &label, 9., w - spare), 9.),
             };
-            let label = if label.is_empty() { note_name(key as u8, tonal) } else { label };
             d.right(12. + w - spare + 3., mid, size, &label, ink_on(face));
         }
     }
@@ -1500,6 +1505,9 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             }
             _ => String::new(),
         },
+        Part::Velocity if roll.count() > 1 => {
+            format!("Drag for the {} selected notes, or Esc for all", roll.count())
+        }
         Part::Velocity => "Drag a bar, or drag across bars for a ramp".into(),
         Part::Release => "How fast keys come up. Drag a bar, or drag across bars".into(),
         Part::Panel => "Note tools".into(),
