@@ -954,7 +954,7 @@ impl Live {
             Some(p) => p.tail(),
             None => player.tone(None, 0).ring(),
         };
-        let parts = Plan::parts(&t.laid(), rate);
+        let parts = Plan::parts(&t.laid());
         let mut index = HashMap::new();
         for (i, p) in parts.iter().enumerate().filter(|(_, p)| !p.silent) {
             for c in &p.clips {
@@ -1118,6 +1118,7 @@ impl Live {
                 song: Song::default(),
                 pass: 0,
                 spot: Spot::default(),
+                grid: self.plan.rate().into(),
             },
             stage,
             player: self.player.clone(),
@@ -1357,6 +1358,7 @@ impl Live {
                         song: Song::new(began, lap),
                         ahead: 0,
                     },
+                    grid: c.grid,
                 },
                 stop: None,
                 hush: None,

@@ -60,6 +60,7 @@ const SPAN: Span = Span {
         },
         ahead: 0,
     },
+    grid: Grid::new(Rate::FILE, 0),
 };
 /// Everything that is heard in steps of so many frames, closed on the way.
 fn heard(plan: &Plan, step: u64, close: &[u64]) -> (Vec<Cue>, Vec<Aside>) {

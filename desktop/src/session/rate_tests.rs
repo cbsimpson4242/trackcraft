@@ -65,7 +65,7 @@ const READS: [(&str, usize, &str); 42] = [
     ("desktop/src/audio/sound/passive.rs", 1, "pictures"),
     ("desktop/src/audio/sound/still.rs", 3, "works on files"),
     ("desktop/src/audio/wavetable/cut.rs", 5, "works on files"),
-    ("desktop/src/session/notefx.rs", 6, "plans of the editor, and the name or number of a setting"),
+    ("desktop/src/session/notefx.rs", 8, "plans of the editor, and the name or number of a setting"),
     ("desktop/src/session/notefx/again.rs", 4, "the name or number of a setting"),
     ("desktop/src/session/notefx/grid.rs", 3, "the name or number of a setting"),
     ("desktop/src/session/notefx/keep.rs", 4, "the name or number of a setting"),

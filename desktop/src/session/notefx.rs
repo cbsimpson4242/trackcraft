@@ -2068,19 +2068,23 @@ pub struct Timing {
     groove: Option<Lean>,
     /// Along the tempo map, instead of at one tempo.
     flow: Option<Flow>,
+    /// How the engine counts frames. Every place is first a frame as files have
+    /// them, and then the one here that is nearest.
+    grid: Grid,
 }
 impl Timing {
     pub fn new(bpm: impl Into<Bpm>, swing: u8, groove: Option<Lean>, rate: Rate) -> Self {
         Self {
-            scale: Self::pace(bpm.into(), rate),
+            scale: Self::pace(bpm.into()),
             swing: swing as f64 / 100.,
             groove: groove.filter(|g| g.shuffles()),
             flow: None,
+            grid: rate.into(),
         }
     }
-    /// Frames in one tick.
-    fn pace(bpm: Bpm, rate: Rate) -> f64 {
-        rate.f64() * 60. / (bpm.f64() * PPQ as f64)
+    /// Frames in one tick, at the rate of files.
+    fn pace(bpm: Bpm) -> f64 {
+        RATE as f64 * 60. / (bpm.f64() * PPQ as f64)
     }
     /// The same for a clip that runs along the tempo map.
     pub fn along(&self, flow: Option<&Flow>) -> Self {
@@ -2092,14 +2096,15 @@ impl Timing {
     }
     /// For a pass that lies there, as far as its groove moves.
     fn on(mut self, span: &Span) -> Self {
-        self.groove = self.groove.map(|g| g.on(span.from, span.spot));
+        self.grid = span.grid;
+        self.groove = self.groove.map(|g| g.on(span.from, span.spot, span.grid));
         self
     }
     /// Ticks at a frame, as swing and groove left them.
     fn swung(&self, frame: u64) -> f64 {
         match &self.flow {
             Some(f) => f.tick(frame as f64),
-            None => frame as f64 / self.scale,
+            None => self.grid.back(frame as f64) / self.scale,
         }
     }
     pub fn frame(&self, t: Time) -> u64 {
@@ -2108,7 +2113,7 @@ impl Timing {
         let tick = self.groove.as_ref().map_or(tick, |g| g.shift(tick));
         match &self.flow {
             Some(f) => f.frame(tick),
-            None => (tick * self.scale).round() as u64,
+            None => self.grid.to((tick * self.scale).round() as u64),
         }
     }
     /// The tick that sounds at `frame`, between ticks. Notes recorded there
@@ -2203,6 +2208,8 @@ pub struct Span {
     pub pass: u32,
     /// Where the curves of the project are read for it.
     pub spot: Spot,
+    /// How its source frames are counted.
+    pub grid: Grid,
 }
 impl Span {
     pub fn end(&self) -> u64 {
@@ -2288,26 +2295,25 @@ impl Turn {
 /// start. What follows without a gap counts on. `K` tells material apart that
 /// has the same frames.
 pub(super) struct Tally<K> {
-    /// Frames that are not a gap yet.
-    gap: u64,
     /// Source ranges played since the last gap, with their count.
     seen: Vec<(K, (u64, u64), u32)>,
     end: u64,
 }
 impl<K: PartialEq> Tally<K> {
-    pub fn new(rate: Rate) -> Self {
+    const GAP: u64 = RATE as u64 / 100;
+    pub fn new() -> Self {
         Self {
-            gap: rate.u64() / 100,
             seen: vec![],
             end: 0,
         }
     }
     /// The next clip lies here.
     pub fn at(&mut self, c: &Clip) {
-        if c.start > self.end + self.gap {
+        let (start, _, len) = c.placed();
+        if start > self.end + Self::GAP {
             self.seen.clear();
         }
-        self.end = self.end.max(c.end());
+        self.end = self.end.max(start + len);
     }
     /// The number that a play of some material has.
     pub fn next(&self, key: &K, (from, to): (u64, u64)) -> u32 {
@@ -2362,6 +2368,7 @@ impl Part {
             pass: self.turn.pass,
             // Curves are printed along with it, so they are read where it is.
             spot: Spot::at(self.start),
+            grid: self.clips[0].grid,
         }
     }
     fn song(&self) -> Song {
@@ -2480,7 +2487,7 @@ impl Plan {
         sections: Arc<[Section]>,
     ) -> Self {
         let rate = sections.first().map_or(Rate::FILE, |s| s.rate);
-        let lean = Lean::new(play.groove, lilt.as_ref(), Timing::pace(seq.bpm, rate));
+        let lean = Lean::new(play.groove, lilt.as_ref(), Timing::pace(seq.bpm));
         let lean = lean.filter(|_| !seq.straight);
         // Which knobs move them outside is nothing that can be heard.
         if seq.fx.active() {
@@ -2605,34 +2612,40 @@ impl Plan {
     /// Groups the clips of a lane into passes. A split clip stays one pass.
     /// Repeats that follow each other without a gap count up, and printed clips
     /// say for themselves which play they are.
-    pub fn parts(clips: &[Clip], rate: Rate) -> Vec<Part> {
-        Self::places(clips, rate).0
+    pub fn parts(clips: &[Clip]) -> Vec<Part> {
+        Self::places(clips).0
     }
     /// The same, with the part of each clip. Silent clips keep their turn. The
     /// end of a printed hand-over has no notes and belongs to no part.
-    pub fn places(clips: &[Clip], rate: Rate) -> (Vec<Part>, Vec<Option<usize>>) {
+    pub fn places(clips: &[Clip]) -> (Vec<Part>, Vec<Option<usize>>) {
         let mut order: Vec<_> = (0..clips.len())
             .filter(|&i| clips[i].sounds_notes())
             .collect();
         order.sort_by_key(|&i| (clips[i].start, clips[i].offset));
         let mut out: Vec<Part> = vec![];
         let mut places = vec![None; clips.len()];
-        let mut tally = Tally::new(rate);
+        let mut tally = Tally::new();
         for i in order {
             let c = &clips[i];
             tally.at(c);
             let (from, to) = (c.offset, c.offset + c.len);
             let turn = c.turn.filter(|t| t.covers(c));
             let start = c.start as i64 - c.offset as i64;
+            // Whether it goes on with the one before is asked in the project's
+            // own frames, as others may fall together or apart.
+            let own = c.placed();
+            let zero = |p: (u64, u64, u64)| p.0 as i64 - p.1 as i64;
+            let range = (own.1, own.1 + own.2);
             let joins = out.last().is_some_and(|p| {
-                (p.end, p.straight, p.silent) == (c.start, c.straight, !c.heard())
+                let last = p.clips[p.clips.len() - 1].placed();
+                (last.0 + last.2, p.straight, p.silent) == (own.0, c.straight, !c.heard())
                     && p.clips[0].flow == c.flow
-                    && p.start - p.turn.from as i64 == start
+                    && zero(p.clips[0].placed()) == zero(own)
                     && match turn {
                         Some(t) => {
                             // Rounds that keep a tempo differ by a frame.
                             p.printed
-                                && p.turn.to.abs_diff(t.to) <= 1
+                                && p.turn.to.abs_diff(t.to) <= c.grid.rate().long(1).max(1)
                                 && (p.turn.from, p.turn.cycle, p.turn.song, p.turn.pass)
                                     == (t.from, t.cycle, t.song, t.pass)
                         }
@@ -2648,18 +2661,18 @@ impl Plan {
                     None => p.turn.to = to,
                 }
                 p.clips.push(c.clone());
-                tally.goes_on(to);
+                tally.goes_on(range.1);
                 continue;
             }
             let turn = turn.unwrap_or_else(|| Turn {
                 from,
                 to,
-                cycle: tally.next(&(), (from, to)),
+                cycle: tally.next(&(), range),
                 song: None,
                 hush: None,
                 pass: 0,
             });
-            tally.played((), (from, to), turn.cycle);
+            tally.played((), range, turn.cycle);
             places[i] = Some(out.len());
             out.push(Part {
                 start: start + turn.from as i64,
@@ -2733,7 +2746,7 @@ impl Plan {
     pub fn pass_over(&self, span: Span, flow: Option<&Flow>, ring: bool) -> Pass {
         let timing = self.groovy.as_ref().filter(|_| !span.straight);
         let accent = self.lean.as_ref().filter(|g| timing.is_some() && g.accents());
-        let accent = accent.map(|g| g.along(flow).on(span.from, span.spot));
+        let accent = accent.map(|g| g.along(flow).on(span.from, span.spot, span.grid));
         let timing = timing.unwrap_or(&self.straight).along(flow).on(&span);
         let seed = hash(self.seed, span.cycle as u64);
         let ranges = hash(hash(seed, 0x5EED), span.pass as u64 | (self.play.dice as u64) << 32);
@@ -2773,6 +2786,7 @@ impl Plan {
                 };
                 let frames = on.max(span.from) - timing.frame(from).min(on);
                 let beats = (a - from).max(0) as u64 * (QUARTER / (PPQ as u64 * SUB as u64));
+                let frames = self.rate().back(frames);
                 expression.carry = expression.carry.later(beats, frames);
             }
             input.push(Event {
@@ -3287,6 +3301,7 @@ mod tests {
             song: Song::new(96_000 * cycle as i64, None),
             pass: 0,
             spot: Default::default(),
+            grid: Default::default(),
         }
     }
     /// Attacks of one pass as (tick, key, velocity), at 120 BPM.
@@ -3485,7 +3500,7 @@ mod tests {
             ..Clip::default()
         };
         let list = |clips: &[Clip]| -> Vec<_> {
-            let all = Plan::parts(clips, Rate::FILE);
+            let all = Plan::parts(clips);
             all.iter()
                 .filter(|p| !p.silent)
                 .map(|p| (p.start, p.end, p.turn.cycle))

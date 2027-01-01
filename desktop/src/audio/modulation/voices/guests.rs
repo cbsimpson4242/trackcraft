@@ -90,6 +90,7 @@ struct On {
 }
 /// The notes of one hosted instrument.
 pub struct Guests {
+    rate: Rate,
     /// `RINGS` in frames.
     rings: i64,
     stack: u8,
@@ -159,6 +160,7 @@ impl Guests {
         }
         let moves = guide.as_ref().map_or(0, |g| g.seats.len());
         Some(Box::new(Self {
+            rate,
             rings: rate.u64() as i64 * RINGS,
             stack,
             guide,
@@ -352,7 +354,7 @@ impl Guests {
                         velocity,
                         midi: None,
                         lift: lift.map(|l| l.2 as f32 / 127.),
-                        carry: brought.map_or(Carry::default(), Coming::whole),
+                        carry: brought.map_or(Carry::default(), |c| c.whole(self.rate)),
                         left: fed.events.len() - e,
                     };
                     self.strike(on, fed.now);

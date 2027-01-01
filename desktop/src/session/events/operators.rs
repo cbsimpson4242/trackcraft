@@ -38,7 +38,7 @@ use std::{borrow::Cow, cell::Cell};
 
 /// Rounds of a slot that are written out at most.
 const MAX_WRITTEN: u64 = 32;
-/// Frames of a fade that only keeps a cut from clicking.
+/// Frames of a fade that only keeps a cut from clicking, at the rate of files.
 pub const EDGE: u64 = 64;
 
 /// What decides about the events of a clip, and where it is in the song.
@@ -261,6 +261,7 @@ impl Judge<'_> {
     /// What fades an event has now that its neighbours were asked.
     fn look(&self, k: usize) -> Look {
         let e = &self.list[k];
+        let edge = e.edge();
         let mut look = Look::of(e);
         let content = |c: &Clip, f: (u64, u64)| {
             let at = |x: u64| c.start as i64 + x as i64 - c.offset as i64;
@@ -285,7 +286,7 @@ impl Judge<'_> {
                 .filter(|&j| j < k && self.list[j].end() > e.start)
                 .filter_map(|j| Some((j, content(&self.list[j], self.list[j].fade_out?))));
             if alone(content(e, f), &mut before) {
-                look.fade_in = Some((e.offset, e.offset + EDGE.min(e.len)));
+                look.fade_in = Some((e.offset, e.offset + edge.min(e.len)));
             }
         }
         if let Some(f) = e.fade_out {
@@ -296,16 +297,22 @@ impl Judge<'_> {
                 .filter_map(|j| Some((j, content(&self.list[j], self.list[j].fade_in?))));
             if alone(content(e, f), &mut after) {
                 let end = e.offset + e.len;
-                look.fade_out = Some((end - EDGE.min(e.len), end));
+                look.fade_out = Some((end - edge.min(e.len), end));
             }
         }
         look
     }
 }
+impl Clip {
+    /// `EDGE` in the frames of its source.
+    fn edge(&self) -> u64 {
+        self.grid.rate().long(EDGE)
+    }
+}
 impl Look {
     /// The same for one attack of an event with several, which lasts `len`.
     fn attack(self, e: &Clip, (i, last): (u16, bool), len: u64, level: f32) -> Self {
-        let edge = EDGE.min(len);
+        let edge = e.edge().min(len);
         let end = e.offset + len;
         let fade_in = match (i, self.fade_in) {
             (0, f) => f,
@@ -336,7 +343,7 @@ impl Look {
 impl Pass<'_> {
     /// Ticks that something lasts which starts at a content frame.
     fn ticks(&self, start: i64, len: u64) -> f64 {
-        let even = |bpm: Bpm| len as f64 / bpm.beat() * PPQ as f64;
+        let even = |bpm: Bpm| len as f64 / bpm.beat_at(self.sections[0].rate) * PPQ as f64;
         match self.bpm {
             Some(bpm) => even(bpm),
             None => match self.even(start, len) {
@@ -531,7 +538,7 @@ impl Session {
         let mut out = vec![None; clips.len()];
         let mut order: Vec<usize> = (0..clips.len()).collect();
         order.sort_by_key(|&i| (clips[i].start, clips[i].offset));
-        let mut tally: Tally<Content> = Tally::new(self.rate);
+        let mut tally: Tally<Content> = Tally::new();
         // The clip before, with the number of its first pass.
         let mut last: Option<(&Clip, &Reel, u32)> = None;
         for i in order {
@@ -620,7 +627,7 @@ impl Session {
     /// A track with what operators make of its arrangement written out, if
     /// there are any.
     pub fn spelled<'t>(&self, t: &'t Track) -> Cow<'t, Track> {
-        if !t.lane.clips.iter().any(Clip::acting) {
+        if t.laid.is_some() || !t.lane.clips.iter().any(Clip::acting) {
             return Cow::Borrowed(t);
         }
         let sections = self.sections();
