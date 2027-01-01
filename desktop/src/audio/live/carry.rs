@@ -91,6 +91,8 @@ impl Graph {
             j.endless = true;
             j.window.rests = Some(self.now);
         }
+        // At once, as a song may end in the middle of a block.
+        self.open_end();
     }
     /// How many frames of the song are still to be heard, if that is known and
     /// not more than two blocks.
