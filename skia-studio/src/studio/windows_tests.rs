@@ -16,6 +16,8 @@ mod shared;
 mod small;
 #[path = "windows_told_tests.rs"]
 mod told;
+#[path = "windows_seen_tests.rs"]
+mod seen;
 #[path = "windows_sharp_tests.rs"]
 mod sharp;
 #[path = "pins_windows_tests.rs"]

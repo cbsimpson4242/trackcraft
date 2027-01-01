@@ -99,6 +99,10 @@ impl Studio {
             },
             Action::Event(part) => match part {
                 events::Part::Area => at("events"),
+                // Another clip than the one whose events are told.
+                events::Part::Clip(i, k) if !self.events_told(i, k) => {
+                    Some((format!("clip {i} {k}"), false))
+                }
                 _ => of("events"),
             },
             Action::Carried(part) => match part {

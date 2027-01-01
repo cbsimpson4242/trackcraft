@@ -326,6 +326,10 @@ impl Draw<'_> {
         );
         #[cfg(test)]
         marks::text(self.canvas, &font, (self.px(x), base / self.sy), label);
+        #[cfg(test)]
+        if audit::blank() {
+            return;
+        }
         let at = (self.px(x), base / self.sy);
         words::text(self.canvas, &font, at, label, (self.sx, self.sy));
         self.canvas
@@ -421,6 +425,14 @@ pub mod audit {
     pub type Seen = (String, u32, f32);
     thread_local!(static SEEN: RefCell<Option<Vec<Seen>>> = const { RefCell::new(None) });
     thread_local!(static FILLS: RefCell<Option<BTreeSet<u32>>> = const { RefCell::new(None) });
+    thread_local!(static BLANK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    /// Leave out every text from now on, to see what else there is.
+    pub fn leave_out(on: bool) {
+        BLANK.set(on);
+    }
+    pub fn blank() -> bool {
+        BLANK.get()
+    }
     /// Remember every colour from now on.
     pub fn watch_fills() {
         FILLS.with(|s| *s.borrow_mut() = Some(BTreeSet::new()));

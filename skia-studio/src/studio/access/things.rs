@@ -10,6 +10,7 @@ use super::{
     *,
 };
 use crate::{
+    audio::modular,
     bridge::Spot,
     studio::{
         commands::Context as Layer,
@@ -35,6 +36,10 @@ impl Search {
     pub fn again(&mut self) -> bool {
         std::mem::take(&mut self.seen)
     }
+}
+
+fn part_key(module: u16, at: At) -> String {
+    format!("part {module} {at:?}")
 }
 
 /// What can have the keys on a page.
@@ -289,10 +294,17 @@ impl Studio {
 
     /// Audio events that are opened in the arrangement, with no page below.
     pub(super) fn tell_opened(&self, s: &mut Sheet, hits: &[Hit]) {
-        let drawn = |h: &Hit| matches!(h.action, Action::Event(events::Part::Clip(..)));
+        let drawn = |h: &Hit| match h.action {
+            Action::Event(events::Part::Clip(i, k)) => self.events_told(i, k),
+            _ => false,
+        };
         if s.known("events").is_none() && hits.iter().any(drawn) {
             self.tell_events(s);
         }
+    }
+    /// The list of events is about this clip of the arrangement.
+    pub(super) fn events_told(&self, track: usize, clip: usize) -> bool {
+        self.events_host() == Some((track, session::takes::Place::Clip(clip)))
     }
     fn tell_events(&self, s: &mut Sheet) -> Option<Focus> {
         let scene = self.events_scene().ok()?;
@@ -576,6 +588,17 @@ impl Studio {
             Some(_) => ", a cable waits for its other end",
             None => "",
         };
+        // Its sockets and knobs, in the order that Tab goes through them.
+        let own = room(format!("parts {}", n.id), Role::Panel, n.title());
+        let own = s.room(page, &own);
+        let mut all = c.stops(n);
+        if c.at != At::Body && !all.contains(&c.at) {
+            all.push(c.at);
+        }
+        for at in all.into_iter().filter(|at| *at != At::Body) {
+            let wire = if at == c.at { wire } else { "" };
+            self.tell_part(s, own, (p, n, at), wire);
+        }
         if c.at == At::Body {
             let key = format!("module {}", n.id);
             if let (Some(i), false) = (s.known(&key), wire.is_empty()) {
@@ -583,28 +606,42 @@ impl Studio {
             }
             return Some(Focus::Key(key));
         }
-        // One of its sockets or knobs.
-        let text = say::line(&patch::describe(p, n, c.at));
+        Some(Focus::Key(part_key(n.id, c.at)))
+    }
+    /// A socket or knob of a module.
+    fn tell_part(
+        &self,
+        s: &mut Sheet,
+        own: usize,
+        (p, n, at): (&modular::Patch, &modular::Node, At),
+        wire: &str,
+    ) {
+        let text = say::line(&patch::describe(p, n, at));
         // The module is what it is in.
-        let own = format!("{}, ", n.title());
-        let text = text.strip_prefix(&own).unwrap_or(&text);
-        let own = room(format!("parts {}", n.id), Role::Panel, n.title());
-        let own = s.room(page, &own);
-        let key = format!("part {} {:?}", n.id, c.at);
-        let param = match c.at {
+        let title = format!("{}, ", n.title());
+        let text = text.strip_prefix(&title).unwrap_or(&text);
+        let key = part_key(n.id, at);
+        let param = match at {
             At::Knob(i) | At::Param(i) => Some(i as usize),
-            At::Step(i) => Some(crate::audio::modular::STEP_HEAD + i as usize),
+            At::Step(i) => Some(modular::STEP_HEAD + i as usize),
             _ => None,
         };
+        let mut moves = false;
+        let mut about = self.about(&Self::help_part(n, at));
         let mut node = match param {
             Some(i) => {
                 let mut k = s.node(&key, Role::Slider, n.kind.info().params[i].name);
                 k.value = say::value(&patch::knob_text(n, i));
                 let known = self.patch_address(n.id, i as u8);
-                if let Some((g, smooth)) = known.and_then(|(o, p)| self.gauge(o, &p)) {
-                    k.number = Some(g);
-                    if !smooth {
-                        k.role = Role::Spin;
+                if let Some((o, p)) = known {
+                    let moved = self.movers_of(o, &p);
+                    about = format!("{about} {}", moved.by).trim().into();
+                    moves = moved.alone && self.play.is_some();
+                    if let Some((g, smooth)) = self.gauge(o, &p) {
+                        k.number = Some(g);
+                        if !smooth {
+                            k.role = Role::Spin;
+                        }
                     }
                 }
                 k.acts = vec![Act::Press, Act::Up, Act::Down];
@@ -612,9 +649,8 @@ impl Studio {
             }
             None => s.node(&key, Role::Button, format!("{text}{wire}")),
         };
-        node.about = self.about(&self.help_node(true));
-        s.put(own, node, Way::Module(n.id, c.at));
-        Some(Focus::Key(key))
+        (node.about, node.moves) = (about, moves);
+        s.put(own, node, Way::Module(n.id, at));
     }
 
     // ----------------------------------------------------- over the workspace

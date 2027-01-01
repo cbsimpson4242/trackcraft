@@ -33,10 +33,18 @@ impl Studio {
     }
     pub(in crate::studio) fn shown_sit(&mut self, (w, p): (usize, usize)) {
         self.sit(w, p);
+        if self.curve_ready() {
+            self.curve_refresh();
+        }
     }
     /// What can be pressed in a pane, whose view is in its place afterwards.
     pub(in crate::studio) fn shown_hits(&mut self, w: usize, p: usize) -> Vec<Hit> {
-        self.pane_hits(w, p)
+        let hits = self.pane_hits(w, p);
+        // The curves of the page are those of the pane that was drawn last.
+        if self.curve_ready() {
+            self.curve_refresh();
+        }
+        hits
     }
     /// What can be pressed around and above the panes.
     pub(in crate::studio) fn shown_over(&self, w: usize) -> Vec<Hit> {

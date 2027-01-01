@@ -29,7 +29,7 @@ const SMALL: f32 = 6.;
 /// The part of a text that has to be in sight.
 const ENOUGH: f32 = 0.5;
 /// How much of it may lie under what was drawn later.
-const UNDER: f32 = 0.2;
+const UNDER: f32 = 0.4;
 
 thread_local!(static ON: Cell<bool> = const { Cell::new(false) });
 thread_local!(static PAGE: RefCell<Page> = RefCell::new(Page::default()));

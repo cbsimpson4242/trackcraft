@@ -27,6 +27,8 @@ mod grid;
 mod hands;
 #[path = "access/model.rs"]
 mod model;
+#[path = "access/movers.rs"]
+mod movers;
 #[path = "access/names.rs"]
 mod names;
 #[path = "access/meters.rs"]
@@ -378,7 +380,7 @@ impl Studio {
 pub mod holes;
 #[cfg(test)]
 #[path = "access/reader.rs"]
-mod reader;
+pub(in crate::studio) mod reader;
 #[cfg(test)]
 #[path = "access/tests.rs"]
 mod tests;

@@ -1877,7 +1877,7 @@ impl Canvas {
     // ------------------------------------------------------------ keyboard
 
     /// Stops for Tab in the focused node: itself, inputs, settings, outputs.
-    fn stops(&self, n: &Node) -> Vec<At> {
+    pub fn stops(&self, n: &Node) -> Vec<At> {
         let kind = n.kind;
         let info = kind.info();
         let ins = (0..info.ins.len()).map(|i| At::In(i as u8));

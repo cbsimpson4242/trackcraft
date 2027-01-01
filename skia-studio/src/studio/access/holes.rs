@@ -45,8 +45,8 @@ pub fn texts(all: &[Mark]) -> Vec<Seen> {
             Mark::Short(whole, rest, _) => short.push((whole, rest)),
             Mark::Fill(f) => out.retain(|s| {
                 let c = common(&s.at, f);
-                // Less than a third of it looks out.
-                !holds(f, &s.at) && c.width() * c.height() < s.at.width() * s.at.height() * 0.66
+                // Too little of it looks out to be read.
+                !holds(f, &s.at) && c.width() * c.height() < s.at.width() * s.at.height() * 0.4
             }),
             Mark::Text { text, ink, seen, from } => {
                 let on = common(ink, seen);
@@ -129,6 +129,24 @@ impl Judge {
         let sheet = a.access_sheet(true);
         let told = sheet.tree.nodes.iter().map(said).collect();
         Self { sheet, told }
+    }
+    /// What has the focus: its mark, and where it is in words.
+    pub fn place(&self) -> Option<(String, String)> {
+        let i = self.sheet.focus?;
+        let t = &self.sheet.tree;
+        Some((format!("{:?}", t.nodes[i].id), path(t, i)))
+    }
+    /// The controls of a window: what each is, its role and where it is drawn.
+    pub fn controls(&self, w: usize) -> Vec<(String, String, Hit)> {
+        let t = &self.sheet.tree;
+        let own = self.sheet.met.iter().filter(|m| m.window == w);
+        let all = own.filter_map(|m| Some((m.node?, m.hit)));
+        let used = |r: Role| {
+            use Role::*;
+            [Button, Toggle, Slider, Spin, Entry, Tab].contains(&r)
+        };
+        let all = all.filter(|(i, _)| used(t.nodes[*i].role));
+        all.map(|(i, h)| (bare(&h.action), format!("{:?}", t.nodes[i].role), h)).collect()
     }
     fn nodes(&self, w: usize) -> Vec<usize> {
         let t = &self.sheet.tree;

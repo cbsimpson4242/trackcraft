@@ -952,7 +952,16 @@ impl Studio {
             return Some(Card::new(Role::Button, &*r.label, rooms).value(text));
         }
         let role = if r.switch() { Role::Toggle } else { Role::Spin };
-        let mut c = Card::new(role, &*r.label, rooms).value(text);
+        // Two of a kind are told apart by their place.
+        let like = |k: &usize| {
+            let o = &self.inspector.rows[*k];
+            *k != at && o.section == r.section && o.label == r.label
+        };
+        let name = match (0..self.inspector.rows.len()).any(|k| like(&k)) {
+            true => format!("{}, number {}", r.label, (0..at).filter(like).count() + 1),
+            false => r.label.to_string(),
+        };
+        let mut c = Card::new(role, name, rooms).value(text);
         c.steps = true;
         if r.switch() {
             c.on = Some(text == "On");

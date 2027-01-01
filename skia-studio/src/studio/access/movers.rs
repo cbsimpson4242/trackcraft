@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What moves a control besides the hand on it: its automation curve, the
+//! modulators of its track and of every chain on the way, the curves that notes
+//! and events carry, and what a controller sends.
+use super::*;
+use crate::{
+    audio::{
+        automation::{Owner, Param},
+        modulation as model,
+    },
+    session::rig::Way,
+};
+
+/// The same in a few words, and whether it moves by itself while the song goes.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Moved {
+    pub by: String,
+    pub alone: bool,
+}
+
+impl Studio {
+    pub(super) fn moved_by(&self, a: Action) -> Moved {
+        let Some((owner, param)) = self.sway_address(a) else {
+            return Moved::default();
+        };
+        self.movers_of(owner, &param)
+    }
+    pub(super) fn movers_of(&self, owner: Owner, param: &Param) -> Moved {
+        let s = &self.now.session;
+        let mut all: Vec<String> = vec![];
+        let curve = self.curve_now(owner, param).is_some();
+        let alone = curve && self.hand_on(owner, param).is_none();
+        if curve {
+            all.push("its automation curve".into());
+        }
+        let mut level = Some((Way::default(), param));
+        while let Some((at, p)) = level {
+            if let Some(list) = model::all_in(s, owner, at) {
+                for (m, r) in list.reaching(p) {
+                    let amount = say::value(&format!("{:.0}%", r.amount * 100.));
+                    let off = if m.on && r.on { "" } else { ", switched off" };
+                    all.push(format!("{} by {amount}{off}", list.title(m.id)));
+                }
+            }
+            level = match p {
+                Param::Within { cell, param } => Some((at.then(*cell), &**param)),
+                _ => None,
+            };
+        }
+        if let Owner::Track(i) = owner {
+            if let Some((_, amount)) = self.carried_moved(i).iter().find(|m| m.0 == *param) {
+                let amount = say::value(&format!("{:.0}%", amount * 100.));
+                all.push(format!("event curves by {amount}"));
+            }
+        }
+        if let Some(from) = self.mapped_text(owner, param) {
+            all.push(format!("the controller {from}"));
+        }
+        let by = match all.split_last() {
+            None => String::new(),
+            Some((last, [])) => format!("Moved by {last}."),
+            Some((last, rest)) => format!("Moved by {} and {last}.", rest.join(", ")),
+        };
+        Moved { by, alone }
+    }
+}

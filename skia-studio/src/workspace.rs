@@ -850,7 +850,7 @@ fn control(
     d.center(cx - r * 0.98, cy + r * 1.2, 10., ends.0, DIM);
     d.center(cx + r * 0.98, cy + r * 1.2, 10., ends.1, DIM);
     let y = cy + r * 1.28 + 11.;
-    let rim = if hot > 0. { FAINT } else { RULE };
+    let rim = if hot > 0. { FAINT } else { EDGE };
     if v.studio.plain_focus() == Some(a) {
         d.bezel(cx - 39., y - 3., 78., 26., 5., TEXT, WELL);
     }

@@ -564,7 +564,7 @@ impl Studio {
         self.curve_commit(base);
         self.rebuild()
     }
-    fn curve_select(&mut self, param: Param) {
+    pub(super) fn curve_select(&mut self, param: Param) {
         self.curve_hands_off();
         if self.envelope.param != param {
             self.envelope.selected.clear();
@@ -619,7 +619,8 @@ impl Studio {
             return self.mixer_focused();
         }
         let tool = self.panel.focus.and_then(|i| self.parameter(Tool(i)));
-        tool.or_else(|| self.device_focus())
+        tool.or_else(|| self.plain_focus().and_then(|a| self.parameter(a)))
+            .or_else(|| self.device_focus())
             .or_else(|| self.patch_focus())
     }
     /// Why its curve cannot be shown now.

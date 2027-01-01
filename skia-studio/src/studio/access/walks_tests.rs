@@ -57,15 +57,19 @@ fn cables_are_listed_followed_and_cut_by_keys() {
     assert_eq!(p.cables.len(), 0);
     assert_eq!(p.nodes[0].kind, Part::Saw);
     // From the output of one to the input of the other.
-    let out = s.find("push button", "Saw output");
+    let out = s.find("list item", "Saw");
     s.does(&out, "activate");
-    s.press("C");
-    let into = s.find("push button", "Multi filter input Audio");
+    let out = s.find("push button", "output ");
+    s.does(&out, "activate");
+    s.press("Enter");
+    let into = s.find("list item", "Filter");
+    s.does(&into, "activate");
+    let into = s.find("push button", "input Audio");
     s.does(&into, "activate");
     s.press("Enter");
     let all = s.names("list", "Cables");
     assert_eq!(all.len(), 1, "{all:?}");
-    assert!(all[0].starts_with("From Saw ") && all[0].contains(" to Multi filter Audio, 100 percent"), "{all:?}");
+    assert!(all[0].starts_with("From Saw ") && all[0].contains(" to Filter Audio, 100 percent"), "{all:?}");
     // To its other end, and back.
     let cable = s.find("list item", "From Saw ");
     s.does(&cable, "activate");
@@ -107,8 +111,9 @@ fn zones_are_a_table_that_keys_change() {
     a.open_instrument().unwrap();
     let mut s = Stage::new(a);
     let t = s.find("table", "Zones");
-    assert_eq!(s.size(&t), [2, 7]);
-    let low = s.cell(&t, 1, 0);
+    // With a row and a column of heads.
+    assert_eq!(s.size(&t), [3, 8]);
+    let low = s.cell(&t, 2, 1);
     assert_eq!((low.name.as_str(), low.role.as_str()), ("C 3", "table cell"));
     assert_eq!(s.head(&low, false), "Lowest key");
     let row = s.head(&low, true);
@@ -122,11 +127,11 @@ fn zones_are_a_table_that_keys_change() {
         t.lane.sequence.as_ref().unwrap().patch.as_ref().unwrap().zones.clone()
     };
     assert_eq!((zones(&s)[1].low, zones(&s)[0].low), (49, 36));
-    assert_eq!(s.cell(&t, 1, 0).name, "C sharp 3");
-    let loud = s.cell(&t, 0, 3);
+    assert_eq!(s.cell(&t, 2, 1).name, "C sharp 3");
+    let loud = s.cell(&t, 1, 4);
     s.act(&loud, "decrement");
     s.settle();
-    assert_eq!(zones(&s)[0].loud.to_string(), s.cell(&t, 0, 3).name);
+    assert_eq!(zones(&s)[0].loud.to_string(), s.cell(&t, 1, 4).name);
     assert!(zones(&s)[0].loud < 100);
 }
 
@@ -142,9 +147,9 @@ fn points_of_a_curve_are_listed_with_time_and_value() {
     auto::store(&mut a.now.session, own, &auto::Param::Balance, points).unwrap();
     a.action(Tab(Tab::Tools(10))).unwrap();
     let mut s = Stage::new(a);
-    let pan = s.find("list item", "Pan");
-    s.does(&pan, "activate");
-    let all = s.names("list", "Points of Pan");
+    s.a.curve_select(auto::Param::Balance);
+    s.settle();
+    let all = s.names("list", "Points of Mixer, Pan");
     assert_eq!(all.len(), 3, "{all:?}");
     assert!(all[0].starts_with("Point 1, bar 1, "), "{all:?}");
     assert!(all[2].starts_with("Point 3, bar 2"), "{all:?}");
@@ -156,7 +161,7 @@ fn points_of_a_curve_are_listed_with_time_and_value() {
     assert_eq!(steps(&s.a), n + 1);
     let now = s.a.strand_points(own, &auto::Param::Balance);
     assert!(now[1].value > 0.5 && now[0].value == 0.25, "{now:?}");
-    assert_ne!(s.names("list", "Points of Pan")[1], all[1]);
+    assert_ne!(s.names("list", "Points of Mixer, Pan")[1], all[1]);
 }
 
 #[test]
@@ -181,7 +186,9 @@ fn strips_have_meters_and_say_who_sends_to_whom() {
     s.a.mixer.tracks[0].peak = 0.5;
     s.a.mixer.tracks[0].hold = 0.5;
     s.settle();
-    assert!(s.value(level).starts_with("-6 decibels"), "{} {n}", s.value(level));
+    // It falls with the time, and the highest point stays for a while.
+    let said = s.value(level);
+    assert!(said.contains("highest lately -6 decibels"), "{said}");
     let links = inside.iter().find(|t| t.name == "Connections").unwrap();
     let own = s.within(links);
     assert_eq!(own[1].name, "Sends to Echo, -6 decibels, before the fader");

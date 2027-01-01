@@ -144,6 +144,8 @@ pub(super) struct Sheet {
     /// their number, with its mark on this page or over the pages, and whether
     /// it lies where they do.
     owned: Vec<(usize, [Id; 2], bool)>,
+    /// The transport lies around the parts of the window that is told.
+    apart: bool,
 }
 /// A spot of a window, by the number of the window and of the pane. What lies
 /// around the panes has none.
@@ -171,6 +173,7 @@ impl Sheet {
             shown,
             met: vec![],
             owned: vec![],
+            apart: false,
         }
     }
     pub fn mark(&self, key: &str) -> Id {
@@ -542,6 +545,7 @@ impl Studio {
             }
             let frame = sheet.frame;
             let mut parts = vec![frame; seen.panes];
+            sheet.apart = self.shown_over(w).iter().any(|h| h.action == Action::Play);
             for p in 0..seen.panes {
                 // Parts of a window one above the other hold things of the same
                 // name, so each of them is a group.
@@ -562,8 +566,11 @@ impl Studio {
                 if (w, p) == seat {
                     let own = self.tell_focus(&mut sheet, page);
                     let own = over.take().or(own);
-                    // The bar of pinned commands lies around the panes.
+                    // The bar of pinned commands lies around the panes, where
+                    // there is more than one.
+                    let bar = |h: &Hit| matches!(h.action, Action::Pins(_));
                     let pins = matches!(own, Some(Focus::Hit(Action::Pins(_))));
+                    let pins = pins && !hits.iter().any(bar);
                     outside = own.clone().filter(|_| pins);
                     self.tell(&mut sheet, &hits, (!pins).then_some(own));
                 } else {
@@ -625,7 +632,6 @@ impl Studio {
             Action::Arrange(arrange::Part::Takes(takes::Part::Take(i, j, k))) => {
                 format!("take {i} {j} {k}")
             }
-            Action::Event(events::Part::Clip(k, _)) => format!("event {k}"),
             Overlay(spot) => self.tell_place(spot)?,
             Action::Command(i) => self.stretch_made(i as usize)?,
             Action::Pins(part) => format!("pin {part:?}"),
@@ -704,6 +710,11 @@ impl Studio {
             if a == Action::Master && self.mixer_shown() && h.y > crate::workspace::TOP {
                 c.rooms = self.strip_room(self.mixer.strips.len());
             }
+            // Where the transport lies around the parts of a window, a part can
+            // have tools of its own.
+            if s.scope != s.top && s.apart && c.rooms.first().is_some_and(|r| r.key == "bar") {
+                c.rooms = vec![room("tools above", Role::Panel, "Tools")];
+            }
             if let Some(i) = s.keys.get(&s.mark(&self.control_key(a))) {
                 // The same in a second place.
                 let i = *i;
@@ -761,7 +772,17 @@ impl Studio {
             }
             about = format!("{about} Lowering it {more}.").trim().into();
         }
-        s.control(self.control_key(a), c, about, way, h)
+        let moved = self.moved_by(a);
+        if !moved.by.is_empty() {
+            if !about.is_empty() && !about.ends_with(['.', '!', '?']) {
+                about.push('.');
+            }
+            about = format!("{about} {}", moved.by).trim().into();
+        }
+        let i = s.control(self.control_key(a), c, about, way, h);
+        // What the song moves is asked for, as a meter is.
+        s.tree.nodes[i].moves = (moved.alone || a == Seek) && self.play.is_some();
+        i
     }
     /// What the node of a control goes by.
     fn control_key(&self, a: Action) -> String {

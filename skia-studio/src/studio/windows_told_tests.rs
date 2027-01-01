@@ -98,3 +98,62 @@ also! {
     every_question_is_told every_question
     what_explains_the_program_is_told every_hint
 }
+
+/// What a command opens takes the keys, and gives them back to where they were
+/// as soon as it is closed with Esc.
+#[test]
+fn what_opens_gives_the_keys_back() -> Result<()> {
+    let mut seen = BTreeSet::new();
+    let mut lost: BTreeMap<String, String> = BTreeMap::new();
+    let all = &commands::registry().list;
+    let mut tried = vec![0; all.len()];
+    let place = |a: &mut Studio| -> Result<(String, String)> {
+        let _ = a.tick();
+        a.access_listen();
+        for id in a.window_ids() {
+            marked(a, id, 1.);
+        }
+        Judge::new(a).place().context("nothing has the focus")
+    };
+    for (name, state) in commands::tests::states() {
+        let here = state()?;
+        for (i, c) in all.iter().enumerate() {
+            let known = tried[i] > 2 || !commands::tests::harmless(c);
+            if known || here.blocked_in(i, &here.layers()).is_some() {
+                continue;
+            }
+            tried[i] += 1;
+            let mut a = state()?;
+            // Some of these places have a thing open that Esc closes as well.
+            if over(&a).is_some() {
+                continue;
+            }
+            let from = place(&mut a)?;
+            if a.perform(i).is_err() {
+                continue;
+            }
+            let Some(what) = over(&a).filter(|w| seen.insert(w.clone())) else {
+                continue;
+            };
+            let on = place(&mut a)?;
+            for _ in 0..4 {
+                if over(&a).is_some() {
+                    crate::studio::shell_tests::key(&mut a, "Esc")?;
+                }
+            }
+            let back = place(&mut a)?;
+            let told = format!("{} on {name}", c.id);
+            if on.0 == from.0 {
+                lost.insert(format!("{what} takes no keys"), told);
+            } else if over(&a).is_some() {
+                lost.insert(format!("{what} stays"), told);
+            } else if back.0 != from.0 {
+                lost.insert(format!("{what}: from {} to {}", from.1, back.1), told);
+            }
+        }
+    }
+    ensure!(seen.len() > 20, "only {} things were opened", seen.len());
+    let lines: Vec<_> = lost.iter().map(|(k, v)| format!("{k} ({v})")).collect();
+    ensure!(lines.is_empty(), "{}", lines.join("\n"));
+    Ok(())
+}

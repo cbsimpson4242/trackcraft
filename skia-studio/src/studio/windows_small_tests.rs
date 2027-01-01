@@ -416,7 +416,7 @@ fn lists() -> Vec<Scope> {
     all
 }
 /// What lies over the page, by its words.
-fn over(a: &Studio) -> Option<String> {
+pub fn over(a: &Studio) -> Option<String> {
     let d = &a.desk;
     let ask = d.ask.as_ref().map(|q| format!("question {} {:?}", q.title, q.lines));
     let entry = d.entry.as_ref().map(|e| format!("field {} {}", e.title, e.note));
