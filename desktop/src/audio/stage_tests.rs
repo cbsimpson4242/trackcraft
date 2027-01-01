@@ -629,7 +629,7 @@ fn a_project_with_lanes_and_bent_curves_is_unchanged() -> Result<()> {
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }
-/// Written by the build that brought the cue, the crossfader, follow actions
+/// Written by the build that brought the cue, the crossfader, next actions
 /// of scenes, comments, and tracks, devices and clips that are deactivated.
 #[test]
 fn a_project_with_cues_a_crossfader_and_deactivated_parts_is_unchanged() -> Result<()> {

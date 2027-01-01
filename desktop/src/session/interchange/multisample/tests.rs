@@ -222,7 +222,7 @@ fn sfz_files_cannot_lead_anywhere_or_grow() -> Result<()> {
     Ok(())
 }
 
-// ------------------------------------------------------------- SoundFonts
+// ------------------------------------------------------------- SF2 files
 
 fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = id.to_vec();
@@ -369,7 +369,7 @@ fn gen_of(name: &str) -> u16 {
 }
 
 #[test]
-fn soundfont_presets_become_samplers() -> Result<()> {
+fn sf2_presets_become_samplers() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("test.sf2");
     std::fs::write(&path, font())?;
@@ -421,7 +421,7 @@ fn soundfont_presets_become_samplers() -> Result<()> {
 }
 
 #[test]
-fn damaged_soundfonts_are_errors_and_never_worse() -> Result<()> {
+fn damaged_sf2_files_are_errors_and_never_worse() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("bad.sf2");
     let good = font();

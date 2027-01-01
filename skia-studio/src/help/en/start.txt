@@ -171,10 +171,15 @@ Notes on a track that has no instrument make no sound. They are kept, and are he
 ## Turn one clip into audio
 Select a clip and press <bounce.in-place>. It becomes audio in its place, and all others stay as they are. “Tap point” on the [page.bounce|Bounce page] says how much is in it: the instrument alone, so that the devices still treat it, or everything up to the fader. Then it comes in behind the devices, and “Through devices” in the inspector is off. Switch it on to send any clip of audio through them, or off to lead it past them.
 “Old clip” keeps the notes beside the new clip, switched off. They lie beneath it: <arrange.next-clip> and <arrange.previous-clip> go from one to the other. To go back later, switch them on and the audio off with “Active”. Undo does the same at once.
-## What still needs one kind
-- Joining makes one clip out of clips of one kind. Notes and audio are joined each for themselves.
-- Slicing into events, warping by hand and splitting into stems work on audio. The program offers to bounce a clip of notes first.
-- Older versions of the program refuse a project with such a track, instead of opening it without a part of it. A project without one is stored as before.
+## What bounces notes by itself
+Some edits only make sense for sound. They work on clips of notes as well: the program bounces what it needs, goes on with the edit and says so at the bottom. Both are one step, so one undo brings the notes back. If nothing comes of the edit, the notes stay as they were.
+- Selected clips of both kinds become one clip of audio with <bounce.join>, from the start of the first to where the last note has rung out. Clips of notes alone stay notes. In marked time each kind is joined for itself.
+- <stems.split> takes the sound of the notes apart. The notes stay in their place, muted. In marked time the audio is meant, and the notes only where there is no audio.
+- <clips.events>, “Edit events” on the [page.clip|Clip page], turns the clip into audio and shows it as events. Reversing, stretching, slicing and normalizing bounce the notes as well.
+- Where one clip of notes is bounced and its last notes ring on into the next, the two are played apart from then on. An instrument holds many notes at once back a little, so that place can sound slightly different. Bounce both together, and nothing changes.
+- If nothing plays the notes, or the track is deactivated, the program says that instead. If the notes go through hardware, it asks first, as the song has to play for that. Hardware gives back everything that the track sent it, so all clips that go through it have to be a part of the edit then. Otherwise the program says so and leaves everything as it was.
+## Older versions
+Older versions of the program refuse a project with such a track, instead of opening it without a part of it. A project without one is stored as before.
 
 # guide.stems
 title: Splitting a recording into stems
@@ -184,7 +189,7 @@ Takes a finished recording apart into drums, bass, voice and the rest, each on a
 The parts are told from each other by simple traits: hits are short, tones hold on, the bass is the lowest line, and a voice slides from pitch to pitch, mostly in the middle between the sides. Nothing here has learned from other music, as separate programs for this task have. On a sparse recording the parts come out clean enough to make them louder, softer or to mute one. On a dense mix you will hear some of the others in each of them, most of all of keyboards and strings in the voice. Before you use one alone, listen to it.
 In a mono recording nothing tells the middle from the sides, so a voice is found by its overtones alone. Whatever shares them comes along. The program says so when it is done.
 ## Split a clip
-Select one or more clips of audio, or mark some time on audio tracks, and run <stems.split>. It is on the [page.bounce|Bounce page], too. You can go on working meanwhile: the clip shows how far it is, and more splits wait in line. <stems.cancel> stops them.
+Select one or more clips, or mark some time, and run <stems.split>. Clips of notes are [guide.mixed-tracks|bounced for it] in the same step. It is on the [page.bounce|Bounce page], too. You can go on working meanwhile: the clip shows how far it is, and more splits wait in line. <stems.cancel> stops them.
 - The parts go to new tracks below the source, in a folder with its name. Their clips lie at the same place, with the same events, fades and stretch.
 - The folder takes over the devices, the volume, the pan and the sends of the source. The song sounds as it did until you change something. If the track has devices of the older kind, or modulators, or a clip that moves one of its devices with an automation curve of its own, each new track gets a copy of all of them instead.
 - The automation lanes go with what they move, and a curve that was switched off stays off. A part whose type already has a trim in the [guide.stems-view|stems view] takes that on at once.
@@ -239,7 +244,8 @@ A trim never moves the fader of a track, and never writes to its lane. What you 
 ## What the trim acts on
 - It acts on the output of a member, on sends behind its fader and on keys that listen there. Sends ahead of the fader keep their level.
 - A bus counts as a member if nothing else of its type plays into it. Otherwise the same sound would be turned down twice.
-- Stems, exports and recordings of the mix have the trims in them. A [page.bounce|bounce] leaves out the trim of the type that the new track gets, because it still plays through that one.
+- Stems, exports and recordings of the mix have the trims in them. A [page.bounce|bounce] leaves out the trim of the type that the new track gets, because it still plays through that one. A device inside of a printed folder that listens to another member behind its fader hears that one with its trim, as in the song.
+- What is heard while its trim is all the way down has nothing left to be turned up again by, so a bounce stops there and says so. Sends ahead of the fader of a folder whose bus is no member cannot be printed along either; the message says what to do.
 ! view.stems
 
 # guide.wavetables

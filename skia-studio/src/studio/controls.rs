@@ -785,6 +785,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Bounce", "To new track", "=", "@bounce.new-track"),
             ("Bounce", "In place", "=", "@bounce.in-place"),
             ("Bounce", "Join selected", "=", "@bounce.join"),
+            ("Bounce", "Edit events", "=", "@clips.events"),
         ],
     ),
     (
@@ -1242,7 +1243,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Your sounds", "Next empty slot", "=", "Go to the next free slot"),
             ("Even more sounds", "*", "=", "Load this sound. Samples stay"),
             ("Sampler file", "Save", "=", "Write one file with the samples and their mapping. It can be dropped here again"),
-            ("Sampler file", "Program", "goes back one", "Load the next preset of the SoundFont that was dropped here"),
+            ("Sampler file", "Program", "goes back one", "Load the next preset of the SF2 file that was dropped here"),
             ("Instrument", "Selected", "goes back one", "Select the next zone and hear it"),
             ("Instrument", "Fill gaps", "=", "Let zones reach half way to their neighbours, so that every key plays"),
             ("Instrument", "Map by pitch", "forgets it", "Listen for the pitch of every sample. Once more lays the zones out by it"),

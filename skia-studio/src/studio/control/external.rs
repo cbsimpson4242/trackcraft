@@ -61,6 +61,9 @@ enum Order {
     GoOn(Clock, Turn),
     /// Tell when all orders before this one are carried out.
     Settle(mpsc::Sender<()>),
+    /// Tell when all is sent that is due so many frames after the last block.
+    #[cfg(test)]
+    Reach(f64, mpsc::Sender<()>),
     Stop,
     Routes(Vec<Route>, Vec<posts::Route>),
     /// A key played by hand, on the track it is heard with.
@@ -321,6 +324,16 @@ impl External {
             }
         }
     }
+    /// Wait until the thread has sent all that belongs to the last block, which
+    /// has so many frames. It goes by the clock on the wall.
+    #[cfg(test)]
+    pub fn played(&mut self, block: usize) {
+        if self.running() {
+            let (tx, rx) = mpsc::channel();
+            self.send(Order::Reach(block as f64, tx));
+            rx.recv_timeout(Duration::from_secs(20)).expect("it hangs");
+        }
+    }
     pub fn stop(&mut self) {
         if self.running() {
             self.send(Order::Stop);
@@ -404,6 +417,8 @@ fn run(orders: &mpsc::Receiver<Order>) {
     // Letters of devices that are not known here yet. The order that names them
     // may be waiting behind them.
     let mut early: Vec<(Seat, Letter)> = vec![];
+    #[cfg(test)]
+    let mut reach: Option<(f64, mpsc::Sender<()>)> = None;
     loop {
         early.clear();
         let order = match &mut now {
@@ -442,6 +457,13 @@ fn run(orders: &mpsc::Receiver<Order>) {
                             wait = wait.min(due.saturating_duration_since(moment));
                         }
                     }
+                    // Nothing more comes from a device that has stopped.
+                    #[cfg(test)]
+                    if let Some((_, done)) = reach.take_if(|(frame, _)| {
+                        glide.frame_at(moment) >= *frame || !glide.alive(moment)
+                    }) {
+                        let _ = done.send(());
+                    }
                 }
                 match orders.recv_timeout(wait) {
                     Ok(order) => Some(order),
@@ -469,6 +491,14 @@ fn run(orders: &mpsc::Receiver<Order>) {
             }
             Some(Order::Settle(done)) => {
                 let _ = done.send(());
+            }
+            #[cfg(test)]
+            Some(Order::Reach(more, done)) => {
+                match now.as_ref().and_then(|(clock, _)| clock.read()) {
+                    Some((frame, _)) => reach = Some((frame + more, done)),
+                    // Nothing is under way.
+                    None => drop(done.send(())),
+                }
             }
             Some(Order::Stop) => {
                 now = None;

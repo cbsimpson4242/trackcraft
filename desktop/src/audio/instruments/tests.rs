@@ -953,7 +953,7 @@ fn file_names_lay_out_a_keyboard() {
     // Numbers are keys when there are no names, and not when all agree.
     let z = map(&files(&["Tine 48", "Tine 60", "Tine 72"]));
     assert_eq!((z[1].root, z[1].low, z[1].high), (60, 55, 66));
-    let z = map(&files(&["Kick 808", "Snare", "Hat"]));
+    let z = map(&files(&["Kick Low", "Snare", "Hat"]));
     assert_eq!(
         z.iter().map(|z| (z.low, z.high)).collect::<Vec<_>>(),
         [(36, 36), (37, 37), (38, 38)]

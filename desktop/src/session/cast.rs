@@ -172,6 +172,7 @@ impl Clip {
             reel,
             audio,
             past,
+            tail,
             tag,
             grid: _,
             told: _,
@@ -228,6 +229,11 @@ impl Clip {
             reel: reel.as_ref().map(|r| Box::new(r.cast(grid, shared))),
             audio: *audio,
             past: *past,
+            // None of it counts if it is all tail.
+            tail: tail.map(|t| match t.checked_sub(*offset) {
+                None | Some(0) => 0,
+                Some(own) => (outer.to(start + own) as i64 - begins) as u64,
+            }),
             tag: tag.as_ref().map(|t| {
                 let Tag { gone, .. } = &**t;
                 // Its curves are told how much time has passed.
@@ -411,6 +417,7 @@ impl Session {
             stems: _,
             stretching: _,
             outside: _,
+            counted,
         } = &mut out;
         *own = rate;
         for t in tracks {
@@ -424,6 +431,7 @@ impl Session {
         cues.iter_mut().for_each(|f| f.frame = rate.long(f.frame));
         tonal.marks.iter_mut().for_each(|m| m.frame = rate.long(m.frame));
         *cycle = cycle.map(|c| pair(c, grid));
+        *counted = counted.map(|at| grid.to(at));
         for (_, all) in &mut strands.buses {
             shelf(all, grid);
         }

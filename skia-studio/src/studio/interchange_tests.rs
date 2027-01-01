@@ -19,11 +19,11 @@ fn wav(path: &Path, rate: u32, channels: u16, seconds: f64) -> Result<()> {
 /// Append a chunk that says how many beats a loop has.
 fn looped(path: &Path, beats: u32) -> Result<()> {
     let mut data = std::fs::read(path)?;
-    let mut acid = vec![0u8; 24];
-    acid[12..16].copy_from_slice(&beats.to_le_bytes());
+    let mut loops = vec![0u8; 24];
+    loops[12..16].copy_from_slice(&beats.to_le_bytes());
     data.extend(b"acid");
     data.extend(24u32.to_le_bytes());
-    data.extend(acid);
+    data.extend(loops);
     Ok(std::fs::write(path, data)?)
 }
 fn empty() -> Result<Studio> {
