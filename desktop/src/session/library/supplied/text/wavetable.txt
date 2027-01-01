@@ -26,7 +26,7 @@ Square root | hollow clean club | An opening square above a plain low sine
   osc1.position 20, unison.env_shape 60, env filter_env 0 140 5 80, filter.cutoff 1200, filter.envelope 0.5, mix.sub 20, env amp_env 1 300 60 60
   mod Timbre | | osc1.position 0.09
   knobs filter.cutoff Cutoff, osc1.position Table, lfo1_to.pitch Wobble, filter_env.decay Length, mix.sub Depth, filter.drive Drive, osc2.level Second, amp_env.release Release
-  level -9.5
+  level -9.2
 Zip line | thin nasal club | Pulled from a wide pulse to a needle
   wave 1 Pulse to needle
   osc1.position 10, unison.env_shape 70, env filter_env 150 400 25 100, filter.cutoff 1800, filter.envelope 0.5, filter.resonance 25, mix.sub 45, voice.mode 2, voice.glide 60
@@ -174,10 +174,10 @@ Wide parlour | wide soft layer | The same instrument twice, left and right
 * knobs filter.cutoff Cutoff, osc1.position Stops, osc2.level Second, osc2.position Mixture, mix.sub Pedal, filter.drive Drive, mix.noise Wind, amp_env.release Release
 Pulled stops | clean hard chords | One more pipe with every turn of the table
   wave 1 All one by one
-  osc1.position 15, filter.cutoff 7000, env amp_env 15 10 100 130
+  osc1.position 45, filter.cutoff 7000, env amp_env 15 10 100 130
   mod Pressure | | osc1.position 0.06
   knobs lfo1_to.pitch Wobble, osc1.position Stops, osc2.level Second, unison.env_shape Sweep, mix.sub Pedal, filter.drive Drive, mix.noise Wind, amp_env.release Release
-  level -16
+  level -14.2
 Cathedral fifths | hollow cold film | Octaves and fifths in a large stone room
   wave 1 Octaves and fifths
   osc1.position 45, mix.sub 35, filter.cutoff 5000, env amp_env 55 10 100 800, unison.voices 2, unison.detune 5, unison.spread 90
@@ -228,10 +228,10 @@ Gong in the hall | metallic wide transition | Opens after the strike instead of 
 * knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, amp_env.release Release
 Saw tooth fairy | clean soft arpeggio | A light pluck that closes at once
   wave 1 Saw opens up
-  osc1.position 5, unison.env_shape 60, filter.cutoff 3000, filter.envelope 0.5, env amp_env 0 700 0 300
+  osc1.position 5, unison.env_shape 60, filter.cutoff 3000, filter.envelope 0.5, env amp_env 0 1100 0 800
   mod Timbre | | osc1.position 0.07
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, lfo1_to.pitch Wobble
-  level -10.9
+  level -12.9
 Combed strings | hollow metallic arpeggio | Strings with holes in them
   wave 1 Gaps wander
   osc1.position 20, unison.env_shape 60, env filter_env 0 400 0 300, filter.cutoff 2500, env amp_env 0 1300 0 600
@@ -246,18 +246,18 @@ Wrapped wire | rough hard beat | Wound steel with a hard plectrum
   wave 1 Wraps round
   osc1.position 15, unison.env_shape 45, env filter_env 0 120 0 100, filter.cutoff 3500, filter.drive 30, env amp_env 0 500 0 110
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, lfo1_to.pitch Wobble
-  level -11.5
+  level -11.6
 Pebble | wooden round arpeggio | A small smooth thing that falls into water
   wave 1 Sine squeezed
-  osc1.position 20, unison.env_shape 60, env filter_env 0 50 0 60, filter.cutoff 2000, env amp_env 0 320 0 180, osc2.level 30, osc2.tune 24
+  osc1.position 20, unison.env_shape 60, env filter_env 0 50 0 60, filter.cutoff 2000, env amp_env 0 200 0 90, osc2.level 75, osc2.tune 19
   mod Timbre | | filter.cutoff 0.11
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, amp_env.sustain Sustain, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, env3_to.pitch Drop
-  level -5.4
+  level -8.5
 Stair runner | cold digital arpeggio | Steps up and down a staircase of its own
   wave 1 Steps of a stair
   osc1.position 15, unison.env_shape 50, filter.cutoff 1800, env amp_env 0 450 0 120, osc2.table 0, osc2.tune 7, osc2.level 45
   knobs filter.cutoff Cutoff, osc1.position Table, unison.env_shape Snap, filter.envelope Bite, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, env3_to.pitch Drop
-  level -9.1
+  level -10.6
 Wide harpist | wide warm film | Two hands on two harps
   wave 1 Three saws apart
   osc1.position 20, unison.voices 3, unison.detune 9, unison.spread 90, filter.cutoff 900, filter.envelope 2.6, env filter_env 0 450 0 300, env amp_env 0 1800 0 800
@@ -309,8 +309,8 @@ Saw brass | wide hard club | Not one horn among them
 * knobs filter.cutoff Cutoff, osc1.position Reed, unison.env_shape Mouth, mix.noise Breath, osc2.level Second, filter.drive Growl, amp_env.attack Attack, amp_env.release Release
 Bass clarinet walk | hollow soft solo | Walks slowly and stays low
   wave 1 Reed swells
-  osc1.position 15, unison.env_shape 30, filter.cutoff 1800, mix.noise 4
-  level -14.3
+  osc1.position 15, unison.env_shape 55, filter.cutoff 1800, mix.noise 4
+  level -15.5
 Cane | nasal thin solo | Dry cane between the lips
   wave 1 Through the nose
   osc1.position 60, lfo1_to.pitch 0.12, mix.noise 3
@@ -335,9 +335,9 @@ Low voices | round deep film | Four men in a stairwell
   level -7.9
 Yes and no | nasal strange song | The vowel turns over in the middle of the note
   wave 1 I to U
-  osc1.position 10, unison.env_shape 55, env filter_env 900 1500 60 600, env amp_env 90 900 92 350
+  osc1.position 20, unison.env_shape 55, env filter_env 900 1500 80 600, env amp_env 90 900 92 350
   knobs lfo1_to.pitch Wobble, osc1.position Vowel, unison.env_shape Mouth, mix.noise Breath, osc2.level Second, unison.detune Singers, amp_env.attack Attack, amp_env.release Release
-  level -16.6
+  level -15.1
 Cold air | breathy cold film | Singers outdoors in January
   wave 1 A to I
   osc1.position 35, mix.noise 30, mix.noise_tilt 30, filter.cutoff 6500, env amp_env 450 900 92 1300
@@ -401,8 +401,8 @@ Row of overtones | clean cold arpeggio | Plays a little tune of overtones over y
   level -16.4
 Chopped glass | glassy hard club | Sixteenths with splinters
   wave 1 Sine fades out
-  osc1.position 30, lfo1.clock 8, lfo1_to.shape 70, lfo1_to.level 60, lfo1_to.cutoff 0.5
-  level -13.4
+  osc1.position 30, lfo1.clock 8, lfo1_to.shape 70, lfo1_to.level 60, lfo1_to.cutoff 0.5, osc2.level 30
+  level -15.3
 Factory gate | rough dirty club | Opens and shuts twice in a bar
   wave 1 Square starts over
   osc1.position 20, lfo1.clock 5, lfo1_to.shape 80, lfo1_to.level 60, filter.cutoff 1400, filter.drive 45, mix.sub 30

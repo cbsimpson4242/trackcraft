@@ -39,7 +39,7 @@ Ferris wheel | nasal wide song | Trembles and turns over the fairground
   level -17.4
 Big stone church | cold hard film | All the large pipes at once
   low.bar16 8, low.bar5 3, low.bar8 8, low.bar4 8, low.bar2_2 3, high.bar2 7, high.bar1 6, percussion.click 0, percussion.click_off 0, keys.attack 90, keys.release 900, speaker.speed 0, out.drive 0
-  knobs low.bar16 Sixteen, keys.release Release, keys.attack Attack, speaker.chorus Chorus, high.bar1_3 Third, high.bar1_1 High quint, out.drive Drive
+  knobs low.bar16 Sixteen, keys.release Release, keys.attack Attack, speaker.chorus Chorus, high.bar1_3 Third, high.bar1_1 High quint, out.drive Drive, low.bar8 Eight
   level -17.4
 Soap opera | soft nasal song | Trembling hands over a quiet registration
   low.bar16 2, low.bar8 7, low.bar4 3, low.bar2_2 4, speaker.speed 2, speaker.vibrato 60, speaker.vibrato_rate 7.2, speaker.chorus 50, keys.attack 15
@@ -129,9 +129,9 @@ Slow carousel | wide hollow film | Turns while it swells
 == Strings
 * keys.attack 160, keys.release 500, percussion.click 0, percussion.click_off 0
 Drawbar strings | wide warm chords | All bars rising like an orchestra on paper
-  low.bar16 2, low.bar8 5, low.bar4 5, low.bar2_2 5, high.bar2 6, high.bar1_3 6, high.bar1_1 6, high.bar1 8, speaker.speed 2, speaker.chorus 100, speaker.vibrato 10, speaker.depth 20
+  low.bar16 2, low.bar8 5, low.bar4 5, low.bar2_2 5, high.bar2 6, high.bar1_3 6, high.bar1_1 6, high.bar1 8, speaker.speed 0, speaker.chorus 45, speaker.vibrato 4, speaker.depth 8
   knobs low.bar16 Sixteen, keys.attack Attack, keys.release Release, high.bar2 Two, high.bar1 One, speaker.chorus Chorus, high.bar1_3 Third, out.drive Drive
-  level -21.1
+  level -19.7
 Cello stop | warm nasal film | The string register of a large organ
   low.bar16 6, low.bar8 6, low.bar4 6, low.bar2_2 4, high.bar2 4, high.bar1_3 3, speaker.speed 1, speaker.vibrato 45, speaker.vibrato_rate 5.4, keys.attack 220
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, keys.attack Attack, out.drive Drive
@@ -149,9 +149,9 @@ Trombone stop | rough warm film | The same pipes, an octave lower and older
 == Reed
 * percussion.click 0, percussion.click_off 0, keys.attack 30, keys.release 90
 Clarinet stop | hollow soft solo | Odd harmonics only
-  low.bar16 0, low.bar8 8, low.bar2_2 7, high.bar1_3 5, low.bar4 0, speaker.speed 0, speaker.vibrato 20, speaker.vibrato_rate 5
+  low.bar16 0, low.bar8 8, low.bar2_2 7, high.bar1_3 8, low.bar4 0, speaker.speed 0, speaker.vibrato 20, speaker.vibrato_rate 5
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, low.bar5 Five, out.drive Drive
-  level -15.4
+  level -18
 Parlour pump | nasal warm song | A small organ with a treadle
   low.bar16 4, low.bar8 7, low.bar4 7, low.bar2_2 3, high.bar2 5, high.bar1_3 2, high.bar1_1 2, speaker.speed 0, speaker.chorus 70, speaker.vibrato 15, keys.attack 55, out.drive 25
   knobs low.bar16 Sixteen, low.bar8 Eight, low.bar4 Four, high.bar2 Two, high.bar1 One, keys.release Release, speaker.chorus Chorus, out.drive Drive

@@ -210,9 +210,9 @@ Frost flower | glassy wide film | A bell that spreads out while it rings
 * wheel filter.cutoff 0.18, filter_env.decay 0.15
 * knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, mix.sub Depth, amp_env.release Release
 Dry twig | wooden clean arpeggio | Short, dry and made for fast patterns
-  osc1.shape 100, osc2.shape 200, osc2.level 30, filter.cutoff 600, filter.envelope 3, filter_env.decay 130, amp_env.decay 420, amp_env.release 120
+  osc1.shape 100, osc2.shape 200, osc2.level 50, osc2.tune 12, filter.cutoff 1500, filter.resonance 30, filter.envelope 3, filter_env.decay 130, amp_env.decay 260, amp_env.release 70
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, mix.sub Depth, env3_to.pitch Drop
-  level -10.5
+  level -8.6
 Nylon thread | soft warm song | Close to a soft guitar, round at the front
   osc1.shape 170, filter.mode 0, filter.cutoff 500, filter.envelope 2.4, filter_env.decay 260, mix.noise 4, amp_env.attack 2, amp_env.decay 1400, amp_env.release 260
   level -13.3
@@ -229,16 +229,16 @@ Double bass pizz | wooden round song | Thumbed low strings that also work an oct
   knobs filter.cutoff Cutoff, lfo1_to.pitch Wobble, env3_to.pitch Drop, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, mix.sub Depth, amp_env.sustain Sustain
   level -13.5
 Rubber band | nasal dirty beat | Snaps back and twangs
-  osc1.shape 300, osc1.width 25, filter.cutoff 420, filter.resonance 68, filter.envelope 3.6, filter_env.decay 170, env3.decay 40, env3_to.pitch 4, amp_env.decay 650, amp_env.release 150
+  osc1.shape 300, osc1.width 25, filter.cutoff 420, filter.resonance 68, filter.envelope 3.6, filter_env.decay 170, env3.decay 40, env3_to.pitch 4, amp_env.decay 420, amp_env.release 150
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, mix.sub Depth, lfo1_to.pitch Wobble
-  level -16.1
+  level -14.3
 Lantern | soft hollow layer | A hollow pluck with a long soft end
   osc1.shape 300, osc2.shape 0, osc2.tune 12, osc2.level 40, filter.cutoff 800, filter.envelope 1.8, filter_env.decay 500, amp_env.attack 3, amp_env.decay 2600, amp_env.release 1500
   level -20.6
 Abacus | wooden hard beat | One knock per key, nearly without a tail
-  osc1.shape 20, osc2.shape 300, osc2.tune 19, osc2.level 30, filter.mode 0, filter.cutoff 900, filter.envelope 3.5, filter_env.decay 22, amp_env.decay 160, amp_env.release 110
+  osc1.shape 100, osc2.shape 300, osc2.tune 12, osc2.level 30, filter.mode 0, filter.cutoff 900, filter.envelope 3.5, filter_env.decay 22, amp_env.decay 240, amp_env.release 110
   knobs filter.cutoff Cutoff, filter.resonance Edge, env3_to.pitch Drop, filter_env.decay Length, amp_env.decay Decay, osc2.level Second, mix.sub Depth, amp_env.sustain Sustain
-  level -10.2
+  level -9.6
 == Strings
 * osc2.level 65, osc2.fine 8, filter.resonance 5, filter_env.attack 200, filter_env.sustain 70, filter_env.release 600, filter_env.velocity 40, amp_env.attack 160, amp_env.decay 800, amp_env.sustain 90, amp_env.release 450, lfo1.rate 5.2, lfo1.fade 600
 * wheel lfo1_to.pitch 0.006, filter.cutoff 0.14
@@ -292,7 +292,7 @@ Parade | wide hard club | A synthetic fanfare across the whole width
 * wheel lfo1_to.pitch 0.008, lfo1_to.level 0.3
 * knobs filter.cutoff Cutoff, filter.resonance Mouth, osc1.width Reed, mix.noise Breath, osc2.level Second, filter.drive Growl, amp_env.attack Attack, amp_env.release Release
 Hollow reed | hollow soft solo | Only the odd partials, woody and calm
-  osc1.width 50, filter.cutoff 1100, filter.resonance 15, mix.noise 3, lfo1_to.pitch 0.05
+  osc1.width 50, filter.cutoff 1100, filter.resonance 15, mix.noise 3, filter.envelope 1.2, filter_env.attack 90, filter_env.decay 500, lfo1_to.pitch 0.05
   level -16.2
 Duck pond | nasal thin solo | A double reed that talks through its nose
   osc1.width 9, filter.cutoff 1500, filter.resonance 55, mix.noise 2, lfo1_to.pitch 0.12
@@ -331,9 +331,9 @@ Monk | round rough solo | One low singer who slides from note to note
 * wheel env3_to.pitch 0.15, filter.cutoff 0.15
 * knobs filter.cutoff Cutoff, filter.resonance Ring, env3_to.pitch Drop, env3.decay Fall, amp_env.decay Decay, mix.noise Noise, osc2.level Second, filter.envelope Snap
 Dust drum | round dirty beat | A soft drum with a falling tone
-  osc1.shape 0, mix.noise 25, filter.cutoff 700, filter.envelope 3, filter_env.decay 60, env3.decay 70, env3_to.pitch 24, amp_env.decay 380, osc1.tune -12
+  osc1.shape 0, mix.noise 25, filter.cutoff 700, filter.envelope 3, filter_env.decay 60, env3.decay 160, env3_to.pitch 24, amp_env.decay 800, osc1.tune -12
   knobs filter.cutoff Cutoff, lfo1_to.pitch Wobble, env3_to.pitch Drop, env3.decay Fall, amp_env.decay Decay, mix.noise Noise, osc2.level Second, amp_env.attack Attack
-  level -3.7
+  level -6.9
 Tick | thin clean beat | Nothing but the front of a sound
   osc1.shape 100, osc1.tune 24, mix.noise 40, mix.noise_tilt 50, filter.mode 3, filter.cutoff 1500, filter.resonance 10, filter.envelope 0, env3.decay 12, env3_to.pitch 24, amp_env.decay 45
   knobs filter.cutoff Cutoff, amp_env.sustain Sustain, env3_to.pitch Drop, env3.decay Fall, amp_env.decay Decay, mix.noise Noise, amp_env.attack Attack, filter.envelope Snap

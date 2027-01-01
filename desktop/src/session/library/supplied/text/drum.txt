@@ -233,9 +233,10 @@ Box tom | dirty hollow beat | A tom recorded from the next room, or so it seems
   level -11.4
 Space tom | cold round club | A sine that falls through the beat
   model FM tom | Bend 95, Index 20, Ratio 15, Index time 70, Skin 0
+  filter.drive 45
   hit.decay 620
   knobs knob.a *a, knob.b *b, knob.d *d, knob.e *e, hit.decay Decay, hit.tune Tune, filter.drive Push, hit.fine Fine
-  level -18.5
+  level -14.2
 Open palm | warm wooden beat | A low conga, struck open
   model Low conga | Slap 10, Overtone 30, Skin 55, Bend 35
   filter.cutoff 480, filter.resonance 40, filter.envelope 2.5, filter_env.decay 80, filter_env.sustain 0

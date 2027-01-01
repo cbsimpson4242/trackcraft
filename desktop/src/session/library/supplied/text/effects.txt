@@ -29,7 +29,7 @@ Beside the fuzz | bass driven | Broken sound under a clean one | Mix 0.35, Drive
 Everything in the red | any driven | No peaks left at all | Drive 34, Output -15
 == Compressor
 Hold the singer | voice even | Keeps words at one distance | Threshold -28, Ratio 3, Attack 8, Release 140, Knee 10, Makeup 4
-Snap on the front | drums punchy | Lets the stroke through and pulls down what follows | Threshold -30, Ratio 5, Attack 35, Release 90, Knee 3, Makeup 5
+Snap on the front | drums punchy | Lets the stroke through and pulls down what follows | Threshold -34, Ratio 8, Attack 35, Release 90, Knee 3, Makeup 5
 Bass on a rail | bass even | Every note as loud as the last | Threshold -32, Ratio 8, Attack 15, Release 180, Knee 6, Makeup 6
 Hardly there | mix even | Two decibels, for the feeling that it belongs together | Threshold -26, Ratio 1.6, Attack 30, Release 250, Knee 15, Makeup 1.5
 Flat out | drums even | Squeezed until the room comes up | Threshold -45, Ratio 16, Attack 0.5, Release 60, Knee 0, Makeup 24
@@ -45,7 +45,7 @@ Snowed in | keys tail | A large space that swallows the highs | Mix 0.4, Size 0.
 Only the echo of it | any tail | The space without what is in it | Mix 1, Size 0.75, Damping 0.4, Pre-delay 30
 Middle of the stage | drums tail | A room that does not get wider than the drum | Mix 0.3, Size 0.45, Damping 0.5, Width 0.15
 == Chorus
-Two of you | voice wider | A second singer who knows the tune | Mix 0.4, Rate 0.35, Depth 0.25, Delay 22, Voices 2
+Two of you | voice wider | A second singer who knows the tune | Mix 0.5, Rate 0.9, Depth 0.4, Delay 32, Voices 2
 String evening | keys wider moving | The sweep that made cheap keyboards sound like many | Mix 0.5, Rate 0.5, Depth 0.6, Voices 4, Character Ensemble
 Seasick | any moving | A slow, deep wobble without the dry sound | Mix 1, Rate 0.9, Depth 0.8, Delay 12, Voices 1, Stereo 0
 Thick twelve | guitar wider | As if every string were doubled | Mix 0.5, Rate 0.25, Depth 0.2, Delay 9, Voices 3
@@ -56,12 +56,12 @@ Once in two bars | keys moving wider | Goes round with the song | Mix 0.5, Depth
 Jet over the yard | guitar moving wider | The long whistle going down and up | Mix 0.5, Rate 0.08, Depth 0.95, Delay 2.5, Feedback 0.75, Character Jet
 Metal throat | synth forward | A short comb that hardly moves | Mix 0.5, Rate 0.03, Depth 0.1, Delay 3.2, Feedback 0.85, Stereo 0
 Tape crossing itself | drums moving hollow | The moment when both machines are in step | Mix 0.5, Rate 0.15, Depth 1, Feedback 0, Character Through zero
-Upside down | keys moving wider | Negative feedback takes the bottom away | Mix 0.5, Rate 0.2, Depth 0.9, Delay 1.2, Feedback -0.8
+Upside down | keys moving wider | Negative feedback takes the bottom away | Mix 0.5, Rate 0.4, Depth 0.9, Delay 6, Feedback -0.88
 Slow glass | any moving | A thin shimmer that turns with two bars | Mix 0.4, Depth 0.9, Delay 1, Feedback 0.6, Character Glass, Sync 1, Beats 8
 Downhill for ever | synth moving | Falls and falls | Mix 0.5, Rate 0.3, Depth 1, Feedback 0.6, Sweep Falling
 == Phaser
 Sunday organ | keys moving | Two notches on a slow walk | Mix 0.5, Rate 0.25, Centre 900, Depth 0.55, Stages 4, Feedback 0.1
-Rubber chord | guitar moving hollow | Deep notches that chew | Mix 0.5, Rate 0.7, Centre 700, Depth 0.9, Stages 8, Feedback 0.65
+Rubber chord | guitar moving | Deep notches that chew | Mix 0.5, Rate 0.7, Centre 700, Depth 0.9, Stages 8, Feedback 0.65
 Lamp in the fog | keys moving | Uneven, as if a bulb were glowing and fading | Mix 0.5, Rate 1.1, Centre 800, Depth 0.7, Character Lamp, Stages 4
 Endless stair | synth moving | Notches that only go up | Mix 0.5, Rate 0.15, Depth 1, Stages 10, Feedback 0.3, Sweep Rising
 In three quarters | any moving | Turns once in three beats | Mix 0.5, Sync 1, Beats 3, Depth 0.8, Stages 6, Feedback 0.45
@@ -82,8 +82,8 @@ Tin corridor | drums echoes | So short that it has a pitch | Mix 0.4, Sync 0, Ti
 Thin triplets | any echoes | Out of the way of the bass | Mix 0.4, Beats 0.333, Feedback 0.55, Low cut 700, Ping-pong 0.6
 == Stereo
 Sides up | keys wider | What was wide already gets wider | Side 5
-Close to the middle | any narrower | For what takes too much room | Side -9
-Low end on one leg | bass narrower | Bass in the middle and the rest untouched | Bass mono 1, Crossover 220
+Close to the middle | any narrower | For what takes too much room | Side -16
+Low end on one leg | bass narrower | Bass in the middle and the rest untouched | Bass mono 1, Crossover 400
 Ear trick | guitar wider | One side a little late | Haas 14
 == Crusher
 First home computer | synth driven | Few bits and fewer samples | Bits 5, Rate 7000, Output -2
@@ -111,9 +111,9 @@ Stairway out | synth shifted echoes | Every turn is a fifth higher | Mix 0.4, Pi
 Small people | voice shifted | Half an octave up, with all that comes with it | Pitch 6, Window 45
 Out by a little | guitar shifted | The same again, twenty cents lower | Mix 0.5, Pitch 0, Cents -20, Window 90
 == Gate
-Close the door behind it | drums quieter | Drums without the room between them | Threshold -34, Range -60, Attack 0.5, Hold 40, Release 90
-Only hum goes | guitar quieter | Opens early and takes its time to close | Threshold -56, Hysteresis 6, Range -30, Attack 2, Hold 120, Release 400
-Chopped short | drums quieter | Cuts the tail off every stroke | Threshold -26, Range -70, Attack 0.1, Hold 5, Release 12
+Close the door behind it | drums quieter | Drums without the room between them | Threshold -30, Range -60, Attack 0.5, Hold 40, Release 90
+Only hum goes | guitar quieter | Opens softly and never shuts quite, so nobody hears it work | Threshold -46, Hysteresis 6, Range -10, Attack 35, Hold 20, Release 150
+Chopped short | drums quieter | Cuts the tail off every stroke | Threshold -17, Range -70, Attack 0.1, Hold 5, Release 12
 == Transient
 More stick | drums punchy | The stroke and not the drum | Attack 12, Sustain -3, Output -6
 More room | drums even | What rings after the stroke | Attack -4, Sustain 11, Output -5
@@ -131,18 +131,18 @@ Comb of notches | synth hollow | Six gaps on a ladder | 1 Type Notch, 1 Freq 200
 Steep walls | any thinner | Nothing under two hundred, nothing over five thousand | 1 Type Low cut, 1 Freq 200, 1 Slope 48 dB, 8 Type High cut, 8 Freq 5000, 8 Slope 48 dB
 == CompPlus
 Slow hands on the fader | voice even | Evens out phrases and not syllables | Character Opto, Threshold -30, Ratio 3, Attack 20, Release 400, Make-up 5, Knee 12
-Snare in the face | drums louder | Slow to grab, quick to let go | Character Punch, Threshold -32, Ratio 6, Attack 40, Release 60, Make-up 5
+Snare in the face | drums louder | Slow to grab, quick to let go | Character Punch, Threshold -32, Ratio 6, Attack 40, Release 60, Make-up 4
 Glue for eight drums | drums even | The group moves as one | Character Glue, Threshold -28, Ratio 4, Attack 10, Release 200, Make-up 5
 Bass does not pull | mix even | Listens only above a hundred and fifty hertz | Threshold -28, Ratio 2.5, Attack 25, Release 180, SC low cut 150, Make-up 3, Detector RMS
 Pinned down | any even | Nothing gets away | Threshold -42, Ratio 30, Attack 0.2, Release 90, Knee 2, Make-up 14
-Thick with iron | bass even | Slow squeeze with colour in it | Character Smooth, Threshold -30, Ratio 4, Attack 15, Release 250, Make-up 6, Colour type Iron, Colour 0.7
+Thick with iron | bass even | Slow squeeze with colour in it | Character Smooth, Threshold -30, Ratio 8, Attack 5, Release 250, Make-up 6, Colour type Iron, Colour 1
 Three decibels and no more | any even | The squeeze has a floor | Threshold -24, Ratio 10, Range 4, Attack 5, Release 150, Make-up 3
 Half squeezed | drums even | The open sound keeps its strokes | Mix 0.5, Threshold -45, Ratio 20, Attack 0.5, Release 120, Make-up 14, Character Punch
 == Multiband
 Low end held, top left alone | mix thinner brighter | Only the lowest band works | 1 Threshold -34, 1 Ratio 4, 1 Attack 20, 1 Release 160, 1 Gain 4, 2 State Bypass, 3 State Bypass
 Smile with brakes | mix even brighter | Lows and highs up, but never too far | 1 Threshold -32, 1 Ratio 3, 1 Gain 7, 2 Threshold -30, 2 Ratio 2, 2 Gain 0, 3 Threshold -38, 3 Ratio 3, 3 Gain 9
 Calm the middle | voice even hollow | For a voice that gets sharp when it gets loud | 1 State Bypass, 2 Threshold -38, 2 Ratio 5, 2 Gain 1, 3 State Bypass
-Everything forward | drums even louder | Three bands, all squeezed hard | 1 Threshold -38, 1 Ratio 6, 1 Gain 9, 2 Threshold -40, 2 Ratio 6, 2 Gain 11, 3 Threshold -44, 3 Ratio 6, 3 Gain 12, Output 2
+Everything forward | drums even | Three bands, all squeezed hard | 1 Threshold -38, 1 Ratio 6, 1 Gain 9, 2 Threshold -40, 2 Ratio 6, 2 Gain 11, 3 Threshold -44, 3 Ratio 6, 3 Gain 12, Output -0.5
 Four gentle hands | mix even | A little in each of four bands | Bands 4, 1 Threshold -30, 1 Ratio 1.8, 1 Gain 2, 2 Threshold -32, 2 Ratio 1.8, 2 Gain 2, 3 Threshold -36, 3 Ratio 1.8, 3 Gain 2, 4 Threshold -42, 4 Ratio 1.8, 4 Gain 2.5
 == DeEsser
 Sharp S, soft hand | voice darker | Only the hiss, and only when it comes | Frequency 6500, Threshold -44, Range 8, Attack 0.5, Release 40
@@ -151,17 +151,17 @@ Harsh middle | guitar darker | Lower than for a voice, and slower | Frequency 28
 Turn it all down | voice quieter | The whole voice ducks when it hisses | Frequency 5500, Threshold -46, Range 10, Mode Wide
 == UpDown
 Whisper and shout | voice even | The quiet words come up and the loud ones down | Down thresh -24, Down ratio 3, Up thresh -38, Up ratio 2.5, Up range 14, Output -1
-All that was hiding | drums even louder | Brings up ghosts, rooms and rustle | Down thresh -10, Down ratio 1.5, Up thresh -28, Up ratio 4, Up range 20, Attack 5, Release 90, Output 2
+All that was hiding | drums even | Brings up ghosts, rooms and rustle | Down thresh -10, Down ratio 1.5, Up thresh -18, Up ratio 10, Up range 30, Attack 5, Release 90, Output -4
 Level ground | any even | Almost one loudness | Down thresh -32, Down ratio 8, Up thresh -36, Up ratio 4, Up range 20, Output 3
 Lift the tails | keys louder | Notes ring longer than they did | Down thresh 0, Down ratio 1, Up thresh -24, Up ratio 2, Up range 12, Release 400, Output 2
 == Expander
 Soft step down | voice quieter | Pauses sink instead of closing | Threshold -38, Ratio 2.5, Range 24, Attack 2, Hold 60, Release 250
 Livelier than it was | drums punchy | Puts back what a squeeze took | Threshold -16, Ratio 1.7, Range 14, Attack 0.5, Release 120, Output 2
-Night between words | voice quieter | Silence where there was a room | Threshold -30, Ratio 8, Range 60, Attack 1, Hold 20, Release 60
+Night between words | voice quieter | Silence where there was a room | Threshold -20, Ratio 20, Range 60, Attack 1, Hold 20, Release 60
 == TruePeak
 Two decibels of room | mix even | A careful ceiling for handing over | Ceiling -3, Input 3, Release 150
 Loud and still clean | mix even louder | Slow, smooth and well ahead of the peaks | Ceiling -1, Input 10, Release 300, Shape Automatic, Look-ahead 10 ms
-Hard top | drums even louder | Short and audible | Ceiling -1, Input 11, Release 15, Shape Fast, Look-ahead 1 ms
+Hard top | drums even louder | Short and audible | Ceiling -1, Input 9, Release 15, Shape Fast, Look-ahead 1 ms
 == ReverbPlus
 Broom cupboard | drums wider | Nearer than near | Mix 0.3, Pre-delay 0, Size 0.15, Decay 0.3, Early 1.2, Tail 0.5, Damping 0.4
 Wooden studio | drums tail | A good room for drums that were played in none | Mix 0.3, Pre-delay 5, Size 0.45, Decay 0.8, Early 1, Damping 0.5, Damp freq 5500
@@ -212,7 +212,7 @@ Four rooms | pads echoes | Each tap through a filter of its own | Mix 0.5, Feedb
 == Resonator
 Open strings | keys tail | A piano with the pedal down stands beside it | Mix 0.35, Root 45, Model String, Decay 4, 1 Pitch 0, 2 Pitch 7, 3 Pitch 12, 4 Pitch 19, 4 Level -4, 5 Pitch 24, 5 Level -6, Output -6
 Beaten pipes | drums tail | Drums fall into a row of tubes | Mix 0.5, Root 40, Model Pipe, Decay 0.8, Damping 0.5, 2 Pitch 5, 3 Pitch 10, Output -6
-Bell above the beat | drums tail | Every stroke rings a small bell | Mix 0.35, Root 60, Model Bell, Decay 2.5, 2 Pitch 7, 3 Pitch 16, Output -8
+Bell above the beat | drums tail | Every stroke rings a small bell | Mix 0.5, Root 60, Model Bell, Decay 2.5, 2 Pitch 7, 3 Pitch 16, Output -4
 Minor room | any tail | A chord that is always in the air | Mix 0.3, Root 48, Decay 2, Damping 0.6, 2 Pitch 3, 3 Pitch 7, 4 Pitch 10, 4 Level -5, Output -6
 Short wood | drums hollow | Hardly rings at all, only knocks | Mix 0.6, Root 52, Model Pipe, Decay 0.15, Damping 0.8, 2 Pitch 7, 3 Pitch 15, Output -3
 == Saturator
@@ -249,9 +249,9 @@ Breath alone | voice driven | The words without the voice | Bands 32, Carrier No
 Giant | voice shifted darker | The same words from a larger chest | Bands 28, Carrier Saw, Note 33, Formant -6, Output 9
 Beside the real one | voice shifted | The machine hums along under the singer | Mix 0.4, Bands 20, Carrier Saw, Note 45, Release 90, Output 7
 == Freeze
-Mist on the lake | pads tail | Edges go and colours stay | Blur 0.7, Smear 0.3, Scatter 0.3, Window 8192
+Mist on the lake | pads tail | Edges go and colours stay | Blur 0.6, Smear 0.3, Scatter 0.3, Window 8192
 Long shadow | keys tail | Every note drags its shape behind it | Mix 0.6, Blur 0.2, Smear 0.75, Window 4096
-Scrambled | drums softer | Same notes, no order | Blur 0.9, Scatter 1, Window 4096
+Scrambled | drums softer | Same notes, no order | Blur 0.6, Scatter 1, Window 4096
 == PitchPlus
 Octave below, cleanly | bass shifted darker | Keeps the strokes sharp | Mix 0.45, Pitch -12, Transients 0.9
 Larger singer | voice shifted darker | Three steps lower, and the voice goes along | Pitch -3, Formants 0
@@ -311,7 +311,7 @@ Drainpipe | voice hollow | Somebody speaks at the other end | Tune by Frequency,
 Thin notches | synth hollow | No ringing, only gaps | Tune by Frequency, Frequency 330, Feedback 0, Feed-forward 0.95, Output -4
 Each side its own | keys wider | The same pipe cut to two lengths | Tune by Note, Note 52, Feedback 0.6, Stereo 60, Mix 0.6, Output -5
 == Contour
-Mid scoop | guitar hollow | Out with the middle, in eight steps | 1 Point 3 -4, 1 Point 4 -15, 1 Point 5 -15, 1 Point 6 -4
+Mid scoop | guitar hollow | Out with the middle, in eight steps | 1 Point 3 -9, 1 Point 4 -15, 1 Point 5 -15, 1 Point 6 -9
 Only three windows | synth hollow | Most of it is missing, and it still speaks | 1 Point 1 -36, 1 Point 2 0, 1 Point 3 -36, 1 Point 4 0, 1 Point 5 -36, 1 Point 6 0, 1 Point 7 -36, 1 Point 8 -36, Smooth 0.1, Output 2
 Steep into the dark | pads darker | Each step is lower than the last | Tilt -2.5
 == Blur
@@ -332,5 +332,5 @@ Old master bus | mix brighter | A little of each end | Low freq 30 Hz, Low boost
 == Mids
 Guitar that cuts | guitar forward | Bites at two thousand and is silent at seven hundred | Dip freq 700 Hz, Dip -5, High freq 2 kHz, High boost 8, Output -2
 Mud drain | mix hollow | One deep dip at three hundred | Dip freq 300 Hz, Dip -10
-Radio presenter | voice brighter | Chest and teeth | Low freq 200 Hz, Low boost 6, High freq 4 kHz, High boost 6, Output -3
+Radio presenter | voice brighter | Chest and teeth | Low freq 200 Hz, Low boost 3, High freq 4 kHz, High boost 6, Output -3
 Steps back | keys hollow | Leaves the place where words are | Dip freq 2 kHz, Dip -11

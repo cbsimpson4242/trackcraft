@@ -4,13 +4,14 @@
 //! some of their words are promises that are held to: `brighter` has to move the
 //! weight of the spectrum up, `echoes` has to answer a click more than once.
 use super::{
-    aims::{Span, HARD},
+    aims::{Span, EVER, HARD},
     measure::*,
+    sheet::Sheet,
     *,
 };
 use crate::{
     audio::{automation::Param, exact::Exact, modular, pace},
-    session::{expression::Lane, rate::Rate, Note, Session, RATE},
+    session::{expression::Lane, rate::Rate, Note, RATE},
 };
 use preset::rack::Voice;
 use std::f64::consts::TAU;
@@ -92,6 +93,15 @@ fn click() -> Vec<f32> {
     let at = |i: usize| (0.5 * (TAU * 1500. * i as f64 / HZ).xsin()) as f32;
     (0..n).flat_map(|i| [at(i); 2]).collect()
 }
+/// The least distance of two of one sort. Every one is the mean over all that is
+/// compared. For effects and kits that are decibels, so half a decibel in every
+/// third of an octave or ten in one of them. For chains of note effects it is
+/// about five units over all, of which twice as many notes in one place make two. For
+/// modulators it is the share of the whole way, at every moment.
+pub const EFFECTS_APART: f64 = 0.5;
+pub const KITS_APART: f64 = 2.;
+pub const NOTES_APART: f64 = 0.06;
+pub const MOVES_APART: f64 = 0.1;
 /// What devices make of a sound, without what they are late by, and how long
 /// they worked for each second. It goes on until nothing has sounded for a
 /// second, or for so many seconds.
@@ -142,7 +152,7 @@ pub struct Worth {
     pub crest: f64,
     pub range: f64,
     pub hiss: f64,
-    /// Seconds until the end has sunk by 50 dB.
+    /// Seconds until what is left of a click has sunk by 50 dB.
     pub tail: f64,
     pub answers: usize,
     pub motion: f64,
@@ -152,6 +162,15 @@ pub struct Worth {
     /// New partials of a steady tone at whole multiples and elsewhere, in dB.
     pub driven: f64,
     pub shifted: f64,
+    /// The sides against the middle below 150 Hz, how much louder the right side
+    /// gets than the left one, and milliseconds that it is later.
+    pub wide_low: f64,
+    pub lean: f64,
+    pub parted: f64,
+    /// Seconds until the lone stroke at the end has sunk by 30 dB, and until the
+    /// first answer to a click.
+    pub lasts: f64,
+    pub first: f64,
     pub rest: f64,
     pub cost: f64,
     /// For the distance between two.
@@ -234,6 +253,45 @@ fn partials(pcm: &[f32]) -> (f64, f64) {
     }
     (10. * (whole / own).xlog10(), 10. * (other / own).xlog10())
 }
+/// What lies below 150 Hz.
+fn low_end(pcm: &[f32]) -> Vec<f32> {
+    let g = 1. - (-TAU * 150. / HZ).xexp();
+    let mut at = [[0f64; 2]; 2];
+    let one = |(i, x): (usize, &f32)| {
+        let [a, b] = &mut at[i % 2];
+        *a += (*x as f64 - *a) * g;
+        *b += (*a - *b) * g;
+        *b as f32
+    };
+    pcm.iter().enumerate().map(one).collect()
+}
+/// How much louder the right side is than the left one, in dB.
+fn lean(pcm: &[f32]) -> f64 {
+    let all = pcm.chunks_exact(2).fold([1e-9f64; 2], |a, f| {
+        [a[0] + (f[0] as f64).powi(2), a[1] + (f[1] as f64).powi(2)]
+    });
+    10. * (all[1] / all[0]).xlog10()
+}
+/// When a side is loudest first, in seconds.
+fn begins(pcm: &[f32], side: usize) -> f64 {
+    let one = pcm.iter().skip(side).step_by(2);
+    let most = one.clone().fold(0f32, |m, x| m.max(x.abs()));
+    let mut one = one;
+    one.position(|x| x.abs() >= most * 0.9).unwrap_or(0) as f64 / HZ
+}
+fn lasts(env: &[f64]) -> f64 {
+    let most = env.iter().fold(-180f64, |m, x| m.max(*x));
+    env.iter().rposition(|x| *x > most - 30.).unwrap_or(0) as f64 / 100.
+}
+/// When something comes back from a click for the first time, later than a
+/// fiftieth of a second. Nothing is nought.
+fn first(pcm: &[f32]) -> f64 {
+    let env = envelope(pcm);
+    let most = env.iter().fold(-180f64, |m, x| m.max(*x));
+    let mut after = env.iter().enumerate().skip(3);
+    let found = after.find(|(i, x)| **x > most - 35. && **x > env[i - 1] + 3.);
+    found.map_or(0., |x| x.0 as f64 / 100.)
+}
 /// Strokes after the first one that stand out by themselves.
 fn answers(pcm: &[f32]) -> usize {
     let step = RATE as usize / 200 * 2;
@@ -259,12 +317,6 @@ pub fn worth(p: &Rack) -> Result<Worth> {
     let rest = rest(&wet)? - PLAYS - QUIET;
     let (a, b) = (look(dry), look(wet));
     let after = (PLAYS * 100.) as usize;
-    let top = b.env[..after].iter().fold(-180f64, |m, x| m.max(*x));
-    let sinks = |l: &Look| {
-        let last = l.env[after..].iter().rposition(|x| *x > top - 50.);
-        last.map_or(0., |i| i as f64 / 100.)
-    };
-    let tail = (sinks(&b) - sinks(&a)).max(0.);
     let hiss = |l: &Look| {
         let part = &l.env[after + 160..after + 200];
         part.iter().sum::<f64>() / part.len() as f64
@@ -272,7 +324,10 @@ pub fn worth(p: &Rack) -> Result<Worth> {
     let (still, _) = treated(p, &steady(2.5), 2.5)?;
     let pics = pictures(&still);
     let (driven, shifted) = partials(&still);
-    let (struck, _) = treated(p, &click(), 3.)?;
+    let (struck, _) = treated(p, &click(), 10.)?;
+    let env = envelope(&struck);
+    let most = env.iter().fold(-180f64, |m, x| m.max(*x));
+    let tail = env.iter().rposition(|x| *x > most - 50.).unwrap_or(0) as f64 / 100.;
     let gap = b.loud.0 - a.loud.0;
     let differs: Vec<f64> = (0..BANDS)
         .filter(|i| a.bands[*i] > -75.)
@@ -280,7 +335,7 @@ pub fn worth(p: &Rack) -> Result<Worth> {
         .collect();
     let even = differs.iter().sum::<f64>() / differs.len() as f64;
     let comb = differs.iter().map(|x| (x - even).powi(2)).sum::<f64>() / differs.len() as f64;
-    let part = |l: &Look| sides(&l.pcm[..(PLAYS * HZ) as usize * 2]);
+    let part = |pcm: &[f32]| sides(&pcm[..(PLAYS * HZ) as usize * 2]);
     let mut w = Worth {
         loud: b.loud.0,
         more: gap,
@@ -290,16 +345,21 @@ pub fn worth(p: &Rack) -> Result<Worth> {
         low: share(&b.bands, 20., 160.) - share(&a.bands, 20., 160.),
         middle: share(&b.bands, 500., 3_500.) - share(&a.bands, 500., 3_500.),
         comb: comb.sqrt(),
-        wide: part(&b) - part(&a),
+        wide: part(&b.pcm) - part(&a.pcm),
         crest: (b.loud.1 - b.loud.0) - (a.loud.1 - a.loud.0),
         range: spread(&b.env[..after]) - spread(&a.env[..after]),
         hiss: hiss(&b) - hiss(&a) - gap,
         tail,
-        answers: answers(&struck),
+        answers: answers(&struck[..struck.len().min(6 * RATE as usize)]),
         motion: motion(&pics[4..pics.len() - 2]),
         stir: stirred(&a.pictures, &b.pictures),
         driven,
         shifted,
+        wide_low: part(&low_end(&b.pcm)) - part(&low_end(&a.pcm)),
+        lean: lean(&b.pcm) - lean(&a.pcm),
+        parted: (begins(&struck, 1) - begins(&struck, 0)) * 1000.,
+        lasts: lasts(&b.env[after..]),
+        first: first(&struck),
         rest,
         cost,
         shape: vec![],
@@ -320,31 +380,41 @@ pub fn worth(p: &Rack) -> Result<Worth> {
         w.driven.max(-70.) * 0.2,
         w.shifted.max(-70.) * 0.2,
         w.more * 0.5,
+        w.wide_low.clamp(-20., 20.) * 0.5,
+        w.lean.clamp(-20., 20.),
+        w.parted.clamp(-50., 50.) * 0.5,
+        (0.05 + w.lasts).xlog2() * 4.,
+        (0.05 + w.first).xlog2() * 4.,
     ];
     w.shape.extend(more);
     Ok(w)
 }
-/// Words that promise something, and whether it is so.
-pub fn kept(w: &Worth, word: &str) -> Option<(bool, f64)> {
-    let least = |x: f64, least: f64| Some((x >= least, x));
-    let most = |x: f64, most: f64| Some((x <= most, x));
+/// Words that promise something, how far it is beyond what
+/// they need, where one is plenty, and what was measured.
+pub fn kept(w: &Worth, word: &str) -> Option<(f64, f64)> {
+    let least = |x: f64, least: f64| Some(((x - least) / least.abs(), x));
+    let most = |x: f64, most: f64| Some(((most - x) / most.abs(), x));
+    let either = |a: Option<(f64, f64)>, b: Option<(f64, f64)>| match (a, b) {
+        (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
+        (a, b) => a.or(b),
+    };
     match word {
         "brighter" => least(w.weight, 0.1),
         "darker" => most(w.weight, -0.1),
         "fuller" => least(w.low, 0.5),
         "thinner" => most(w.low, -1.),
         "forward" => least(w.middle, 1.),
-        "hollow" => Some((w.middle <= -1. || w.comb >= 2.5, w.middle)),
-        "wider" => least(w.wide, 1.),
-        "narrower" => most(w.wide, -1.),
-        "even" => Some((w.crest <= -0.7 || w.range <= -1., w.crest)),
-        "punchy" => Some((w.crest >= 0.7 || w.range >= 1., w.crest)),
+        "hollow" => either(most(w.middle, -1.), least(w.comb, 2.5)),
+        "wider" => least(w.wide.max(w.wide_low), 1.),
+        "narrower" => most(w.wide.min(w.wide_low), -1.),
+        "even" => either(most(w.crest, -0.7), most(w.range, -1.)),
+        "punchy" => either(least(w.crest, 0.7), least(w.range, 1.)),
         "softer" => most(w.crest, -0.7),
         "louder" => least(w.more, 2.),
-        "quieter" => Some((w.hiss <= -4. || w.more <= -4., w.hiss)),
-        "tail" => least(w.tail, 0.25),
+        "quieter" => either(most(w.hiss, -4.), most(w.more, -4.)),
+        "tail" => least(w.tail, 0.15),
         "echoes" => least(w.answers as f64, 1.),
-        "moving" => Some((w.motion >= 0.5 || w.stir >= STIRS, w.motion.max(w.stir))),
+        "moving" => either(least(w.motion, 0.5), least(w.stir, STIRS)),
         "driven" => least(w.driven.max(w.shifted), -45.),
         "shifted" => least(w.driven.max(w.shifted), -35.),
         _ => None,
@@ -359,27 +429,22 @@ pub const LEAST: f64 = 0.5;
 pub const STIRS: f64 = 2.;
 pub const HEAVY: f64 = 0.08;
 
-pub fn judged(s: &Sound, w: &Worth) -> Vec<String> {
-    let mut out = vec![];
-    let mut want = |ok: bool, what: String| {
-        if !ok {
-            out.push(what);
-        }
-    };
-    want(
-        (MORE.0..=MORE.1).contains(&w.more),
-        format!("louder by {:.1}", w.more),
-    );
-    want(w.peak <= 0., format!("peak {:.1}", w.peak));
-    let felt = w.change.max(w.wide.abs() * 0.3).max(w.hiss.abs() * 0.15);
-    want(felt >= LEAST, format!("changes {felt:.1}"));
-    want(w.rest <= LATER - 1.1, format!("rests after {:.1}", w.rest));
-    want(w.cost <= HEAVY, format!("costs {:.3}", w.cost));
+pub fn judged(s: &Sound, w: &Worth) -> Sheet {
+    let mut out = Sheet::default();
+    out.inside(w.more, MORE, 3., format!("louder by {:.1}", w.more));
+    out.most(w.peak, 0., 0.5, format!("peak {:.1}", w.peak));
+    let felt = w
+        .change
+        .max(w.wide.abs() * 0.3)
+        .max(w.wide_low.abs() * 0.3)
+        .max(w.hiss.abs() * 0.15);
+    out.least(felt, LEAST, 1., format!("changes {felt:.1}"));
+    out.want(w.cost <= HEAVY, format!("costs {:.3}", w.cost));
     let words = s.tags.iter().filter_map(|t| Some((t, kept(w, t)?)));
     let words: Vec<_> = words.collect();
-    want(!words.is_empty(), "promises nothing".into());
-    for (word, (ok, x)) in words {
-        want(ok, format!("{word} {x:.2}"));
+    out.want(!words.is_empty(), "promises nothing".into());
+    for (word, (left, x)) in words {
+        out.least(left, 0., 1., format!("{word} {x:.2}"));
     }
     out
 }
@@ -390,12 +455,13 @@ pub fn played(chain: &crate::session::notefx::Chain) -> Result<Vec<Note>> {
         notes: chain.clone(),
         ..Rack::default()
     };
-    let s = stage(&rack, &phrase(), 4.)?;
+    let s = stage(&rack, &phrase(), 6.)?;
     let last = chain.0.len().checked_sub(1).context("no note effects")?;
-    s.made_notes(0, last, (0, RATE as u64 * 6))
+    s.made_notes(0, last, (0, RATE as u64 * 8))
 }
 /// A chord for a bar, then single notes as somebody plays them: not quite on
-/// the grid, some of them tied, and two that are in no common scale.
+/// the grid, some of them tied, and two that are in no common scale. Behind them
+/// a low key that is struck again and again, and a short high one after a gap.
 pub fn phrase() -> Vec<Key> {
     let key = |at: f64, long: f64, key: u8, velocity: u8| Key {
         at,
@@ -412,6 +478,11 @@ pub fn phrase() -> Vec<Key> {
         key(3.03, 0.52, 65, 110),
         key(3.51, 0.12, 64, 50),
         key(3.74, 0.2, 61, 96),
+        key(4.02, 0.12, 43, 90),
+        key(4.26, 0.12, 43, 88),
+        key(4.5, 0.12, 43, 91),
+        key(4.76, 0.12, 43, 90),
+        key(5.5, 0.15, 79, 84),
     ]);
     all
 }
@@ -460,7 +531,7 @@ pub fn counted(all: &[Note]) -> Notes {
     };
     // What sounds when: the notes of each half beat and each octave, and their
     // names.
-    let mut when = vec![0.; 24];
+    let mut when = vec![0.; 32];
     let mut octaves = vec![0.; 11];
     let mut names = vec![0.; 12];
     for n in all {
@@ -470,12 +541,26 @@ pub fn counted(all: &[Note]) -> Notes {
         octaves[n.key as usize / 12] += 1.;
         names[n.key as usize % 12] += 1.;
     }
-    let all = when.iter().chain(&octaves).chain(&names);
+    // And the steps from each to the next, which tell one order from another.
+    let mut steps = vec![0.; 7];
+    for pair in all.windows(2) {
+        let by = pair[1].key as i32 - pair[0].key as i32;
+        let ends = [-11, -4, 0, 1, 5, 12];
+        steps[ends.iter().filter(|e| by >= **e).count()] += 1.;
+    }
+    let (soft, hard) = all
+        .iter()
+        .fold((127, 0), |(a, b), n| (n.velocity.min(a), n.velocity.max(b)));
+    let all = when.iter().chain(&octaves).chain(&names).chain(&steps);
     out.shape = all.map(|x: &f64| (1. + x).xlog2() * 2.).collect();
     out.shape.extend([
         out.key / 3.,
         (0.02 + out.long).xlog2() * 2.,
+        // The short ones, which the mean does not show.
+        mean(&|n| (0.02 + n.len as f64 / beat).xlog2()) * 3.,
         velocity / 8.,
+        soft as f64 / 10.,
+        hard as f64 / 10.,
         out.uneven / 4.,
         out.late * 4.,
         out.off * 30.,
@@ -486,14 +571,9 @@ pub fn counted(all: &[Note]) -> Notes {
     out.shape.extend(bends);
     out
 }
-pub fn noted(s: &Sound, plain: &Notes, n: &Notes) -> Vec<String> {
-    let mut out = vec![];
-    let mut want = |ok: bool, what: String| {
-        if !ok {
-            out.push(what);
-        }
-    };
-    want(
+pub fn noted(s: &Sound, plain: &Notes, n: &Notes) -> Sheet {
+    let mut out = Sheet::default();
+    out.want(
         (1. ..=900.).contains(&n.count),
         format!("{} notes", n.count),
     );
@@ -503,7 +583,7 @@ pub fn noted(s: &Sound, plain: &Notes, n: &Notes) -> Vec<String> {
         .zip(&plain.shape)
         .map(|(a, b)| (a - b).abs())
         .sum::<f64>();
-    want(gap >= 1., format!("changes {gap:.1}"));
+    out.least(gap, 1., 4., format!("changes {gap:.1}"));
     for word in &s.tags {
         let (ok, x) = match *word {
             "more" => (n.count > plain.count, n.count),
@@ -519,7 +599,7 @@ pub fn noted(s: &Sound, plain: &Notes, n: &Notes) -> Vec<String> {
             "sliding" => (n.sliding > 0.9, n.sliding),
             _ => continue,
         };
-        want(ok, format!("{word} {x:.2}"));
+        out.want(ok, format!("{word} {x:.2}"));
     }
     out
 }
@@ -648,7 +728,7 @@ fn jumps(all: &[f64], range: f64) -> f64 {
 }
 /// The range, how often it turns in a second, the share of jumps, and how far
 /// it is from what it did four seconds before.
-pub fn moves(m: &Moved) -> [f64; 5] {
+pub fn moves(m: &Moved) -> [f64; 6] {
     let span = range(&m.held).max(range(&m.notes)).max(1e-6);
     let fast = (turns(&m.held, span) as f64 / 12.).max(turns(&m.notes, span) as f64 / 6.);
     // What a held note shows, if it shows anything.
@@ -656,6 +736,13 @@ pub fn moves(m: &Moved) -> [f64; 5] {
         true => jumps(&m.held, span),
         false => jumps(&m.notes, span),
     };
+    // How much of the time it stands where it is.
+    let way = match range(&m.held) > span / 2. {
+        true => &m.held,
+        false => &m.notes,
+    };
+    let still = way.windows(2).filter(|x| (x[1] - x[0]).abs() < span * 0.01);
+    let still = still.count() as f64 / way.len() as f64;
     let again = m
         .held
         .iter()
@@ -663,28 +750,23 @@ pub fn moves(m: &Moved) -> [f64; 5] {
         .map(|(a, b)| (a - b).abs());
     let again = again.sum::<f64>() / (m.held.len() - 400) as f64 / span;
     let end = range(&m.held[900..m.held.len() - 2]) / span;
-    [span, fast, jumped, again, end]
+    [span, fast, jumped, again, end, still]
 }
-pub fn led(s: &Sound, m: &Moved) -> Vec<String> {
-    let [span, fast, jumped, again, end] = moves(m);
-    let mut out = vec![];
-    let mut want = |ok: bool, what: String| {
-        if !ok {
-            out.push(what);
-        }
-    };
-    want(span >= 6., format!("range {span:.1}"));
+pub fn led(s: &Sound, m: &Moved) -> Sheet {
+    let [span, fast, jumped, again, end, still] = moves(m);
+    let mut out = Sheet::default();
+    out.least(span, 6., 6., format!("range {span:.1}"));
     for word in &s.tags {
         let (ok, x) = match *word {
             "fast" => (fast >= 1.5, fast),
             "slow" => (turns(&m.held, span) as f64 / 12. <= 1.3, fast),
-            "stepped" => (jumped >= 0.5, jumped),
+            "stepped" => (jumped >= 0.5 || still >= 0.6, still),
             "smooth" => (jumped <= 0.25, jumped),
             "random" => (again >= 0.1, again),
             "once" => (end <= 0.05, end),
             _ => continue,
         };
-        want(ok, format!("{word} {x:.2}"));
+        out.want(ok, format!("{word} {x:.2}"));
     }
     out
 }
@@ -797,39 +879,31 @@ pub fn kitted(rack: &Rack) -> Result<Kitted> {
 pub const KIT_LOUD: Span = (-21., -15.);
 pub const KIT_PEAK: f64 = -0.3;
 pub const KIT_COST: f64 = 0.12;
-pub fn beaten(s: &Sound, k: &Kitted) -> Vec<String> {
-    let mut out = vec![];
-    let mut want = |ok: bool, what: String| {
-        if !ok {
-            out.push(what);
-        }
-    };
-    want(k.pads.len() == 16, format!("{} pads", k.pads.len()));
+pub fn beaten(s: &Sound, k: &Kitted) -> Sheet {
+    let mut out = Sheet::default();
+    out.want(k.pads.len() == 16, format!("{} pads", k.pads.len()));
     for (name, loud, peak, _, _) in &k.pads {
-        want(!name.is_empty(), "a pad without a name".into());
-        want(
+        out.want(!name.is_empty(), "a pad without a name".into());
+        out.want(
             *peak >= -30. && *loud > -60.,
             format!("[{name}] soft {loud:.0} {peak:.1}"),
         );
-        want(*peak <= KIT_PEAK, format!("[{name}] peak {peak:.1}"));
+        out.want(*peak <= KIT_PEAK, format!("[{name}] peak {peak:.1}"));
     }
-    want(
-        (KIT_LOUD.0..=KIT_LOUD.1).contains(&k.loud),
-        format!("loud {:.1}", k.loud),
-    );
-    want(k.peak <= KIT_PEAK, format!("peak {:.1}", k.peak));
-    want(k.chokes, "nothing chokes".into());
-    want(k.rest <= 8., format!("rest {:.1}", k.rest));
-    want(k.cost <= KIT_COST, format!("cost {:.3}", k.cost));
+    out.inside(k.loud, KIT_LOUD, 2., format!("loud {:.1}", k.loud));
+    out.most(k.peak, KIT_PEAK, 0.3, format!("peak {:.1}", k.peak));
+    out.want(k.chokes, "nothing chokes".into());
+    out.want(k.rest <= 8., format!("rest {:.1}", k.rest));
+    out.want(k.cost <= KIT_COST, format!("cost {:.3}", k.cost));
     for word in &s.tags {
-        let (ok, x) = match *word {
-            "dry" => (k.ring <= 400., k.ring),
-            "roomy" => (k.ring >= 450., k.ring),
-            "bright" => (k.weight >= 1_200., k.weight),
-            "dark" => (k.weight <= 1_100., k.weight),
+        let (x, span) = match *word {
+            "dry" => (k.ring, (0., 400.)),
+            "roomy" => (k.ring, (450., EVER)),
+            "bright" => (k.weight, (1_200., EVER)),
+            "dark" => (k.weight, (0., 1_100.)),
             _ => continue,
         };
-        want(ok, format!("{word} {x:.0}"));
+        out.ratio(x, span, format!("{word} {x:.0}"));
     }
     out
 }

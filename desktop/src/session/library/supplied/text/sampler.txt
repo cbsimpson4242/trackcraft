@@ -9,9 +9,9 @@ Any floor | round warm song | Turns any tone into a plain bass an octave down
   knobs filter.cutoff Cutoff, play.tune Tune, filter.envelope Bite, filter_env.decay Length, lfo1_to.cutoff Movement, play.start Start, amp_env.sustain Hold, amp_env.release Release
   level -4.3
 Short change | hard clean club | The same, but quick
-  filter.cutoff 350, filter.envelope 2.4, filter.resonance 10, env filter_env 0 140 10 60, env amp_env 0 320 50 60
-  knobs filter.cutoff Cutoff, lfo1_to.pitch Wobble, play.tune Tune, filter_env.decay Length, lfo1_to.cutoff Movement, play.start Start, amp_env.sustain Hold, amp_env.release Release
-  level -5.5
+  filter.cutoff 450, filter.drive 15, filter.envelope 2.4, filter.resonance 10, env filter_env 0 110 30 60, env amp_env 0 320 90 60
+  knobs filter.cutoff Cutoff, lfo1_to.pitch Wobble, play.tune Tune, filter_env.decay Length, lfo1_to.cutoff Movement, filter.envelope Bite, amp_env.sustain Hold, amp_env.release Release
+  level -7.3
 Borrowed weight | rough dirty club | Driven, slid and held
   filter.cutoff 380, filter.drive 65, filter.resonance 25, filter.envelope 1.5, voice.mode 2, voice.glide 80, env amp_env 1 400 90 110
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, filter.drive Drive, play.tune Tune, amp_env.sustain Hold, amp_env.release Release
@@ -28,7 +28,7 @@ Found siren | nasal hard solo | Everything but the middle is taken away
   filter.mode 2, filter.cutoff 1500, filter.resonance 50, filter.envelope 0.8, filter.drive 30, voice.mode 2, voice.glide 70
   level 0.1
 Loose tape | soft warm solo | The pitch never stands quite still
-  lfo1.shape 6, lfo1.rate 2.5, lfo1.fade 0, lfo1_to.pitch 0.35, filter.cutoff 1300, filter.envelope 0.5, filter.drive 20, env amp_env 20 500 90 220
+  lfo1.shape 6, lfo1.rate 2.5, lfo1.fade 0, lfo1_to.pitch 0.24, filter.cutoff 1300, filter.envelope 0.5, filter.drive 20, env amp_env 20 500 90 220
   knobs filter.cutoff Cutoff, lfo1_to.pitch Wobble, filter.envelope Bite, lfo1_to.cutoff Movement, filter.drive Drive, play.fine Tune, amp_env.attack Attack, amp_env.release Release
   level -14
 == Pad
@@ -47,8 +47,8 @@ Opening gate | warm thick film | Opens for three seconds however short the sampl
   knobs filter.cutoff Cutoff, play.fine Fine tune, filter.envelope Swell, lfo1_to.cutoff Movement, lfo1_to.pitch Wobble, filter.drive Warmth, amp_env.attack Attack, amp_env.release Release
   level -19.9
 Passing lights | cold clean film | A band goes back and forth over it
-  filter.mode 2, filter.cutoff 1100, filter.resonance 30, filter.envelope 0, lfo1.rate 0.14, lfo1_to.cutoff 1.4
-  level -3.6
+  filter.mode 2, filter.cutoff 1100, filter.resonance 30, filter.envelope 0, lfo1.rate 0.14, lfo1_to.cutoff 0.9
+  level -3.9
 == Keys
 * env amp_env 0 1700 0 220, env filter_env 0 500 10 200, play.start_velocity 5
 * wheel lfo1_to.level 0.5, filter.cutoff 0.1
@@ -78,9 +78,9 @@ Any pipe | clean hollow chords | On and off and nothing in between
   knobs filter.cutoff Cutoff, play.tune Tune, lfo1_to.pitch Wobble, lfo1_to.cutoff Movement, filter.envelope Bite, play.fine Fine tune, pitch_env.depth Knock, amp_env.release Release
   level -20.2
 Fairground find | nasal wide song | Trembles all the time
-  filter.mode 2, filter.cutoff 1400, filter.resonance 15, lfo1.rate 6.3, lfo1_to.level 35, lfo1_to.pitch 0.12
+  filter.mode 2, filter.cutoff 1900, filter.resonance 5, lfo1.rate 6.3, lfo1_to.level 14, lfo1_to.pitch 0.12
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.drive Drive, lfo1_to.level Tremble, lfo1.rate Speed, lfo1_to.cutoff Movement, play.tune Tune, amp_env.release Release
-  level -9.5
+  level -10.7
 == Bell
 * env amp_env 0 3800 0 2200, env filter_env 0 1800 0 1500, play.tune 12
 * wheel lfo1_to.level 0.5, filter.cutoff 0.1
@@ -102,13 +102,13 @@ Any string | warm clean arpeggio | The start of the sample and a quick filter
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, play.tune Tune, pitch_env.depth Knock, lfo1_to.pitch Wobble
   level -13
 Cut short | wooden hard beat | So short that only the strike is left
-  filter.cutoff 700, filter.envelope 3.4, filter.resonance 5, env filter_env 0 50 0 50, env amp_env 0 280 0 90
+  filter.cutoff 700, filter.envelope 3.4, filter.resonance 5, env filter_env 0 50 0 50, env amp_env 0 330 0 60, filter.drive 30
   knobs filter.cutoff Cutoff, filter.resonance Edge, amp_env.attack Attack, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, pitch_env.depth Knock, play.tune Tune
-  level -11.9
+  level -13.2
 Rubber stamp | nasal rough beat | Resonant and snappy
-  filter.cutoff 500, filter.resonance 65, filter.envelope 3, env filter_env 0 140 0 100, filter.drive 30, env amp_env 0 500 0 120
-  knobs filter.cutoff Cutoff, lfo1_to.cutoff Movement, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, lfo1_to.pitch Wobble
-  level -14.2
+  filter.cutoff 900, filter.resonance 40, filter.envelope 2, env filter_env 0 90 0 60, lfo1_to.pitch 0, filter.drive 45, env amp_env 0 800 0 300
+  knobs filter.cutoff Cutoff, lfo1_to.cutoff Movement, filter.resonance Edge, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, lfo1_to.pitch Wobble
+  level -15.6
 Ringing fence | thin metallic arpeggio | The upper half rings longer than the lower
   filter.mode 3, filter.cutoff 1100, filter.envelope -1, filter.resonance 30, env filter_env 0 700 0 500, env amp_env 0 1400 0 700
   knobs amp_env.sustain Sustain, lfo1_to.pitch Wobble, amp_env.attack Attack, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, play.fine Fine tune
@@ -161,8 +161,8 @@ Any voice | round soft film | Makes something like an open vowel out of a tone
   knobs filter.cutoff Vowel, filter.resonance Throat, filter.envelope Mouth, lfo1_to.pitch Vibrato, lfo1_to.cutoff Movement, play.fine Tune, amp_env.attack Attack, amp_env.release Release
   level -5.6
 Any whisper | cold thin film | The vowel of somebody who is not there
-  filter.mode 2, filter.cutoff 2200, filter.resonance 55, filter.envelope 0.5, env amp_env 480 900 92 1500
-  level 0.4
+  filter.mode 2, filter.cutoff 2900, filter.resonance 25, filter.envelope 0, env amp_env 480 900 100 1500, lfo1_to.level 0, lfo1_to.cutoff 0
+  level -3.8
 == Percussion
 * voice.mode 1, env amp_env 0 200 0 100, env filter_env 0 60 0 60, pitch_env.attack 0
 * wheel pitch_env.depth 0.15, filter.cutoff 0.15

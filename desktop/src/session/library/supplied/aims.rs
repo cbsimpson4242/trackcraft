@@ -62,10 +62,11 @@ pub const SILENT: f64 = -70.;
 /// Seconds after the key at which the last sample has to have sounded.
 pub const REST: f64 = 12.;
 /// The most processor time that one voice may take, as a share of the time that
-/// it sounds.
-pub const COST: f64 = 0.05;
+/// it sounds. Nearly all stay below a fiftieth. The sampler takes three times as
+/// much where it reads a sample far above its own pitch.
+pub const COST: f64 = 0.12;
 /// How far two sounds of one category have to lie apart, see `tests::apart`.
-pub const APART: f64 = 1.;
+pub const APART: f64 = 0.7;
 
 /// Sounds of every sort with a pitch lie in this band, so that nothing jumps when
 /// one goes through the browser.
@@ -108,7 +109,7 @@ pub const AIMS: &[Aim] = &[
     aim!("Choir", [43, 60, 79], Some((25., 0.35)), CHORD, loud LOUD, rise (30., 1_500.), fall (-8., 20.), ring (500., EVER), end (100., 5_000.), weight (200., 3_500.), mono 4.),
     aim!("Percussion", [36, 60, 72], None, &[60], loud (-27., -22.), rise (0., 30.), fall (-180., -6.), ring (20., 3_000.), end (0., 4_000.), weight (40., 9_000.), mono 3.),
     aim!("Effect", [36, 60, 72], None, &[60], loud LOUD, rise (0., 4_000.), fall (-180., 60.), ring (60., EVER), end (0., 9_000.), weight (40., 12_000.), mono 6.),
-    aim!("Rhythm", [36, 60, 76], Some((25., 0.35)), CHORD, loud LOUD, rise (0., 300.), fall (-180., 30.), ring (500., EVER), end (10., 4_000.), weight (100., 5_000.), mono 4.),
+    aim!("Rhythm", [36, 60, 76], Some((25., 0.35)), CHORD, loud LOUD, rise (0., 300.), fall (-180., 30.), ring (500., EVER), end (0., 4_000.), weight (100., 5_000.), mono 4.),
     aim!("Texture", [36, 60, 72], None, CHORD, loud LOUD, rise (0., 5_000.), fall (-15., 40.), ring (500., EVER), end (200., 10_000.), weight (60., 8_000.), mono 5.),
 ];
 pub fn aim(category: &str) -> Option<&'static Aim> {

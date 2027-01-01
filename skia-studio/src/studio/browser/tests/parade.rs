@@ -105,3 +105,34 @@ fn what_cannot_be_heard_is_passed_over() -> Result<()> {
     assert!(!a.parading(), "{}", a.status);
     Ok(())
 }
+/// A modulator makes no sound of its own. It is heard on the cutoff of a filter.
+#[test]
+fn every_modulator_that_comes_with_the_program_is_heard() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    a.browser_panel()?;
+    a.browser.filter.toggle(Facet::Kind, "Modulator");
+    a.browser_moved();
+    a.browser_ask();
+    settle(&mut a)?;
+    let all = a.browser.count();
+    assert!(all >= 60, "{all}");
+    key(&mut a, "Alt+H")?;
+    let mut seen = 0;
+    while a.parading() {
+        seen += 1;
+        let show = a.browser.hear.made.take().context("nothing is heard")??;
+        let with = crate::audio::tests::render(&show.session)?;
+        let mut plain = show.session.clone();
+        plain.tracks[0].lane.modulation = Default::default();
+        let plain = crate::audio::tests::render(&plain)?;
+        let far = with.iter().zip(&plain).map(|(a, b)| (a - b).abs());
+        let far = far.fold(0f32, f32::max);
+        let name = &a.browser.item().context("nothing is chosen")?.about.name;
+        assert!(far > 0.01, "{name}: {far}");
+        assert!(with.iter().all(|x| x.abs() < 1.), "{name} clips");
+        over(&mut a)?;
+    }
+    assert_eq!(seen, all);
+    Ok(())
+}

@@ -7,7 +7,7 @@
 //! ```text
 //! SUPPLIED=/path/to/supplied/text ONLY=polysynth cargo test --release what_the_sounds_are_like -- --ignored --nocapture
 //! ```
-use super::{aims::*, measure::*, worth::*, *};
+use super::{aims::*, measure::*, sheet::Sheet, worth::*, *};
 use crate::audio::automation::Param;
 use query::{Facet, Filter};
 use std::{
@@ -15,9 +15,11 @@ use std::{
     fmt::Write as _,
     sync::{
         atomic::{AtomicUsize, Ordering::Relaxed},
-        Mutex,
+        Mutex, OnceLock,
     },
 };
+
+mod ears;
 
 /// What was found of one sound.
 #[derive(Clone, Debug, Default)]
@@ -303,64 +305,56 @@ fn pool(s: &Sound, aim: &Aim, file: &str) -> Result<Vec<String>> {
     lines.map(one).collect()
 }
 /// What is not as the aim wants it, in words.
-fn faults(s: &Sound, f: &Found, a: &Aim) -> Vec<String> {
+fn faults(s: &Sound, f: &Found, a: &Aim) -> Sheet {
     // A patch has the knobs that its idea needs, and no wheel.
     let (hands, felt_by) = match s.sort {
         Sort::Patch(_) => (1..=8, 1),
         _ => (8..=8, 2),
     };
-    let mut out = vec![];
-    let mut want = |ok: bool, what: String| {
-        if !ok {
-            out.push(what);
-        }
-    };
-    let inside = |x: f64, s: Span| (s.0..=s.1).contains(&x);
+    let mut out = Sheet::default();
     // What is over at once is as loud as its peak lets it be.
     let brief = matches!(a.category, "Percussion" | "Effect") && f.ring < 400.;
     let brief = brief && f.peak > BRIEF && f.loud < a.loud.0;
-    want(
-        brief || inside(f.loud, a.loud),
-        format!("loud {:.1}", f.loud),
-    );
-    want(f.peak <= -ROOM, format!("peak {:.1}", f.peak));
-    if let Some((cents, own)) = a.tuned {
+    if !brief {
+        out.inside(f.loud, a.loud, 1.4, format!("loud {:.1}", f.loud));
+    }
+    out.most(f.peak, -ROOM, 0.3, format!("peak {:.1}", f.peak));
+    // What plays a tune of its own under one key is not in tune with that key.
+    let tuned = a.tuned.filter(|_| !s.tags.contains(&"melodic"));
+    if let Some((cents, own)) = tuned {
         for i in 0..3 {
-            want(
-                f.cents[i].abs() <= cents,
-                format!("cents{i} {:.0}", f.cents[i]),
-            );
-            want(f.own[i] >= own, format!("own{i} {:.2}", f.own[i]));
+            let off = f.cents[i].abs();
+            out.most(off, cents, cents * 0.5, format!("cents{i} {off:.0}"));
+            out.least(f.own[i], own, 0.2, format!("own{i} {:.2}", f.own[i]));
         }
     }
-    want(inside(f.rise, a.rise), format!("rise {:.0}", f.rise));
-    want(inside(f.fall, a.fall), format!("fall {:.1}", f.fall));
-    want(inside(f.ring, a.ring), format!("ring {:.0}", f.ring));
-    want(inside(f.end, a.end), format!("end {:.0}", f.end));
-    want(
-        inside(f.weight, a.weight),
-        format!("weight {:.0}", f.weight),
-    );
-    want(f.lost <= a.mono, format!("mono {:.1}", f.lost));
-    want(f.struck >= STRUCK, format!("velocity {:.1}", f.struck));
-    let felt = f.touched.iter().filter(|x| **x >= TOUCHED).count();
-    want(felt >= felt_by, format!("touched {:.1?}", f.touched));
-    want(
+    out.ratio(f.rise, a.rise, format!("rise {:.0}", f.rise));
+    out.inside(f.fall, a.fall, 1.5, format!("fall {:.1}", f.fall));
+    out.ratio(f.ring, a.ring, format!("ring {:.0}", f.ring));
+    out.ratio(f.end, a.end, format!("end {:.0}", f.end));
+    out.ratio(f.weight, a.weight, format!("weight {:.0}", f.weight));
+    out.most(f.lost, a.mono, 1., format!("mono {:.1}", f.lost));
+    out.least(f.struck, STRUCK, 1.5, format!("velocity {:.1}", f.struck));
+    let mut felt = f.touched;
+    felt.sort_by(|a, b| b.total_cmp(a));
+    let text = format!("touched {:.1?}", f.touched);
+    out.least(felt[felt_by - 1], TOUCHED, 1., text);
+    out.want(
         hands.contains(&f.knobs.len()),
         format!("{} controls", f.knobs.len()),
     );
     for (name, turned, quiet, peak) in &f.knobs {
-        want(*turned >= TURNED, format!("[{name}] turned {turned:.1}"));
-        want(*quiet >= SILENT, format!("[{name}] silent {quiet:.0}"));
-        want(*peak <= -ROOM, format!("[{name}] peak {peak:.1}"));
+        out.least(*turned, TURNED, 0.5, format!("[{name}] turned {turned:.1}"));
+        out.want(*quiet >= SILENT, format!("[{name}] silent {quiet:.0}"));
+        out.want(*peak <= -ROOM, format!("[{name}] peak {peak:.1}"));
     }
-    want(f.rest <= REST, format!("rest {:.1}", f.rest));
-    want(f.cost <= COST, format!("cost {:.3}", f.cost));
+    out.want(f.rest <= REST, format!("rest {:.1}", f.rest));
+    out.want(f.cost <= COST, format!("cost {:.3}", f.cost));
     out
 }
-/// How far two sounds of one category are apart. One is what is heard as
-/// another sound at once: three decibels in every third of an octave, or an
-/// attack or end three times as long, or some of each.
+/// How far two sounds of one category are apart. One is three decibels
+/// in every third of an octave, or an attack or end three times as long, or some
+/// of each.
 fn apart(a: &Found, b: &Found) -> f64 {
     let n = a.shape.len() as f64;
     let shape = a.shape.iter().zip(&b.shape).map(|(x, y)| (x - y).abs());
@@ -445,7 +439,7 @@ fn what_the_sounds_are_like() {
                 "{} [{}] loud {:.1} peak {:.1} cents {:?} own {:.2?} rise {:.0} fall {:.1} ring {:.0} end {:.0} weight {:.0} move {:.1} wide {:.0}/{:.1} vel {:.1} touch {:.1?} rest {:.1} cost {:.3}\n    WRONG {}",
                 s.name, s.category, f.loud, f.peak, f.cents, f.own, f.rise, f.fall, f.ring, f.end, f.weight,
                 f.motion, f.wide, f.lost, f.struck, f.touched, f.rest, f.cost,
-                faults(s, f, a).join("; "),
+                faults(s, f, a).wrong.join("; "),
             ),
         }
         .unwrap();
@@ -482,12 +476,14 @@ fn what_the_others_are_like() {
     for (s, f) in chosen.iter().zip(&found) {
         match f {
             Err(e) => println!("{}: BROKEN {e:#}", s.name),
-            Ok((text, wrong, _)) => println!("{} {text}\n    WRONG {}", s.name, wrong.join("; ")),
+            Ok((text, sheet, ..)) => {
+                println!("{} {text}\n    WRONG {}", s.name, sheet.wrong.join("; "))
+            }
         }
     }
     for i in 0..chosen.len() {
         for j in i + 1..chosen.len() {
-            let (Ok((_, _, a)), Ok((_, _, b))) = (&found[i], &found[j]) else {
+            let (Ok((_, _, a, _)), Ok((_, _, b, _))) = (&found[i], &found[j]) else {
                 continue;
             };
             if chosen[i].sort == chosen[j].sort {
@@ -533,37 +529,51 @@ impl Mark {
     fn least(&self) -> f64 {
         match self {
             Mark::Shape(_, least) => *least,
-            Mark::Moves(_) => 0.1,
+            Mark::Moves(_) => MOVES_APART,
             Mark::Sounds(..) => APART,
         }
     }
 }
 /// What is found of something that is no instrument, what is wrong with it, and
 /// what it is compared by.
-fn other(s: &Sound, plain: &Notes) -> Result<(String, Vec<String>, Mark)> {
+fn other(s: &Sound, plain: &Notes) -> Result<(String, Sheet, Mark, String)> {
     let rack = rack(s)?;
     Ok(match s.sort {
         Sort::Effect(_) | Sort::Row | Sort::Patch(Role::Effect) => {
             let mut w = worth(&rack)?;
             let wrong = worth::judged(s, &w);
-            let mark = Mark::Shape(std::mem::take(&mut w.shape), 0.5);
-            (format!("{w:.2?}"), wrong, mark)
+            let mark = Mark::Shape(std::mem::take(&mut w.shape), EFFECTS_APART);
+            let text = format!(
+                "{:+.1} LU, changes {:.1} dB, width {:+.1} dB, rings {:.2} s",
+                w.more, w.change, w.wide, w.tail
+            );
+            (format!("{w:.2?}"), wrong, mark, text)
         }
         Sort::Notes | Sort::Patch(Role::Notes) => {
             let mut n = counted(&played(&rack.notes)?);
             let wrong = noted(s, plain, &n);
-            let mark = Mark::Shape(std::mem::take(&mut n.shape), 0.1);
-            (format!("{n:.2?}"), wrong, mark)
+            let mark = Mark::Shape(std::mem::take(&mut n.shape), NOTES_APART);
+            let text = format!(
+                "{} notes of {}, {:.2} beats long, velocity {:.0}",
+                n.count, plain.count, n.long, n.velocity
+            );
+            (format!("{n:.2?}"), wrong, mark, text)
         }
         Sort::Modulator(_) => {
             let m = moved(&rack)?;
-            (format!("{:.2?}", moves(&m)), led(s, &m), Mark::Moves(m))
+            let all = moves(&m);
+            let text = format!("moves {:.0} dB, {:.1} turns a second", all[0], all[1]);
+            (format!("{all:.2?}"), led(s, &m), Mark::Moves(m), text)
         }
         Sort::Kit => {
             let mut k = kitted(&rack)?;
             let wrong = beaten(s, &k);
-            let mark = Mark::Shape(std::mem::take(&mut k.shape), 2.);
-            (format!("{k:.1?}"), wrong, mark)
+            let mark = Mark::Shape(std::mem::take(&mut k.shape), KITS_APART);
+            let text = format!(
+                "{:.1} LUFS, weight at {:.0} Hz, pads ring {:.0} ms",
+                k.loud, k.weight, k.ring
+            );
+            (format!("{k:.1?}"), wrong, mark, text)
         }
         Sort::Instrument(_) | Sort::Patch(_) => bail!("an instrument"),
     })
@@ -571,82 +581,153 @@ fn other(s: &Sound, plain: &Notes) -> Result<(String, Vec<String>, Mark)> {
 
 // ---------------------------------------------------------- what has to hold
 
-/// Measures what is chosen, and fails with everything that is not as it has to
-/// be: aims that are missed, and two of one sort that are too much alike.
-fn hold(chosen: impl Fn(&Sound) -> bool) {
-    let chosen: Vec<&Sound> = all().iter().filter(|s| chosen(s)).collect();
-    assert!(!chosen.is_empty());
-    let plain = counted(&played(&notefx_plain()).unwrap());
-    let found = each(chosen.len(), |i| {
-        let s = chosen[i];
+/// What was found of a sound, for its own test, for the distances in a category
+/// over all instruments, and for the list of whoever listens.
+struct Heard {
+    sheet: Sheet,
+    mark: Mark,
+    text: String,
+}
+/// Measures one sort. What several tests ask for is done once.
+fn heard(sort: &'static str) -> Arc<Vec<(&'static Sound, Result<Heard, String>)>> {
+    type All = Arc<Vec<(&'static Sound, Result<Heard, String>)>>;
+    static DONE: Mutex<BTreeMap<&str, Arc<OnceLock<All>>>> = Mutex::new(BTreeMap::new());
+    let mine = DONE.lock().unwrap().entry(sort).or_default().clone();
+    mine.get_or_init(|| {
+        let chosen = all().iter().filter(|s| group(s) == sort);
+        let chosen: Vec<&Sound> = chosen.collect();
+        let plain = counted(&played(&notefx_plain()).unwrap());
         // What it costs is the least of a few runs, as the machine has other
         // work as well.
-        let mut wrong = vec![];
-        for _ in 0..3 {
-            let (w, mark) = look(s, &plain)?;
-            wrong = w;
-            if !wrong.iter().any(|w| w.starts_with("cost")) {
-                return Ok((wrong, mark));
-            }
-        }
-        Err(anyhow::anyhow!(wrong.join("; ")))
-    });
-    let mut bad = vec![];
-    for (s, f) in chosen.iter().zip(&found) {
-        match f {
-            Err(e) => bad.push(format!("{}: {e:#}", s.name)),
-            Ok((w, _)) if !w.is_empty() => bad.push(format!("{}: {}", s.name, w.join("; "))),
-            _ => {}
-        }
-    }
-    for (i, a) in found.iter().enumerate() {
-        for (j, b) in found.iter().enumerate().skip(i + 1) {
-            let (Ok((_, a)), Ok((_, b))) = (a, b) else {
-                continue;
+        let one = |i: usize| -> Result<Heard, String> {
+            let mut runs = (0..3).map(|_| look(chosen[i], &plain));
+            let cheap = |h: &Result<Heard>| match h {
+                Ok(h) => !h.sheet.wrong.iter().any(|w| w.starts_with("cost")),
+                Err(_) => true,
             };
-            let (x, y) = (chosen[i], chosen[j]);
-            let far = a.apart(b);
-            if x.sort == y.sort && far < a.least() {
-                bad.push(format!("{} and {} are {far:.2} apart", x.name, y.name));
+            let mut last = runs.next().unwrap();
+            while !cheap(&last) {
+                match runs.next() {
+                    Some(next) => last = next,
+                    None => break,
+                }
+            }
+            last.map_err(|e| format!("{e:#}"))
+        };
+        let found = each(chosen.len(), one);
+        Arc::new(chosen.into_iter().zip(found).collect())
+    })
+    .clone()
+}
+fn look(s: &Sound, plain: &Notes) -> Result<Heard> {
+    if let Sort::Instrument(_) | Sort::Patch(Role::Instrument) = s.sort {
+        let aim = aim(s.category).with_context(|| format!("no aim for {}", s.category))?;
+        let f = measured(s, aim)?;
+        let text = format!(
+            "{:.1} LUFS, rises in {:.0} ms, {:.0} dB a second later, weight at {:.0} Hz",
+            f.loud,
+            f.rise,
+            f.fall.max(-60.),
+            f.weight
+        );
+        let sheet = faults(s, &f, aim);
+        let mark = Mark::Sounds(s.category, Box::new(f));
+        return Ok(Heard { sheet, mark, text });
+    }
+    let (_, sheet, mark, text) = other(s, plain)?;
+    Ok(Heard { sheet, mark, text })
+}
+/// Two instruments are compared within their category, everything else with
+/// what is of the same device or of the same sort of chain.
+fn between(a: (&Sound, &Heard), b: (&Sound, &Heard)) -> f64 {
+    let same = matches!(a.1.mark, Mark::Sounds(..)) || a.0.sort == b.0.sort;
+    if same {
+        a.1.mark.apart(&b.1.mark)
+    } else {
+        f64::MAX
+    }
+}
+/// Fails with everything that is not as it has to be: aims that are missed, and
+/// two of one sort that are too much alike.
+fn hold(sorts: &[&'static str]) {
+    let all: Vec<_> = sorts.iter().map(|s| heard(s)).collect();
+    let all: Vec<_> = all.iter().flat_map(|x| x.iter()).collect();
+    assert!(!all.is_empty());
+    let mut bad = vec![];
+    for (i, (s, h)) in all.iter().enumerate() {
+        let h = match h {
+            Ok(h) => h,
+            Err(e) => {
+                bad.push(format!("{}: {e}", s.name));
+                continue;
+            }
+        };
+        if !h.sheet.wrong.is_empty() {
+            bad.push(format!("{}: {}", s.name, h.sheet.wrong.join("; ")));
+        }
+        for (other, b) in &all[i + 1..] {
+            let Ok(b) = b else { continue };
+            let far = between((s, h), (other, b));
+            if far < h.mark.least() {
+                bad.push(format!("{} and {} are {far:.2} apart", s.name, other.name));
             }
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
-fn look(s: &Sound, plain: &Notes) -> Result<(Vec<String>, Mark)> {
-    if let Sort::Instrument(_) | Sort::Patch(Role::Instrument) = s.sort {
-        let aim = aim(s.category).with_context(|| format!("no aim for {}", s.category))?;
-        let f = measured(s, aim)?;
-        return Ok((faults(s, &f, aim), Mark::Sounds(s.category, Box::new(f))));
+/// The sorts that are measured and compared with each other.
+const INSTRUMENTS: [&str; 9] = [
+    "Polysynth",
+    "Fm",
+    "Phase",
+    "Organ",
+    "Wavetable",
+    "Parts",
+    "Sampler",
+    "Drum",
+    "Patch",
+];
+const OTHERS: [&str; 5] = ["Kit", "Effect", "Row", "Notes", "Modulator"];
+fn group(s: &Sound) -> &'static str {
+    match s.sort {
+        Sort::Instrument(kind) => INSTRUMENTS
+            .into_iter()
+            .find(|n| *n == format!("{kind:?}"))
+            .expect("an instrument without a test"),
+        Sort::Patch(Role::Instrument) => "Patch",
+        Sort::Kit => "Kit",
+        Sort::Effect(_) | Sort::Patch(Role::Effect) => "Effect",
+        Sort::Row => "Row",
+        Sort::Notes | Sort::Patch(Role::Notes) => "Notes",
+        Sort::Modulator(_) => "Modulator",
     }
-    let (_, wrong, mark) = other(s, plain)?;
-    Ok((wrong, mark))
 }
 macro_rules! held {
-    ($($name:ident $sort:pat,)*) => {$(
+    ($($name:ident $sorts:expr,)*) => {$(
         #[test]
         #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
         fn $name() {
-            hold(|s| matches!(s.sort, $sort));
+            hold(&$sorts);
         }
     )*};
 }
 use instruments::Kind as I;
 held! {
-    sounds_of_the_polysynth_keep_to_their_aims Sort::Instrument(I::Polysynth),
-    sounds_of_fm_keep_to_their_aims Sort::Instrument(I::Fm),
-    sounds_of_phase_keep_to_their_aims Sort::Instrument(I::Phase),
-    sounds_of_the_organ_keep_to_their_aims Sort::Instrument(I::Organ),
-    sounds_of_the_wavetable_keep_to_their_aims Sort::Instrument(I::Wavetable),
-    sounds_of_parts_keep_to_their_aims Sort::Instrument(I::Parts),
-    sounds_of_the_sampler_keep_to_their_aims Sort::Instrument(I::Sampler),
-    sounds_of_the_drum_keep_to_their_aims Sort::Instrument(I::Drum),
-    sounds_of_patches_keep_to_their_aims Sort::Patch(Role::Instrument),
-    kits_keep_to_their_aims Sort::Kit,
-    effects_do_what_their_words_say Sort::Effect(_) | Sort::Patch(Role::Effect),
-    chains_do_what_their_words_say Sort::Row,
-    note_effects_do_what_their_words_say Sort::Notes | Sort::Patch(Role::Notes),
-    modulators_do_what_their_words_say Sort::Modulator(_),
+    sounds_of_the_polysynth_keep_to_their_aims ["Polysynth"],
+    sounds_of_fm_keep_to_their_aims ["Fm"],
+    sounds_of_phase_keep_to_their_aims ["Phase"],
+    sounds_of_the_organ_keep_to_their_aims ["Organ"],
+    sounds_of_the_wavetable_keep_to_their_aims ["Wavetable"],
+    sounds_of_parts_keep_to_their_aims ["Parts"],
+    sounds_of_the_sampler_keep_to_their_aims ["Sampler"],
+    sounds_of_the_drum_keep_to_their_aims ["Drum"],
+    sounds_of_patches_keep_to_their_aims ["Patch"],
+    no_two_sounds_of_a_category_are_alike_over_all_instruments INSTRUMENTS,
+    kits_keep_to_their_aims ["Kit"],
+    effects_do_what_their_words_say ["Effect"],
+    chains_do_what_their_words_say ["Row"],
+    note_effects_do_what_their_words_say ["Notes"],
+    modulators_do_what_their_words_say ["Modulator"],
 }
 /// How many there have to be at least, and in which categories.
 #[test]

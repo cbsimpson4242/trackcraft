@@ -8,7 +8,9 @@ use crate::audio::wavetable::Own;
 use crate::audio::{
     automation::{self as auto, Owner},
     instruments,
+    modulation::Route,
     preview::{Booth, Phase, Show},
+    sound::{Kind as Device, Module},
 };
 use session::{
     folders, launcher,
@@ -19,6 +21,8 @@ use session::{
     Note, STEP,
 };
 
+/// Where the cutoff stands among the settings of a low-pass filter.
+const CUTOFF: u8 = 1;
 /// Longest preview.
 const MOST: u64 = RATE as u64 * 60;
 /// Bars of a clip that are played with devices.
@@ -192,13 +196,13 @@ impl Stage {
         tone.set("filter.cutoff", 20_000.);
         heard.voice = Some(Voice::Collected(Box::new(tone), vec![]));
         heard.sound.enabled = true;
-        heard.sound.insert(None, sound::Module::new(sound::Kind::Filter))?;
+        heard.sound.insert(None, Module::new(Device::Lowpass))?;
         let to = auto::Param::Module {
             module: heard.sound.modules[0].id,
-            kind: sound::Kind::Filter,
-            param: 0,
+            kind: Device::Lowpass,
+            param: CUTOFF,
         };
-        one.routes = vec![modulation::Route {
+        one.routes = vec![Route {
             id: 1,
             to,
             amount: 0.5,

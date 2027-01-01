@@ -305,3 +305,4 @@ Crowded telephone box | nasal moving shifted | Several small voices that talk ab
   Bandpass | Mix 0.9, Cutoff 900, Q 0.8
   Pitch | Mix 0.5, Pitch 4, Window 40
   Chorus | Mix 0.5, Rate 1.2, Depth 0.5, Voices 4
+  Gain | Gain 12

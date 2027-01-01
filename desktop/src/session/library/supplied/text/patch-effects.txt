@@ -77,9 +77,9 @@ Filter with a memory | funny moving forward | Takes a new place with every strok
   hold: Hold
   lag: Lag Time 8
   f: Svf Cutoff 900, Resonance 0.6
-  wide: Macro "Range" Value 0.6
+  wide: Macro "Range" Value 0.8
   by: Multiply
-  in > ear > hit2 > hold.Trigger; w > hold.In; hold > lag > by.A; wide > by.B; by > f.Cutoff 3; in > f.Band > out 1.4; in > out 0.35
+  in > ear > hit2 > hold.Trigger; w > hold.In; hold > lag > by.A; wide > by.B; by > f.Cutoff 4.5; in > f.Band > out 1.4; in > out 0.12
 Tape that is running out | warm driven moving darker | It slows, it dims, and the edges break
   say A delay with no echo is moved by two waves, one slow and one quick, which is wow and flutter. Behind it a soft clipper and a filter that dims when it is loud.
   voices 1
@@ -95,13 +95,15 @@ Tape that is running out | warm driven moving darker | It slows, it dims, and th
   slow > a1.A; age > a1.B; quick > a2.A; age > a2.B; a1 > line.Time 0.9; a2 > line.Time 0.06; in > line > sat > f > out; in > ear > f.Cutoff -1.2
 Cut above, kept below | rough driven | The heat is made from the low end and heard above it
   say Two bands. The lower one is folded and the result is filtered so that only new partials are left, which are added above the clean low end. Small speakers then hear a bass that they cannot play.
+  level -3
   voices 1
-  b: TwoBands Split 180
-  fold: Fold Folds 3
+  b: TwoBands Split 260
+  push: Gain Gain 14
+  fold: Fold Folds 8
   hp: Svf Cutoff 250
-  heat: Macro "Heat" Value 0.5
+  heat: Macro "Heat" Value 0.3
   hv: Vca
-  in > b.Low > fold > hp.High > hv > out; heat > hv.Level 0.8; b.Low > out; b.High > out
+  in > b.Low > push > fold > hp.High > hv > out; heat > hv.Level 1; b.Low > out; b.High > out
 Comb that breathes | cold moving hollow | The holes in the spectrum open and close with the loudness
   say A short delay is added to the sound, which cuts regular holes in it. The follower moves the delay, so a loud note has other holes than its own end.
   voices 1
@@ -115,7 +117,7 @@ Stutter on demand | hard moving | The last sixteenth again, whenever the dice sa
   say A delay of one sixteenth can play in place of the sound. At each beat Chance decides, and the crossfade goes over to the repeats, which hold what was there.
   voices 1
   clk: Clock Length 0.5
-  maybe: Chance Chance 0.35
+  maybe: Chance Chance 0.5
   hold2: GateLength Length 240
   rep: Delay Clock Tempo, Length 0.125, Feedback 0.85, Damping 0, Mix 1
   edge: Slope Rise 3, Fall 3
@@ -167,12 +169,12 @@ Vowels for a drum | funny moving hollow | Each stroke says another vowel
   ear: Follower Attack 0.5, Release 50, Gain 18
   hit2: Schmitt High 0.3, Low 0.12
   cnt: Counter Length 5
-  m: Vowel Sharpness 0.6
+  m: Vowel Sharpness 0.95
   lag: Lag Time 12
-  mix: Macro "Mouth" Value 0.6
+  mix: Macro "Mouth" Value 0.8
   mv: Vca
-  lift: Gain Gain 9
-  in > ear > hit2 > cnt.Clock; cnt.Count > lag > m.Vowel; in > m > lift > mv > out; mix > mv.Level; in > out 0.45
+  lift: Gain Gain 15
+  in > ear > hit2 > cnt.Clock; cnt.Count > lag > m.Vowel; in > m > lift > mv > out; mix > mv.Level; in > out 0.05
 Frequency ladder | strange shifted echoes | Moves everything up by so many hertz, again and again
   say A frequency shifter adds the same number of hertz to every partial, which breaks harmonies apart. Inside of a loop it does so once more with each round, and the echoes slide off into glass.
   voices 1
@@ -183,7 +185,7 @@ Frequency ladder | strange shifted echoes | Moves everything up by so many hertz
   wet: Macro "Mix" Value 0.5
   wv: Vca
   in > into; from > sh.Up > dull > into 0.6; dull > wv > out; wet > wv.Level 1.4; in > out 0.85
-Loud side, quiet side | punchy driven | What is loud stays, what is quiet is bent
+Loud side, quiet side | rough driven | What is loud stays, what is quiet is bent
   say Loud quiet shapes only what lies below a level. Strokes go through untouched while their ends are lifted and roughened, which is the reverse of what a distortion does.
   voices 1
   kn: Knees Quiet to -20, Quiet 0.8, Loud 0.3, Drive 3
@@ -192,24 +194,24 @@ Loud side, quiet side | punchy driven | What is loud stays, what is quiet is ben
   blend: Blend Blend 0
   sat: Shape Drive 14, Output -9
   in > blend.A; in > kn > sat > f > blend.B; dirt > blend.Blend; blend > out
-Turns with the bar | wide moving wider | The stereo picture goes round once in four beats
+Turns with the bar | wide moving wider | The stereo picture goes round once in two beats
   say The sides are turned against the middle by a wave in the time of the song. Mono sound stays mono, and what is wide begins to walk.
   voices 1
   ms: MidSide
-  w: Lfo Clock Tempo, Length 4, Shape Triangle
+  w: Lfo Clock Tempo, Length 2, Shape Triangle
   pan: Pan
   sv: Vca
   lift: Gain Gain 3
   fm: FromMidSide
-  deep: Macro "Turn" Value 0.6
+  deep: Macro "Turn" Value 1
   by: Multiply
   w > by.A; deep > by.B; by > pan.Pan 0.9; in > pan > ms; ms.Mid > fm.Mid; ms.Side > lift > fm.Side; fm > out 0.9
 Duck for the kick | clean moving | The low end makes room for itself
   say A follower behind a low-pass hears only the drum. It turns down what lies above, so the chord steps back for every beat without another track being asked.
   voices 1
   b: TwoBands Split 140
-  ear: Follower Attack 2, Release 180, Gain 15
-  deep: Macro "Depth" Value 0.7
+  ear: Follower Attack 2, Release 180, Gain 21
+  deep: Macro "Depth" Value 1
   by: Multiply
   lim: Clamp
   amp: Vca Level 1
@@ -301,7 +303,7 @@ Soft on the left | wide wider moving | Two filters that swing against each other
   by: Multiply
   j: Join
   w > by.A; deep > by.B; by > a.Cutoff 3; by > b.Cutoff -3; in > s; s.Left > a.Low > j.Left; s.Right > b.Low > j.Right; j > out
-Noise comes with you | dirty quieter driven | Dust that lies on the record only while it plays
+Noise comes with you | dirty driven | Dust that lies on the record only while it plays
   say The loudness of the sound opens an amplifier for noise, and small clicks are thrown in by chance. Where the music stops, so does the dust.
   voices 1
   n: Colour Colour Pink, Level 0.6
@@ -355,28 +357,28 @@ Loud enough to be seen | hard even driven | A compressor made from a follower an
   sat: Shape Curve Soft, Drive 3, Output -2
   thr: Constant "Threshold" Value -30
   in > ear > db > over.A; thr > over.B; over > pos.A; pos > less.A; less > back > amp.Level; in > amp > make > sat > out
-Scattered to the corners | wide moving wider | Strokes land somewhere else each time
-  say Each stroke throws dice for its place between left and right. What lies below two hundred hertz is taken out first and stays in the middle, where it belongs.
+Scattered to the corners | wide random wider | Strokes land somewhere else each time
+  say Each stroke throws dice for its place between left and right. What lies below a hundred and twenty hertz is taken out first and stays in the middle, where it belongs.
   voices 1
-  b: TwoBands Split 200
-  ear: Follower Attack 0.5, Release 50, Gain 20
+  b: TwoBands Split 120
+  ear: Follower Attack 0.5, Release 50, Gain 28
   hit2: Schmitt High 0.3, Low 0.12
   d: Dice Low -1, High 1
   lag: Lag Time 6
   pan: Pan
-  wide: Macro "Throw" Value 0.8
+  wide: Macro "Throw" Value 1
   by: Multiply
-  in > b.Low > out; in > ear > hit2 > d.Trigger; d > lag > by.A; wide > by.B; by > pan.Pan; b.High > pan > out
+  in > b.Low > out; in > ear > hit2 > d.Trigger; d > lag > by.A; wide > by.B; by > pan.Pan 2; b.High > pan > out
 Drone under everything | dark tail fuller | The last thing you played goes on humming below it
   say The pitch finder holds the lowest note that it is sure of, and a soft sine plays it two octaves down. It is as loud as the sound was lately, and sinks slowly when that stops.
   voices 1
   ear: PitchFind Lowest 50, Highest 600
   keep: TrackHold
   lag: Lag Time 120
-  osc: Triangle Level 0.8, Keys Fixed, Tune -24
-  lev: Follower Attack 60, Release 900, Gain 0
+  osc: Triangle Level 1, Keys Fixed, Tune -24
+  lev: Follower Attack 60, Release 900, Gain 6
   f: Slopes Cutoff 300
   v: Vca
-  hum: Macro "Hum" Value 0.5
+  hum: Macro "Hum" Value 0.9
   hv: Vca
   in > ear; ear.Pitch > keep.In; ear.Found > keep.Gate; keep > lag > osc.Pitch; osc > f > v > hv > out; in > lev > v.Level; hum > hv.Level; in > out 0.85

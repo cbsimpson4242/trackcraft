@@ -288,18 +288,42 @@ pub fn width(pcm: &[f32]) -> (f64, f64) {
     let ten = |x: f64| 10. * x.xlog10();
     (ten(side / mid), ten(all / mid))
 }
-/// Whether the sound is at rest at its end, and nothing below the normal range
-/// was left on the way. Gives the second at which the last sample sounds.
+/// So many numbers below the normal range may be met where a sound ends. It is
+/// five milliseconds of both sides.
+const PASSING: usize = 480;
+/// Whether the sound comes to rest, and nothing below the normal range was left
+/// on the way. Gives the second at which the last sample sounds. What takes
+/// longer than was listened to, as the repeats of a long delay do, has to be far
+/// below hearing by then and still on its way down. That it ends at exactly zero
+/// is what `audio/tail_tests.rs` holds every device to.
 pub fn rest(pcm: &[f32]) -> Result<f64> {
-    let odd = pcm.iter().position(|x| x.is_subnormal() || !x.is_finite());
-    if let Some(i) = odd {
-        let (x, before) = (pcm[i], pcm[i.saturating_sub(2)]);
-        bail!("{x:e} at {:.3} s, behind {before:e}", i as f64 / 2. / HZ);
+    // A few on the way to zero cost nothing that could be noticed.
+    let mut small = (0, 0);
+    for (i, x) in pcm.iter().enumerate() {
+        ensure!(x.is_finite(), "no number at {:.3} s", i as f64 / 2. / HZ);
+        if x.is_subnormal() {
+            small = (small.0 + 1, i);
+        }
     }
-    let last = pcm.iter().rposition(|x| *x != 0.).map_or(0, |i| i / 2);
     ensure!(
-        last + RATE as usize / 2 < pcm.len() / 2,
-        "it never comes to rest"
+        small.0 <= PASSING,
+        "{} numbers below the normal range, up to {:.3} s",
+        small.0,
+        small.1 as f64 / 2. / HZ
     );
+    let last = pcm.iter().rposition(|x| *x != 0.).map_or(0, |i| i / 2);
+    if last + RATE as usize / 2 >= pcm.len() / 2 {
+        let second = RATE as usize * 2;
+        let end = |back: usize| {
+            let part = &pcm[pcm.len() - (back + 1) * second..][..second];
+            let most = part.iter().fold(1e-40f32, |m, x| m.max(x.abs()));
+            20. * (most as f64).xlog10()
+        };
+        let (now, before) = (end(0), end(4));
+        ensure!(
+            now < -110. && now < before - 3.,
+            "it never comes to rest: {now:.0} dB at the end, {before:.0} dB before"
+        );
+    }
     Ok(last as f64 / HZ)
 }

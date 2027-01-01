@@ -282,6 +282,8 @@ pub(crate) mod kept;
 #[cfg(test)]
 mod measure;
 #[cfg(test)]
+mod sheet;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod worth;

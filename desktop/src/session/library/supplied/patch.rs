@@ -71,7 +71,7 @@ fn patch(s: &Sound) -> Result<Patch> {
         },
         words: vec![],
     };
-    let mut wires = vec![];
+    let (mut wires, mut level) = (vec![], 0.);
     for line in &s.lines {
         let at = || format!("line {line}");
         if let Some(text) = line.strip_prefix("say ") {
@@ -80,6 +80,8 @@ fn patch(s: &Sound) -> Result<Patch> {
             b.module(word, text).with_context(at)?;
         } else if line.contains('>') {
             wires.push(*line);
+        } else if let Some(text) = line.strip_prefix("level ") {
+            level = number(text)?;
         } else {
             listed(line)
                 .try_for_each(|one| b.whole(one))
@@ -90,6 +92,12 @@ fn patch(s: &Sound) -> Result<Patch> {
         for row in line.split(';') {
             b.row(row).with_context(|| format!("wire {row}"))?;
         }
+    }
+    // How loud the whole patch is stands on the wires that lead out of it.
+    let is_out = |id: u16| b.patch.nodes[id as usize].kind == modular::Kind::Output;
+    let outs: Vec<bool> = b.patch.cables.iter().map(|c| is_out(c.to)).collect();
+    for (c, _) in b.patch.cables.iter_mut().zip(&outs).filter(|x| *x.1) {
+        c.amount = (c.amount * 10f32.xpowf(level / 20.) * 1000.).round() / 1000.;
     }
     b.patch.check()?;
     Ok(b.patch)

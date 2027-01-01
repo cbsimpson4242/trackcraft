@@ -9,7 +9,7 @@ Lowest and highest in turns | clean light more | Jumps between the two ends of w
   out1: NoteOut "Notes" Keys Fixed
   velo: Constant Value 0.75
   clk.Gate > both.A; held.Any > both.B; both > ff.Trigger; held.Lowest > pick.A; held.Highest > pick.B; ff.Gate > pick.At; both > out1.Gate; pick > out1.Pitch; velo > out1.Velocity
-Staircase in the key | bright round more higher | Counts up through the scale from the key that you hold
+Staircase in the key | bright round more | Counts up through the scale from the key that you hold
   say The counter says which step it is, and Scale steps turns that into a pitch of the scale. The held key is where the stairs begin.
   clk: Clock Length 0.5, Width 0.7
   both: And
@@ -71,10 +71,9 @@ Notes that answer the bar | cold clean fewer | Only what is played on the beat g
   bt: BeatPhase
   shift: PhaseShift Shift 0.2
   open: Relation Is Below, B 0.4
-  lat: Latch
+  keep: Hold
   both: And
-  nt: Not
-  note.Gate > both.A; bt.Phase > shift > open.A; open > both.B; both > lat.Set; note.Gate > nt > lat.Reset; lat > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity
+  note.Gate > both.A; bt.Phase > shift > open.A; open > keep.In; note.Gate > keep.Trigger; keep > both.B; both > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity
 Two speeds of one key | odd clean more | Triplets below and sixteenths above
   say One key is repeated by two clocks. The upper player is an octave higher and goes four to the beat, the lower one three.
   r3: GateRepeat "Three" Clock Tempo, Length 0.3333, Width 0.5
@@ -84,15 +83,16 @@ Two speeds of one key | odd clean more | Triplets below and sixteenths above
   note.Gate > r3 > play.Gate; note.Pitch > play.Pitch; note.Velocity > play.Velocity; note.Gate > r4 > high.Gate; note.Pitch > up > high.Pitch; note.Velocity > high.Velocity 0.7
 == Feel
 Softer and softer | soft warm softer | Repeated playing tires the hand
-  say Every note adds to a level that sinks again slowly. The higher it stands, the softer the next note gets. Pause for a moment and the strength is back.
+  say Every note adds to a level that sinks again slowly. The higher it stands, the softer the next note gets. Pause for a moment and the strength is back. It counts for one line of notes, so this patch has one voice.
+  voices 1
   hit2: Trigger Length 20
-  tired: Slope Rise 200, Fall 3000
+  tired: Slope Rise 40, Fall 3000
   sub: MapRange From low 0, From high 0.4, To low 1, To high 0.45, Limit On
   by: Multiply
   note.Gate > hit2 > tired > sub > by.A; note.Velocity > by.B; by > play.Velocity; note.Gate > play.Gate; note.Pitch > play.Pitch
 Longer when low | warm round longer | Low notes ring on, high ones stop at once
   say The key decides how long the gate stays open after you let go. Low keys hold for most of a second, as if a pedal were down for the left hand alone.
-  tail: GateDelay Open after 0.02, Close after 600
+  tail: GateDelay Open after 0.02, Close after 1200
   low: Relation Is Below, B 0
   both: And
   any: Or
@@ -114,7 +114,7 @@ Echo that climbs the scale | bright light more higher | Three answers, each two 
   note.Velocity > p1.Velocity 0.7; note.Velocity > p2.Velocity 0.5; note.Pitch > up > s1 > p1.Pitch; note.Pitch > upp > s2 > p2.Pitch
   up: Transpose Semitones 3
   upp: Transpose Semitones 7
-Second opinion | strange loose more uneven | Half of the notes are doubted and played again elsewhere
+Second opinion | strange loose odd | Half of the notes are doubted and played again elsewhere
   say Chance sends a note one way or the other. One way it is played as it is, the other way it is moved by a random step of the scale.
   ch: Chance Chance 0.5
   d: Dice Low -1, High 1, Sides 15

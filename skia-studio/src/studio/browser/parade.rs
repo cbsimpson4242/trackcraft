@@ -26,7 +26,7 @@ fn fits(i: &Item) -> bool {
     !silent && i.trouble.is_none() && !matches!(i.origin, Origin::Offered(..))
 }
 impl Studio {
-    pub(in crate::studio) fn parading(&self) -> bool {
+    pub fn parading(&self) -> bool {
         self.browser.hear.parade.is_some()
     }
     /// Begin with the chosen result, or stop.

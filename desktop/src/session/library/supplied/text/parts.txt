@@ -4,9 +4,9 @@
 * wheel filter.cutoff 0.22, filter.drive 0.2
 * knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, more.detune Second, amp_env.release Release
 Ladder to the cellar | round warm song | A saw down a ladder filter, one rung at a time
-  osc.type 2, filter.type 1, filter.cutoff 260, filter.resonance 25, filter.envelope 2, sub.level 30
+  osc.type 2, filter.type 1, filter.cutoff 170, filter.resonance 25, filter.envelope 2, sub.level 30
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, osc.level Saw, amp_env.release Release
-  level -7
+  level -6.7
 Rust belt | rough dirty club | The ladder is driven until it gives way
   osc.type 3, wave.width 40, filter.type 3, tone.warmth 90, filter.drive 24, filter.cutoff 320, filter.resonance 35, filter.envelope 1.8, sub.level 40
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, wave.width Width, amp_env.release Release
@@ -16,9 +16,9 @@ Swarm below | thick wide club | Seven saws underneath, with a sine that keeps th
   knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, filter_env.decay Length, sub.level Depth, osc.level First, more.detune Second, amp_env.release Release
   level -9.5
 Screech owl | nasal rough club | Resonance that tips over into a howl
-  osc.type 2, filter.type 4, tone.model 1, tone.clips 1, filter.cutoff 300, filter.resonance 78, filter.drive 12, filter.envelope 3.2, voice.mode 2, voice.glide 50
+  osc.type 2, filter.type 4, tone.model 1, tone.clips 1, filter.cutoff 450, filter.resonance 88, filter.drive 12, filter.envelope 3.2, voice.mode 2, voice.glide 50
   knobs filter.cutoff Cutoff, filter_env.sustain Hold, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, osc.fine Tune, amp_env.release Release
-  level -20.3
+  level -20.5
 Plain truth | soft round song | Triangle and sine and no tricks
   osc.type 1, filter.type 2, tone.poles 0, filter.cutoff 900, filter.resonance 0, filter.envelope 0.5, sub.level 55, env amp_env 4 700 85 120
   mod Timbre | | filter.drive 0.07
@@ -39,28 +39,28 @@ Vowel movement | nasal rough club | Two peaks slide past each other like a mouth
 * wheel filter.cutoff 0.15, osc.fine 0.05
 * knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, more.detune Second, amp_env.release Release
 Night parade | wide hard club | Nine saws that have waited for this moment
-  voice.mode 0, voice.glide 0, osc.type 2, osc.level 20, more.type 1, more.saws 9, more.detune 35, more.spread 90, filter.cutoff 7000, filter.envelope 0.8, env amp_env 2 500 88 280
+  voice.mode 0, voice.glide 0, osc.type 2, osc.level 20, more.type 1, more.saws 9, more.detune 35, more.spread 90, filter.cutoff 3200, filter.envelope 0.8, env amp_env 12 500 88 800
   mod Timbre | | sub.level 0.16
   mod Pressure | | noise.level 0.06
   knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, noise.level Noise, sub.level Depth, amp_env.sustain Sustain, more.detune Second, amp_env.release Release
-  level -9.9
+  level -9.8
 Torn velvet | rough warm solo | One oscillator tears the other, and a ladder catches both
-  osc.level 80, more.type 2, cross.a_shape 2, cross.b_shape 2, cross.offset 7, cross.sync 1, levels.a_level 20, levels.b_level 70, filter.type 1, filter.cutoff 1800, filter.resonance 20, filter.envelope 1.2
+  osc.level 80, more.type 2, cross.a_shape 2, cross.b_shape 2, cross.offset 7, cross.sync 1, levels.a_level 20, levels.b_level 70, filter.type 1, filter.cutoff 900, env amp_env 40 700 88 350, filter.resonance 20, filter.envelope 1.2
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, osc.tune Tune, amp_env.release Release
-  level -12.1
+  level -11.3
 Bent nail | metallic hard solo | One oscillator bends the other fast enough to ring
-  osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 0, cross.offset 12, cross.bend 1.2, levels.a_level 70, levels.b_level 0, filter.cutoff 5000, filter.envelope 0.5
+  osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 0, cross.offset 19, cross.bend 1.2, levels.a_level 70, levels.b_level 0, filter.cutoff 2600, filter.envelope 0.5
   mod Pressure | | sub.level 0.06
-  knobs osc.tune Tune, levels.b_level Third, levels.times Ring, noise.level Noise, sub.level Depth, amp_env.sustain Sustain, amp_env.release Release
+  knobs osc.tune Tune, levels.b_level Third, levels.times Ring, noise.level Noise, sub.level Depth, amp_env.sustain Sustain, filter.cutoff Cutoff, amp_env.release Release
   level -15.5
 Warm pencil | soft warm solo | Drawn with one soft line
-  osc.type 4, wave.saw 30, wave.triangle 70, wave.pulse 0, filter.type 3, filter.cutoff 1100, filter.resonance 10, filter.envelope 1, voice.mode 2, voice.glide 80
+  osc.type 4, wave.saw 30, wave.triangle 70, wave.pulse 0, filter.type 3, filter.cutoff 480, env amp_env 25 600 90 300, filter.resonance 10, filter.envelope 1, voice.mode 2, voice.glide 80
   knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, sub.level Depth, filter.drive Drive, wave.saw Saw, amp_env.release Release
-  level -5.5
+  level -4.5
 Kite string | thin clean solo | High-passed until only the line is left
-  osc.type 3, wave.width 20, filter.type 0, tone.pass 2, filter.cutoff 700, filter.envelope 0, filter.resonance 20
-  knobs filter.cutoff Cutoff, osc.tune Tune, wave.width Width, filter.envelope Bite, amp_env.sustain Sustain, amp_env.release Release, noise.level Noise
-  level -15.7
+  osc.type 3, wave.width 20, filter.type 0, tone.pass 2, filter.cutoff 700, filter.envelope 0.8, filter.resonance 20
+  knobs filter.cutoff Cutoff, osc.tune Tune, wave.width Width, filter.envelope Bite, amp_env.sustain Sustain, filter_env.decay Length, amp_env.release Release, noise.level Noise
+  level -14.3
 Talking head | nasal strange solo | Says the same vowel in every key
   osc.type 2, filter.type 6, tone.moves 1, tone.peaks 1, filter.cutoff 900, filter.resonance 65, filter.track 20, filter.envelope 1, env filter_env 120 700 40 200, voice.mode 2, voice.glide 60
   knobs filter.cutoff Vowel, osc.tune Tune, filter.envelope Mouth, filter_env.decay Length, sub.level Depth, noise.level Noise, tone.bright Bright, amp_env.release Release
@@ -172,9 +172,9 @@ Fence wire | thin metallic arpeggio | A wire that is plucked from the road
   knobs filter.cutoff Cutoff, osc.tune Tune, amp_env.sustain Sustain, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, wave.width Width, amp_env.attack Attack
   level -17.1
 Festival gate | wide hard club | The pluck before the drop
-  osc.level 20, more.type 1, more.saws 7, more.detune 30, more.spread 95, filter.type 0, filter.cutoff 1200, filter.envelope 3, env filter_env 0 220 0 200, env amp_env 0 650 0 400
-  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, noise.level Noise, amp_env.sustain Sustain
-  level -4.8
+  osc.level 20, more.type 1, more.saws 7, more.detune 30, more.spread 95, filter.type 0, filter.cutoff 3200, filter.envelope 3, env filter_env 0 220 0 200, env amp_env 0 380 0 180
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, sub.level Depth, amp_env.attack Attack, amp_env.sustain Sustain
+  level -2.8
 Wooden spoon | wooden hard beat | A bowl, a spoon and no soup
   osc.type 1, filter.type 2, tone.poles 3, filter.cutoff 700, filter.resonance 20, filter.envelope 3, env filter_env 0 35 0 40, env amp_env 0 200 0 100, noise.level 10, noise.colour 2
   knobs filter.cutoff Cutoff, filter.resonance Edge, osc.tune Tune, filter_env.decay Length, amp_env.attack Attack, sub.level Depth, amp_env.sustain Sustain, noise.level Noise
@@ -203,9 +203,9 @@ Cellos in fog | round warm film | Low strings, far off
   knobs filter.cutoff Cutoff, filter.envelope Swell, more.detune Players, osc.tune Tune, noise.level Hair, sub.level Depth, amp_env.attack Bow, amp_env.release Release
   level -14.6
 Marching bows | hard rough film | Down, down, down, up
-  osc.type 2, more.type 1, more.saws 5, more.detune 10, more.spread 70, filter.type 3, filter.drive 9, filter.cutoff 1100, filter.envelope 1.8, env filter_env 8 220 30 90, env amp_env 30 400 65 120, noise.level 5
+  osc.type 2, more.type 1, more.saws 5, more.detune 10, more.spread 70, filter.type 3, filter.drive 9, filter.cutoff 1100, filter.envelope 1.8, env filter_env 8 220 45 90, env amp_env 30 500 76 120, noise.level 5
   knobs filter.cutoff Cutoff, filter.envelope Swell, more.detune Players, osc.tune Tune, noise.level Hair, sub.level Depth, amp_env.attack Bow, amp_env.release Release
-  level -22.1
+  level -23.2
 == Brass
 * env filter_env 50 500 60 150, env amp_env 18 600 88 150, filter_env.hold 0, amp_env.hold 0, filter.envelope 2, filter.resonance 5
 * wheel filter.cutoff 0.15, filter.drive 0.15
@@ -230,9 +230,9 @@ Slow fanfare | wide round film | For the end of the film, not the beginning
 * wheel filter.cutoff 0.14, noise.level 0.15
 * knobs filter.cutoff Cutoff, filter.resonance Mouth, filter.envelope Lip, filter.drive Growl, noise.level Breath, sub.level Depth, amp_env.attack Attack, amp_env.release Release
 Cork and cane | hollow soft solo | Dark wood, warmed up
-  osc.type 3, wave.width 50, filter.type 2, tone.poles 1, filter.cutoff 1000, filter.resonance 15, noise.level 3
+  osc.type 3, wave.width 50, filter.type 2, tone.poles 1, filter.cutoff 620, filter.resonance 15, noise.level 3, filter.drive 8, env amp_env 45 500 92 200
   knobs filter.cutoff Cutoff, filter.resonance Mouth, filter.envelope Lip, osc.tune Tune, noise.level Breath, sub.level Depth, amp_env.attack Attack, amp_env.release Release
-  level -14.3
+  level -22.8
 Market reed | nasal hard solo | Meant to be heard over a crowd
   osc.type 3, wave.width 10, filter.type 6, filter.cutoff 1100, filter.resonance 50, filter.envelope 0.4, noise.level 2
   knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Lip, wave.width Width, noise.level Breath, sub.level Depth, amp_env.attack Attack, amp_env.release Release
@@ -284,7 +284,7 @@ Swarm takes off | wide rough transition | Nine saws climb out of the ground
   osc.level 70, more.type 1, more.saws 9, more.detune 70, more.spread 95, filter.type 1, filter.cutoff 200, filter.envelope 5, env filter_env 2800 500 100 400, env amp_env 900 500 100 400
   mod Pressure | | sub.level 0.06
   mod Timbre | | noise.level 0.06
-  knobs 
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.envelope Bite, filter_env.attack Swell, more.detune Detune, noise.level Noise, sub.level Depth, amp_env.attack Attack
   level -11.5
 Ringing off | metallic strange transition | A line that was cut in the middle
   osc.level 80, more.type 2, cross.a_shape 2, cross.b_shape 2, cross.offset 15.3, levels.a_level 0, levels.b_level 0, levels.times 90, cross.bend 0.5, filter.type 0, tone.pass 1, filter.cutoff 1500, filter.envelope 2, env filter_env 600 600 0 300, filter_form.repeat 1
@@ -316,7 +316,7 @@ Low tide | breathy soft film | Water far out, and something in it that hums
 Hive | rough wide film | Nine saws that were never friends
   osc.level 70, more.type 1, more.saws 9, more.detune 90, more.spread 100, filter.type 5, filter.cutoff 1100, filter.drive 9
   mod Pressure | | sub.level 0.06
-  knobs 
+  knobs filter.cutoff Cutoff, osc.tune Tune, filter.drive Drive, more.detune Detune, noise.level Noise, sub.level Depth, amp_env.attack Attack, amp_env.release Release
   level -28.5
 Magnet room | metallic cold film | Everything in here is a little charged
   osc.level 80, more.type 2, cross.a_shape 0, cross.b_shape 1, cross.offset -5.6, levels.a_level 10, levels.b_level 0, levels.times 80, unison.voices 2, unison.detune 9, unison.spread 90, filter.cutoff 1800
