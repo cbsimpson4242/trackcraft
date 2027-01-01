@@ -1581,6 +1581,9 @@ impl Engine {
             let fine = &self.plan.fine;
             tide.waves.stand(now as i64, |lane| fine.iter().any(|f| f.lane as usize == lane));
         }
+        for lane in 0..self.plan.near.len() {
+            tide.near.hold(lane, was as i64, now as i64);
+        }
     }
     fn glide(&mut self, at: usize, from: f32) {
         let to = self.cells.bases[at];
