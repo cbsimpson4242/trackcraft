@@ -1907,6 +1907,10 @@ impl Router {
     pub fn tracks(&self) -> usize {
         self.tracks
     }
+    /// Whether a node is played in another part of the project.
+    pub fn away(&self, i: usize) -> bool {
+        self.nodes.get(i).is_some_and(|n| n.away)
+    }
 }
 
 /// Levels published by the playback worker with a steady fall, so readers of
@@ -1926,24 +1930,28 @@ impl Meters {
     pub(super) fn grow(&self, buses: usize) {
         self.buses.grow(buses);
     }
-    fn hold(cell: &AtomicU32, value: f32, rate: Rate) {
-        let fall = (-(BLOCK as f32) / (rate.f32() * 0.25)).xexp();
+    fn hold(cell: &AtomicU32, value: f32, fall: f32) {
         let held = f32::from_bits(cell.load(Relaxed)) * fall;
         let next = if held < 1e-5 { value } else { value.max(held) };
         cell.store(next.to_bits(), Relaxed);
     }
-    pub(super) fn publish(&self, router: Option<&Router>, rate: Rate) {
+    /// After so many frames. What another part of the project plays is told
+    /// over there.
+    pub(super) fn publish(&self, router: Option<&Router>, rate: Rate, frames: usize) {
+        let fall = (-(frames as f32) / (rate.f32() * 0.25)).xexp();
         let tracks = router.map_or(0, Router::tracks);
-        for (i, cell) in self.tracks.iter().enumerate() {
+        let away = |i: usize| router.is_some_and(|r| r.away(i));
+        for (i, cell) in self.tracks.iter().enumerate().filter(|x| !away(x.0)) {
             let on = router.filter(|_| i < tracks);
-            Self::hold(cell, on.map_or(0., |r| r.reduction(i)), rate);
+            Self::hold(cell, on.map_or(0., |r| r.reduction(i)), fall);
         }
-        for (i, cells) in self.buses.iter().enumerate() {
+        let buses = self.buses.iter().enumerate();
+        for (i, cells) in buses.filter(|x| !away(tracks + x.0)) {
             let on = router.filter(|r| tracks + i < r.len());
             let [l, r] = on.map_or([0.; 2], |r| r.level(tracks + i));
             let gr = on.map_or(0., |r| r.reduction(tracks + i));
             for (cell, v) in cells.iter().zip([l, r, gr]) {
-                Self::hold(cell, v, rate);
+                Self::hold(cell, v, fall);
             }
         }
     }
@@ -2362,7 +2370,7 @@ mod tests {
         for _ in 0..400 {
             assert_eq!(graph.block(&mut block)?, BLOCK);
             assert!(block.iter().flatten().all(|x| x.is_finite()));
-            meters.publish(graph.router.as_ref(), Rate::FILE);
+            meters.publish(graph.router.as_ref(), Rate::FILE, BLOCK);
         }
         for i in 0..3 {
             assert!(meters.bus(i)[0] > 0.001 && meters.bus(i)[1] > 0.001);
@@ -2371,7 +2379,7 @@ mod tests {
         assert_eq!(meters.track(0), 0.);
         assert_eq!((meters.bus(3), meters.bus(99)), ([0.; 3], [0.; 3]));
         let held = meters.bus(0)[0];
-        meters.publish(None, Rate::FILE);
+        meters.publish(None, Rate::FILE, BLOCK);
         assert!(meters.bus(0)[0] > 0.9 * held && meters.bus(0)[0] < held);
         Ok(())
     }

@@ -250,6 +250,7 @@ struct Source {
     /// Notes that a replacer found, for it to play right away, and how late
     /// they are.
     given: Vec<session::notefx::Told>,
+    moved: Vec<live::hands::Moved>,
     base: usize,
     prompt: bool,
     /// Where its voltages wait for the mix.
@@ -414,6 +415,7 @@ impl Source {
             guests: guests::Guest::all(s, i, when, map)?,
             raw: None,
             given: Vec::with_capacity(BLOCK),
+            moved: Vec::with_capacity(if live::hands::Open::now() { live::hands::MOVES } else { 0 }),
             base: 0,
             prompt: false,
             hubs: vec![],
@@ -853,6 +855,7 @@ impl Graph {
         let map: Arc<[session::Section]> = s.sections().into();
         let movers = movers::all(s, start, cycle, &map);
         for (i, t) in s.tracks.iter().enumerate() {
+            let _hands = live::hands::Open::enter(part.is_some_and(|p| p.plays(i)));
             let lane = &t.lane;
             let owner = automation::Owner::Track(i);
             let mut lines = automation::lines(s, owner);

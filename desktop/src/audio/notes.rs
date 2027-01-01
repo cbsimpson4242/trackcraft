@@ -15,6 +15,7 @@ use super::{
     deck::Ramp,
     modulation::carried::Coming,
     instruments::{last, Act, Host, Program, Shape},
+    live::hands::{Move, Moved},
     order::settle,
     *,
 };
@@ -175,6 +176,8 @@ pub(super) struct Notes {
     /// Keys struck in this block whose notes say how fast they come up, with
     /// that and the place of the attack.
     pub lifts: Vec<(u16, u8, u8)>,
+    /// Keys that come up in this block after a hand, and how fast.
+    pub rises: Vec<(u8, u8)>,
     /// Notes of this block that carry curves for settings of the track.
     pub brings: Vec<Coming>,
     /// Controllers that note effects send in this block: offset, number and
@@ -223,10 +226,19 @@ impl Notes {
         hosted: bool,
         sections: Arc<[session::Section]>,
     ) -> Result<Option<Self>> {
-        if let Some(plan) = Plan::of(s, t, sections) {
+        let played = super::live::hands::Open::now() && t.sequence().is_ok();
+        let plan = match played {
+            true => Some(Plan::always(s, t, sections)?),
+            false => Plan::of(s, t, sections),
+        };
+        if let Some(plan) = plan {
             let crowd = plan.crowd();
+            let mut live = Live::new(plan, t, hosted)?;
+            if played {
+                live.take_hands();
+            }
             return Ok(Some(Self {
-                live: Some(Box::new(Live::new(plan, t, hosted)?)),
+                live: Some(Box::new(live)),
                 ..Self::roomy(crowd)
             }));
         }
@@ -286,6 +298,22 @@ impl Notes {
     pub fn give(&mut self, place: Option<usize>, t: &Told) {
         if let Some(live) = &mut self.live {
             live.give(place, t);
+        }
+    }
+    /// The tick on which a note at this frame would be recorded.
+    pub fn tick(&self, frame: u64) -> Option<u64> {
+        let open = |r: &&Running| matches!(r.source, Some(Source::Open));
+        let run = self.live.as_ref()?.running.iter().find(open)?;
+        Some(run.pass.as_ref()?.tick(frame + EPOCH))
+    }
+    /// What a hand does to the notes that were given, with them or after them.
+    pub fn move_hand(&mut self, m: &Moved) {
+        let Some(live) = &mut self.live else { return };
+        if let Move::Control(cc, value) = m.what {
+            return self.control(m.channel, cc, value);
+        }
+        if live.hands.len() < live.hands.capacity() {
+            live.hands.push(*m);
         }
     }
     /// The notes are played here, so the rendered audio must stay silent.
@@ -362,6 +390,7 @@ impl Notes {
             tells: room(most),
             touches: room(most),
             lifts: room(most),
+            rises: Vec::with_capacity(128),
             brings: room(most),
             controls: crowd(most),
             cuts: room(most),
@@ -573,6 +602,8 @@ impl Notes {
             );
             live.finish(self.base, end, &mut self.events, news, self.told.as_mut());
             live.aside(self.base, end, &mut self.controls, &mut self.touches);
+            self.rises.clear();
+            live.follow_hand(self.base, end, &mut self.touches, &mut self.rises);
             if self.controls.iter().any(|c| c.1 == CUT) {
                 let cuts = self.controls.iter().filter(|c| c.1 == CUT);
                 self.cuts.extend(cuts.map(|c| (c.0, c.2 == 0)));
@@ -898,6 +929,9 @@ struct Live {
     guides: Spares<modulation::voices::Guide>,
     /// It has a pass that takes notes from elsewhere.
     open: bool,
+    /// What a hand does in this block, and where its channels stand.
+    hands: Vec<Moved>,
+    wheels: Option<Box<[[i16; 3]; session::CHANNELS]>>,
     /// Pass and note that own each key of a hosted instrument.
     owners: [Option<(u32, u64)>; 128],
     cues: Cues,
@@ -977,6 +1011,8 @@ impl Live {
                 },
             keys,
             open: plan.receives(),
+            hands: vec![],
+            wheels: None,
             plan,
             player: Arc::new(player),
             moving: None,
@@ -1105,7 +1141,10 @@ impl Live {
         let stage = self.stage(Source::Open, at, false);
         self.running.push(Running {
             rate: self.plan.rate(),
-            pass: Some(self.plan.open(zero, at)),
+            pass: Some(match self.wheels {
+                Some(_) => self.plan.by_hand(zero, at),
+                None => self.plan.open(zero, at),
+            }),
             source: Some(Source::Open),
             old: false,
             serial: self.serial,
@@ -1183,6 +1222,9 @@ impl Live {
         next.stages = std::mem::take(&mut self.stages);
         (next.serial, next.owners) = (self.serial, self.owners);
         (next.jumped, next.arranged) = (self.jumped, self.arranged);
+        if let (Some(new), Some(old)) = (&mut next.wheels, &self.wheels) {
+            **new = **old;
+        }
         next.looked |= self.looked;
         let mut loose = [false; 128];
         for r in &mut next.running {
@@ -1934,10 +1976,12 @@ fn level(c: &Clip, frame: u64) -> f32 {
     }
 }
 
+mod hands;
+
 #[cfg(test)]
 mod crowd_tests;
 #[cfg(test)]
-mod curve_tests;
+pub(super) mod curve_tests;
 #[cfg(test)]
 mod guide_tests;
 #[cfg(test)]

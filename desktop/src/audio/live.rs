@@ -52,8 +52,11 @@ use anyhow::{Context, Result};
 use parcel::{Parcel, Window};
 use std::sync::Arc;
 
+pub(super) mod hands;
 pub(super) mod parcel;
 pub(super) mod tail;
+#[cfg(test)]
+mod hand_tests;
 #[cfg(test)]
 mod split_tests;
 
@@ -257,6 +260,8 @@ fn followers(s: &Session, net: &routing::Net) -> Vec<Vec<usize>> {
 pub(super) struct Part {
     pub split: Arc<Split>,
     pub side: Side,
+    /// The tracks that are played, in the live part.
+    pub played: Vec<usize>,
     /// What the live part listens to in the rest.
     pub heard: Vec<Heard>,
     /// What is heard a block late by someone in this part.
@@ -266,16 +271,24 @@ pub(super) struct Part {
 }
 impl Part {
     /// Both of them, for a project as the engine sees it.
-    pub fn both(s: &Session, played: impl IntoIterator<Item = usize>) -> Result<[Self; 2]> {
+    pub fn both(s: &Session, played: &[usize]) -> Result<[Self; 2]> {
         let links = routing::net(s)?;
-        let split = Arc::new(Split::new(s, &links, played));
+        let split = Arc::new(Split::new(s, &links, played.iter().copied()));
         Ok([Side::Rest, Side::Live].map(|side| Self {
             split: split.clone(),
             side,
+            played: match side {
+                Side::Rest => vec![],
+                Side::Live => played.to_vec(),
+            },
             heard: split.heard(s),
             late: split.late(s, side),
             links: links.clone(),
         }))
+    }
+    /// Whether notes come to this track from a hand, here.
+    pub fn plays(&self, track: usize) -> bool {
+        self.played.contains(&track)
     }
     /// Places of the router that the other part hears.
     pub fn taps(&self) -> impl Iterator<Item = (Tap, usize)> + '_ {
@@ -339,7 +352,7 @@ impl Graph {
         played: &[usize],
     ) -> Result<[Self; 2]> {
         hosted::neighbours(s);
-        let parts = Part::both(&s.awake(), played.iter().copied())?;
+        let parts = Part::both(&s.awake(), played)?;
         let [mut rest, mut live] = {
             let cut = |k: usize| Self::cut(s, start, cycle, ahead[k], Some(&parts[k]));
             [cut(0)?, cut(1)?]

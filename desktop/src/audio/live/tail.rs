@@ -50,10 +50,12 @@ impl Tail {
             for (i, peak) in self.peaks.iter().enumerate() {
                 peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
             }
-            self.routes.publish(graph.router.as_ref(), self.own);
+            self.routes.publish(graph.router.as_ref(), self.own, n);
             self.levels.hear(&graph.mixer, graph.router.as_ref(), buf);
             let out = &self.levels.out;
-            out.within.hear(&mut graph.sources, n, self.own);
+            let router = graph.router.as_ref();
+            let here = |i| router.is_none_or(|r| !r.away(i));
+            out.within.hear(&mut graph.sources, n, self.own, here);
             graph.desk.trims.hear(graph.router.as_ref(), &out.types);
         }
         self.strands.fold(graph, buf);

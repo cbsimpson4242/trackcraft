@@ -5,16 +5,22 @@ use crate::audio::{graph_tests::song, BLOCK};
 use std::collections::VecDeque;
 
 /// Two parts that go on one after the other, the rest some blocks ahead.
-struct Two {
+pub(super) struct Two {
     rest: Graph,
-    live: Graph,
+    pub live: Graph,
     free: VecDeque<Box<Parcel>>,
     /// Steps of any length, or whole blocks.
-    steps: Option<u64>,
+    pub steps: Option<u64>,
     cue: [Frame; BLOCK],
 }
 impl Two {
-    fn new(s: &Session, start: u64, cycle: bool, seed: u64, played: &[usize]) -> Result<Self> {
+    pub fn new(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        seed: u64,
+        played: &[usize],
+    ) -> Result<Self> {
         let [mut rest, mut live] = Graph::parted(s, start, cycle, [(0, 0); 2], played)?;
         rest.seed(seed);
         live.seed(seed);
@@ -31,7 +37,7 @@ impl Two {
             cue: [[0.; 2]; BLOCK],
         })
     }
-    fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
+    pub fn block(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         loop {
             let joint = self.live.joint.as_mut().unwrap();
             let (back, ahead) = joint.reach();

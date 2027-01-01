@@ -221,7 +221,7 @@ pub(super) struct Heard {
     track: usize,
     knobs: Vec<Knob>,
     /// Played by hand since the last block.
-    live: Vec<[u8; 3]>,
+    live: Vec<(u16, [u8; 3])>,
     midi: Vec<Midi>,
     /// Exclusive messages of the note effects.
     long: Long,
@@ -256,6 +256,12 @@ impl Heard {
     pub fn visit(&mut self, f: Visit) {
         self.knobs.iter_mut().for_each(|k| f(&mut k.line));
     }
+    /// Something played by hand, on a frame of the stretch that comes.
+    pub fn hand(&mut self, at: u16, data: [u8; 3]) {
+        if self.live.len() < self.live.capacity() {
+            self.live.push((at, data));
+        }
+    }
     fn renew(&mut self) {
         self.knobs.iter_mut().for_each(|k| k.last = None);
     }
@@ -263,7 +269,7 @@ impl Heard {
     pub fn take(&mut self, start: u64, end: u64, players: &[Player]) -> (&[Midi], Option<&Long>) {
         self.midi.clear();
         self.midi
-            .extend(self.live.drain(..).map(|data| Midi { at: 0, data }));
+            .extend(self.live.drain(..).map(|(at, data)| Midi { at, data }));
         for k in &mut self.knobs {
             for at in start..end {
                 // On the very frame where the curve breaks, and often between.
@@ -380,8 +386,8 @@ impl Graph {
             return;
         };
         s.all(&mut |s| {
-            if s.instrument && s.heard.live.len() < s.heard.live.capacity() {
-                s.heard.live.push(message);
+            if s.instrument {
+                s.heard.hand(0, message);
             }
         });
     }
