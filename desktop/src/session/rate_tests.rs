@@ -73,7 +73,7 @@ const READS: [(&str, usize, &str); 52] = [
     ("desktop/src/audio/takes.rs", 3, "the half of a take for the project, and its length"),
     ("desktop/src/audio/warm.rs", 1, "nothing to turn there"),
     ("desktop/src/audio/wavetable/cut.rs", 5, "works on files"),
-    ("desktop/src/session/notefx.rs", 8, "plans of the editor, and the name or number of a setting"),
+    ("desktop/src/session/notefx.rs", 10, "plans of the editor, and the name or number of a setting, and whether stored audio has the rate of the project"),
     ("desktop/src/session/notefx/again.rs", 4, "the name or number of a setting"),
     ("desktop/src/session/notefx/grid.rs", 3, "the name or number of a setting"),
     ("desktop/src/session/notefx/keep.rs", 4, "the name or number of a setting"),
