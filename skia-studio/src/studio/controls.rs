@@ -1300,7 +1300,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Clip stretch", "Setting", "goes back one", "Choose which setting of the mode “Value” turns"),
             ("Clip stretch", "Value", "", "Turn the chosen setting of the mode"),
             ("Clip stretch", "Listen", "=", "Hear this zone or pad"),
-            ("Clip stretch", "Lasts beats", "", "Length in quarter notes, for following the tempo. Zero keeps the length of the recording"),
+            ("Clip stretch", "Lasts beats", "", "Length in quarter notes, to follow the tempo. Zero keeps the length of the recording"),
             ("Cut", "Clear slices", "=", "Take every cut of this zone away"),
             ("To keys", "First key", "", "Key of the first slice. The others follow"),
             ("To keys", "Each key", "goes back one", "Play a slice to its end, while held, on through the rest, or as a loop"),
