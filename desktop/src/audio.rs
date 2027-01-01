@@ -813,6 +813,7 @@ impl Graph {
         let mut marks = rest::Marks::of(s);
         before::mark(s, &mut marks);
         let s = &*s.awake();
+        let s = &*plugins::begin::begun(s, start);
         let end = s.end();
         ensure!(start < end, "Move the cursor inside the arrangement");
         s.check_posts()?;

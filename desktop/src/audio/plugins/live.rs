@@ -280,6 +280,10 @@ impl Drop for Lease {
         tenant.1 = tenant.1.saturating_sub(1);
     }
 }
+/// The mix that is being prepared plays.
+pub(super) fn on_stage() -> bool {
+    TENANT.get() != 0
+}
 /// None if the mix that is being prepared does not play.
 pub(super) fn lease(plugin: &Plugin, wanted: Wanted) -> Option<Lease> {
     let tenant = TENANT.get();

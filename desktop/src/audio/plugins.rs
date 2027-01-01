@@ -56,6 +56,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) mod begin;
 pub mod census;
 #[cfg(test)]
 mod census_tests;
