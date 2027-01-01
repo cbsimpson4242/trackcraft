@@ -9,7 +9,7 @@ use crate::{
     },
     studio::patch::{
         along, answers, curve, describe as tell, given, has_meter, knob_text, lit, macros, mark_text,
-        places, setting, shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part,
+        places, setting, shape, shown_of, Area, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part,
         Popup, Spot, GRID, HEAD as TITLE, SETTINGS,
     },
 };
@@ -177,10 +177,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.clip(x, y, w, h);
     canvas(d, v, c, p, (x, y, w, h));
     put(d, Part::Canvas, x, y, w, h);
-    if let Some(popup) = &c.popup {
-        list(d, popup);
-    }
     d.restore();
+    if let Some(popup) = &c.popup {
+        list(d, &popup.on(c.area, Area { x, y, w, h }));
+    }
 }
 
 // ------------------------------------------------------- strip and column
@@ -1088,15 +1088,16 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
         d.measure(&text, 12.) + 1.
     };
     d.caret(a.x + 16. + caret, a.y + 30., 14.);
+    if let Some(text) = p.about().filter(|_| p.tells()) {
+        d.text(a.x + 12., a.y + 62., 10., text, MID);
+    }
     // Families of modules stand beside them.
     let a = match p.families() {
         None => a,
         Some(n) => {
-            for k in 0..=n {
-                let y = a.y + Popup::HEAD + k as f32 * Popup::LINE;
-                if y + Popup::LINE > a.y + a.h {
-                    break;
-                }
+            let shown = p.shown();
+            for k in (0..=n).skip(p.side).take(shown) {
+                let y = a.y + p.head() + (k - p.side) as f32 * Popup::LINE;
                 let on = p.family == k.checked_sub(1);
                 if on {
                     d.rect(a.x + 6., y, Popup::SIDE - 10., Popup::LINE - 1., 3., ROW_ON);
@@ -1112,12 +1113,13 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
                 let name = fit(d, name, 11., Popup::SIDE - 26.);
                 d.text(a.x + 17., cy, 11., &name, if on { TEXT } else { MID });
             }
+            further(d, (a.x + Popup::SIDE - 4., a.y + p.head()), p.side, shown, n + 1);
             let line = d.px(a.x + Popup::SIDE);
             d.rect(
                 line,
-                a.y + Popup::HEAD,
+                a.y + p.head(),
                 1.,
-                a.h - Popup::HEAD - 6.,
+                a.h - p.head() - 6.,
                 0.,
                 EDGE,
             );
@@ -1131,7 +1133,7 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
     for i in 0..p.shown() {
         let k = p.top + i;
         let Some(r) = p.row(k) else { break };
-        let y = a.y + Popup::HEAD + i as f32 * Popup::LINE;
+        let y = a.y + p.head() + i as f32 * Popup::LINE;
         let on = k == p.pick;
         if on {
             d.rect(a.x + 6., y, a.w - 12., Popup::LINE - 1., 3., LIT);
@@ -1144,18 +1146,15 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
         let label = fit(d, &r.label, 12., room);
         d.text(a.x + 16., cy, 12., &label, TEXT);
     }
-    // How far down the list this is.
-    let (n, shown) = (p.rows.len() as f32, p.shown() as f32);
-    if n > shown {
-        let (top, tall) = (a.y + Popup::HEAD, shown * Popup::LINE);
-        d.rect(
-            a.x + a.w - 5.,
-            top + tall * p.top as f32 / n,
-            2.,
-            tall * shown / n,
-            1.,
-            FAINT,
-        );
+    let at = (a.x + a.w - 5., a.y + p.head());
+    further(d, at, p.top, p.shown(), p.rows.len());
+}
+/// How far down a list that has more lines than are shown this is.
+fn further(d: &mut Draw<'_>, (x, y): (f32, f32), top: usize, shown: usize, all: usize) {
+    if all > shown {
+        let tall = shown as f32 * Popup::LINE;
+        let part = tall / all as f32;
+        d.rect(x, y + part * top as f32, 2., part * shown as f32, 1., FAINT);
     }
 }
 

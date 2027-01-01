@@ -893,7 +893,7 @@ impl Studio {
             self.keep_settings();
         }
     }
-    fn remember(&mut self, path: &Path) {
+    pub(super) fn remember(&mut self, path: &Path) {
         let s = &mut self.shelf.settings;
         s.recent.retain(|p| p != path);
         s.recent.insert(0, path.into());
