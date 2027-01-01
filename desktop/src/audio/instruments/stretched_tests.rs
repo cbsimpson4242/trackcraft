@@ -2,7 +2,7 @@
 //! Zones and pads that are stretched as clips are, against the same stretch of
 //! a clip.
 use super::{voices::still, *};
-use crate::audio::pace;
+use crate::audio::{device_tests::allocations, pace};
 use crate::session::{
     create,
     elastic::{Edit, Warp},
@@ -420,6 +420,41 @@ fn there_are_no_more_voices_than_stated() {
     }
     assert_eq!(host.sounding(), 0);
     assert_eq!(level(&out), 0.);
+}
+/// However many notes come at once, and however many voices each of them has,
+/// none of them waits for memory.
+#[test]
+fn any_number_of_notes_at_once_has_its_players_ready() {
+    let wave = recording(LONG);
+    for style in [Style::fresh(), untouched()] {
+        let z = Zone {
+            low: 0,
+            high: 127,
+            ..zone(style)
+        };
+        let most = 2 * stretched::VOICES / style.weight() as usize;
+        for (stack, apart) in [(1., 0), (1., 1), (16., 0), (5., 7), (1., 40)] {
+            let p = sampler(z.clone()).with(&[("voice.count", 64.), ("stack.voices", stack)]);
+            let mut host = Host::new(program(&p, &wave, 120, Rate::FILE));
+            let mut out = vec![[0f32; 2]; 64];
+            let (mut now, mut heard) = (0, 0);
+            let took = allocations(|| {
+                for k in 0..60 {
+                    host.event(&on(now, k, 30 + k as u8));
+                    heard = heard.max(host.sounding());
+                    host.render(&mut out[..apart], None);
+                    now += apart as u64;
+                }
+                for _ in 0..40 {
+                    host.render(&mut out, None);
+                }
+            });
+            let what = format!("{:?}, {stack} voices, {apart} frames apart", style.mode);
+            assert_eq!(took, 0, "{what}");
+            assert!(heard <= most, "{what}: {heard} of {most}");
+            assert_eq!(host.sounding(), most / 2, "{what}");
+        }
+    }
 }
 /// What is not stretched at all is what the usual way plays.
 #[test]
