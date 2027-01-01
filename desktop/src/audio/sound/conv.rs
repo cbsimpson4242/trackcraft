@@ -16,7 +16,6 @@ const NEAR: usize = 128;
 fn later(rate: Rate) -> &'static [usize] {
     match rate.fold() {
         1 => &[2048],
-        2 => &[512, 4096],
         _ => &[1024, 8192],
     }
 }
@@ -294,8 +293,9 @@ pub(super) fn dot(a: &[f32], b: &[f32]) -> f32 {
     sums.iter().sum()
 }
 
-/// Several real filters over one stereo signal, answering `BLOCK` late.
+/// Several real filters over one stereo signal, answering a block late.
 pub(super) struct Bank {
+    block: usize,
     fft: Fft,
     /// For each filter its parts, real then imaginary.
     kernels: Vec<Vec<[Box<[f32]>; 2]>>,
@@ -307,19 +307,24 @@ pub(super) struct Bank {
     at: usize,
 }
 impl Bank {
-    pub const BLOCK: usize = 256;
-    pub fn new(filters: &[Vec<f32>]) -> Self {
-        const N: usize = Bank::BLOCK * 2;
-        let zero = || -> [Box<[f32]>; 2] { [vec![0.; N].into(), vec![0.; N].into()] };
-        let fft = Fft::new(N);
+    /// As long at every rate, or a filter of the same time would have more parts
+    /// and each of them more often to do.
+    pub const fn block(rate: Rate) -> usize {
+        256 * rate.fold()
+    }
+    pub fn new(filters: &[Vec<f32>], rate: Rate) -> Self {
+        let block = Self::block(rate);
+        let n = block * 2;
+        let zero = || -> [Box<[f32]>; 2] { [vec![0.; n].into(), vec![0.; n].into()] };
+        let fft = Fft::new(n);
         let kernels: Vec<Vec<_>> = filters
             .iter()
             .map(|h| {
-                h.chunks(Self::BLOCK)
+                h.chunks(block)
                     .map(|part| {
                         let mut k = zero();
                         for (x, h) in k[0].iter_mut().zip(part) {
-                            *x = h / N as f32;
+                            *x = h / n as f32;
                         }
                         let [re, im] = &mut k;
                         fft.run(re, im);
@@ -330,6 +335,7 @@ impl Bank {
             .collect();
         let parts = kernels.iter().map(Vec::len).max().unwrap_or(1);
         Self {
+            block,
             fft,
             output: kernels.iter().map(|_| zero()).collect(),
             kernels,
@@ -342,15 +348,15 @@ impl Bank {
     }
     /// One frame in, one frame of every filter out.
     pub fn run(&mut self, x: [f32; 2], out: &mut [[f32; 2]]) {
-        let i = self.at;
+        let (i, block) = (self.at, self.block);
         for (y, o) in out.iter_mut().zip(&self.output) {
             // The second half of a block is free of wrapped-around tails.
-            *y = [o[0][Self::BLOCK + i], o[1][Self::BLOCK + i]];
+            *y = [o[0][block + i], o[1][block + i]];
         }
-        self.input[0][Self::BLOCK + i] = x[0];
-        self.input[1][Self::BLOCK + i] = x[1];
+        self.input[0][block + i] = x[0];
+        self.input[1][block + i] = x[1];
         self.at += 1;
-        if self.at < Self::BLOCK {
+        if self.at < block {
             return;
         }
         self.at = 0;
@@ -361,7 +367,7 @@ impl Bank {
         im.copy_from_slice(&self.input[1]);
         self.fft.run(re, im);
         for x in &mut self.input {
-            x.copy_within(Self::BLOCK.., 0);
+            x.copy_within(block.., 0);
         }
         for (kernel, out) in self.kernels.iter().zip(&mut self.output) {
             let [sr, si] = &mut self.work;
@@ -433,13 +439,14 @@ mod tests {
             .iter()
             .map(|n| noise(*n, 9).iter().step_by(2).copied().collect())
             .collect();
-        let mut bank = Bank::new(&filters);
+        for rate in [Rate::FILE, Rate::ALL[3]] {
+        let mut bank = Bank::new(&filters, rate);
         let mut out = [[0.; 2]; 3];
         for at in 0..3000 {
             bank.run([x[at * 2], x[at * 2 + 1]], &mut out);
             for (h, y) in filters.iter().zip(out) {
                 for ch in 0..2 {
-                    let n = at as i64 - Bank::BLOCK as i64;
+                    let n = at as i64 - Bank::block(rate) as i64;
                     let want: f64 = (0..h.len() as i64)
                         .filter(|k| n - k >= 0)
                         .map(|k| h[k as usize] as f64 * x[(n - k) as usize * 2 + ch] as f64)
@@ -447,6 +454,7 @@ mod tests {
                     assert!((y[ch] as f64 - want).abs() < 1e-4, "{at}");
                 }
             }
+        }
         }
     }
 }
