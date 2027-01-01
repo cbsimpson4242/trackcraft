@@ -62,6 +62,11 @@ fn share(part: usize, of: usize, hear: &mut dyn FnMut(&str, &[f32])) -> Result<(
             hear(&name, &play());
         }
     }
+    for (name, play) in super::wavetable::made_tests::all() {
+        if mine() {
+            hear(&name, &play());
+        }
+    }
     for (name, play) in crate::session::read_tests::all() {
         if mine() {
             hear(&name, &play());

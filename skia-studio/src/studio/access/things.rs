@@ -577,6 +577,9 @@ impl Studio {
         if let Some(b) = &d.board {
             focus = self.tell_board(s, b);
         }
+        if let Some(b) = &d.bench {
+            focus = self.tell_bench(s, b);
+        }
         if self.browser.shown.is_some() || self.browser.form.is_some() {
             let at = self.tell_browser(s);
             focus = focus.or(at.filter(|_| self.browsing()));
@@ -884,6 +887,67 @@ impl Studio {
         Some(Focus::Key(match b.listing {
             true => format!("picture {}", b.pick),
             false => format!("shape {}", b.at),
+        }))
+    }
+    fn tell_bench(&self, s: &mut Sheet, b: &tables::Bench) -> Option<Focus> {
+        use tables::{Face, SPOTS};
+        if !self.milling() {
+            return None;
+        }
+        let r = room("bench", Role::Dialog, b.title.clone());
+        let at = s.room(s.frame, &r);
+        s.tree.nodes[at].state |= State::MODAL;
+        let count = self.tables_own().map_or(0, |o| o.cycles());
+        let cycles = room("bench cycles", Role::List, "Cycles");
+        s.list(at, &cycles, count, Some(b.at), |i| {
+            let marked = if b.mark == Some(i) { "marked" } else { "" };
+            let name = say::list([&*format!("Cycle {} of {count}", i + 1), marked]);
+            Row::new(format!("cycle {i}"), name, Way::Cycle(i))
+        });
+        let part = |x: f64| say::value(&format!("{:.1}", x * 100.));
+        let wave = self.tables_wave().unwrap_or_default();
+        let places = room("bench wave", Role::List, "Wave");
+        let spots = if wave.is_empty() { 1 } else { SPOTS };
+        s.list(at, &places, spots, Some(b.spot), |i| {
+            if wave.is_empty() {
+                // A built-in table has no wave to show, and says so.
+                let name = self.tables_point().unwrap_or_default();
+                return Row::new("wave none".into(), name, Way::Mill(Face::Wave, 0));
+            }
+            let y = f64::from(wave[i * wave.len() / SPOTS]);
+            let at = part(i as f64 / SPOTS as f64);
+            let name = format!("At {at}%, level {}%", part(y));
+            Row::new(format!("wave {i}"), name, Way::Mill(Face::Wave, i))
+        });
+        let bars = self.tables_bars();
+        for (key, title, face) in [
+            ("level", "Levels of harmonics", Face::Level),
+            ("phase", "Phases of harmonics", Face::Phase),
+        ] {
+            let all = room(format!("bench {key}"), Role::List, title);
+            s.list(at, &all, bars.len(), Some(b.bar - 1), |i| {
+                let (level, phase) = bars[i];
+                let value = match face {
+                    Face::Level => format!("level {}%", part(level)),
+                    _ => format!("phase {:.0} degrees", phase * 360.),
+                };
+                let name = format!("Harmonic {}, {value}", i + 1);
+                Row::new(format!("{key} {i}"), name, Way::Mill(face, i))
+            });
+        }
+        let list = self.tables_list();
+        let all = room("bench tables", Role::List, "Wavetables");
+        s.list(at, &all, list.len(), Some(b.pick), |i| {
+            let a = &list[i].about;
+            let name = say::list([a.name.as_str(), &a.category]);
+            Row::new(format!("table {i}"), name, Way::Mill(Face::Tables, i))
+        });
+        Some(Focus::Key(match b.face {
+            Face::Wave if spots > 1 => format!("wave {}", b.spot),
+            Face::Level if !bars.is_empty() => format!("level {}", b.bar - 1),
+            Face::Phase if !bars.is_empty() => format!("phase {}", b.bar - 1),
+            Face::Tables => format!("table {}", b.pick),
+            _ => "wave none".into(),
         }))
     }
     fn tell_browser(&self, s: &mut Sheet) -> Option<Focus> {

@@ -1188,6 +1188,10 @@ impl Studio {
                 self.release()?;
                 return self.curves_secondary(part, x, y);
             }
+            Some(Action::Tables(part)) => {
+                self.release()?;
+                return self.tables_secondary(part, x, y);
+            }
             Some(Action::Rows(part)) => {
                 self.release()?;
                 return self.rows_secondary(part);

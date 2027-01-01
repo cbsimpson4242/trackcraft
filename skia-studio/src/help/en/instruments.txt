@@ -143,11 +143,13 @@ Two oscillators that each move through a table of waves. The position decides wh
 = [Unison] Env to shape: How far the filter envelope moves the position in the tables.
 = [LFO # to] Shape: How far it moves the position in the tables.
 = [Waves] Blend: How a place between two waves sounds, for both oscillators. Crossfade fades from one to the other, Step holds each wave until the next one begins, and Spectral lines the overtones up first, so that none of them cancel on the way.
+= [Waves] Position moves: How a new position is reached. In steps, the place is looked up again and again, and a fast movement gets a rough edge. Smoothly goes straight from each of these places to the next and has none.
 
 # instrument.Parts
 share: voices, stack
 see: guide.wavetables, instrument.Polysynth, instrument.Wavetable, page.instruments
 One oscillator, a sub tone and noise, one filter, an amp and an envelope for each. What makes it special is that the oscillator, the filter and the envelopes are parts you swap: pick another type and the settings both have in common stay as they were.
+The drawn wave is drawn in the [panel.curves|curve window], which “Edit curve” opens above the picture of the oscillator.
 Every part is a module of the patch canvas. When you want to wire things in another way, turn the sound into a patch; it sounds the same and every cable is yours to move. Only what moved single notes, such as an [page.event-curves|event curve] on the cutoff, then moves all notes of the track alike.
 = [Oscillator] Type: The kind of oscillator. Wave blend mixes three waves, Warped sine bends a sine toward other shapes, Wavetable moves through a set of waves.
 = [Oscillator] Tune: Pitch of the oscillator in semitones.
@@ -161,6 +163,19 @@ Every part is a module of the patch canvas. When you want to wire things in anot
 = [Wave] Table: The set of waves.
 = [Wave] Position: Place in the table. Let an envelope or a slow wave move it.
 = [Wave] Blend: How a place between two waves sounds. Crossfade fades, Step waits for the next wave, Spectral lines the overtones up before it fades.
+= [Further oscillators] Instead: Another oscillator in place of the one under “Type”. Each is the module of that name: the [module.Swarm|swarm] of saws, the [module.Duo|cross pair] and the [module.DrawnWave|drawn wave]. With Nothing, “Type” chooses. They have a page of their own behind “Voices”.
+= [Further oscillators] Saws: How many saws the swarm has.
+= [Further oscillators] Saws detune: How far the saws of the swarm lie apart in pitch.
+= [Further oscillators] Saws spread: How far the saws are spread between the speakers.
+= [Cross pair] A shape: Wave of the first oscillator of the pair.
+= [Cross pair] B shape: Wave of the second oscillator.
+= [Cross pair] B offset: Distance of B from A in semitones.
+= [Cross pair] Sync B to A: The second oscillator starts over whenever the first does.
+= [Cross pair] A bends B: How far A moves the pitch of B.
+= [Cross pair] B widens A: How far B moves the pulse width of A.
+= [Pair levels] A level: Loudness of the first oscillator.
+= [Pair levels] B level: Loudness of the second oscillator.
+= [Pair levels] A times B: How loud the two are multiplied with each other.
 = [Unison] Lines: How many copies of the oscillator each note plays.
 = [Unison] Detune: How far the outer copies are out of tune.
 = [Unison] Spread: How far the copies are placed left and right.

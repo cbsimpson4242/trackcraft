@@ -3,6 +3,7 @@
 use super::*;
 use crate::audio::{
     instruments::{Kind, Patch},
+    curves::places,
     modular::{self, Cable, Node, MAX_VOICES as MOST},
 };
 use anyhow::{ensure, Result};
@@ -151,6 +152,12 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
     if osc.kind == Module::Wavetable {
         b.patch.nodes[source as usize - 1].waves = p.waves[0].clone();
     }
+    if osc.kind == Module::DrawnWave {
+        let node = &mut b.patch.nodes[source as usize - 1];
+        if let Some(d) = &p.drawn {
+            places::to_node(node, d)?;
+        }
+    }
     let pitch = |b: &mut Bench, to: u16| {
         b.wire((note, 0), (to, 0), 1.);
         b.wire((feel, 0), (to, 0), 1.);
@@ -177,24 +184,44 @@ pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
         ],
         Module::PhaseWarp => &[("way", 1.), ("warp", 0.01)],
         Module::Wavetable => &[("table", 1.), ("position", 0.01)],
+        Module::Swarm => &[("saws", 1.), ("detune", 0.01), ("spread", 0.01)],
+        Module::Duo => &[
+            ("a_shape", 1.),
+            ("b_shape", 1.),
+            ("offset", 1.),
+            ("sync", 1.),
+            ("bend", 1.),
+            ("widen", 0.01),
+            ("a_level", 0.01),
+            ("b_level", 0.01),
+            ("times", 0.01),
+        ],
         _ => &[],
     };
     for (i, (name, factor)) in own.iter().enumerate() {
-        b.heir(format!("wave.{name}"), source, 4 + i, *factor, 0.);
+        let group = match osc.kind {
+            Module::Swarm => "more",
+            Module::Duo if i < 6 => "cross",
+            Module::Duo => "levels",
+            _ => "wave",
+        };
+        b.heir(format!("{group}.{name}"), source, 4 + i, *factor, 0.);
     }
     let unison = osc.kind.choir().unwrap_or(4);
-    b.heir("unison.voices", source, unison, 1., 0.);
-    b.heir("unison.detune", source, unison + 1, 0.01, 0.);
-    b.heir("unison.spread", source, unison + 2, 0.01, 0.);
+    if osc.kind.choir().is_some() {
+        b.heir("unison.voices", source, unison, 1., 0.);
+        b.heir("unison.detune", source, unison + 1, 0.01, 0.);
+        b.heir("unison.spread", source, unison + 2, 0.01, 0.);
+    }
     if osc.kind == Module::Wavetable {
         b.heir("wave.blend", source, unison + 3, 1., 0.);
     }
-    let shaped = osc.kind.info().ins.len() > 5;
-    if shaped && (set.timbre_shape != 0. || moved("touch.timbre_shape")) {
+    let shaped = shaper(osc.kind);
+    if let Some(shaped) = shaped.filter(|_| set.timbre_shape != 0. || moved("touch.timbre_shape")) {
         let by = Recipe::new(Module::Attenuverter, &[set.timbre_shape * 2.], Rate::FILE);
         let by = b.node(by, "Timbre to shape");
         b.wire((feel, 2), (by, 0), 0.5);
-        b.wire((by, 0), (source, 5), 1.);
+        b.wire((by, 0), (source, shaped as u8), 1.);
         b.heir("touch.timbre_shape", by, 0, 0.02, 0.);
     }
     let filter = b.node(set.filter, "Filter");

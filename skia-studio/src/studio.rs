@@ -37,6 +37,8 @@ pub mod controls;
 pub mod cue;
 #[path = "studio/curves.rs"]
 pub mod curves;
+#[path = "studio/tables.rs"]
+pub mod tables;
 #[path = "studio/dice.rs"]
 pub mod dice;
 #[path = "studio/display_page.rs"]
@@ -964,6 +966,9 @@ impl Studio {
             if let Action::Curves(part) = hit.action {
                 return self.curves_press(part, x, y);
             }
+            if let Action::Tables(part) = hit.action {
+                return self.tables_press(part, x, y);
+            }
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
             }
@@ -1172,6 +1177,7 @@ impl Studio {
             || self.browser_motion(x, y)
             || self.comment_motion(x, y)
             || self.curves_motion(x, y)
+            || self.tables_motion(x, y)
             || self.piano_motion(x, y)
             || self.sway_motion(x, y)
             || self.carried_motion(x, y)
@@ -1302,6 +1308,7 @@ impl Studio {
         self.browser_release()?;
         self.comment_release();
         self.curves_release()?;
+        self.tables_release()?;
         self.piano_release();
         self.tab_release();
         self.pins_release();
