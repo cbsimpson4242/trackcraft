@@ -95,7 +95,7 @@ use super::{
         shared::Ways,
         Router,
     },
-    Frame, Graph, MAX_FRAMES,
+    Frame, Graph,
 };
 use crate::session::Session;
 use anyhow::{Context, Result};
@@ -139,6 +139,9 @@ mod control_tests;
 mod crowd_tests;
 #[cfg(test)]
 mod stretch_tests;
+/// Rates at which the tests here play as well, besides that of files.
+#[cfg(test)]
+const OTHERS: [crate::session::Rate; 2] = [crate::session::Rate::ALL[0], crate::session::Rate::ALL[3]];
 
 /// Which nodes, tracks first and then buses, belong to the live part.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -465,14 +468,15 @@ impl Joint {
     /// Until when the song goes on, given when it would end for this part. The
     /// rest never ends by itself, and the live part knows from it what it is
     /// still playing.
-    pub fn agree(&mut self, at: u64, end: u64, busy: bool) -> (u64, bool) {
+    /// `most` is where every song ends.
+    pub fn agree(&mut self, at: u64, most: u64, (end, busy): (u64, bool)) -> (u64, bool) {
         self.end = end;
         match self.side {
-            _ if self.endless => (MAX_FRAMES, true),
-            Side::Rest => (MAX_FRAMES, true),
+            _ if self.endless => (most, true),
+            Side::Rest => (most, true),
             Side::Live => {
                 let other = self.window.song(at);
-                (end.max(other), busy || other == MAX_FRAMES)
+                (end.max(other), busy || other == most)
             }
         }
     }

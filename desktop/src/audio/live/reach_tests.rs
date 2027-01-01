@@ -19,7 +19,7 @@ use crate::{
         rig::{Kind, Rig},
         sequence::{instrument_track, Sequence},
         stretch::{Mode, Style},
-        Lane, Note, STEP,
+        Lane, Note, Rate, STEP,
     },
 };
 
@@ -135,11 +135,20 @@ fn first(all: &[Frame]) -> Option<usize> {
 
 #[test]
 fn a_key_is_heard_one_block_later_whatever_plays_it() -> Result<()> {
+    reaches(Rate::FILE, &[64, 256, 1_024])
+}
+#[test]
+fn it_is_heard_one_block_later_at_other_rates() -> Result<()> {
+    reaches(Rate::ALL[0], &[256])?;
+    reaches(Rate::ALL[5], &[256])
+}
+fn reaches(chosen: Rate, blocks: &[usize]) -> Result<()> {
     let _setup = crate::audio::plugins::tests::setup();
     let mut wrong = vec![];
     for (name, mut s, key) in players()? {
+        s.chosen = chosen;
         // How long the instrument itself takes to be heard.
-        let at = s.tracks[0].sequence()?.frame_at(STEP, 0, s.rate) as usize;
+        let at = s.tracks[0].sequence()?.frame_at(STEP, 0, chosen) as usize;
         let note = Note {
             tick: STEP,
             key,
@@ -149,16 +158,18 @@ fn a_key_is_heard_one_block_later_whatever_plays_it() -> Result<()> {
             ops: Default::default(),
         };
         put(&mut s, vec![note])?;
-        let own = first(&written(&s, 400)?).with_context(|| format!("{name} is silent"))?;
+        let own = first(&written(&s.at_own(), 400 * chosen.fold())?).with_context(|| format!("{name} is silent"))?;
         let own = own - at;
         put(&mut s, vec![])?;
         // What the devices of the track say about themselves is heard.
-        let delay = s.tracks[0].lane.sound.latency_at(s.rate);
+        // This plug-in takes as many frames at every rate.
+        let rate = if name.ends_with("plug-in that is late") { Rate::FILE } else { chosen };
+        let delay = s.tracks[0].lane.sound.latency_at(rate);
         if name.starts_with("Ahead") {
             assert!(delay > 0, "{name}");
         }
-        for block in [64, 256, 1_024] {
-            let calls = 20_480 / block;
+        for &block in blocks {
+            let calls = 20_480 * chosen.fold() / block;
             for playing in [false, true] {
                 let mut acts = vec![(calls / 2, Act::On(key))];
                 if playing {

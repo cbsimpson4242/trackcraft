@@ -121,7 +121,7 @@ fn live_notes_go_through_everything_behind_their_track() -> Result<()> {
         for rate in [Rate::FILE, Rate::try_from(96_000).map_err(anyhow::Error::msg)?] {
             let mut s = studio(late)?;
             s.chosen = rate;
-            // What is stored of notes is not read at other rates yet, so all of
+            // What is stored of notes is not read at other rates, so all of
             // them are played by voices.
             for t in &mut s.tracks {
                 let seq = t.lane.sequence.as_mut().context("it has notes")?;
@@ -169,6 +169,8 @@ fn nothing_hears_a_moment_twice() -> Result<()> {
             _ => s.routing.buses[place - 1].effects = it,
         }
         s.settle_plugins();
+        // One of them at another rate, as its plug-in is prepared again there.
+        s.chosen = if place == 1 { OTHERS[1] } else { Rate::FILE };
         let acts = [
             (20, Act::Start(0)),
             (40, Act::Edit(nothing)),
@@ -277,7 +279,19 @@ fn a_late_bus_is_waited_for_only_where_live_sound_meets_it() -> Result<()> {
         number(&mut s);
         Ok(s)
     };
-    for late in [Module::new(Kind::TruePeak), Module::host(hosted::studio("late"))] {
+    let limiter = || Module::new(Kind::TruePeak);
+    // The plug-in takes as many frames at every rate.
+    for (late, chosen, rate) in [
+        (limiter(), Rate::FILE, Rate::FILE),
+        (limiter(), OTHERS[1], OTHERS[1]),
+        (Module::host(hosted::studio("late")), Rate::FILE, Rate::FILE),
+        (Module::host(hosted::studio("late")), OTHERS[1], Rate::FILE),
+    ] {
+        let base = || -> Result<Session> {
+            let mut s = base()?;
+            s.chosen = chosen;
+            Ok(s)
+        };
         for block in [64, 256] {
             let plain = took(&base()?, block, false)?;
             // The organ sounds at once.
@@ -286,7 +300,7 @@ fn a_late_bus_is_waited_for_only_where_live_sound_meets_it() -> Result<()> {
             let bus = s.routing.add("Late")?;
             s.routing.buses[0].effects = devices(vec![late.clone()]);
             s.settle_plugins();
-            let delay = s.routing.buses[0].effects.latency_at(s.rate);
+            let delay = s.routing.buses[0].effects.latency_at(rate);
             assert!(delay > 0);
             // Another track plays there.
             let mut other = s.clone();

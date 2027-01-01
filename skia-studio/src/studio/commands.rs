@@ -789,6 +789,10 @@ fn projects(r: &mut Rows) {
     r.add("project.reopen-all", &[], "Open last projects on start", "Open the projects of the last session again when the program starts", Call(Studio::toggle_reopen));
     r.add("project.page", &["Alt+P"], "Project page", "Notes about the project, templates, snapshots and self-contained copies", Call(Studio::open_project_page))
         .when(|a| a.capturing().then_some(TAKING));
+    r.add("project.rate-up", &[], "Higher sample rate for the project", "Work everything out at the next higher rate. Nothing in the project moves", Call(|a| a.project_rate_step(1)))
+        .when(quiet);
+    r.add("project.rate-down", &[], "Lower sample rate for the project", "Work everything out at the next lower rate. Nothing in the project moves", Call(|a| a.project_rate_step(-1)))
+        .when(quiet);
     r.add("project.collect", &["Ctrl+Shift+L"], "Collect and save", "Write one file with everything in it, and check it by reading it back", Call(Studio::collect_ask))
         .when(quiet);
     r.add("project.save-template", &["Alt+Shift+T"], "Save as template", "Keep this project as a starting point for new ones", Call(Studio::template_ask))

@@ -457,7 +457,7 @@ impl Studio {
         if self.playing.mute || self.hand_answers() || self.cue().is_some() {
             return;
         }
-        match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
+        match audio::audition::Cue::through(&self.rig(), self.now.session.chosen) {
             Ok(cue) => self.midi.idle_cue = Some(cue),
             Err(e) => {
                 self.playing.mute = true;

@@ -36,10 +36,12 @@ impl Board {
 impl Playback {
     /// What was played since the last time.
     pub fn struck(&self) -> Vec<Struck> {
-        let start = self.clock().start as i64;
+        let first = self.first as i64;
         let all = self.board.struck.lock();
         let mut all: Vec<Struck> = all.map(|mut a| a.drain(..).collect()).unwrap_or_default();
-        all.iter_mut().for_each(|s| s.frame += start);
+        // The callback counts for the engine, and from where that began.
+        let gauge = self.board.gauge();
+        all.iter_mut().for_each(|s| s.frame = gauge.early(first + s.frame));
         all
     }
 }

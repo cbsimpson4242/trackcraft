@@ -327,9 +327,9 @@ impl Studio {
         }
         // The very first pair may turn out to be one channel.
         let least = if channels == 2 { 1 } else { channels };
-        let (rig, own) = (self.rig(), self.now.session.rate);
-        let line = Line::through(&rig, channels, own).or_else(|e| match least {
-            1 => Line::through(&rig, 1, own).map_err(|_| e),
+        let rig = self.rig();
+        let line = Line::through(&rig, channels).or_else(|e| match least {
+            1 => Line::through(&rig, 1).map_err(|_| e),
             _ => Err(e),
         });
         self.tape.line = Some(line.context("Check the audio input")?);
@@ -403,7 +403,7 @@ impl Studio {
             Some(thru) => thru.follow(voices),
             None => {
                 self.tape.thru = None;
-                self.tape.thru = Some(Listening::open(line, to, voices)?);
+                self.tape.thru = Some(Listening::open(line, to, self.now.session.chosen, voices)?);
             }
         }
         let open: Vec<bool> = want.iter().map(|i| self.lets_through(*i)).collect();

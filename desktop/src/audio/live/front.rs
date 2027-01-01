@@ -127,9 +127,6 @@ pub(in crate::audio) struct Door {
 const CALLS: usize = 8;
 /// Keys that wait for their moment.
 const WAITING: usize = 1024;
-/// Frames of the device for which a key waits for a track that is only now
-/// made ready to be played.
-const PATIENCE: u64 = 24_000;
 /// A key that waits, and the frame of the device that it is for. That is so much
 /// later than it was meant, since its track was not there.
 #[derive(Clone, Copy)]
@@ -166,6 +163,9 @@ pub(in crate::audio) struct Front {
     call: usize,
     /// Frames of the engine for one of the device.
     ratio: f64,
+    /// Frames of the device for which a key waits for a track that is only now
+    /// made ready to be played. They last half a second.
+    patience: u64,
     /// When this callback has to be done.
     due_by: Instant,
     /// Entries in the queue that a step takes at most.
@@ -222,6 +222,7 @@ impl Front {
             calls: [0; CALLS],
             call: 0,
             ratio,
+            patience: u64::from(rate) / 2,
             due_by: Instant::now(),
             room,
             counting,
@@ -771,7 +772,7 @@ impl Front {
                 next += 1;
                 continue;
             }
-            if self.hands.iter().all(|h| h.1.track != key.track) && due + PATIENCE > sat {
+            if self.hands.iter().all(|h| h.1.track != key.track) && due + self.patience > sat {
                 // The part with this track is still on its way.
                 next += 1;
                 continue;

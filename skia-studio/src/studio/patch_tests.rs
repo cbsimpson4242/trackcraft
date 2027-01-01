@@ -845,7 +845,9 @@ fn settings_of_the_patch_and_macros_have_keys_too() {
                 change_setting(&mut p, k, d);
                 p.check().unwrap();
             }
-            assert!(setting(&p, k).len() <= 12);
+            for own in crate::session::Rate::ALL {
+                assert!(setting(&p, k, own).len() <= 12);
+            }
         }
     }
 }

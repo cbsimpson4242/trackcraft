@@ -54,7 +54,7 @@ fn sixty_four_tracks_play_within_a_block() -> Result<()> {
             ..Roll::default()
         };
         let from = if stand { s.still(0) } else { s.clone() };
-        let (p, mut out) = Playback::simulated_roll(&from, 0, false, s.rate.hz(), None, roll)?;
+        let (p, mut out) = Playback::simulated_roll(&from, 0, false, s.chosen.hz(), None, roll)?;
         let mut call = || {
             out.waits(BLOCK);
             let before = worked();
@@ -81,7 +81,7 @@ fn sixty_four_tracks_play_within_a_block() -> Result<()> {
         assert!((0..MANY).all(|i| p.track_peak(i) > 1e-4), "{stand}: a track is silent");
         assert!(loud > 0.01);
         times.sort_unstable();
-        let lasts = Duration::from_secs_f64(BLOCK as f64 / s.rate.f64());
+        let lasts = Duration::from_secs_f64(BLOCK as f64 / s.chosen.f64());
         let (half, most) = (times[times.len() / 2], times[times.len() - 1]);
         println!("RESULT {MANY} live tracks, standing {stand}: {half:?}, at most {most:?}, of {lasts:?}");
         assert!(cfg!(debug_assertions) || half < lasts, "{half:?} of {lasts:?}");

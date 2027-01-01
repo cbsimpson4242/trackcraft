@@ -42,7 +42,7 @@ fn thin_lane(l: &mut Lane, rate: Rate) -> bool {
     let mut any = false;
     l.lanes_mut(&mut |l| {
         any |= l.sound.enabled && thin(&mut l.sound.modules, rate);
-        let late = l.plugin.as_ref().filter(|p| !p.instrument() && p.latency() > 0);
+        let late = l.plugin.as_ref().filter(|p| !p.instrument() && p.latency(rate) > 0);
         if late.is_some() && !l.bypass && !l.rest.plugin {
             l.rest.plugin = true;
             any = true;

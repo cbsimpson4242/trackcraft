@@ -235,9 +235,9 @@ struct Effects {
     sounding: Vec<Sounding>,
 }
 impl Effects {
-    fn new(chain: &Chain, seed: u64, tempo: Tempo, rate: u32, board: Arc<Board>) -> Self {
+    fn new(chain: &Chain, seed: u64, tempo: Tempo, (rate, own): (u32, Rate), board: Arc<Board>) -> Self {
         let bpm = told(&tempo).unwrap_or(Bpm::whole(120));
-        let mut engine = Engine::live(chain, seed, bpm, Rate::FILE);
+        let mut engine = Engine::live(chain, seed, bpm, own);
         engine.listen(board);
         Self {
             chain: chain.clone(),
@@ -702,7 +702,7 @@ impl Cue {
                 chain,
                 seed,
                 self.tempo.clone(),
-                self.rate,
+                (self.rate, self.own),
                 self.board.clone(),
             ))
         });
@@ -844,7 +844,7 @@ mod tests {
         input: &[(u64, LiveMidi)],
         frames: u64,
     ) -> Vec<(u64, LiveMidi)> {
-        let mut fx = Effects::new(chain, seed, Default::default(), RATE, Default::default());
+        let mut fx = Effects::new(chain, seed, Default::default(), (RATE, Rate::FILE), Default::default());
         let mut out = vec![];
         let mut input = input.iter().peekable();
         for at in (0..frames).step_by(STRIDE as usize) {
@@ -896,7 +896,7 @@ mod tests {
             &Chain(vec![own]),
             0,
             Default::default(),
-            RATE,
+            (RATE, Rate::FILE),
             Default::default(),
         );
         assert_eq!(fx.take(on(60)), None);
@@ -1065,7 +1065,7 @@ mod tests {
         let set = |bpm: f64| tempo.store(Bpm::from(bpm).micros() as u32, Relaxed);
         set(120.);
         let chain = Chain(vec![Fx::new(Kind::Arpeggiator)]);
-        let mut fx = Effects::new(&chain, 0, tempo.clone(), RATE, Default::default());
+        let mut fx = Effects::new(&chain, 0, tempo.clone(), (RATE, Rate::FILE), Default::default());
         for key in [60, 64, 67] {
             fx.take(on(key));
         }
@@ -1113,7 +1113,7 @@ mod tests {
             &Chain(vec![delay]),
             0,
             tempo.clone(),
-            RATE,
+            (RATE, Rate::FILE),
             Default::default(),
         );
         fx.run(STRIDE, |_| {});

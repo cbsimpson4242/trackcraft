@@ -118,7 +118,7 @@ impl Asides {
     /// As the plug-in turned out to be in this mix.
     pub fn new(s: &Session, plugin: &Plugin, host: &Host) -> Self {
         let mut plugin = plugin.clone();
-        plugin.note(host.has().clone());
+        plugin.note_at(host.has().clone(), s.rate);
         let new = |(at, tap)| Aside {
             at,
             tap,

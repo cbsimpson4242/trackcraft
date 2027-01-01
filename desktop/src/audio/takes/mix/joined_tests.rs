@@ -60,6 +60,44 @@ fn title() -> Name {
     Name::Title("Evening master".into())
 }
 
+/// The project may go on at another rate between two runs. One file cannot have
+/// both, so it is made of what the project got.
+#[test]
+fn runs_at_two_rates_become_one_file() -> Result<()> {
+    let double = Rate::ALL[3];
+    for (first, second, rate) in [(double, double, 96_000), (double, Rate::FILE, 48_000)] {
+        let dir = tempfile::tempdir()?;
+        let (mut one, mut two) = (song(1, 0)?, song(2, 0)?);
+        one.run_at(first);
+        two.run_at(second);
+        let plain = render(&two)?;
+        let runs = vec![
+            run(&one, dir.path(), (0, 6_000), 0)?,
+            run(&two, dir.path(), (3_000, 5_001), 1_234)?,
+        ];
+        let spec = Spec {
+            rate,
+            ..Spec::default()
+        };
+        let done = join(runs, &title(), false, spec, &Progress::default())?;
+        let done = done.context("Nothing was recorded")?;
+        let long = (6_000 + 1_234 + 5_001) as usize;
+        assert_eq!(done.frames, long as u64);
+        let got = read(&done.path)?;
+        let file = session::decode::open(&done.path)?.context("not audio")?;
+        assert_eq!(file.info().rate, rate);
+        assert_eq!(got.len(), long * 2 * rate as usize / 48_000);
+        let tape = taped(&done)?;
+        assert_eq!(tape.len(), long * 2);
+        if rate == 48_000 {
+            let last = (6_000 + 1_234) * 2;
+            same(&plain[3_000 * 2..8_001 * 2], &tape[last..]);
+            same(&tape, &got);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn runs_are_put_behind_each_other_with_the_silence_between_them() -> Result<()> {
     let dir = tempfile::tempdir()?;

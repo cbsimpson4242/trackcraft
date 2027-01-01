@@ -12,7 +12,7 @@
 //! that, since floating point has room. Files that do not say where their
 //! channels belong are taken to use the usual order for up to eight channels.
 //! Beyond that, odd channels go left and even ones right, at equal power.
-use super::{stretch::Progress, *};
+use super::{media::fine::Sheet, stretch::Progress, *};
 use crate::audio::rate::{Converter, Kernel};
 use std::io::{Seek, SeekFrom};
 use trackcraft_native::media::{DecodeSpec, Decoder, FrameSource};
@@ -246,10 +246,10 @@ impl Source for Raw {
     }
 }
 
-/// FFmpeg's stereo output at 48 kHz.
+/// FFmpeg's stereo output at the rate that was asked for.
 struct External(Option<Decoder>, Info);
 impl External {
-    fn open(path: &Path) -> Result<Self> {
+    fn open(path: &Path, rate: Rate) -> Result<Self> {
         let mut head = vec![];
         File::open(path)?.take(512).read_to_end(&mut head)?;
         ensure!(!head.is_empty(), "This file is empty");
@@ -261,7 +261,7 @@ impl External {
             seek: 0.,
             duration: None,
             channels: 2,
-            out_rate: Some(RATE),
+            out_rate: Some(rate.hz()),
             rubberband: None,
             log: None,
         })
@@ -277,7 +277,7 @@ impl External {
         })?;
         let info = Info {
             kind: "FFmpeg",
-            rate: RATE,
+            rate: rate.hz(),
             channels: 2,
             bits: 32,
             float: true,
@@ -405,6 +405,50 @@ struct Lane {
     convert: Option<Converter>,
     mixed: Vec<f32>,
     ready: Vec<f32>,
+    fine: Option<Own>,
+}
+/// Frames for an engine at another rate than that of files, as near to those of
+/// the file as it can have them.
+struct Own {
+    sheet: Sheet,
+    out: BufWriter<File>,
+    convert: Option<Converter>,
+    ready: Vec<f32>,
+}
+impl Own {
+    fn new(rate: Rate, convert: Option<Converter>) -> Result<Self> {
+        let sheet = Sheet::new(rate)?;
+        let out = BufWriter::with_capacity(1 << 16, sheet.file()?);
+        Ok(Self {
+            sheet,
+            out,
+            convert,
+            ready: vec![],
+        })
+    }
+    fn write(&mut self, frames: &[f32]) -> Result<()> {
+        let frames = match &mut self.convert {
+            None => frames,
+            Some(c) => {
+                self.ready.clear();
+                c.push(frames, &mut self.ready);
+                &self.ready
+            }
+        };
+        put(&mut self.out, frames)
+    }
+    fn finish(mut self) -> Result<Sheet> {
+        if let Some(mut c) = self.convert.take() {
+            self.ready.clear();
+            c.finish(&mut self.ready);
+            put(&mut self.out, &self.ready)?;
+        }
+        self.out.flush()?;
+        Ok(self.sheet)
+    }
+}
+fn put(out: &mut impl Write, frames: &[f32]) -> Result<()> {
+    Ok(frames.iter().try_for_each(|x| out.write_all(&x.to_le_bytes()))?)
 }
 impl Lane {
     /// `likely` frames are expected in it.
@@ -418,6 +462,7 @@ impl Lane {
             convert,
             mixed: vec![],
             ready: vec![],
+            fine: None,
         })
     }
     fn write(&mut self, frames: &[f32]) -> Result<()> {
@@ -434,6 +479,9 @@ impl Lane {
                 }
             }
             self.mixed.extend(y);
+        }
+        if let Some(own) = &mut self.fine {
+            own.write(&self.mixed)?;
         }
         if let Some(c) = &mut self.convert {
             self.ready.clear();
@@ -461,19 +509,29 @@ impl Lane {
         }
         self.wav.take().context("Already finished")?.finalize()?;
         let path = self.file.path().to_owned();
-        inspect(&path, Some(self.file.into_temp_path())).context("The audio cannot be used")
+        let media = inspect(&path, Some(self.file.into_temp_path()));
+        let mut media = media.context("The audio cannot be used")?;
+        if let Some(own) = self.fine.take() {
+            media.set_original(own.finish()?);
+        }
+        Ok(media)
     }
 }
 
 /// Read a whole file as 48 kHz stereo. `progress` counts frames of the file,
 /// and stops the work when it is cancelled.
 pub fn decode(path: &Path, layout: Layout, progress: &Progress) -> Result<Decoded> {
+    decode_for(path, layout, Rate::FILE, progress)
+}
+/// The same for a project at some rate. At any but that of files the frames that
+/// the file has itself are kept as well, so that nothing is converted twice.
+pub fn decode_for(path: &Path, layout: Layout, own: Rate, progress: &Progress) -> Result<Decoded> {
     ensure!(path.is_file(), "Not a regular audio file");
     let source = match open(path)? {
         Some(s) => s,
-        None => Box::new(External::open(path)?),
+        None => Box::new(External::open(path, own)?),
     };
-    run(source, layout, progress, |_| {
+    run(source, layout, own, progress, |_| {
         open(path)?.context("The file changed")
     })
 }
@@ -481,6 +539,7 @@ pub fn decode(path: &Path, layout: Layout, progress: &Progress) -> Result<Decode
 fn run(
     mut source: Box<dyn Source>,
     layout: Layout,
+    own: Rate,
     progress: &Progress,
     again: impl FnOnce(()) -> Result<Box<dyn Source>>,
 ) -> Result<Decoded> {
@@ -514,6 +573,20 @@ fn run(
         let frames = info.frames.unwrap_or(0);
         kernel.clone().map(|k| Converter::new(k, frames, 0))
     };
+    // What the engine will read: the file itself, if it has a rate that a project
+    // can have. Converted for the timeline it is there in any case.
+    let kept = match Rate::ALL.into_iter().find(|r| r.hz() == info.rate) {
+        _ if own == Rate::FILE => None,
+        Some(rate) => (rate != Rate::FILE).then_some((rate, None)),
+        None => Some((own, Some(Kernel::new(info.rate, own.hz())?))),
+    };
+    let fine = || {
+        let own = kept.as_ref().map(|(rate, kernel)| {
+            let frames = info.frames.unwrap_or(0);
+            Own::new(*rate, kernel.clone().map(|k| Converter::new(k, frames, 0)))
+        });
+        own.transpose()
+    };
     // At the rate of the timeline.
     let likely = info.frames.map_or(0, |n| {
         (n as u128 * u128::from(RATE) / u128::from(info.rate.max(1))) as u64
@@ -529,11 +602,17 @@ fn run(
         for i in 0..info.channels {
             let mut only = vec![[0.; 2]; info.channels];
             only[i] = [1., 1.];
-            lanes.push(Lane::new(only, converter(), likely)?);
+            lanes.push(Lane {
+                fine: fine()?,
+                ..Lane::new(only, converter(), likely)?
+            });
         }
     } else {
         let gains = places.iter().map(|p| p.0).collect();
-        lanes.push(Lane::new(gains, converter(), likely)?);
+        lanes.push(Lane {
+            fine: fine()?,
+            ..Lane::new(gains, converter(), likely)?
+        });
     }
     let mut frames = 0;
     loop {
@@ -568,8 +647,13 @@ pub fn stem(path: &Path) -> String {
     stem.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 /// A file as tracks at the start of the timeline.
-pub fn tracks(path: &Path, layout: Layout, progress: &Progress) -> Result<(Vec<Track>, Decoded)> {
-    let file = decode(path, layout, progress)?;
+pub fn tracks(
+    path: &Path,
+    layout: Layout,
+    own: Rate,
+    progress: &Progress,
+) -> Result<(Vec<Track>, Decoded)> {
+    let file = decode_for(path, layout, own, progress)?;
     let name = stem(path);
     let tracks = file.parts.iter().map(|p| {
         let name = match &p.channel {
@@ -609,6 +693,13 @@ pub fn join(name: String, parts: &[Arc<Media>], progress: &Progress) -> Result<T
         Ok(())
     })?;
     t.lane.has_appended_audio = true;
+    if let Some(media) = Arc::get_mut(&mut t.media) {
+        let mut at = 0;
+        for m in parts {
+            media.bring(m, (0, m.frames), at);
+            at += m.frames;
+        }
+    }
     let mut at = 0;
     t.lane.clips = parts
         .iter()
@@ -631,7 +722,7 @@ pub fn excerpt(path: &Path, seconds: u64) -> Result<Track> {
     ensure!(path.is_file(), "Not a regular audio file");
     let mut source = match open(path)? {
         Some(s) => s,
-        None => Box::new(External::open(path)?) as Box<dyn Source>,
+        None => Box::new(External::open(path, Rate::FILE)?) as Box<dyn Source>,
     };
     let info = source.info().clone();
     let mut left = seconds * u64::from(info.rate);
@@ -653,7 +744,7 @@ pub fn excerpt(path: &Path, seconds: u64) -> Result<Track> {
         ..info
     };
     let source = Box::new(Memory(short, data, 0));
-    let file = run(source, Layout::Mix, &Progress::default(), |_| {
+    let file = run(source, Layout::Mix, Rate::FILE, &Progress::default(), |_| {
         bail!("Unknown length")
     })?;
     Ok(Track::whole(stem(path), file.parts[0].media.clone()))

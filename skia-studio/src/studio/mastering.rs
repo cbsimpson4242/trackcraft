@@ -32,6 +32,8 @@ const PRESETS: [(&str, i32, i32); 4] = [
 struct Settings {
     format: Format,
     rate: u32,
+    /// It is that of the project, whatever that is.
+    follows: bool,
     bits: u16,
     /// For 16 and 24 bits.
     dither: [Dither; 2],
@@ -51,6 +53,7 @@ impl Default for Settings {
         Self {
             format: Format::Wav,
             rate: RATE,
+            follows: true,
             bits: 24,
             dither: [Dither::Tpdf, Dither::Off],
             quality: [
@@ -278,16 +281,24 @@ impl Studio {
     }
     /// The file format of this page, which other exports use as well.
     pub(super) fn mastering_spec(&self) -> Spec {
-        self.mastering.settings.spec()
+        self.mastering_settings().spec()
+    }
+    /// The settings of the page with the rate that a file would have.
+    fn mastering_settings(&self) -> Settings {
+        let mut s = self.mastering.settings;
+        if s.follows {
+            s.rate = self.now.session.chosen.hz();
+        }
+        s
     }
     /// Whether an export now would measure the same.
     fn mastering_fresh(&self, l: &Measured) -> bool {
         let same = || self.mastering_options().is_ok_and(|o| o.range == l.range);
-        l.id == self.now.id && l.settings == self.mastering.settings && same()
+        l.id == self.now.id && l.settings == self.mastering_settings() && same()
     }
     pub(super) fn mastering_tools(&self) -> Vec<Tool> {
         let m = &self.mastering;
-        let s = &m.settings;
+        let s = &self.mastering_settings();
         let len = self.now.session.end();
         let progress = m.worker.as_ref().map(|w| w.progress.to_string());
         let run = |label: &str, work: Work, idle: &str| {
@@ -483,7 +494,8 @@ impl Studio {
         }
         let rings_out = self.export_rings_out();
         // Edit a copy so a refused change leaves the settings alone.
-        let mut s = self.mastering.settings;
+        let mut s = self.mastering_settings();
+        let own = self.now.session.chosen.hz();
         let name = s.format.name();
         match k {
             4 => s.format = cycle(&Format::ALL, s.format, d),
@@ -495,6 +507,7 @@ impl Studio {
                     khz(rates[0])
                 );
                 s.rate = cycle(rates, s.rate(), d);
+                s.follows = s.rate == own;
             }
             6 => match s.lossy() {
                 Some(i) => s.quality[i] = cycle(s.format.qualities(), s.quality[i], d),
@@ -570,7 +583,11 @@ impl Studio {
         }
         self.mastering.settings = s;
         if matches!(k, 4..=7) {
-            self.status = self.mastering.missing().unwrap_or_else(|| s.describe());
+            self.status = match self.mastering.missing() {
+                Some(why) => why,
+                None if s.rate() == own => s.describe(),
+                None => format!("{} • converted from {}", s.describe(), khz(own)),
+            };
         }
         Ok(())
     }
@@ -620,7 +637,7 @@ impl Studio {
         self.mastering_launch(work, paths)
     }
     fn mastering_launch(&mut self, work: Work, paths: Vec<PathBuf>) -> Result<()> {
-        let settings = self.mastering.settings;
+        let settings = self.mastering_settings();
         let mut options = match work {
             // Each part has a range and a tail of its own.
             Work::Master => Settings {

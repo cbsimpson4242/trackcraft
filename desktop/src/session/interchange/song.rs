@@ -414,6 +414,8 @@ impl Exact {
     /// lost on the way through a file of another program.
     pub fn of(s: &Session) -> Self {
         let Session {
+            // Belongs to the engine.
+            origin: _,
             // Written in words of the format.
             bpm: _,
             meter: _,

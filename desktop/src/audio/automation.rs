@@ -31,7 +31,7 @@ use crate::audio::exact::Exact;
 #[cfg(test)]
 use crate::session::RATE;
 use crate::session::{
-    launcher::{Lap, Motion, Rail},
+    launcher::{road::Gauge, Lap, Motion, Rail},
     notefx::{self, Dial as NoteDial, Moving, What as Moves},
     tempo, Clip, Fx, Instrument, Lane, Rate, Section, Session, MAX_FRAMES,
 };
@@ -2862,13 +2862,14 @@ pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written
     let tracks = (0..s.tracks.len()).map(Owner::Track);
     let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
     let owners: Vec<_> = tracks.chain(buses).chain([Owner::PROJECT]).collect();
+    let gauge = Gauge::new(s.chosen, Some(lap));
     let part = |points: &[Point], (from, to): (u64, u64), shift: u64| {
         let mut out = points.to_vec();
         cut(&mut out, from);
         cut(&mut out, to - 1);
         out.retain(|p| (from..to).contains(&p.at));
         out.iter_mut().for_each(|p| p.at += shift);
-        dice::on_pass(&mut out, Pass::time(shift));
+        dice::on_pass(&mut out, gauge.passed(shift));
         out
     };
     for owner in owners {
@@ -2943,6 +2944,15 @@ pub struct Data {
     seed: Option<u32>,
 }
 impl Data {
+    /// The same for an engine that runs at `rate`, from a project's.
+    pub fn at_rate(mut self, rate: Rate) -> Self {
+        if rate != Rate::FILE {
+            let own = self.own.iter_mut().flatten();
+            self.points.iter_mut().chain(own).for_each(|p| p.at = rate.long(p.at));
+            self.clips = self.clips.map(|c| Box::new(c.at_rate(rate)));
+        }
+        self
+    }
     /// For a curve that is switched off, below what clips of the launcher do.
     pub fn off(s: &Session, owner: Owner, param: &Param) -> Self {
         Self {
@@ -3357,7 +3367,7 @@ impl Line {
             run,
             over,
             off: -(shift as i64),
-            pass: Pass::time(shift),
+            pass: Pass::heard(shift, self.rate),
         };
         let What::Clip {
             clip,
@@ -3397,7 +3407,7 @@ impl Line {
             run,
             over: false,
             off: at as i64 - first as i64,
-            pass: Pass::time(*began).and(Pass::turn(round.cycle as u64)),
+            pass: Pass::heard(*began, self.rate).and(Pass::turn(round.cycle as u64)),
         }
     }
     fn read(&self, s: &Stretch) -> &[Point] {
@@ -3457,7 +3467,7 @@ impl Line {
     #[inline]
     fn at_lap(&self, at: i64) -> Throw {
         match self.data.seed {
-            Some(_) => self.throw(Pass::time(self.ahead(at))),
+            Some(_) => self.throw(Pass::heard(self.ahead(at), self.rate)),
             None => Throw::default(),
         }
     }
@@ -3592,7 +3602,7 @@ impl Line {
             return 0.;
         }
         let read = |frame, shift| {
-            let t = self.throw(Pass::time(shift));
+            let t = self.throw(Pass::heard(shift, self.rate));
             dice::value_on(&self.data.points, frame, t).unwrap_or(self.rest)
         };
         let step = read((at - 1).saturating_sub(old), old) - read(at - self.shift, self.shift);

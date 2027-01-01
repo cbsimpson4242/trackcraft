@@ -515,7 +515,7 @@ impl Studio {
                         picks: input_picks(t.input.unwrap_or_default(), line.channels),
                     });
                 }
-                reels.push(line.record(&keep, &lanes)?);
+                reels.push(line.record(&keep, &lanes, self.now.session.chosen)?);
             }
             let inside = |t: &&mut Target| t.input.is_some_and(Input::inside);
             for t in targets.iter_mut().filter(inside) {
