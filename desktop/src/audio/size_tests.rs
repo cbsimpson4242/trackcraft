@@ -458,14 +458,8 @@ fn large_projects_render_without_allocating() -> Result<()> {
     Ok(())
 }
 
-/// While a project plays, 300 buses are added to its four. The levels get room
-/// for that before the new graph takes over. The sound does not show where, and
-/// no block is late. Without optimization 300 buses alone take twice the time
-/// that there is, so there it is fewer, and still more than the first room holds.
-#[test]
-fn a_playing_project_gets_room_for_more_buses_without_a_gap() -> Result<()> {
-    let slow = cfg!(debug_assertions);
-    let (tracks, new) = if slow { (4, 62) } else { (40, 300) };
+/// A song without an end to its noise, and the same with `new` buses more.
+fn grown(tracks: usize, new: usize) -> Result<[Session; 2]> {
     let mut s = vast(tracks, 4, 2)?;
     for t in &mut s.tracks {
         t.media = track(RATE as u64 * 3, |n| noise(n) / 256.)?.media;
@@ -475,14 +469,55 @@ fn a_playing_project_gets_room_for_more_buses_without_a_gap() -> Result<()> {
     for b in 0..new {
         more.routing.add(&format!("New {b}"))?;
     }
+    Ok([s, more])
+}
+/// Which block the new graph takes over in depends on another thread, so it may
+/// be any of them: every one gives the same bits.
+#[test]
+fn buses_come_and_go_at_any_block_without_another_bit() -> Result<()> {
+    let both = grown(4, 62)?;
+    let (mut plain, mut g) = (Graph::new(&both[0], 0, false)?, Graph::new(&both[0], 0, false)?);
+    let (mut want, mut got) = ([[0.; 2]; BLOCK], [[0.; 2]; BLOCK]);
+    let mut wait = 1;
+    for at in 0..400 {
+        wait -= 1;
+        if wait == 0 {
+            // After one block, or after a few.
+            wait = 1 + at % 4;
+            let mut next = Graph::leading(&both[1 - at % 2], 0, false, (g.lead(), 0))?;
+            assert!(next.marks.against(&g.marks).is_empty() && !g.finish(&mut next));
+            next.succeed(&mut g, true)?;
+            g = next;
+        }
+        assert_eq!(plain.block(&mut want)?, g.block(&mut got)?);
+        assert!(want == got, "block {at} sounds otherwise");
+    }
+    Ok(())
+}
+
+/// While a project plays, 300 buses are added to its four. The levels get room
+/// for that before the new graph takes over. The sound does not show where, and
+/// no block is late. Without optimization 300 buses alone take twice the time
+/// that there is, so there it is fewer, and still more than the first room holds.
+#[test]
+fn a_playing_project_gets_room_for_more_buses_without_a_gap() -> Result<()> {
+    let slow = cfg!(debug_assertions);
+    let (tracks, new) = if slow { (4, 62) } else { (40, 300) };
+    let [s, more] = grown(tracks, new)?;
     let play = |swap: bool| -> Result<(Vec<Frame>, u64, f32)> {
         let (mut p, mut speaker) = Playback::prepare(&s, 0, false, RATE, 512)?;
         // As a device asks for it: 512 frames whenever they are due.
         let begun = Instant::now();
         let (mut heard, mut data) = (vec![], [0f32; 1024]);
         for k in 0..200u32 {
-            let due = begun + Duration::from_secs_f64(f64::from(k * 512) / f64::from(RATE));
-            thread::sleep(due.saturating_duration_since(Instant::now()));
+            if swap {
+                let due = begun + Duration::from_secs_f64(f64::from(k * 512) / f64::from(RATE));
+                thread::sleep(due.saturating_duration_since(Instant::now()));
+            } else {
+                // What it is compared with has no clock to keep up with. A gap in
+                // there would make all behind it later, and look like another sound.
+                speaker.until_there(512);
+            }
             if swap && k == 60 {
                 assert!(p.replace_graph(&more, false)?);
                 // There is room at once, whatever plays by now.
@@ -496,7 +531,8 @@ fn a_playing_project_gets_room_for_more_buses_without_a_gap() -> Result<()> {
         p.stop()?;
         Ok((heard, late, level))
     };
-    let (plain, _, _) = play(false)?;
+    let (plain, late, _) = play(false)?;
+    assert_eq!(late, 0, "what it is compared with has a gap");
     let (swapped, late, level) = play(true)?;
     assert_eq!(late, 0, "blocks came late");
     assert!(level > 0.);
