@@ -205,7 +205,7 @@ fn two_parts_of_any_project_give_what_the_whole_does() -> Result<()> {
 /// start of a song. That wears off, and then both are the same.
 #[test]
 fn what_waits_for_less_settles_to_the_same() -> Result<()> {
-    for (seed, track) in [(57, 0), (88, 8), (98, 0)] {
+    for (seed, track) in [(53, 0), (88, 8), (98, 0)] {
         let s = song(seed)?;
         let mut graph = Graph::new(&s, 0, false)?;
         graph.seed(seed);

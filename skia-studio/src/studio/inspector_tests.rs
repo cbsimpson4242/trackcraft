@@ -290,6 +290,9 @@ fn selected_notes_show_and_take_their_values() -> Result<()> {
     a.perform(commands::index("notes.channel-down"))?;
     see(&mut a);
     assert_eq!(row(&a, Field::Sent).value, "15");
+    for id in ["notes.channel-up", "notes.channel-down"] {
+        assert!(control::net::host::allowed(id), "{id}");
+    }
     focus(&mut a, Field::When);
     keys(&mut a, "Enter")?;
     let all = notes(&a);
