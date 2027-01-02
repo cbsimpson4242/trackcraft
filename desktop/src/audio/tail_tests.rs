@@ -959,7 +959,7 @@ fn mixer(rate: Rate) {
 }
 
 /// One module of a patch with something at each input, and all it gives.
-fn around(n: Node) -> Option<(modular::Patch, u16)> {
+pub(super) fn around(n: Node) -> Option<(modular::Patch, u16)> {
     let info = n.kind.info();
     let mut p = modular::Patch {
         enabled: true,
