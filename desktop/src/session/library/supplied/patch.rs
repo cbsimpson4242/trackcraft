@@ -159,12 +159,12 @@ impl Build {
             "detune" => p.detune = value,
             "spread" => p.spread = value,
             "oversample" => p.oversample = value as u8,
-            _ => bail!("{name} is nothing that a patch has"),
+            _ => anyhow::bail!("{name} is nothing that a patch has"),
         }
         Ok(())
     }
     fn module(&mut self, word: &'static str, text: &str) -> Result<u16> {
-        ensure!(!self.words.contains(&word), "{word} is there already");
+        anyhow::ensure!(!self.words.contains(&word), "{word} is there already");
         let (text, data) = text.split_once('!').unwrap_or((text, ""));
         let (kind, mut text) = headed(text).unwrap_or((text.trim(), ""));
         let kind = Kind::ALL.iter().find(|k| format!("{k:?}") == kind);
@@ -273,7 +273,7 @@ impl Build {
             }
             let outs = kind.info().outs;
             let output = port.and_then(|name| outs.iter().position(|p| p.name == name));
-            ensure!(
+            anyhow::ensure!(
                 last.is_some() || output.is_some() || port.is_none(),
                 "{word} has no such output"
             );

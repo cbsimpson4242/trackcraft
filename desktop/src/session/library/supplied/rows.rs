@@ -77,7 +77,7 @@ fn note_effect(text: &str) -> Result<notefx::Device> {
                 .parse()
                 .with_context(|| format!("{word} is no value of {}", spec.name))?,
         };
-        ensure!(
+        anyhow::ensure!(
             (spec.min..=spec.max).contains(&value),
             "{one} is out of range"
         );

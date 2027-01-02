@@ -136,7 +136,7 @@ fn runs(track: usize, clips: Vec<Clip>) -> Vec<Run> {
 fn stack(runs: &[Run], names: &[String]) -> Result<Clip> {
     let a = runs.iter().map(|r| r.a).min().context("No takes")?;
     let b = runs.iter().map(|r| r.b).max().context("No takes")?;
-    ensure!(runs.len() <= MAX_TAKES, "a clip keeps up to {MAX_TAKES} takes");
+    ensure!(runs.len() <= MAX_TAKES, "a clip keeps up to {MAX_TAKES} takes", MAX_TAKES);
     let mut takes = vec![];
     let mut events = vec![];
     for (k, r) in runs.iter().enumerate() {

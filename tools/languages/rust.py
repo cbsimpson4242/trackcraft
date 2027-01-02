@@ -338,6 +338,40 @@ def found(root=ROOT, not_texts=None):
     return _numbered(out) + sounds(root)
 
 
+# What puts a text with places together, and as which part the text comes.
+FILLS = {'told!': 0, 'said!': 0, 'bail!': 0, 'anyhow!': 0, 'ensure!': 1, 'counted!': 2}
+
+
+def unfilled(root=ROOT):
+    """Texts with places that the macro is not told. The compiler finds these only
+    when it builds the program itself, and neither in a check nor for the tests."""
+    wrong = []
+    for path, all_ in files(root).items():
+        source = None
+        for i, t in enumerate(all_):
+            if t.kind != 'str' or '{' not in t.text:
+                continue
+            to, part = around(all_, i)
+            if FILLS.get(to) != part:
+                continue
+            begin = next(j for j in range(i, -1, -1) if all_[j].text == to)
+            if [x.text for x in all_[max(0, begin - 3):begin]] == ['anyhow', ':', ':']:
+                continue
+            given, depth, j = set(), 0, i + 1
+            while j < len(all_) and depth >= 0:
+                sign = all_[j].text if all_[j].kind == 'o' else ''
+                if sign == ',' and depth == 0 and all_[j + 1].kind == 'id':
+                    given.add(all_[j + 1].text)
+                depth += (sign in ('(', '[', '{')) - (sign in (')', ']', '}'))
+                j += 1
+            needs = {m[2] for m in PLACE.finditer(value(t.text)) if m[2]} - ({'n'} if to == 'counted!' else set())
+            if needs - given:
+                source = source or (root/path).read_text(encoding='utf-8')
+                line = source.count('\n', 0, t.at) + 1
+                wrong.append(f'{path}:{line}: say what stands in {{{"}, {".join(sorted(needs - given))}}}')
+    return wrong
+
+
 NUMBER = re.compile(r'\d+(?:\.\d+)?')
 NUMBERS = ('n', 'm', 'k')
 

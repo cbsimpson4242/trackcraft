@@ -87,7 +87,7 @@ pub(super) fn content(s: &Sound, kind: Kind) -> Result<Content> {
             ..Page::default()
         };
         for (i, one) in listed(knobs).enumerate() {
-            ensure!(i < SLOTS, "more than {SLOTS} controls");
+            anyhow::ensure!(i < SLOTS, "more than {SLOTS} controls");
             let (id, name) = headed(one)?;
             // A knob of a drum voice is called as that calls it.
             let of = LETTERS
@@ -164,7 +164,7 @@ pub(super) fn settings(patch: &mut Patch, text: &str) -> Result<()> {
         let i = patch.kind.layout().find(id);
         let i = i.with_context(|| format!("no setting {id}"))?;
         let value = number(value)?;
-        ensure!(
+        anyhow::ensure!(
             patch.kind.layout().param(i).holds(value),
             "{one} is out of range"
         );

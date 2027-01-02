@@ -202,6 +202,18 @@ class Update(unittest.TestCase):
             found = [t.english for t in rust.found(root)]
             self.assertEqual(found, ['Shown to the user'])
 
+    def test_a_place_that_nobody_fills_is_told(self):
+        """The compiler finds one only when it builds the program itself."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            code = root/'skia-studio/src/a.rs'
+            code.parent.mkdir(parents=True)
+            code.write_text('fn a() {\n  told!("{a} to {b}", a = f(1, c), b);\n  counted!(n, "{n} cut", "{n} cuts");\n'
+                            '  anyhow::bail!("{a} is for nobody");\n  ensure!(x > 1, "{a} to {b}", a);\n'
+                            '  bail!("{a} is gone");\n}\n', encoding='utf-8')
+            self.assertEqual(rust.unfilled(root), ['skia-studio/src/a.rs:5: say what stands in {b}',
+                                                   'skia-studio/src/a.rs:6: say what stands in {a}'])
+
     def test_what_is_said_about_sounds_is_found_and_their_names_are_not(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -102,7 +102,7 @@ def differences(root):
     found = rust.found(root, not_texts)
     old = lang.File.read(root/LIST)
     have = {e.key() for e in old.entries}
-    wrong, seen = not_texts.wrong + not_texts.unused() + old.wrong, set()
+    wrong, seen = not_texts.wrong + not_texts.unused() + old.wrong + rust.unfilled(root), set()
     for t in found:
         key = (t.place, t.one, t.english)
         if key not in have and key not in seen:

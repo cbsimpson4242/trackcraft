@@ -232,7 +232,7 @@ fn chosen(specs: impl Iterator<Item = Told>, text: &str) -> Result<(usize, f32)>
         Some(n) => n as f32,
         None => number(word)?,
     };
-    ensure!((min..=max).contains(&value), "{text} is out of range");
+    anyhow::ensure!((min..=max).contains(&value), "{text} is out of range");
     Ok((i, value))
 }
 /// A modulator from `Kind | settings | where to`, which `route` reads.

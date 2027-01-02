@@ -1817,7 +1817,7 @@ fn send_along(s: &mut Session, lane: Lane, tracks: &[usize]) -> Result<()> {
     for other in tracks.iter().map(|i| Lane::Track(*i)) {
         let sends = sends_mut(s, other)?;
         if sends.iter().all(|x| x.bus != send.bus) {
-            ensure!(sends.len() < MAX_SENDS, "Up to {MAX_SENDS} sends");
+            ensure!(sends.len() < MAX_SENDS, "Up to {MAX_SENDS} sends", MAX_SENDS);
             sends.push(send);
         }
     }
