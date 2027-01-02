@@ -207,6 +207,12 @@ impl Rack {
     /// What the devices ask for goes on as well: where the song is, how loud it
     /// was lately and the notes.
     fn keep_place(&mut self, old: &mut Self) {
+        let next = old.next.unwrap_or(0);
+        for n in &mut self.near {
+            if let Some(was) = old.near.iter_mut().find(|o| o.line.param == n.line.param) {
+                n.go_on(was, next);
+            }
+        }
         std::mem::swap(&mut self.past, &mut old.past);
         (self.envelope, self.next, self.changed) = (old.envelope, old.next, true);
         if self.trail.len() == old.trail.len() {

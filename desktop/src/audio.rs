@@ -404,6 +404,7 @@ impl Source {
         synth.seek_sides(s);
         let mut rack = sound::Rack::at(&lane.sound, s.bpm, s.rate)?;
         rack.bind(lines);
+        rack.follow_near(modulation.iter().flat_map(|m| m.near()));
         Ok(Box::new(Source {
             rate: s.rate,
             players,

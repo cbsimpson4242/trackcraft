@@ -1832,6 +1832,18 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
     a.open_modulators()?;
     a.refresh_tools(740.);
     look(&mut a);
+    // A device may ease towards what moves it.
+    let mut a = graph()?;
+    a.sway_add(modulation::Kind::Lfo)?;
+    let owner = Owner::Track(0);
+    let l = &a.now.session.tracks[0].lane;
+    let m = &l.sound.modules[0];
+    let to = Param::Module { module: m.id, kind: m.kind, param: 0 };
+    let from = l.modulation.list[0].id;
+    modulation::assign(&mut a.now.session, owner, from, 0, &to, 0.2)?;
+    a.open_modulators()?;
+    a.refresh_tools(740.);
+    look(&mut a);
     let dir = tempfile::tempdir()?;
     for i in 0..12 {
         std::fs::create_dir(dir.path().join(format!("{i}")))?;

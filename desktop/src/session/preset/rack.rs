@@ -27,6 +27,7 @@ use crate::{
         heard,
         hosted::{self, Player},
         notefx,
+        older::settle,
         rest::Rest,
         rig::Kind,
         sequence::{Instrument, Sequence},
@@ -1087,6 +1088,8 @@ struct Moved {
     own: Option<u16>,
     /// The macros of the sound came along.
     macros: bool,
+    /// The modulators that stand in for them.
+    knobs: [Option<u16>; 4],
     voice: bool,
     rig: bool,
     patch: bool,
@@ -1112,6 +1115,15 @@ impl Moved {
     }
     fn param(&self, p: &Param) -> Option<Param> {
         let mut p = p.clone();
+        if let Param::Macro(n) = p {
+            if let Some(modulator) = self.knobs.get(n as usize).copied().flatten() {
+                p = Param::Modulator {
+                    modulator,
+                    kind: crate::audio::modulation::Kind::Macro,
+                    param: 0,
+                };
+            }
+        }
         match &mut p {
             Param::Module { module, .. } | Param::Hosted { module, .. } => {
                 *module = new_of(&self.modules, *module)?;
@@ -1424,7 +1436,11 @@ impl Session {
             l.players.iter_mut().for_each(|p| p.on &= !p.plugin.held);
             l.bypass |= l.plugin.as_ref().is_some_and(|p| p.held);
         });
-        let mut moved = Moved::default();
+        let knobs = settle(&mut rack.sound, &mut rack.modulation);
+        let mut moved = Moved {
+            knobs,
+            ..Moved::default()
+        };
         for (id, name) in &rack.buses {
             let all = self.routing.buses.iter();
             let mut all = all.filter(|b| b.name.eq_ignore_ascii_case(name));

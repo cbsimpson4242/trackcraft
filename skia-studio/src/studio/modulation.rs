@@ -188,6 +188,8 @@ pub struct Line {
     pub around: Option<bool>,
     /// Whether it takes a share of a level instead of adding to it.
     pub down: Option<bool>,
+    /// Whether the device eases towards it, if it can.
+    pub gently: Option<bool>,
 }
 
 /// Something on a keyboard that has a position.
@@ -612,6 +614,10 @@ impl Studio {
     pub fn sway_begins(&self, first: usize) {
         self.sway.first.set(first);
     }
+    /// Something that only an older release shows moves the sound here.
+    pub fn sway_older(&self) -> bool {
+        self.sway_owner().is_some_and(|o| self.now.session.has_sheet(o, self.sway_way()))
+    }
     pub fn sway_chips(&self) -> Vec<Chip> {
         let Some(all) = self.sway_all() else {
             return vec![];
@@ -652,6 +658,7 @@ impl Studio {
                 quick: self.sway_quick(m, &r.to).map(|q| q && !r.around),
                 around: model::round::meets(&r.to).then_some(r.around),
                 down: model::fine::meets(m.kind, &r.to).then_some(r.down),
+                gently: model::eased::meets(&r.to).then_some(r.eased),
             }
         };
         m.routes.iter().map(line).collect()
@@ -1454,6 +1461,10 @@ impl Studio {
             let how = if on { "Only down" } else { "Up and down" };
             out.push(tool(ROUTE, "Level goes", how, on));
         }
+        if let Some(on) = line.and_then(|l| l.gently) {
+            let how = if on { "Gently" } else { "At once" };
+            out.push(tool(ROUTE, "Moves", how, on));
+        }
         if m.kind == Kind::Signal {
             let how = match line.and_then(|l| l.quick) {
                 Some(true) => "On every frame",
@@ -1485,6 +1496,7 @@ impl Studio {
                 "Uses" => (m.kind.outputs().len() < 2).then_some(SINGLE),
                 "Past the end" => self.sway_around_refusal(),
                 "Level goes" => self.sway_down_refusal(),
+                "Moves" => self.sway_gently_refusal(),
                 "Acts" => {
                     (m.kind != Kind::Signal).then_some("Only a sound wave can act on every frame")
                 }
@@ -1721,6 +1733,7 @@ impl Studio {
                         r.label = label.unwrap_or_default().chars().take(200).collect();
                         r.around &= model::round::meets(to);
                         r.down &= model::fine::meets(kind, to);
+                        r.eased &= model::eased::meets(to);
                         if list.valid() {
                             auto::settle(s, owner, &whole);
                             return Ok(());
@@ -1748,6 +1761,7 @@ impl Studio {
             "Active" => self.sway_switch(now.id),
             "Past the end" => self.sway_around(),
             "Level goes" => self.sway_down(),
+            "Moves" => self.sway_gently(),
             "Acts" => {
                 self.status = "The setting itself decides how often it is looked at".into();
                 Ok(())

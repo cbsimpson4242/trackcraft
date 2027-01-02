@@ -153,7 +153,7 @@ fn later_settings_take_every_kind_of_curve() -> Result<()> {
             let owner = Owner::Track(i);
             // Counted with those of older projects, which are left out.
             let all = every(&s, owner).into_iter().enumerate();
-            for (n, param) in all.filter(|(_, p)| !session::older::is_old(p)) {
+            for (n, param) in all.filter(|(_, p)| !session::older::is_old(p) && !matches!(p.base(), Param::Macro(_))) {
                 let step = if SLOW { 41 } else { 5 };
                 let node = matches!(param.inmost(), Param::Node { .. } | Param::Patch { .. });
                 if n % step != 0 && !(node && !SLOW && n % 2 == 0) {
