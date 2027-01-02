@@ -130,8 +130,48 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     a.live.leaf = page;
     Ok(())
 }
+/// Blocks of slots, with both ways to launch turned to their longest words. One
+/// clip of the first track plays the second way and is held, and one of the
+/// second track waits and was let go.
+fn launching_both(a: &mut Studio, page: usize) -> Result<()> {
+    use crate::session::launcher::{After, Hand, Quantum, Release, Start};
+    launching(a, page)?;
+    let clip = a.now.session.tracks[0].lane.slot(0).cloned();
+    for (i, j) in [(0, 1), (0, 2), (0, 4), (1, 0), (1, 1)] {
+        a.now.session.put_slot(i, j, clip.clone())?;
+    }
+    for (i, j) in [(0, 0), (0, 1), (1, 0)] {
+        a.now.session.edit_slot(i, j, |c| {
+            c.set_cue(|q| {
+                (q.next, q.second) = (Some(After::Previous), Some(After::RoundRobin));
+                (q.start, q.release) = (Some(Start::Beginning), Some(Release::Next));
+                q.other = Hand {
+                    quantum: Some(Quantum::Off),
+                    start: Some(Start::Legato),
+                    release: Some(Release::Next),
+                };
+            })
+        })?;
+    }
+    a.live.desk = Some(vec![]);
+    a.by_way(true, |a| a.pad_press(0, 0, true));
+    let mut out = a.live.desk.as_mut().and_then(Vec::pop).expect("a device");
+    a.pad_press(1, 0, true);
+    a.pad_press(1, 0, false);
+    for _ in 0..3 {
+        out.settle();
+        (0..8).for_each(|_| drop(out.play(512, std::time::Instant::now())));
+        a.tick()?;
+    }
+    assert_eq!(a.live.state(0, 0), launch::Now::Playing);
+    let how = a.live.how(1, 0).expect("it waits");
+    assert!(how.gone && !how.second);
+    a.now.track = 0;
+    a.live.slot = 0;
+    Ok(())
+}
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 80] = [
+pub const SHOWN: [(&str, Way); 86] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -371,6 +411,17 @@ pub const SHOWN: [(&str, Way); 80] = [
     ("launcher", |a| launching(a, 0)),
     ("launcher, further settings", |a| launching(a, 1)),
     ("launcher, last settings", |a| launching(a, 2)),
+    ("launcher, both ways while they play", |a| launching_both(a, 0)),
+    ("launcher, settings of both ways", |a| launching_both(a, 1)),
+    ("launcher, settings of both ways and what follows", |a| launching_both(a, 2)),
+    ("launcher, fourth settings of both ways", |a| launching_both(a, 3)),
+    ("launcher, last settings of both ways", |a| launching_both(a, 4)),
+    ("launcher, settings of the project", |a| {
+        launching_both(a, 0)?;
+        a.live.head = true;
+        a.live.leaf = 1;
+        Ok(())
+    }),
     ("launcher, settings of a scene", |a| {
         launching(a, 0)?;
         run(a, "launcher.previous-track")
