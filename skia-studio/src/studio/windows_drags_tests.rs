@@ -126,6 +126,8 @@ fn pulled(a: &mut Studio, x: f32, y: f32) -> (bool, bool) {
         let _ = a.release();
         return (false, false);
     }
+    // What the press itself has changed in the library comes from a thread.
+    browser::tests::library_read(a);
     look(a);
     let before = look(a);
     // Else it moves by itself.

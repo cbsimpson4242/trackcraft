@@ -1158,7 +1158,16 @@ fn the_window_of_a_drawn_curve_is_a_dialog_with_its_points() {
     assert_eq!(s.press("Tab"), ["Point at 50%, level 100%, line, 2 of 3"]);
     let said = s.press("Down");
     assert!(said[0].starts_with("Point at 50%, level 9"), "{said:?}");
+    // Before the library is read there are no pictures, and the focus stays in
+    // the window.
+    let back = super::browser::tests::without_library(&mut s.a);
+    for _ in 0..2 {
+        let said = s.press("P");
+        assert!(!said.iter().any(|t| t.contains("Modulator page")), "{said:?}");
+    }
     // The list of pictures and back.
+    back(&mut s.a);
+    super::browser::tests::library_read(&s.a);
     let said = s.press("P");
     assert!(said[0].contains(", 1 of "), "{said:?}");
     s.press("P");

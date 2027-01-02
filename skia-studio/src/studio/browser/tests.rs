@@ -76,6 +76,17 @@ pub(in crate::studio) fn settle(a: &mut Studio) -> Result<()> {
         here && asked && seen && !b.active() && b.settled.is_none()
     })
 }
+/// The library knows of everything that was changed in it.
+pub(in crate::studio) fn library_read(a: &Studio) {
+    if let Some(l) = &a.browser.library {
+        crate::audio::tests::wait("the library", || l.caught_up() && !l.catalogue().busy);
+    }
+}
+/// The program as it is before the library was read.
+pub(in crate::studio) fn without_library(a: &mut Studio) -> impl FnOnce(&mut Studio) {
+    let library = a.browser.library.take();
+    |a| a.browser.library = library
+}
 /// Find something by typing, as the first result.
 pub(in crate::studio) fn search(a: &mut Studio, text: &str) -> Result<()> {
     key(a, "Ctrl+Backspace")?;

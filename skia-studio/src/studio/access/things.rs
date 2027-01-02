@@ -1000,7 +1000,9 @@ impl Studio {
             let way = Way::Hit(Action::Curves(curves::Part::Row(i as u16)));
             Row::new(format!("picture {i}"), name, way)
         });
-        Some(Focus::Key(match b.listing {
+        // While there is none to choose, the keys stay beside the point, or
+        // the page behind the window would have the focus.
+        Some(Focus::Key(match b.listing && !list.is_empty() {
             true => format!("picture {pick}", pick = b.pick),
             false => format!("shape {at}", at = b.at),
         }))
@@ -1058,10 +1060,10 @@ impl Studio {
             Row::new(format!("table {i}"), name, Way::Mill(Face::Tables, i))
         });
         Some(Focus::Key(match b.face {
-            Face::Wave if spots > 1 => format!("wave {spot}", spot = b.spot),
+            Face::Tables if !list.is_empty() => format!("table {pick}", pick = b.pick),
+            Face::Wave | Face::Tables if spots > 1 => format!("wave {spot}", spot = b.spot),
             Face::Level if !bars.is_empty() => format!("level {bar}", bar = b.bar - 1),
             Face::Phase if !bars.is_empty() => format!("phase {bar}", bar = b.bar - 1),
-            Face::Tables => format!("table {pick}", pick = b.pick),
             _ => "wave none".into(),
         }))
     }
