@@ -563,8 +563,21 @@ impl Graph {
         self.unveil();
         self.stepped = (self.now - before) as usize;
         let stepped = self.stepped;
+        self.unsent += stepped;
         self.crane.iter_mut().for_each(|c| c.after(stepped));
+        self.load_up(stepped);
         Ok(frames)
+    }
+    /// What this step has sent to hardware goes along with what it gives to the
+    /// live part, which takes it to the device.
+    fn load_up(&mut self, frames: usize) {
+        let Some((crane, joint)) = self.crane.as_ref().zip(self.joint.as_mut()) else {
+            return;
+        };
+        if let (Some(p), true) = (&mut joint.parcel, frames > 0) {
+            p.load(crane, frames);
+            self.unsent = 0;
+        }
     }
     /// The same for the mix. None while the mix is still behind the start.
     pub(in crate::audio) fn stride(&mut self, out: &mut [Frame; BLOCK]) -> Result<Option<usize>> {
