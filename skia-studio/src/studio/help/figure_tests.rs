@@ -582,8 +582,8 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
                 ("guide.devices-inside", "at 0 dBFS or below"),
                 // The next test compares them as well.
                 ("guide.devices-inside", "about 250 ms in the reverb and about 376 ms in"),
-                ("guide.devices-inside", "takes 1 dB away makes the room die away by about 0.9 dB more"),
-                ("guide.devices-inside", "and by 4.6 dB at most"),
+                ("guide.devices-inside", "takes 1 dB away makes the room die away by up to 0.9 dB more"),
+                ("guide.devices-inside", "takes away everything by up to 4.6 dB"),
                 // The tests of the laws and of the true peak hold these.
                 ("page.mixer-meters", "from -54 dB to +6 dB"),
                 ("page.mixer-meters", "Even, down to -90"),
@@ -889,8 +889,8 @@ fn what_the_help_counts_is_what_the_program_has() {
     for near in [
         format!("about {} ms in the reverb", round(sound::Kind::Reverb)),
         format!("about {} ms in the modulated reverb", round(sound::Kind::ReverbPlus)),
-        format!("takes 1 dB away makes the room die away by about {:.1} dB more", falls(1.)),
-        format!("by {:.1} dB at most", falls(1000.)),
+        format!("takes 1 dB away makes the room die away by up to {:.1} dB more", falls(1.)),
+        format!("takes away everything by up to {:.1} dB", falls(1000.)),
     ] {
         let mut set = all.iter().filter(|t| t.0.id == "guide.devices-inside");
         assert!(set.any(|t| t.2.contains(&near)), "{near}");

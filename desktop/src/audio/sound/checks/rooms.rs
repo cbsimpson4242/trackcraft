@@ -140,9 +140,20 @@ fn level(y: &[f32], hz: f32, from: f64) -> f64 {
 /// Whatever a device takes away is taken once in every round. For a device that
 /// passes the share `g`, an eighth of the sound is lowered by it in every
 /// eighth of a round, which makes `8 * 10 lg(7/8 + g^2/8)` decibels in a whole
-/// one: 0.9 for one decibel, and 4.6 where nothing is left.
+/// one: 0.9 for one decibel, and 4.6 where nothing is left. That is how all of the
+/// sound begins. What is left in the end is more and more what was on the longest
+/// lines, which comes by less often, and no less than if all lines were that long.
 fn stated(g: f64) -> f64 {
     80. * (7. / 8. + g * g / 8.).log10()
+}
+/// How long all lines are together against as many of the longest one.
+fn longest(kind: Kind) -> f64 {
+    let lines: Vec<f64> = match kind {
+        Kind::Reverb => COMBS.map(|n| n as f64).into(),
+        _ => crate::audio::sound::space::LENGTHS.map(f64::from).into(),
+    };
+    let most = lines.iter().cloned().fold(0., f64::max);
+    lines.iter().sum::<f64>() / lines.len() as f64 / most
 }
 #[test]
 fn a_tail_darkens_by_what_the_devices_take_in_every_round() {
@@ -165,11 +176,11 @@ fn a_tail_darkens_by_what_the_devices_take_in_every_round() {
             assert_eq!(more, 0.);
             let rounds = (to - from) * 1000. / round;
             let y = render(&one(m), &x);
-            let (got, want) = (fall(&y, hz) - fall(&plain, hz), stated(g as f64) * rounds);
-            measure!("{kind:?} with {what}: {got:.1} dB where {want:.1} are stated");
-            let most = if kind == Kind::Reverb { 0.35 } else { 0.15 };
-            if (got - want).abs() > 1.5 + most * want.abs() {
-                wrong.push(format!("{kind:?} {what} {got} {want}"));
+            let (got, most) = (fall(&y, hz) - fall(&plain, hz), stated(g as f64) * rounds);
+            let least = most * longest(kind);
+            measure!("{kind:?} with {what}: {got:.1} dB, {least:.1} to {most:.1} are stated");
+            if got < most * 1.02 - 0.5 || got > least * 0.92 + 0.5 {
+                wrong.push(format!("{kind:?} {what} {got} {least} {most}"));
             }
         }
     }

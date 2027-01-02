@@ -13,7 +13,7 @@ use super::{
 
 const LINES: usize = 16;
 /// Line lengths in frames at full size and at the rate of files, as all here, primes spread evenly by ratio.
-const LENGTHS: [f32; LINES] = [
+pub(super) const LENGTHS: [f32; LINES] = [
     1433., 1559., 1693., 1831., 1987., 2153., 2333., 2531., 2741., 2971., 3221., 3491., 3779.,
     4099., 4441., 4813.,
 ];
