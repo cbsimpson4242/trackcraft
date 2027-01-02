@@ -354,7 +354,7 @@ impl Seat {
         let found = list().find(|g| g.seat == *self).or(list().find(near));
         // A list that was empty has one place, whatever came there meanwhile.
         let bare = self.left.is_none() && self.right.is_none();
-        let found = found.or(list().last().filter(|_| bare));
+        let found = found.or(list().next_back().filter(|_| bare));
         let gap = found.context(LOST)?.clone();
         match &gap.why {
             Some(why) => anyhow::bail!("{why}"),

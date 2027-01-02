@@ -461,7 +461,7 @@ impl Session {
     fn rescale(&mut self, track: usize, p: &Param, f: &dyn Fn(f32) -> f32) -> Result<()> {
         let l = &mut self.tracks.get_mut(track).context("Choose a track")?.lane;
         let turn = |points: &mut Vec<auto::Point>| {
-            points.iter_mut().for_each(|x| *x = x.clone().through(f));
+            points.iter_mut().for_each(|x| *x = (*x).through(f));
         };
         for c in l.curve_lists().flatten().filter(|c| c.param == *p) {
             turn(&mut c.points);
