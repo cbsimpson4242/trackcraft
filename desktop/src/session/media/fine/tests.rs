@@ -164,3 +164,36 @@ fn audio_that_is_added_leaves_the_rest_converted() -> Result<()> {
     assert!(got[whole.len() + own.of(4_000) * 2..].iter().all(|x| *x == 0.));
     Ok(())
 }
+/// Takes that lay on tracks of their own share one now. Each goes on being heard
+/// from the frames that it was made of.
+#[test]
+fn takes_that_come_to_share_a_track_keep_what_they_were_made_of() -> Result<()> {
+    use crate::audio::tests::render;
+    for hz in [44_100, 96_000] {
+        let own = rate(hz);
+        let mut tracks = vec![import(hz, 0.7, own)?.0, import(hz, 0.71, own)?.0];
+        for (k, t) in tracks.iter_mut().enumerate() {
+            t.lane.name = format!("Take {k}");
+            t.lane.comp_group = 1;
+            let whole = t.lane.clips.remove(0);
+            let cut = 12_345;
+            let parts = [(0, cut), (cut, whole.len - cut)];
+            t.lane.clips.extend(parts.iter().enumerate().map(|(j, (at, len))| Clip {
+                start: whole.start + at,
+                offset: whole.offset + at,
+                len: *len,
+                silent: j == k,
+                ..whole.clone()
+            }));
+        }
+        let mut s = Session { tracks, ..Session::default() };
+        s.run_at(own);
+        let want = render(&s.at_own())?;
+        let said = s.bring_up_to_date();
+        assert!(said.kept.is_empty() && s.tracks.len() == 1, "{said:?}");
+        assert_eq!(s.tracks[0].media.layout.fine.len(), 2, "{hz}");
+        let got = render(&s.at_own())?;
+        assert!(got == want, "another sound at {hz}");
+    }
+    Ok(())
+}
