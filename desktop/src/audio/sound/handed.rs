@@ -129,7 +129,7 @@ impl Rack {
         // A plug-in that hears its last frames twice would have them twice in all
         // that it holds, and a fade around its restart would be there too soon.
         let plain = !self.outboard && !self.writes;
-        self.made == old.made && (plain || made.repeats())
+        self.made == old.made && (plain || made.repeats()) && self.same_hosts(old)
     }
     /// Whether everything in it that is late goes on.
     fn steady(&self, old: &Self) -> bool {

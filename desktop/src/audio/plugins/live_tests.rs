@@ -233,6 +233,44 @@ fn a_plugin_that_fails_takes_nothing_with_it() -> Result<()> {
     Ok(())
 }
 
+/// A delay goes on in every new mix, and with it all that is beside it. That is
+/// no reason to keep a plug-in that has failed.
+#[test]
+fn a_plugin_beside_a_delay_comes_back_as_well() -> Result<()> {
+    use crate::audio::sound::{Kind, Module};
+    let _dir = setup();
+    let mut s = song(1, 4_000_000)?;
+    let mut echo = Module::new(Kind::Echo);
+    let mix = Kind::Echo.specs().iter().position(|s| s.name == "Mix");
+    echo.params[mix.context("no mix")?] = 0.;
+    s.tracks[0].lane.sound.enabled = true;
+    s.tracks[0].lane.sound.insert(None, echo)?;
+    let bad = put(&mut s, track(0), &studio("break"))?;
+    let (play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+    let i = live::find(plugin(&s, bad).uid()).context("not running")?;
+    i.hurry(100);
+    // It makes everything half as loud, and is heard by that.
+    let loud = |x: Vec<f32>| x.iter().fold(0f32, |a, x| a.max(x.abs()));
+    hear(&mut out, 10);
+    let half = loud(hear(&mut out, 4));
+    i.set(1000, 1.);
+    let end = Instant::now() + LONG;
+    while !matches!(i.status(), Status::Failed(_)) {
+        hear(&mut out, 1);
+        assert!(Instant::now() < end);
+    }
+    hear(&mut out, 16);
+    assert!(loud(hear(&mut out, 4)) > half * 1.8);
+    live::retire(i.uid());
+    assert!(play.replace_graph(&s, false)?);
+    out.settle();
+    while loud(hear(&mut out, 4)) > half * 1.2 {
+        assert!(Instant::now() < end, "it did not come back");
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_late_block_is_skipped_and_the_plugin_kept() -> Result<()> {
     let _dir = setup();
