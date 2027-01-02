@@ -351,6 +351,13 @@ impl Notes {
     pub fn live(&self) -> bool {
         self.live.is_some()
     }
+    /// Every key that is down now.
+    pub fn each_down(&self, f: &mut dyn FnMut(u8)) {
+        match &self.live {
+            Some(live) => (0..128).filter(|k| live.owners[*k as usize].is_some()).for_each(f),
+            None => self.held.iter().for_each(|h| f(h.1)),
+        }
+    }
     /// Whether a built-in instrument plays the notes here, so that its moving
     /// settings have to come along.
     pub fn turns(&self) -> bool {
