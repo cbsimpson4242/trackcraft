@@ -9,6 +9,7 @@
 //! No file is ever written over by itself. Where a name is taken somebody is
 //! asked, and even then the new file gets a free name first. It takes the place
 //! of the old one only once it is whole.
+use crate::bridge::Tool;
 use super::{
     entry::{Ask, Matter, What},
     lists::Scope,
@@ -262,25 +263,31 @@ impl Studio {
         Ok(dir.clone())
     }
     /// For a control: the folder, and whether somebody chose it.
-    pub(super) fn folder_tool(&self, group: &'static str, label: &str, of: Option<Sort>) -> crate::bridge::Tool {
-        let set = &self.shelf.settings.targets;
-        let (value, chosen) = match of {
-            Some(sort) => {
-                let own = self.folder_own(sort).or(set.all.as_ref()).cloned();
-                let usual = || self.folder_usual(sort).unwrap_or_default();
-                (at_home(&own.clone().unwrap_or_else(usual)), own.is_some())
-            }
-            None => {
-                let any = Sort::ALL.iter().any(|s| self.folder_own(*s).is_some());
-                match &set.all {
-                    Some(_) if any => ("Several".into(), true),
-                    Some(dir) => (at_home(dir), true),
-                    None if any => ("Several".into(), true),
-                    None => ("Usual".into(), false),
-                }
-            }
+    pub(super) fn folder_tool(
+        &self,
+        group: &'static str,
+        label: &str,
+        sort: Option<Sort>,
+    ) -> Tool {
+        let sort = sort.unwrap_or(Sort::Songs);
+        let own = self.folder_own(sort).or(self.shelf.settings.targets.all.as_ref());
+        let usual = || self.folder_usual(sort).map_or(String::new(), |p| at_home(&p));
+        tool(group, label, own.map_or_else(usual, |p| at_home(p)), own.is_some())
+    }
+    /// The same for all files at once, with the text for their names.
+    pub(super) fn files_tool(&self, group: &'static str, label: &str) -> Tool {
+        let own = Sort::ALL.iter().any(|s| self.folder_own(*s).is_some());
+        let all = self.folder_tool(group, label, None);
+        let names = match self.shelf.settings.export.files.trim() {
+            "" => USUAL,
+            text => text,
         };
-        tool(group, label, value, chosen)
+        let value = if own { "Several folders".into() } else { format!("{}/{names}", all.value) };
+        Tool {
+            value,
+            active: own || self.shelf.settings.targets.all.is_some(),
+            ..all
+        }
     }
     /// Take a folder for one sort, or for all. None goes back to the usual one.
     pub(super) fn folder_set(&mut self, of: Option<Sort>, dir: Option<PathBuf>) -> Result<()> {
@@ -374,12 +381,16 @@ impl Studio {
                     || Sort::ALL.iter().any(|s| self.folder_own(*s).is_some())
             }
         };
-        vec![
+        let mut all = vec![
             ("Use this folder", at_home(&at), None),
             ("Go up", up.clone().unwrap_or_default(), up.is_none().then_some("This is the top")),
             ("Type a path", "A whole path. ~ stands for your home folder".into(), None),
             ("Back to usual", usual, (!chosen).then_some("It is the usual one already")),
-        ]
+        ];
+        if of.is_none() {
+            all.push(("File names", self.names_told().into(), None));
+        }
+        all
     }
     pub(super) fn folder_entries(&self, of: Option<Sort>) -> Vec<palette::Entry> {
         let scope = Scope::Folders(of);
@@ -416,6 +427,7 @@ impl Studio {
                 return Ok(());
             }
             3 => return self.folder_set(of, None),
+            4 if of.is_none() => return self.names_ask(),
             n => {
                 let all = self.folders_in();
                 let dir = all.get(n - first).filter(|p| saving::short(p) == name);

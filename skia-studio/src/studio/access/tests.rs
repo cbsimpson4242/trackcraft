@@ -1274,3 +1274,23 @@ fn what_has_the_focus_is_said_aloud_without_a_reader() {
     // What the help says about it, as well.
     assert!(heard[from + 2].len() > 20, "{heard:?}");
 }
+#[test]
+fn a_path_that_is_cut_in_the_picture_is_told_whole() {
+    use crate::studio::filing::Sort;
+    let dir = tempfile::tempdir().unwrap();
+    let long = dir.path().join("A disk with a long name/Recordings of the last summer/Mixes");
+    std::fs::create_dir_all(&long).unwrap();
+    let path = long.display().to_string();
+    let mut a = song();
+    a.folder_typed(None, &path).unwrap();
+    a.open_mastering().unwrap();
+    a.refresh_tools(740.);
+    let told = |a: &Studio, label: &str| {
+        let i = a.panel.tools.iter().position(|t| t.label == label).unwrap();
+        a.tool_card(i).unwrap().name
+    };
+    assert_eq!(told(&a, "Export folder"), format!("Export folder: {path}"));
+    a.folder_choose(Some(Sort::Stems)).unwrap();
+    let first = &a.desk.palette.as_ref().unwrap().rows[0];
+    assert!(first.about.ends_with("summer/Mixes"), "{}", first.about);
+}

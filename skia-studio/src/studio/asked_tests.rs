@@ -12,7 +12,7 @@ use crate::studio::{
 use anyhow::{Context as _, Result};
 
 /// A question, the commands that answer it and the topics that do.
-const NEWCOMER: [(&str, &str, &str); 52] = [
+const NEWCOMER: [(&str, &str, &str); 54] = [
     ("how do I make it louder", "go.mixer", "page.mixer"),
     ("why is there no sound", "go.audio", "guide.no-sound"),
     ("record my voice", "transport.record", "page.recording guide.audio-hardware"),
@@ -48,6 +48,8 @@ const NEWCOMER: [(&str, &str, &str); 52] = [
     ("metronome", "transport.click", "page.transport"),
     ("count in", "record.page", "page.recording"),
     ("save as mp3", "file.export", "page.export"),
+    ("where do my exports go", "file.folder", "guide.new-files"),
+    ("name my files", "file.export-names", "guide.export-files"),
     ("share my song", "file.export", "page.export guide.export-files"),
     ("export stems", "file.export-options file.export-parts", "page.export guide.stems"),
     ("import midi", "file.browse", "page.files page.exchange"),

@@ -627,8 +627,6 @@ impl Studio {
                 s.autosave != 0,
             ),
             tool("Saving", "Snapshots", key("project.versions"), false),
-            self.folder_tool("Saving", "New files go to", None),
-            tool("Saving", "File names", self.names_told(), false),
             tool(
                 "Saving",
                 "Open last projects",
@@ -659,12 +657,6 @@ impl Studio {
                 "Library",
                 "Other folders",
                 arrange::count(s.browser.folders.len(), "folder"),
-                false,
-            ),
-            tool(
-                "Library",
-                "Remove folder",
-                Self::folder_text(s.browser.folders.last()),
                 false,
             ),
             tool(
@@ -709,6 +701,7 @@ impl Studio {
                 on(s.browser.keep),
                 s.browser.keep,
             ),
+            self.files_tool("Library", "New files"),
             tool("Audio", "Audio device", key("go.audio"), false),
             tool("Audio", "Monitors", "Open", false),
             tool("Playing", "Space", s.pause.name(), false),
@@ -824,8 +817,7 @@ impl Studio {
                 };
                 return Ok(());
             }
-            (_, "New files go to") => return self.folder_press(None, d),
-            (_, "File names") => return self.names_ask(),
+            (_, "New files") => return self.folder_press(None, d),
             (_, "Snapshots") => return self.show_list(lists::Scope::Versions),
             (_, "Open last projects") => return self.toggle_reopen(),
             (_, "Start page") => {

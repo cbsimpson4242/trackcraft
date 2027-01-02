@@ -237,12 +237,12 @@ title: Where new files go
 see: page.export, guide.export-files, page.exchange, page.bounce, page.settings
 Exports, stems, bounces, files for other programs and MIDI files are made in a folder that you choose. At first that is your own music folder, which the program asks the desktop for. If the desktop names none, they go to Music/TrackCraft in your home folder. Whoever had exports or bounces there before goes on with that place.
 ## Choose a folder
-“New files go to” on the [page.settings|settings page], or <file.folder>, is for all of them at once. Each sort can have a folder of its own as well, which it keeps until you choose another one:
+“New files” on the [page.settings|settings page], or <file.folder>, is for all of them at once. The control shows the folder and, behind it, the text that the names are made of. Each sort can have a folder of its own as well, which it keeps until you choose another one:
 - “Export folder” and “Stems folder” on the [page.export|Export page], or <file.folder-exports> and <file.folder-stems>. Stems with MIDI go with the stems, and the click track with the exports.
 - “Folder” on the [page.bounce|Bounce page], or <file.folder-bounces>, which is also for recordings of the master.
 - “Goes to” and “MIDI folder” on the [page.exchange|import and export page], or <file.folder-exchange> and <file.folder-midi>. Lists that are written as text go with the files for other programs.
 The choice that you made last counts: a folder for all takes the place of each of the others. A right click on a control goes back to the usual folder.
-The list begins in the folder that is used now. Enter opens a folder, “Go up” leaves it, and “Use this folder” takes the one that is shown. Typing searches the list, and “Type a path” takes a whole path. A folder in which nothing can be written is refused at once. One that is gone later, such as one on a disk that is not connected, is named when you export, and nothing is written anywhere else.
+The list begins in the folder that is used now. Enter opens a folder, “Go up” leaves it, and “Use this folder” takes the one that is shown. Typing searches the list, and “Type a path” takes a whole path. In the list for all files “File names” leads to the names. A folder in which nothing can be written is refused at once. One that is gone later, such as one on a disk that is not connected, is named when you export, and nothing is written anywhere else.
 ## Names
 [guide.export-files|“File names”] makes the names of all these files. Bounces and recordings without a text of yours are called after project and track, with a number.
 No file is written over by itself. Where a name is taken, the program asks:
@@ -295,7 +295,7 @@ see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help
 How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
 The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the display and the window. The high contrast theme has the clearest lines and text. “Motion” under Displays, set to Less, stops a view where your finger lets go of it, and turns the page with the playhead instead of moving along. Levels and the playhead go on moving, as they are what is shown.
 Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program] and the [page.display-system|display system].
-Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file. “Start page” says whether the program begins with [page.start|all your projects] or with a new one, and “Project folders” where they are looked for. “New files go to” is [guide.new-files|the folder for everything that is exported], and “File names” makes [guide.export-files|the names].
+Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file. “Start page” says whether the program begins with [page.start|all your projects] or with a new one, and “Project folders” where they are looked for. “New files” shows [guide.new-files|where everything goes that is exported], and the text for [guide.export-files|the names].
 When the system asks the program to end, as it does when you log out, unsaved work is kept first, also with autosave off, and offered at the next start.
 ! go.settings view.theme
 

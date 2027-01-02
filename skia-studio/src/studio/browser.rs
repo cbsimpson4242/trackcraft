@@ -529,6 +529,14 @@ impl Studio {
                 let now = path(self.library_folder());
                 self.enter(Ask::LibraryFolder, "Folder for your presets", now, there);
             }
+            "Other folders" if d < 0 => {
+                let last = set.folders.last().context("No folder was added")?;
+                self.prefer(|s| {
+                    s.browser.folders.pop();
+                });
+                self.browser_moved();
+                self.status = format!("{} is no part of the browser now", lib::stem(last));
+            }
             "Other folders" => {
                 ensure!(
                     set.folders.len() < MAX_FOLDERS,
@@ -540,14 +548,6 @@ impl Studio {
                     String::new(),
                     note,
                 );
-            }
-            "Remove folder" => {
-                let last = set.folders.last().context("No folder was added")?;
-                self.prefer(|s| {
-                    s.browser.folders.pop();
-                });
-                self.browser_moved();
-                self.status = format!("{} is no part of the browser now", lib::stem(last));
             }
             "Creator" => {
                 let note = "It is written into presets that you save. Nothing leaves it out";

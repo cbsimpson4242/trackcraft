@@ -503,7 +503,7 @@ fn carrying(a: &mut Studio) -> Result<()> {
 /// Every sort of file goes to a folder with a long path.
 fn far(a: &mut Studio, open: fn(&mut Studio) -> Result<()>) -> Result<()> {
     let path = "/path/to/a disk with a long name/Recordings of the last summer/Mixes/Second try";
-    let all = serde_json::json!({ "all": path, "own": { "songs": path, "stems": path, "midi": path } });
+    let all = serde_json::json!({ "all": path });
     a.shelf.settings.targets = serde_json::from_value(all)?;
     open(a)
 }

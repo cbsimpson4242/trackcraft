@@ -395,7 +395,8 @@ fn fit(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
     }
     trim(label, max, |s| d.measure(s, size))
 }
-fn is_path(text: &str) -> bool {
+/// A whole folder, and no picture of a slash before a word.
+pub fn is_path(text: &str) -> bool {
     text.starts_with("~/") || text.starts_with('/') && text[1..].contains('/')
 }
 /// The ends of a path say the most, so a long one loses its middle.
@@ -2242,7 +2243,7 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
             return (columns.iter().map(across).collect::<Vec<f32>>(), 10.);
         }
         // No room for equal ones: each is as wide as what it says.
-        let need = |t: &Tool| d.measure(&t.label, 11.) + d.measure(&t.value, 11.) + 48.;
+        let need = |t: &Tool| d.measure(&t.label, 11.) + worth(d, t, 11.) + 48.;
         let most = |c: &Vec<Vec<(usize, &Tool)>>| {
             let all = c.iter().flatten().map(|(_, t)| need(t));
             all.fold(SLIM, f32::max).ceil() * parts(c) as f32
@@ -2265,7 +2266,7 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
         columns.iter().zip(widths).all(|(c, cw)| {
             let inner = (cw - 8.) / parts(c) as f32 - 31.;
             c.iter().flatten().all(|(_, t)| {
-                let (a, b) = (d.measure(&t.label, TINY), d.measure(&t.value, TINY));
+                let (a, b) = (d.measure(&t.label, TINY), worth(d, t, TINY));
                 if two { a.max(b) <= inner } else { a + b + 8. <= inner }
             })
         })
@@ -2306,6 +2307,12 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
         }
         x += cw + gap;
     }
+}
+/// The room that the value of a control asks for. A path can lose its middle, so
+/// a long one takes none away from others.
+fn worth(d: &Draw<'_>, t: &Tool, size: f32) -> f32 {
+    let all = d.measure(&t.value, size);
+    if is_path(&t.value) { all.min(60.) } else { all }
 }
 /// Divide `room` among columns that need so much. What is left goes to all of
 /// them, and what is missing comes from the widest.

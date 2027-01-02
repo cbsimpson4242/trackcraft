@@ -211,6 +211,12 @@ const ASKED: &[Line] = &[
         "project.recent go.start go.session",
         "page.files page.project page.start",
     ),
+    (
+        "where export, where exports, export folder, folder export, output folder, folder for, change folder, where stems, where bounces",
+        "file.folder file.folder-exports",
+        "guide.new-files page.export",
+    ),
+    ("name file, name export, file name, file names, naming", "file.export-names", "guide.export-files guide.new-files"),
     ("save, save song, keep", "file.save file.save-as project.collect", "page.files page.project"),
     ("start over, new song, blank, begin again, empty project, new project", "file.new project.templates", "page.files guide.first-song page.templates"),
     ("other program, another program, move program", "file.exchange file.export-dawproject", "page.exchange page.files"),

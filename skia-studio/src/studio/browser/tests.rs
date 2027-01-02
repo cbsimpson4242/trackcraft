@@ -789,9 +789,9 @@ fn folders_and_the_creator_are_chosen_in_the_settings() -> Result<()> {
         (&Some(own), "Somebody")
     );
     assert_eq!(set.folders, std::slice::from_ref(&more));
-    ask(&mut a, "Remove folder", None)?;
+    a.library_wish("Other folders", -1)?;
     assert!(a.prefs.set.browser.folders.is_empty() && more.is_dir());
-    ask(&mut a, "Remove folder", None).unwrap_err();
+    a.library_wish("Other folders", -1).unwrap_err();
     // Backwards is the usual folder again.
     a.library_wish("Library folder", -1)?;
     assert_eq!(a.library_folder(), Some(library(dir.path())));

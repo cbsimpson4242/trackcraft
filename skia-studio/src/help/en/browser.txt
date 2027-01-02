@@ -101,7 +101,7 @@ With one of your collections marked in its column, <browse.describe> gives it an
 title: Library settings
 see: page.settings, page.browser, page.previews, guide.presets
 The part of the settings page that is about the browser: where your presets are kept, which other folders it looks through, and how results are heard.
-“Library folder” is the place for presets that you save. Copy this folder to take them to another computer. A right click on it goes back to the usual place. “Other folders” adds a folder with samples or presets; its files are read where they are and never changed or moved. “Remove folder” takes away the one that was added last.
+“Library folder” is the place for presets that you save. Copy this folder to take them to another computer. A right click on it goes back to the usual place. “Other folders” adds a folder with samples or presets; its files are read where they are and never changed or moved. A right click on it takes the one that was added last off the list.
 “Creator” is written into every preset that you save, so leave it empty if you do not want to be named.
 Presets in the numbered slots of earlier versions are taken into the library once, at the first start. The old files stay where they are.
 

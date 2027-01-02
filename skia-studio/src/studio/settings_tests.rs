@@ -55,8 +55,8 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             // These ask for text or need some first. See the browser's tests.
             "Project folders",
             "Library folder",
+            "New files",
             "Other folders",
-            "Remove folder",
             "Creator",
             "Sync",
             "Touch, pen",
@@ -198,7 +198,11 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         let seen = audit::end();
         for t in &a.panel.tools {
             for text in [t.label.as_str(), t.value.as_str()] {
-                let there = text.is_empty() || seen.iter().any(|s| s.0 == text);
+                // A path may lose its middle, and says both ends then.
+                let cut = |s: &str| s.contains('…') && text.ends_with(s.rsplit('…').next().unwrap());
+                let path = crate::workspace::is_path(text);
+                let same = |s: &str| s == text || path && cut(s);
+                let there = text.is_empty() || seen.iter().any(|s| same(&s.0));
                 assert!(there, "\"{text}\" is cut at {size:?}");
             }
         }

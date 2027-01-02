@@ -921,7 +921,11 @@ impl Studio {
             Role::Button if t.value.contains(char::is_alphanumeric) => {
                 // "+ / Detail" is a picture and a word.
                 let value = t.value.trim_start_matches(|c: char| "+−/ ".contains(c));
-                c.name = format!("{}: {}", t.label, say::value(value));
+                let value = match crate::workspace::is_path(&t.value) {
+                    true => t.value.clone(),
+                    false => say::value(value),
+                };
+                c.name = format!("{}: {value}", t.label);
             }
             Role::Button => {}
             _ => c.value = say::value(&t.value),
