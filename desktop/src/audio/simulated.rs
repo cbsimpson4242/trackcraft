@@ -86,6 +86,10 @@ impl Mouth {
         let total = self.0.stats.frames.load(Relaxed);
         self.0.stats.pulse.set(total, at);
     }
+    /// The card was silent for so many frames and is back.
+    pub fn miss(&mut self, frames: usize) {
+        self.0.miss(frames);
+    }
 }
 impl Output {
     fn speaker(&self) -> &Speaker {
@@ -110,9 +114,6 @@ impl Output {
     /// What the device tells about its delay, in its own frames.
     pub fn delay(&self, late: u32) {
         self.speaker().stats.late.store(late, Relaxed);
-    }
-    pub(super) fn of(speaker: Speaker) -> Self {
-        Self(Way::Plain(Box::new(speaker)))
     }
     /// Wait for so many frames.
     pub fn waits(&self, frames: usize) {

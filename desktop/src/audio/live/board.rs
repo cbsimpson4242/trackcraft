@@ -6,7 +6,7 @@
 //! what it listens to, and remembers who got a key, so that it comes up for
 //! the same tracks, whatever has been chosen by then. From here a key goes
 //! straight to the callback of the device (see `front`).
-use super::front::Keys;
+use super::{front::Keys, inputs::Order};
 use crate::session::{
     control::Input,
     key::{Key, Pull},
@@ -41,6 +41,14 @@ impl Line {
     }
     pub(in crate::audio) fn set(&self, keys: Keys) {
         *self.get() = Some(keys);
+    }
+    /// The same end of the same way.
+    pub(in crate::audio) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+    /// Something about inputs. False if nothing is played live there.
+    pub(in crate::audio) fn listen(&self, order: Order) -> bool {
+        self.get().as_mut().is_some_and(|k| k.inputs.push(order).is_ok())
     }
     /// A note or a movement for a track by its number in the project, at the
     /// moment at which it came. False if nothing is played live there.
