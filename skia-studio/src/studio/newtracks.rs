@@ -123,7 +123,7 @@ impl Studio {
         ensure!(!self.capturing(), "Stop recording first");
         let names = Kind::ALL.map(|k| k.name().to_string()).to_vec();
         let items = vec![
-            Item::pick("Kind", names, 0, ""),
+            Item::pick("Kind", names, 0, "What it plays, records or holds"),
             Item::switch("Plain", false, "Leave out your default for this kind"),
         ];
         self.dialog(Dialog::new(Purpose::NewTrack, "New track", items, "Add"));

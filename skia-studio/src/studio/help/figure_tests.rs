@@ -308,6 +308,8 @@ fn counted() -> Vec<Counted> {
             vec![Bpm::MIN.f64() as usize, Bpm::MAX.f64() as usize],
         ),
         ("page.sampler", "three values of its own, “Value 1” to “Value 3”", vec![3, 1, 3]),
+        ("guide.pictures", "its three values", vec![3]),
+        ("guide.pictures", "“Value 1” to “Value 3”", vec![1, 3]),
         ("page.pads", "banks of sixteen", vec![16]),
         ("panel.curves", "at its 32 places", vec![point]),
         ("panel.wavetable", "its first 128 harmonics", vec![wavetable::sheet::BARS]),

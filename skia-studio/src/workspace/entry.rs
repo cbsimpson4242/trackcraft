@@ -76,6 +76,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         while d.measure(&shown, 13.) > fw - 22. && !shown.is_empty() {
             shown.remove(0);
         }
+        crate::paint::words::short(&e.text, &shown);
         let tw = d.measure(&shown, 13.);
         if e.fresh && !shown.is_empty() {
             // Suggested text is marked, as typing replaces it.

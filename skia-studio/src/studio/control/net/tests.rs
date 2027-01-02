@@ -1314,3 +1314,17 @@ fn pages_steps_and_clips_are_reached_from_the_network() -> Result<()> {
 mod editor_tests;
 #[path = "gear_tests.rs"]
 mod gear;
+
+/// What goes by the focus of a page is for whoever sees it: the canvas of a
+/// patch and the knobs in the list of devices.
+#[test]
+fn walks_along_pictures_stay_out_of_reach_of_the_network() {
+    let all = &commands::registry().list;
+    for (start, least) in [("patch.follow-cable", 1), ("tree.knob-", 6)] {
+        let own: Vec<_> = all.iter().filter(|c| c.id.starts_with(start)).collect();
+        assert!(own.len() >= least, "{start}");
+        for c in own {
+            assert!(!allowed(&c.id), "{}", c.id);
+        }
+    }
+}
