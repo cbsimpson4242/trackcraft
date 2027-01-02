@@ -5,9 +5,10 @@
 //! recordings and the meters, so nothing of it is ever part of the mix.
 use super::{
     bay::{self, Bay, Crane},
-    rig::Holes,
+    rig::{Holes, Shape},
     *,
 };
+use std::cell::{Cell, RefCell};
 
 /// Frames between the start of a playback and the first note for hardware.
 const NOTICE: u64 = 4096;
@@ -44,9 +45,52 @@ pub(in crate::audio) struct Desk {
     ports: Vec<Jack>,
     /// Nobody takes strands apart, so everything is heard in one.
     fold: bool,
-    crane: Option<Crane>,
-    bay: Option<Arc<Bay>>,
+    gear: Option<Gear>,
+    /// The hardware of the whole mix or of the rest, and that of the live part.
+    bays: RefCell<[Option<Arc<Bay>>; 2]>,
+    /// The same until the graphs have it.
+    cranes: [Option<Crane>; 2],
     holes: Vec<Holes>,
+    /// The mix is made in two parts.
+    parted: Cell<bool>,
+    /// The song stands still, and the rest of it is not mixed.
+    stands: bool,
+}
+/// How hardware is reached from a playback.
+#[derive(Clone)]
+struct Gear {
+    rig: Rig,
+    /// Of the device.
+    rate: u32,
+    /// Frames of the mix that the device asks for at a time.
+    block: usize,
+    print: Option<Arc<bay::Print>>,
+    /// Where the callback says which frame of the device the live part is at.
+    clock: Arc<Stats>,
+}
+impl Gear {
+    fn plan(&self) -> bay::Plan<'_> {
+        bay::Plan {
+            rig: &self.rig,
+            rate: self.rate,
+            print: self.print.as_deref(),
+        }
+    }
+    /// Connect what the live part has, as far as it was not there before.
+    fn near(&self, s: &Session, old: Option<&Arc<Bay>>) -> Result<Option<(Arc<Bay>, Crane)>> {
+        if !wired(s) {
+            return Ok(None);
+        }
+        let bay = Bay::after(s, old, Some(bay::near(self.block)));
+        // It counts the frames of the device itself and needs no word of gaps.
+        let (crane, _) = bay::join(&bay, &self.plan(), &self.clock, true)?;
+        Ok(Some((bay, crane)))
+    }
+}
+/// The hardware of other graphs for a song that goes on.
+pub(in crate::audio) struct Wires {
+    bays: [Option<Arc<Bay>>; 2],
+    pub cranes: [Option<Crane>; 2],
 }
 impl Desk {
     /// For a device with nothing but one stereo output.
@@ -57,40 +101,60 @@ impl Desk {
             stats: Default::default(),
             ports: ports(s),
             fold: true,
-            crane: None,
-            bay: None,
+            gear: None,
+            bays: Default::default(),
+            cranes: [None, None],
             holes: vec![],
+            parted: Cell::new(false),
+            stands: false,
         }
     }
     /// The same for another playback that goes on in the same queue, if it can.
-    pub fn twin(&self, s: &Session) -> Option<Self> {
-        (!self.bound() && self.fits(s)).then(|| Self {
+    /// What is played live keeps its hardware if it sounds `on`.
+    pub fn twin(&self, s: &Session, on: bool) -> Option<Self> {
+        self.carries(s).then(|| Self {
             rate: s.chosen,
             feeds: self.feeds.clone(),
             stats: Default::default(),
             ports: self.ports.clone(),
             fold: self.fold,
-            crane: None,
-            bay: None,
+            gear: self.gear.clone().map(|g| match on {
+                true => g,
+                false => Gear {
+                    clock: Default::default(),
+                    ..g
+                },
+            }),
+            bays: RefCell::new([None, self.near().filter(|_| on)]),
+            cranes: [None, None],
             holes: vec![],
+            parted: Cell::new(false),
+            stands: false,
         })
+    }
+    fn near(&self) -> Option<Arc<Bay>> {
+        self.bays.borrow()[1].clone()
     }
     /// Hand the cue on beside the mix.
     pub fn part_cue(&mut self) {
         self.feeds.extend([Feed::Cue, Feed::Blend]);
     }
     /// For a shared device, with the hardware that hangs on it.
-    fn shared(s: &Session, rig: &Rig, rate: u32, roll: &takes::Roll) -> Result<Self> {
-        let print = roll.print.as_deref();
+    fn shared(s: &Session, rig: &Rig, shape: Shape, roll: &takes::Roll) -> Result<Self> {
         let mut desk = Self::plain(s);
         desk.fold = false;
         desk.part_cue();
         desk.feeds.extend(desk.ports.iter().map(|j| Feed::Port(*j)));
         if wired(s) {
-            let (crane, holes) = bay::connect(&s.at_own(), rig, rate, &desk.stats, print)?;
-            desk.feeds.extend(crane.bay.feeds());
-            desk.bay = Some(crane.bay.clone());
-            (desk.crane, desk.holes) = (Some(crane), holes);
+            desk.feeds.extend(bay::feeds(s));
+            let block = shape.block as u64 * s.chosen.u64();
+            desk.gear = Some(Gear {
+                rig: rig.clone(),
+                rate: shape.rate,
+                block: block.div_ceil(u64::from(shape.rate)) as usize,
+                print: roll.print.clone(),
+                clock: Default::default(),
+            });
         }
         ensure!(
             desk.feeds.len() < wiring::STRANDS,
@@ -100,40 +164,138 @@ impl Desk {
     }
     /// Mixes that this thread makes now get the hardware.
     pub fn enter(&self) -> bay::Stage {
-        bay::Stage::enter(self.bay.clone())
+        bay::Stage::both(self.bays.borrow().clone())
+    }
+    /// Connect the hardware of a project that is played in these parts, or as a
+    /// whole. `stands` if the song does.
+    pub fn wire(&mut self, s: &Session, parts: Option<&[Session; 2]>, stands: bool) -> Result<()> {
+        (self.stands, self.parted) = (stands, Cell::new(parts.is_some()));
+        let Some(gear) = &self.gear else {
+            return Ok(());
+        };
+        let rest = parts.map_or(s, |p| &p[0]);
+        let far = match wired(rest) && !stands {
+            true => Some(bay::connect(rest, &gear.plan(), &self.stats)?),
+            false => None,
+        };
+        let old = self.near();
+        let near = parts.map(|p| gear.near(&p[1], old.as_ref())).transpose()?.flatten();
+        let (far, holes) = far.unzip();
+        self.holes = holes.unwrap_or_default();
+        let (near, crane) = near.unzip();
+        *self.bays.get_mut() = [far.as_ref().map(|c| c.bay.clone()), near];
+        self.cranes = [far, crane];
+        Ok(())
+    }
+    /// The same for a song that goes on, which cannot get any more hardware but
+    /// for what is played live. None if it would have to.
+    pub fn rewire(&self, parts: &[Session; 2]) -> Result<Option<Wires>> {
+        let Some(gear) = &self.gear else {
+            return Ok(Some(Wires {
+                bays: [None, None],
+                cranes: [None, None],
+            }));
+        };
+        let [old, near] = self.bays.borrow().clone();
+        let rest = match &old {
+            Some(old) => {
+                let bay = Bay::after(&parts[0], Some(old), None);
+                if !bay.among(old) {
+                    return Ok(None);
+                }
+                let (crane, _) = bay::join(&bay, &gear.plan(), &self.stats, false)?;
+                Some((bay, crane))
+            }
+            None if self.stands || !wired(&parts[0]) => None,
+            None => return Ok(None),
+        };
+        let live = gear.near(&parts[1], near.as_ref())?;
+        let ((a, x), (b, y)) = (rest.unzip(), live.unzip());
+        Ok(Some(Wires {
+            bays: [a, b],
+            cranes: [x, y],
+        }))
+    }
+    /// Mixes that this thread makes now get that hardware.
+    pub fn stage(&self, wires: &Wires) -> bay::Stage {
+        bay::Stage::both(wires.bays.clone())
+    }
+    /// The song goes on with it.
+    pub fn take(&self, wires: Wires) {
+        *self.bays.borrow_mut() = wires.bays;
+        self.parted.set(true);
     }
     /// Hardware takes part, in step with the queue.
     pub fn bound(&self) -> bool {
-        self.bay.is_some()
+        self.gear.is_some()
+    }
+    /// It is in step with what the thread of the mix makes.
+    pub fn ahead(&self) -> bool {
+        self.bays.borrow()[0].is_some()
     }
     /// Something has to come back in time.
     fn returns(&self) -> bool {
-        self.bay.as_ref().is_some_and(|b| b.sounds())
+        self.bays.borrow().iter().flatten().any(|b| b.sounds())
     }
     /// Whether another version of the project can go on with the same strands.
     pub fn fits(&self, s: &Session) -> bool {
-        let hardware = match &self.bay {
-            Some(bay) => bay.fits(&s.at_own()),
+        match &self.bays.borrow()[0] {
+            Some(bay) if !self.parted.get() => self.ports == ports(s) && bay.fits(&s.at_own()),
+            _ => self.carries(s),
+        }
+    }
+    /// Whether everything that leaves a project has a strand here.
+    pub fn carries(&self, s: &Session) -> bool {
+        let here = |f: &Feed| self.feeds.contains(f);
+        let hardware = match self.gear {
+            Some(_) => bay::feeds(s).iter().all(here),
             None => self.fold || !wired(s),
         };
         self.ports == ports(s) && hardware
     }
     /// Give the hardware to a mix. Returns the frames at the end of the count-in
     /// that it takes to fill the ways out and back, and the whole count-in.
-    pub fn begin(&mut self, graph: &mut Graph, intro: u64) -> (u64, u64) {
-        let Some(crane) = self.crane.take() else {
-            return (0, intro);
+    pub fn begin(
+        &mut self,
+        graph: &mut Graph,
+        live: Option<&mut Graph>,
+        intro: u64,
+    ) -> (u64, u64) {
+        let (mut lead, mut early, mut ahead) = (0, 0, 0);
+        let [far, near] = std::mem::take(&mut self.cranes);
+        for (g, crane) in [(Some(&mut *graph), &far), (live, &near)] {
+            let Some((g, crane)) = g.zip(crane.as_ref()) else {
+                continue;
+            };
+            lead = lead.max(g.lead() as u64);
+            // A note at the very start has to get to its port before it is due.
+            if crane.bay.plays() {
+                early = self.rate.long(NOTICE);
+            }
+            // Nor is a voltage lost that a late plug-in has made ahead of it.
+            let wired = g.sources.iter().filter(|s| !s.hubs.is_empty());
+            ahead = wired.map(|s| s.ahead()).fold(ahead, u64::max);
+        }
+        let whole = match self.stands {
+            true => intro,
+            false => intro.max(lead + early.max(ahead)),
         };
-        let lead = graph.lead() as u64;
-        // A note at the very start has to get to its port before it is due.
-        let early = if crane.bay.plays() { self.rate.long(NOTICE) } else { 0 };
-        // Nor is a voltage lost that a late plug-in has made ahead of it.
-        let wired = graph.sources.iter().filter(|s| !s.hubs.is_empty());
-        let ahead = wired.map(|s| s.ahead()).max().unwrap_or(0);
-        let whole = intro.max(lead + early.max(ahead));
-        crane.bay.begin(whole - lead);
+        let own = graph.lead() as u64;
+        self.cranes[1] = near;
+        let Some(crane) = far else {
+            return (0, whole);
+        };
+        crane.bay.begin(whole - own);
         graph.crane = Some(crane);
-        (lead, whole)
+        (own, whole)
+    }
+    /// The hardware for the live part.
+    pub fn crane(&mut self) -> Option<Crane> {
+        self.cranes[1].take()
+    }
+    /// Where the device tells about gaps.
+    pub fn holes(&mut self) -> Vec<Holes> {
+        std::mem::take(&mut self.holes)
     }
     /// Frames of the device that the queue holds.
     pub fn room(&self, rate: u32, buffer: usize) -> usize {
@@ -191,24 +353,28 @@ impl Strands {
         heard: &phones::Phones,
         frames: usize,
     ) {
-        let stepped = std::mem::take(&mut graph.stepped);
         for (feed, buf) in self.feeds.iter().zip(&mut self.bufs) {
             buf.fill([0.; 2]);
             match *feed {
                 Feed::Cue => buf[..frames].copy_from_slice(&heard.cue[..frames]),
                 Feed::Blend => buf[..frames].copy_from_slice(&heard.blend[..frames]),
-                Feed::Port(jack) if !count => graph.port(jack, &mut buf[..frames]),
-                Feed::Send(jack) => {
-                    if let Some(crane) = graph.crane.as_ref().filter(|_| stepped > 0) {
-                        crane.sent(jack, stepped, buf);
-                    }
-                }
-                Feed::Volts(jack) => {
-                    if let Some(crane) = graph.crane.as_ref().filter(|_| stepped > 0) {
-                        crane.volts(jack, stepped, buf);
-                    }
-                }
                 _ => {}
+            }
+        }
+        self.gather_more(graph, count, frames);
+    }
+    /// Add what leaves from a graph with these frames by ways of its own.
+    pub fn gather_more(&mut self, graph: &mut Graph, count: bool, frames: usize) {
+        let stepped = std::mem::take(&mut graph.unsent).min(BLOCK);
+        for (feed, buf) in self.feeds.iter().zip(&mut self.bufs) {
+            if let (Feed::Port(jack), false) = (*feed, count) {
+                graph.port(jack, &mut buf[..frames]);
+            }
+            if let Some(crane) = graph.crane.as_ref().filter(|_| stepped > 0) {
+                crane.feed(*feed, stepped, buf);
+            }
+            if let (Feed::Send(_) | Feed::Volts(_), Some(joint)) = (*feed, &graph.joint) {
+                joint.send(*feed, &mut buf[..frames]);
             }
         }
     }
@@ -304,9 +470,9 @@ impl Playback {
         roll: takes::Roll,
     ) -> Result<Self> {
         let shape = rig.output()?;
-        let desk = Desk::shared(s, rig, shape.rate, &roll)?;
+        let desk = Desk::shared(s, rig, shape, &roll)?;
         ensure!(
-            !desk.returns() || shape.block as usize <= bay::BLOCKS * speed(shape.rate),
+            bay::spots(s).is_empty() || shape.block as usize <= bay::BLOCKS * speed(shape.rate),
             "Hardware devices need a smaller buffer: {} samples at most",
             bay::BLOCKS * speed(shape.rate)
         );
@@ -316,7 +482,7 @@ impl Playback {
         let feeds = p.desk.feeds.clone();
         speaker.cue = rig::Player::joins(&feeds);
         p.hand = Some(speaker.relayed(shape.rate, buffer));
-        let holes = std::mem::take(&mut p.desk.holes);
+        let holes = p.desk.holes();
         p.plug = Some(rig.play(speaker, feeds, true, holes)?);
         Ok(p)
     }

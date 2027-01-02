@@ -253,9 +253,10 @@ impl Veil {
         self.stand((0., 1.));
         self.fresh.store(true, SeqCst);
     }
-    /// Waits for the fade while blocks come.
+    /// Waits for the fade while blocks come. A device that asks for many frames
+    /// at once does so only every tenth of a second.
     fn close(&self) {
-        let coming = || now().saturating_sub(self.last.load(SeqCst)) < 60;
+        let coming = || now().saturating_sub(self.last.load(SeqCst)) < PAUSE;
         if self.last.load(SeqCst) == 0 || !coming() {
             return;
         }
@@ -411,6 +412,22 @@ mod veil_tests {
     fn corner(x: &[f32]) -> f32 {
         let all = x.windows(3).map(|w| (w[2] - 2. * w[1] + w[0]).abs());
         all.fold(0., f32::max)
+    }
+    /// The blocks of a device may be far apart, and a break waits for the next.
+    #[test]
+    fn a_break_waits_for_a_block_of_a_slow_device() {
+        let v = Veil::default();
+        drawn(&v, 1, |_, _| {});
+        thread::scope(|all| {
+            let closing = all.spawn(|| {
+                v.last.store(now().saturating_sub(100).max(1), SeqCst);
+                v.close();
+            });
+            while v.state.load(SeqCst) == OPEN && !closing.is_finished() {
+                thread::sleep(Duration::from_micros(50));
+            }
+            assert_eq!(drawn(&v, 1, |_, _| {})[255], 0.);
+        });
     }
     /// One break behind the other, at any distance, is no louder in between than
     /// it can be without a leap.
