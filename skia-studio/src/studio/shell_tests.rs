@@ -57,6 +57,9 @@ pub fn names(a: &Studio) -> BTreeSet<String> {
     // and what the machine calls its parts.
     let made = ["Harbour", "Quartet", "Synth", "Scene 1", "Main speakers", "1 DP-1", "2 eDP-1", "This is made up", "Wayland", "tsc",
         "Demo", "Untitled", "Mix.wav", "drums", "Music", "Song", "Filter", "MP3 320 kbps 48 kHz", "Ogg Vorbis q6 48 kHz", "Opus 160 kbps 48 kHz",
+        "Strings", "Open it slowly", "in the second half",
+        // The first line of a wavetable's name, which has two.
+        "Triangle starts",
         // The language is called so in every language.
         "English"];
     // How a clip is stretched, in two letters.
@@ -72,6 +75,9 @@ pub fn names(a: &Studio) -> BTreeSet<String> {
     // Sounds that come with the program have names of their own.
     let sounds = crate::session::library::factory::all();
     all.extend(sounds.iter().filter(|i| i.what != crate::session::library::What::Device).map(|i| i.about.name.clone()));
+    all.extend(audio::wavetable::supply::ALL.iter().map(|t| t.name.to_string()));
+    // An expression for one is typed as it is in every language.
+    all.extend(["sin(tau * x + 3 * y * sin(2 * tau * x))".to_string()]);
     all
 }
 pub fn fonts() -> paint::Fonts {

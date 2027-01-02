@@ -3515,7 +3515,7 @@ impl Studio {
                 rows.push(row(name, say("Cut from audio").into(), Pick::Clip(track, clip)));
             }
             for (i, t) in supply::ALL.iter().enumerate() {
-                rows.push(row(t.name.into(), t.family().into(), Pick::Supply(i)));
+                rows.push(row(t.name.into(), say(t.family()).into(), Pick::Supply(i)));
             }
             rows
         } else if let Ask::Connect(id) = ask {

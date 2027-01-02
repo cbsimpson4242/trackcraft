@@ -127,7 +127,7 @@ fn stepper(
     (less, more): (Do, Do),
     (x, y): (f32, f32),
     w: f32,
-    text: &str,
+    text: impl Show,
 ) {
     for (k, at, label) in [(less, x, "-"), (more, x + w - 22., "+")] {
         let a = Action::Tables(Part::Do(k));
@@ -135,7 +135,7 @@ fn stepper(
         d.center(at + 11., y + 11., 12., label, TEXT);
         d.hit(a, at, y, 22., 23.);
     }
-    let text = fit(d, own(text), 11., w - 52.);
+    let text = fit(d, text, 11., w - 52.);
     d.center(x + w / 2., y + 11., 11., &text, MID);
 }
 /// The button on a page with something that reads a table, which ends at

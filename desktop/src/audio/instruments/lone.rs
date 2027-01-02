@@ -20,7 +20,8 @@ impl Patch {
         if self.kind != Kind::Drums {
             return None;
         }
-        let name = self.pad_name(pad)?;
+        // It goes into the project.
+        let name = crate::lang::plainly(|| self.pad_name(pad))?;
         let mut out = Self::new(Kind::Drums);
         out.set("kit.base", KEY);
         let left = [GAIN, PAN, CHOKING, MUTE, SOLO];

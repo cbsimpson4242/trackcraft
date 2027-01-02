@@ -235,7 +235,10 @@ fn the_choices_turn_both_ways_and_are_kept() -> Result<()> {
         a.adjust(k, -1)?;
         assert_eq!(value(&a, group, label), was, "{label}");
     }
-    assert_eq!(a.prefs.set, Settings::default());
+    // A first start takes the language of the system.
+    let mut first = Settings::default();
+    first.language = a.prefs.set.language.clone();
+    assert_eq!(a.prefs.set, first);
     a.adjust(row(&a, CHOICE, "Use"), 1)?;
     assert!(a.status.contains("next start"), "{}", a.status);
     // What is in use now does not change with it.

@@ -1534,7 +1534,12 @@ fn another_language_is_read_from_a_folder_and_english_fills_the_gaps() -> Result
     see(&mut a);
     assert!(a.desk.help.texts.own.is_none() && a.language_name() == "English");
     let k = a.show_control(Sheet::Settings, "Help", "Language")?;
-    a.adjust(k, 1)?;
+    // Those that come with the program stand before it.
+    for _ in 0..10 {
+        if a.language_name() != "Zorbic" {
+            a.adjust(k, 1)?;
+        }
+    }
     assert_eq!(a.language_name(), "Zorbic");
     a.help_open(Place::topic("device.Gain"));
     let article = |a: &Studio| {

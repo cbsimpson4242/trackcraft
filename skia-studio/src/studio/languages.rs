@@ -9,13 +9,13 @@
 //! the words of the interface and the files that end in `.txt` those of the
 //! help. A folder that is named like a language of the program goes before it.
 use super::{
-    commands::{Context, Rows, Run},
+    commands::{Rows, Run},
     help::{export, text::Book},
     lists::Scope,
     palette::{Entry, Pick},
     *,
 };
-use crate::lang::{file, Context as _, Tongue};
+use crate::lang::{file, Tongue};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -126,10 +126,10 @@ fn desktop() -> Vec<String> {
     }
 }
 
+/// Among the commands of the help.
 #[rustfmt::skip]
 pub(super) fn register(r: &mut Rows) {
     use Run::Call;
-    r.section("Help", Context::Global, 0);
     r.add("help.languages", &[], "Languages", "Choose the language of the program from a list that tells how complete each one is", Call(Studio::languages_show));
     r.add("help.language-gaps", &[], "Gaps of the language", "List what is missing or wrong in the file of the language in use", Call(Studio::language_gaps_show)).when(|a| a.language_gaps_refusal());
 }

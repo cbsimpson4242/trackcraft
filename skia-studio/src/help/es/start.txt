@@ -123,7 +123,7 @@ Una nota breve aparece cuando el puntero descansa sobre un control o el foco se 
 ## Otros idiomas
 «Idioma» en la [page.settings|página de ajustes] elige el idioma del programa y de su ayuda: el del sistema, inglés u otro. Todo cambia al momento, y en un proyecto no cambia nada. El número tras su nombre dice cuántas palabras de la interfaz tiene un idioma, y <help.languages> los lista todos, también con su parte de la ayuda. Los temas que faltan aparecen en inglés.
 La paleta de comandos, el navegador y la ayuda lo encuentran todo por su nombre en ese idioma y por el inglés.
-Otros idiomas son carpetas de archivos de texto dentro de la carpeta «languages», que está junto al archivo de ajustes del programa. En una de ellas, «interface.lang» tiene las palabras de la interfaz, y los archivos que acaban en «.txt» tienen la ayuda. <help.language-gaps> muestra qué falta en un archivo o no se puede leer.
+Otros idiomas son carpetas de archivos de texto dentro de la carpeta «languages», que está junto al archivo de ajustes del programa. En una de ellas, el archivo interface.lang tiene las palabras de la interfaz, y los archivos de texto tienen la ayuda. <help.language-gaps> muestra qué falta en un archivo o no se puede leer.
 ! help.language help.languages help.language-gaps
 ## Abrir la ayuda
 ! help.focus help.manual help.keys help.explain help.hints

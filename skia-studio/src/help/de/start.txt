@@ -123,7 +123,7 @@ Ein kurzer Hinweis erscheint, wenn der Zeiger auf einem Regler ruht oder der Fok
 ## Andere Sprachen
 „Sprache“ auf der [page.settings|Seite Einstellungen] wählt die Sprache des Programms und seiner Hilfe: die des Systems, Englisch oder eine andere. Alles ändert sich sofort, und in einem Projekt ändert sich nichts. Die Zahl hinter ihrem Namen sagt, wie viele Wörter der Oberfläche eine Sprache hat, und <help.languages> listet alle Sprachen auf, auch mit ihrem Anteil an der Hilfe. Themen, die fehlen, erscheinen auf Englisch.
 Die Befehlspalette, der Browser und die Hilfe finden alles unter seinem Namen in dieser Sprache und unter dem englischen.
-Weitere Sprachen sind Ordner mit Textdateien im Ordner „languages“, der neben der Datei mit den Einstellungen des Programms liegt. Darin hat „interface.lang“ die Wörter der Oberfläche, und Dateien mit der Endung „.txt“ haben die Hilfe. <help.language-gaps> zeigt, was in einer Datei fehlt oder nicht gelesen werden kann.
+Weitere Sprachen sind Ordner mit Textdateien im Ordner „languages“, der neben der Datei mit den Einstellungen des Programms liegt. Darin hat die Datei interface.lang die Wörter der Oberfläche, und die Textdateien haben die Hilfe. <help.language-gaps> zeigt, was in einer Datei fehlt oder nicht gelesen werden kann.
 ! help.language help.languages help.language-gaps
 ## Hilfe öffnen
 ! help.focus help.manual help.keys help.explain help.hints

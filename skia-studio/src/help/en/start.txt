@@ -321,7 +321,7 @@ A short note appears when the pointer rests on a control, or the focus stays the
 ## Other languages
 “Language” on the [page.settings|settings page] chooses the language of the program and its help: that of the system, English or another one. Everything changes at once, and nothing in a project does. The number behind its name says how many of the words of the interface a language has, and <help.languages> lists all languages with how much of the help each one has, too. Topics that a language lacks appear in English.
 The command palette, the browser and the help find everything by its name in that language and by the English one.
-More languages are folders of text files inside the folder “languages”, which lies beside the settings file of the program. In such a folder “interface.lang” has the words of the interface, and files that end in “.txt” have the help. <help.language-gaps> shows what is missing in a file or cannot be read.
+More languages are folders of text files inside the folder “languages”, which lies beside the settings file of the program. In such a folder the file interface.lang has the words of the interface, and the other text files have the help. <help.language-gaps> shows what is missing in a file or cannot be read.
 ! help.language help.languages help.language-gaps
 ## Opening help
 ! help.focus help.manual help.keys help.explain help.hints

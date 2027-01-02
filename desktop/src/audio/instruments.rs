@@ -541,9 +541,9 @@ impl Patch {
         let own = self.pads.get(i).map(|p| p.name.clone());
         let own = own.filter(|n| !n.is_empty());
         if let model @ 1.. = self.pad_model(i) {
-            return Some(own.unwrap_or_else(|| percussion::NAMES[model].into()));
+            return Some(own.unwrap_or_else(|| crate::lang::say(percussion::NAMES[model]).into()));
         }
-        (engine > 0).then(|| own.unwrap_or_else(|| ENGINES[engine % ENGINES.len()].into()))
+        (engine > 0).then(|| own.unwrap_or_else(|| crate::lang::say(ENGINES[engine % ENGINES.len()]).into()))
     }
     /// Samples that are used, for a check against the bank.
     pub(crate) fn samples(&self) -> impl Iterator<Item = u16> + '_ {

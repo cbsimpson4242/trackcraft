@@ -543,7 +543,7 @@ pub fn hit_name(t: &Track, key: u8) -> Option<String> {
     let s = t.lane.sequence.as_ref()?;
     match &s.patch {
         Some(p) => p.pad_of(key).and_then(|i| p.pad_name(i)),
-        None if s.percussive() => drum_name(key).map(String::from),
+        None if s.percussive() => drum_name(key).map(|n| say(n).into()),
         None => None,
     }
 }
@@ -556,7 +556,7 @@ fn collected(t: &Track) -> Option<String> {
         return Some(p.name());
     }
     let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
-    Some(patch.kind.name().into())
+    Some(say(patch.kind.name()).into())
 }
 /// What plays this lane's notes. None for a plain audio lane.
 fn instrument(t: &Track) -> Option<Instrument> {
@@ -2357,8 +2357,12 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
     };
     let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
     let least = SIZES[SIZES.len() - 1];
-    // A choice in words is shown whole or not at all.
-    let choice = t.value.starts_with(char::is_alphabetic) && d.measure(&t.value, least) <= inner;
+    // A choice in words is shown whole or not at all, or in its shorter wording.
+    let says = match d.measure(&t.value, least) <= inner {
+        true => &*t.value,
+        false => lang::shorter(&t.value).unwrap_or(&t.value),
+    };
+    let choice = t.value.starts_with(char::is_alphabetic) && d.measure(own(says), least) <= inner;
     // Two lines need more height where letters have signs above them.
     let signs = lang::now().is_some() && !(t.label.said().is_ascii() && t.value.is_ascii());
     let low = if signs { 22. } else { 20. };
@@ -2379,10 +2383,12 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         if h < 46. {
             lines.truncate(3);
         }
-        let step = (h * 0.46).min(14.).min((h - 2.) / lines.len() as f32);
+        let low = (h * 0.46).min(14.).min((h - 2.) / lines.len() as f32);
+        // Signs above the letters keep off the tails of the line before.
+        let step = if signs { low.max((h / lines.len() as f32).min(12.)) } else { low };
         let mut at = cy - step * (lines.len() as f32 - 1.) / 2.;
         for (text, ink) in lines {
-            let (text, size) = snug(d, own(text), 10f32.min(step - 1.).max(least), inner);
+            let (text, size) = snug(d, own(text), 10f32.min(low - 1.).max(least), inner);
             d.text(left, at, size, &text, ink);
             at += step;
         }
@@ -2392,11 +2398,11 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.right(left + inner, cy, size, &value, ink);
     } else if !key
         && choice
-        && (t.value.contains(' ') || d.measure(&t.label, least) > inner + 6.)
+        && (says.contains(' ') || d.measure(&t.label, least) > inner + 6.)
     {
         // Too low for both. A choice in some words says by itself what it is of.
         // One word, such as On or Open, could be anybody's.
-        let (value, size) = snug(d, &t.value, 11., inner);
+        let (value, size) = snug(d, own(says), 11., inner);
         d.text(left, cy, size, &value, ink);
     } else {
         // A name that needs it goes closer to the edge. In another language a

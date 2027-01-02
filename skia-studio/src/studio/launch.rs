@@ -284,9 +284,9 @@ impl Chip {
     /// does not move while it is changed. Numbers are as wide as zeros.
     pub fn sayings(&self) -> Vec<String> {
         let mut all: Vec<String> = match self.knob {
-            Knob::Global => Quantum::ALL.iter().map(|q| q.name().into()).collect(),
+            Knob::Global => Quantum::ALL.iter().map(|q| say(q.name()).into()).collect(),
             Knob::Rounds => session::takes::rounds::Rounds::ALL.iter().map(|r| r.name()).collect(),
-            Knob::Edits => settings::Edits::ALL.iter().map(|e| e.name().into()).collect(),
+            Knob::Edits => settings::Edits::ALL.iter().map(|e| say(e.name()).into()).collect(),
             Knob::TakeBars => vec![say("Open end").into(), say("00 bars").into()],
             Knob::Print => vec![say("On stop").into()],
             _ => vec![],

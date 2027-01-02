@@ -71,7 +71,10 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
         keys(&mut a, "Shift+Enter")?;
         assert_eq!(value(&mut a, &label), was, "{label}");
     }
-    assert_eq!(a.prefs.set, Settings::default());
+    // A first start takes the language of the system.
+    let mut first = Settings::default();
+    first.language = a.prefs.set.language.clone();
+    assert_eq!(a.prefs.set, first);
     a.theme_step(1)?;
     a.prefer(|s| (s.scale, s.autosave, s.bars) = (150, 10, 4));
     a.prefer(|s| (s.grid, s.length, s.velocity) = (240, 480, 80));

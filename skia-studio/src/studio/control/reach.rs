@@ -1225,7 +1225,7 @@ impl Reach<'_> {
             Spot::DrumFirst => (self.first_pad() + 1).into(),
             Spot::DrumName => {
                 let key = self.drum_key(at)?;
-                let name = key.and_then(|(i, _)| self.drum()?.pad_name(i));
+                let name = key.and_then(|(i, _)| lang::plainly(|| self.drum()?.pad_name(i)));
                 name.map_or(Value::None, Value::from)
             }
             Spot::DrumKey => self

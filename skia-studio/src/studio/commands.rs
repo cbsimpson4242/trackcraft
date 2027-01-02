@@ -460,7 +460,6 @@ fn build(r: &mut Rows) {
     scripts(r);
     keys(r);
     keysets::register(r);
-    languages::register(r);
     pins::register(r);
     hosted(r);
     focus(r);
@@ -1390,6 +1389,7 @@ fn help_pages(r: &mut Rows) {
     r.add("help.hints", &[], "Hints on or off", "Show a short note when the pointer rests on a control or the focus stays there", Call(Studio::hints_toggle));
     r.add("help.speak", &[], "Say what has the focus", "Say the name, value and help of what has the focus aloud, through the speech service of the desktop", Call(Studio::access_speak)).when(Studio::access_mute);
     r.add("help.language", &[], "Next language", "Go on with the next language for the program and its help", Call(|a| a.language_step(1)));
+    languages::register(r);
     r.add("help.tour", &[], "Start the tour", "Go through the main parts of the program step by step", Call(Studio::tour_start));
     r.add("help.tour-next", &["Ctrl+Alt+Space"], "Next step of the tour", "Go on without doing what the card says", H(Pages::Step(1))).typing().when(touring);
     r.add("help.tour-back", &["Ctrl+Shift+F3"], "Step before in the tour", "Go back to the step before", H(Pages::Step(-1))).typing().when(touring);

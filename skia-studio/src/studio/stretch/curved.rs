@@ -56,9 +56,9 @@ impl Setting {
         let x = what.plain(v);
         match self {
             Self::Formants => told!("{number:.0}%", number = x * 100.),
-            Self::Gaps => Tail::ALL[x as usize].name().into(),
-            Self::After => After::ALL[x as usize].name().into(),
-            Self::Follow => if x > 0. { "On" } else { "Off" }.into(),
+            Self::Gaps => say(Tail::ALL[x as usize].name()).into(),
+            Self::After => say(After::ALL[x as usize].name()).into(),
+            Self::Follow => say(if x > 0. { "On" } else { "Off" }).into(),
             Self::Length => told!("{number:.1} ms", number = x / 10.),
             Self::Note => {
                 let key = x.round();

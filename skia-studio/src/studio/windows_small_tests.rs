@@ -77,13 +77,25 @@ fn unsaid(all: &[Mark], given: &BTreeSet<String>) -> Vec<Fault> {
         let t: Vec<char> = t.chars().collect();
         let digit = |i: usize| t.get(i).is_some_and(char::is_ascii_digit);
         let points = (1..t.len()).filter(|&i| t[i] == '.' && digit(i - 1) && digit(i + 1)).count();
-        points == 1 && !t.contains(&'/')
+        // One that stands in the wording itself is written by who translates it.
+        let marked = |i: usize| t[..i].iter().rev().find(|c| !c.is_ascii_digit()) == Some(&lang::made::MARK);
+        points == 1 && !t.contains(&'/') && !(0..t.len()).any(|i| t[i] == '.' && marked(i))
+    };
+    // A bar and a beat of it, on a ruler.
+    let beat = |t: &str, from: marks::From| {
+        let at = short(from);
+        let ruler = at.starts_with("workspace/roll.rs") || at.starts_with("workspace/clip.rs");
+        let (bar, beat) = t.split_once('.').unwrap_or_default();
+        let bar = !bar.is_empty() && bar.chars().all(|c| c.is_ascii_digit());
+        ruler && bar && beat.len() == 1 && beat != "0"
     };
     let somebodys = |t: &str| {
         let start = t.strip_suffix('…').map(str::trim_end);
         // Tracks have their number before the name, and samples behind it.
         let bare = t.trim_matches(|c: char| c.is_ascii_digit() || c == ' ');
-        given.contains(t) || given.contains(bare) || t.starts_with('/') || t.starts_with(&*std::env::temp_dir().to_string_lossy()) || start.is_some_and(|s| given.iter().any(|g| g.starts_with(s)))
+        // So have the clips of a track.
+        let numbered = t.rsplit_once(' ').is_some_and(|(name, n)| given.contains(name) && n.parse::<u32>().is_ok());
+        given.contains(t) || given.contains(bare) || numbered || t.starts_with('/') || t.starts_with(&*std::env::temp_dir().to_string_lossy()) || start.is_some_and(|s| given.iter().any(|g| g.starts_with(s)))
     };
     let known = |t: &str| t.contains(lang::made::MARK) || somebodys(t);
     // The help has files of its own, and is English where a language has none.
@@ -96,7 +108,7 @@ fn unsaid(all: &[Mark], given: &BTreeSet<String>) -> Vec<Fault> {
         }
         (at.starts_with("workspace/help") || at.starts_with("workspace/palette")) && manual(t.trim_end_matches('…').trim())
     };
-    let texts = texts.filter(|(t, from, _)| point(t) && !help(t, from) || word(t) && !known(t) && !help(t, from));
+    let texts = texts.filter(|(t, from, _)| point(t) && !beat(t, *from) && !help(t, from) || word(t) && !known(t) && !help(t, from));
     let fault = |(t, from, at): (&String, _, _)| Fault { text: t.clone(), what: "is in no language".into(), from, at };
     texts.map(fault).collect()
 }
