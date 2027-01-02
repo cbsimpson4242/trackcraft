@@ -76,7 +76,7 @@ const ASKED: &[Line] = &[
         "page.pads page.browser page.note-tools",
     ),
     (
-        "instrument, synth, synthesizer, sound, sounds, bass, strings, organ, sampler, sample, samples, preset, loops",
+        "instrument, synth, synthesizer, sound, sounds, bass, strings, organ, sample, samples, preset, loops",
         "file.library browser.popup go.instrument",
         "guide.sounds page.browser page.instruments",
     ),

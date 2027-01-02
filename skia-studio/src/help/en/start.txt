@@ -144,7 +144,7 @@ The song makes no sound of its own, or something keeps it back.
 - <track.clear-mutes> lets every track be heard again. <track.clear-solos> does the same if a solo somewhere silences all others.
 - Look at the faders with <go.mixer>, the one of the master too.
 - A track of notes needs an instrument, or its notes are kept and not heard. Choose one from the [page.browser|browser] with <file.library>.
-- A clip with the word “muted” behind its name is kept back. Select it, and <arrange.mute> lets it be heard again.
+- A clip that says so behind its name is muted. Select it, and <arrange.mute> lets it be heard again.
 - A track that plays to an output of [panel.track-ports|its own] is heard there and not in the master.
 ## The keys of a connected keyboard make no sound
 Press <go.ports>, choose your device under “Port” and switch on “Notes” under “Use it for”. Then select a track with an instrument. Without a device, <keys.piano> lets you play with the letters of the computer: if you hear those, the sound works and the port is what is missing. More about both is in [guide.playing|What you hear when you play].
