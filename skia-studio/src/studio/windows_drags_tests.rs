@@ -100,8 +100,9 @@ const DRAGS: &[(&str, &[&str])] = &[
     ("Wave(Wave)", &["audio.extend-left", "audio.extend-right", "audio.point-up"]),
 ];
 /// Buttons are pressed and not dragged. What moves in the window while one is
-/// held goes on by itself, and the ground of a window is not dragged.
-const STILL: [&str; 6] = ["Do(", "Pick(", "Tab(", "Name(", "Power(", "Panel)"];
+/// held goes on by itself, such as the light on a key that is heard, and the
+/// ground of a window is not dragged.
+const STILL: [&str; 7] = ["Do(", "Pick(", "Tab(", "Name(", "Power(", "Panel)", "Sampler(Keys)"];
 
 #[derive(Default)]
 struct Pulls {
@@ -116,6 +117,27 @@ fn look(a: &mut Studio) -> Vec<u8> {
     let image = shot(a, id);
     let map = image.pixmap();
     map.bytes().unwrap().to_vec()
+}
+/// Whether the window changes with the pointer while this place is held.
+fn pulled(a: &mut Studio, x: f32, y: f32) -> bool {
+    if a.press(x, y).is_err() {
+        let _ = a.release();
+        return false;
+    }
+    look(a);
+    let before = look(a);
+    // Else it moves by itself.
+    let still = look(a) == before;
+    let mut moved = false;
+    for d in [8., 16., 24.] {
+        if still {
+            a.motion(x + d, y + d * 0.75);
+            moved |= look(a) != before;
+        }
+    }
+    let _ = a.release();
+    look(a);
+    moved
 }
 impl Pulls {
     fn go(&mut self, a: &mut Studio, what: &str) -> Result<()> {
@@ -149,28 +171,13 @@ impl Pulls {
                 *tried -= 1;
                 continue;
             };
-            if a.press(x, y).is_err() {
-                let _ = a.release();
-                continue;
-            }
-            look(a);
-            let before = look(a);
-            if look(a) != before {
-                // It moves by itself.
-                let _ = a.release();
-                continue;
-            }
             last = kind.clone();
-            let mut moved = false;
-            for d in [8., 16., 24.] {
-                a.motion(x + d, y + d * 0.75);
-                moved |= look(a) != before;
-            }
-            let _ = a.release();
-            if moved {
+            // Something may be done in the background just then, so what has
+            // moved is tried once more, if it still lies there.
+            let on = |a: &Studio| a.hit(x, y).is_some_and(|o| o.action == h.action);
+            if pulled(a, x, y) && (!on(a) || pulled(a, x, y)) {
                 self.drags.insert(kind, what.into());
             }
-            look(a);
         }
         Ok(())
     }
