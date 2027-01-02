@@ -320,6 +320,7 @@ impl Listening {
     pub fn serves(&self, to: &Way) -> bool {
         self.to.same(to) && to.open()
     }
+    #[cfg(test)]
     pub fn voices(&self) -> &[Voice] {
         &self.voices
     }
@@ -337,6 +338,7 @@ impl Listening {
         }
     }
     /// Whether it is let through.
+    #[cfg(test)]
     pub fn heard(&self, voice: usize) -> bool {
         self.gates.get(voice).is_some_and(|g| g.load(Relaxed))
     }

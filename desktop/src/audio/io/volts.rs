@@ -280,7 +280,7 @@ impl Volts {
         let mine = |v: &Self, h: &Hub| {
             let own = v.leads.iter().zip(kept(&v.leads));
             let own = own.filter(|(l, _)| h.seat() == (l.owner, l.way, l.seat, l.module));
-            own.map(|(l, kept)| (l.clone(), kept)).collect::<Vec<_>>()
+            own.map(|(l, kept)| (*l, kept)).collect::<Vec<_>>()
         };
         for i in 0..all.hubs.len() {
             let own = mine(&all, &all.hubs[i]);
