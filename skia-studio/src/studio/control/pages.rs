@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     bridge::Tool,
     session::{
-        control::{Output, Signal},
+        control::{Input as In, Output, Signal},
         mpe::{Zone, Zones},
     },
 };
@@ -54,6 +54,8 @@ pub struct Page {
     /// The list of remote pages shows only those with this tag.
     pub(super) tag: Option<String>,
 }
+/// What a track leaves to others.
+const PART: &str = "Keys it takes";
 /// Mappings listed at once.
 const ROWS: usize = 8;
 
@@ -689,6 +691,14 @@ impl Studio {
             format!("{:+.0} ms", setup.map_or(0., |s| s.latency))
         });
         all.push(tool(s, "Late by", or(late), false));
+        let [low, high] = m.input.keys.unwrap_or(In::KEYS);
+        let [soft, loud] = m.input.force.unwrap_or(In::FORCE);
+        let s = PART;
+        let key = piano::name;
+        all.push(tool(s, "Lowest key", key(low), low > In::KEYS[0]));
+        all.push(tool(s, "Highest key", key(high), high < In::KEYS[1]));
+        all.push(tool(s, "Softest", soft, soft > In::FORCE[0]));
+        all.push(tool(s, "Loudest", loud, loud < In::FORCE[1]));
     }
     fn track_change(
         &mut self,
@@ -880,6 +890,19 @@ impl Studio {
                 self.control_store();
                 self.control_connect()
             }
+            17..=20 => self.track_change("", |m| {
+                let (range, all) = match k {
+                    17 | 18 => (&mut m.input.keys, In::KEYS),
+                    _ => (&mut m.input.force, In::FORCE),
+                };
+                let [low, high] = range.unwrap_or(all);
+                let next = match k % 2 {
+                    1 => [step(low, d, all[0].into(), high.into()), high],
+                    _ => [low, step(high, d, low.into(), all[1].into())],
+                };
+                *range = Some(next).filter(|r| *r != all);
+                Ok(())
+            }),
             _ => Ok(()),
         }
     }

@@ -109,6 +109,11 @@ fn share(part: usize, of: usize, hear: &mut dyn FnMut(&str, &[f32])) -> Result<(
         let s = graph_tests::union::whole(n);
         song(format!("whole {n}"), s, n as u64 * 3)?;
     }
+    for (name, play) in crate::session::library::supplied::kept::all_pieces() {
+        if mine() {
+            hear(&name, &play());
+        }
+    }
     Ok(())
 }
 

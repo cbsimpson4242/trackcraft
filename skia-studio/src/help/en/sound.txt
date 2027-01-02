@@ -409,11 +409,12 @@ Tags are words such as mix, perform or envelope. <remote.list> finds pages by na
 # page.track-midi
 title: Track MIDI page
 see: page.ports, page.midi, page.recording, page.expression
-Where the notes of this track come from, and where they go. Usually a track hears every keyboard while it is selected. Here you can tie it to one port or channel.
+Where the notes of this track come from, and where they go. Usually a track hears every keyboard. Here you can tie it to one port or channel.
+“Keys it takes” limits the track to the keys between two notes, and to keys struck between two velocities. That holds for what you hear and for what is recorded alike. <midi.split> sets it for two selected tracks at once, around the key that you played last, and arms both. <midi.whole> takes the limits away.
 Under “Send notes to”, the track plays an instrument outside the computer: choose its port and channel, then the program and controllers for its sound. Choose the audio input on which the instrument comes back, and “Record return” prints it to a new track in real time.
 Such an instrument answers a little late. Enter by how much under “Late by”, and its notes are sent earlier by that time.
 To treat its sound with other devices of the track, use a [device.HardwareSynth|hardware instrument] instead.
-! go.track-midi
+! go.track-midi midi.heard midi.split midi.whole
 
 # panel.piano
 title: Playing with computer keys and the piano panel
@@ -426,7 +427,9 @@ On the panel, a click lower on a key plays louder. It also shows the notes that 
 # guide.playing
 title: What you hear when you play
 see: panel.piano, page.ports, page.recording, page.audio-device, page.sound, page.settings
-What you play on a keyboard, with the letters or on the piano panel goes through the selected track as its own notes do: the note effects and modulators, the instrument, then the devices, the fader, the sends, and the buses and the master behind them. It does not matter whether the instrument is built in, a patch, a plug-in or a container with several of them.
+What you play on a keyboard, with the letters or on the piano panel goes through a track as its own notes do: the note effects and modulators, the instrument, then the devices, the fader, the sends, and the buses and the master behind them. It does not matter whether the instrument is built in, a patch, a plug-in or a container with several of them.
+- The selected track hears the keys. As soon as tracks are armed for notes, all of them do, and only they, so that you hear what is recorded. “Heard” on the [page.takes|takes page] or in the [panel.inspector|inspector] makes a track listen always, or keeps it silent; <midi.heard> goes through the same. An armed track that is kept silent is recorded all the same.
+- To play two instruments at once, arm both. To split the keyboard, select two tracks and use <midi.split>, or set their parts on the [page.track-midi|Track MIDI page]. Ports and channels work the same way.
 - You hear a key one block of the audio device after you press it, while the song plays and while it stands. A smaller buffer on the [page.session|session page] makes that shorter.
 - An effect that looks ahead makes its track later by its latency, and one on a bus or on the master does so for all that goes through it. Ways that meet again wait for each other. With “Late effects” on the [page.cue|cue page] set to “Left out”, such effects are left out behind every track that you play.
 - Other tracks are never waited for. They come as they are, in time with the song.

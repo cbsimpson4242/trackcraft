@@ -1,0 +1,187 @@
+# Chains of note effects. Steps of a player stand behind a further bar, `.` is a
+# rest and `7/80` a fifth up at 80 percent. The words more, fewer, higher, lower,
+# longer, shorter, softer, louder, uneven, late and sliding are measured.
+== Arpeggio
+Two hands apart | clean hard more | Low notes on the beat and high ones between them
+  Arpeggiator | More orders Low between, Rate 1/16, Gate 55
+Sleepy climb | slow soft fewer | One note a beat, each leaning into the next
+  Arpeggiator | Order Up, Rate 1/4, Gate 140, Octaves 2
+  Velocity | Highest 90
+Rain gauge | fast light more shorter | Quick drops that fall faster and slower
+  Arpeggiator | Order Random, Rate 1/32, Gate 25, Octaves 3, Vary velocity 60, Seed 11
+  Velocity | Highest 100
+Ends before the middle | clean strange more | From both ends of the chord to its middle
+  Arpeggiator | More orders Outside in, Rate 1/16, Octaves 2
+Trance gate for ten fingers | fast hard more | The whole chord on every sixteenth but one
+  Arpeggiator | Order Chord, Rate 1/16, Gate 45
+Long ladder | fast bright more higher | Four octaves up and straight back to the floor
+  Arpeggiator | Order Up, Rate 1/16 T, Octaves 4, Gate 60
+Lazy triplets | slow warm more | Three to a beat and a little behind
+  Arpeggiator | Order Up-down, Rate 1/8 T, Gate 90
+  Humanize | Timing 18, Velocity 14, Seed 3
+Pairs of shoes | clean odd more | Goes two up and one back
+  Arpeggiator | More orders Pairs, Rate 1/16, Octaves 2, Gate 70
+Hold me | slow soft more | Keeps playing after the hands are gone
+  Arpeggiator | Order Up-down, Rate 1/8, Hold On, Octaves 2, Gate 100
+Typewriter | fast dry more shorter | Even, tight and a little nervous
+  Arpeggiator | Order As played, Rate 1/32, Gate 20
+Drunk spider | fast wild more uneven | Wanders over three octaves and never falls off
+  Arpeggiator | More orders Wander, Rate 1/16, Octaves 3, Vary velocity 50, Vary time 15, Seed 29
+Bass and bells | clean wide more higher | The chord climbs and a copy answers far above
+  Arpeggiator | Order Up, Rate 1/8, Gate 60
+  Echo | Repeats 1, Time 1/16, Feedback 60, Pitch step 24
+Seven over four | odd cold more | The pattern takes seven steps and never meets the bar
+  StepPlayer | Rate 1/16, Steps 7, Play Lowest | 0 . 12 7/80 . 12/70 3/90
+Second wind | slow bright more higher | Arrives an octave higher each time round
+  Arpeggiator | Order Up, Rate 1/8 D, Octaves 3, Octave order In turn, Gate 110
+Octaves of the left hand | clean heavy more lower | Root and octave, root and octave
+  StepPlayer | Rate 1/8, Steps 2, Play Lowest, Gate 60 | -12 0/80
+Sequence with a hole | cold hard more | Sixteen steps with four of them missing
+  StepPlayer | Rate 1/16, Steps 16, Play Lowest, Gate 50 | 0 0/60 12 . 0/90 7 . 12/70 0 . 10/80 0/60 . 7/90 12 3/70
+Three hands on one harp | fast wide more higher | Runs up through the strings and starts again before it has ended
+  Arpeggiator | Order Up, Rate 1/32, Gate 120, Octaves 3
+  Velocity | Curve -20, Highest 105
+== Chord
+One finger minor | warm plain more | A minor chord under every key
+  Chord | 1 pitch 3, 2 pitch 7
+Stacked fourths | open cool more | Modern and undecided
+  Chord | 1 pitch 5, 2 pitch 10, 3 pitch 15, 3 velocity 85
+Wide ninth | warm rich more | Root at the bottom, colour at the top
+  Chord | 1 pitch 7, 2 pitch 14, 3 pitch 15, 3 velocity 90, 4 pitch 22, 4 velocity 70
+Rave stab | hard bright more shorter | Minor, in three octaves, and over at once
+  Chord | 1 pitch 3, 2 pitch 7, 3 pitch 12, 3 velocity 90, 4 pitch 24, 4 velocity 70, 7 pitch -12, 7 velocity 90
+  Length | Mode Fixed, Length 1/16
+Slow guitar | warm soft more late | Six strings and a tired thumb
+  Chord | 1 pitch 7, 2 pitch 12, 3 pitch 15, 3 velocity 90, 4 pitch 19, 4 velocity 85, 5 pitch 24, 5 velocity 80
+  Strum | Time per note 45, Direction Down
+Up and down the strings | bright loose more | The hand goes the other way each time
+  Chord | 1 pitch 7, 2 pitch 12, 3 pitch 16, 3 velocity 90
+  Strum | Time per note 18, Direction Alternate
+Just fifths | open hard more | Two notes, as loud as one
+  Chord | 1 pitch 7, 2 velocity 0
+Choir of doubles | full soft more | Every note with its octaves above and below
+  Chord | 1 pitch 12, 1 velocity 70, 2 pitch -12, 2 velocity 80
+In the key, in threes | plain safe more | Triads that stay among the notes of the project's key
+  Chord | 1 pitch 2, 2 pitch 4, Follow key Key notes
+Sometimes a seventh | warm loose more uneven | The added notes come and go by chance
+  Chord | 1 pitch 3, 2 pitch 7, 3 pitch 10, 3 velocity 80, 3 chance 50, 4 pitch 14, 4 velocity 70, 4 chance 35, Seed 5
+Dropped in from above | slow dreamy more late | The chord falls into place from the top
+  Chord | 1 pitch 7, 2 pitch 12, 3 pitch 19, 3 velocity 80, 4 pitch 24, 4 velocity 70, Spread 260, Spread order High to low
+Diminished corridor | dark strange more | The same step again and again
+  Chord | 1 pitch 3, 2 pitch 6, 3 pitch 9, 3 velocity 90
+== Rhythm
+Knock three times | dry hard more shorter | Each note comes as three
+  Repeats | Rate 1/16, Hits 3, Steps 4, Gate 40
+On horseback | fast hard more | One long and two short, for as long as the key is down
+  Repeats | Rate 1/16, Hits 3, Steps 4, Rotate 1, Gate 50, Accents Even, Accent count 1, Accent steps 4
+Answer a fifth lower | dark slow more lower | One echo, lower and softer
+  Echo | Repeats 1, Time 1/4, Feedback 65, Pitch step -7
+Down the well | dark slow more lower | Every repeat falls further
+  Echo | Repeats 5, Time 1/8 D, Feedback 75, Pitch step -5
+Up to the gallery | bright light more higher | Echoes that climb in octaves
+  Echo | Repeats 3, Time 1/8, Feedback 60, Pitch step 12
+Closer and closer | fast odd more | The gaps between the repeats get smaller
+  Echo | Repeats 8, Time 1/4, Feedback 85, Next gap 70
+Dropped coin | fast light more | Spins, rattles and lies still
+  Bounce | First gap 1/8, Bounce 78, Velocity loss 80, Shortest gap 20
+Heavy ball | slow dull more lower | Three or four thuds
+  Bounce | First gap 1/2, Bounce 50, Velocity loss 100, Most bounces 4
+  Transpose | Octaves -1
+Five in eight | odd dry more | Five strokes laid over eight steps
+  Repeats | Rate 1/16, Hits 5, Steps 8, Gate 50
+Machine with an accent | hard cold more uneven | Straight sixteenths with a push on every third
+  Repeats | Rate 1/16, Hits 1, Steps 1, Gate 50, Accents Even, Accent count 5, Accent steps 16, Accented 180, Not accented 70
+Half the time | open plain more late | A copy of everything, half a bar behind
+  Delay | Length 1/2, Original On, Velocity 70
+Room with four walls | light odd more | The note flies about and knocks where it hits
+  Reflect | Hits 10, Crossing 1/8, Angle 63, Pitch spread 7, Velocity loss 12
+Into the grid | tight plain | Everything moves to the nearest eighth, and ends there
+  Quantize | Grid 1/8, Strength 100, Note ends On the grid
+Shuffle it | loose warm late | Every second sixteenth comes late
+  Quantize | Grid 1/16, Swing 60, Move to Next step
+Morse | dry odd more shorter | Short and long in an order of its own
+  StepPlayer | Rate 1/16, Steps 12, Gate 50, Play All notes | 0 . 0 . 0~150 . . 0 . 0~150 . .
+Fading roll | fast soft more | Begins loud and runs out
+  Repeats | Rate 1/32, Hits 1, Steps 1, Gate 50, Velocity curve -80, Stop after 16
+Swelling roll | fast hard more | Comes up out of nothing
+  Repeats | Rate 1/32, Hits 1, Steps 1, Gate 50, Velocity curve 90
+Coin toss | loose light more odd | Half of the repeats do not happen
+  Repeats | Rate 1/16, Hits 1, Steps 1, Gate 60, Chance 50, Seed 17
+== Feel
+Player who sits back | loose warm late uneven | A little late and never twice the same
+  Humanize | Timing 30, Velocity 28, Seed 2
+  Delay | Timing Time, Time 15, Repeats None, Velocity 100
+Hard hands | hard plain louder | Nobody plays softly any more
+  Velocity | Curve 40, Lowest 90, Highest 127
+Soft hands | soft plain softer | A heavy player on a light keyboard
+  Velocity | Curve -50, Lowest 15, Highest 85
+One loudness | flat cold | Like a machine that has never heard of touch
+  Velocity | Fixed 100
+Short of breath | dry hard shorter | Every note is a sixteenth, however long the key is down
+  Length | Mode Fixed, Length 1/16
+Nothing ends | slow soft longer | Each note holds until the next one comes
+  Length | Mode Legato
+  Velocity | Fixed 64
+Twice as long | slow warm longer | Runs into what follows
+  Length | Mode Scaled, Scale 200
+Only as the key comes up | odd late shorter | Silence while you hold, sound when you let go
+  Length | Mode Fixed, Length 1/8, Start Key up
+Third time lucky | loose thin fewer uneven | Some notes stay away
+  Random | Range 0, Velocity 30, Seed 9
+  Filter | Lowest vel 60
+Breathing velocities | loose soft uneven | The touch wanders and the time does not
+  Random | Range 0, Velocity 45, Velocity way Both, Seed 23
+Left hand only | dark plain fewer lower | Takes what lies below the middle and leaves the rest
+  Filter | Highest key 66
+Right hand only | bright plain fewer higher | Takes what lies above the middle and leaves the rest
+  Filter | Lowest key 66
+== Scale
+All white | bright safe | Nothing but the white keys comes out
+  Scale | Root C, Scale Major, Other notes Nearest
+Five notes of the desert | dark warm | Whatever is played stays in a minor scale of five
+  Scale | Root C, Scale Minor penta
+Blue in C | dirty warm | Bends wrong notes into a blues
+  Scale | Root C, Scale Blues, Other notes Down
+Without a floor | strange floating | Whole steps only, so that nothing ever arrives
+  Scale | Root C, Scale Whole tone
+Up an octave, in the key | bright light higher | The same again, an octave up, without wrong notes
+  Transpose | Octaves 1
+  Scale | Root C, Scale Dorian
+Third voice | bright warm more | A parallel line two notes of the key above
+  Chord | 1 pitch 2, 1 velocity 75, 2 velocity 0, Follow key Key notes
+Majors become minors | dark odd | Every E turns into an E flat, and so on
+  NoteMap | E to D#, A to G#, B to A#, F# to G, C# to D
+Old church tuning | warm old | Thirds that do not beat, in C
+  Retune | Tuning Meantone 1/4, Root C
+Pure on C | clean still | Chords in C stand perfectly still
+  Retune | Tuning Just, Root C
+Sunk by a quarter | dark odd | All notes half a half step too low
+  Transpose | Cents -50
+== Creative
+Slides into place | soft warm sliding | Every note begins two steps too low
+  Bend | From -2, Time 140
+Siren | wild bright sliding | An octave of slide on every key
+  Bend | From -12, Timing Beats, Length 1/4, Curve 30
+Falls off the chair | odd dark sliding | Begins far too high and finds its seat
+  Bend | From 7, Time 60, Curve -60
+Wandering melody | loose bright odd | The notes lose their way, but never the key
+  Random | Range 7, Root C, Scale Minor, Seed 41
+Constellation | wide bright more uneven | Random notes high above, each with a small trail
+  Random | Range 24, Direction Up, Root C, Scale Minor penta, Seed 8, Pan 90
+  Echo | Repeats 2, Time 1/8 D, Feedback 55
+Player piano | fast mad more | A chord, run up and down, with more hands than anyone has
+  Chord | 1 pitch 3, 2 pitch 7, 3 pitch 12, 3 velocity 90
+  Arpeggiator | Order Up-down, Rate 1/32, Octaves 3, Gate 50
+Music box out of order | light odd more higher uneven | Plays the right notes at the wrong time
+  Transpose | Octaves 2
+  Arpeggiator | More orders Shuffled, Rate 1/8 T, Gate 50, Vary time 40, Vary velocity 40, Seed 6
+Cloud of fifths | wide soft more late | One key becomes a slow rising cloud
+  Chord | 1 pitch 7, 2 pitch 14, 3 pitch 21, 3 velocity 75, 4 pitch 28, 4 velocity 60, Spread 420, Spread order Low to high
+  Length | Mode Scaled, Scale 150
+Shadow one bar later | slow dark more late lower | Somebody repeats what you said, an octave lower
+  Echo | Repeats 1, Time 1 bar, Feedback 60, Pitch step -12
+Ghost left hand | dark soft more lower | A quiet octave below, half a beat behind
+  Echo | Repeats 1, Time 1/8, Feedback 45, Pitch step -12
+Broken toy | wild cold more uneven | Stutters, jumps and repeats itself
+  StepPlayer | Rate 1/32, Steps 16, Direction Random, Gate 60, Seed 31 | 0 . 12/80 0 . . -12 0/60 7 . 24/50 . 0 0/70 . 19/60
+  Random | Range 0, Velocity 40, Seed 4

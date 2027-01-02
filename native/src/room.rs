@@ -48,7 +48,11 @@ pub struct Kernel {
     block: usize,
     size: usize,
 }
+/// The rate at which the room has the level of that rule.
+const LEVEL_AT: f64 = 48000.;
 /// The impulse of the room at a rate: all of its left side, then the right one.
+/// It is noise, whose power grows with the number of its frames and not with
+/// the square of it, so the rule alone would make it quieter at higher rates.
 pub fn impulse(rate: u32) -> Vec<f32> {
     let frames = rate as usize * 18 / 10;
     let mut seed = 715u32;
@@ -62,7 +66,8 @@ pub fn impulse(rate: u32) -> Vec<f32> {
     // Web Audio ConvolverNode normalization, https://www.w3.org/TR/webaudio-1.0/#dom-convolvernode-normalize
     let rms = (samples.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / samples.len() as f64)
         .sqrt();
-    let scale = (0.00125 * 44100. / rate as f64 / rms.max(0.000125)) as f32;
+    let noise = (rate as f64 / LEVEL_AT).sqrt();
+    let scale = (0.00125 * 44100. / rate as f64 / rms.max(0.000125) * noise) as f32;
     samples.iter_mut().for_each(|x| *x *= scale);
     samples
 }
@@ -212,6 +217,16 @@ impl Room {
         if self.done == 0 {
             self.head = (self.head + 1) % parts;
         }
+    }
+}
+
+#[test]
+fn the_room_is_as_loud_at_every_rate() {
+    let power = |rate: u32| impulse(rate).iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
+    let own = power(48000);
+    for rate in [44100, 88200, 96000, 176400, 192000] {
+        let far = power(rate) / own;
+        assert!((far - 1.).abs() < 1e-4, "{far} at {rate}");
     }
 }
 

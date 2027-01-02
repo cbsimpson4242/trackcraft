@@ -1,0 +1,1615 @@
+9aaf9548dc5fb91b factory:device:EqPlus:Clear voice
+46579476114b5f77 factory:device:EqPlus:Brighter as a whole
+cfb44ba1c87b91e1 factory:device:EqPlus:Kick shape
+df8fefbaf1575809 factory:device:EqPlus:Bass mono, wide air
+01ec5f2c646ba694 factory:device:EqPlus:Telephone
+d1f1caa0e4eab232 factory:device:Isolator:Bass out
+ac33e97b9b03fecb factory:device:Isolator:Only the middle
+7c4478407667addd factory:device:Isolator:Warm blend
+1d50ce92b80dcdf6 factory:device:Isolator:Exact bands
+e0227de8b0002dff factory:device:Tilt:Brighter
+9b832640864a2448 factory:device:Tilt:Darker
+4f8d5efcc46a3ef0 factory:device:Tilt:Telephone away
+00590b7751a89fc8 factory:device:Tilt:Quick turn
+e4f278ac02383ea2 factory:device:Emphasis:Presence
+14c0db4ea70e3971 factory:device:Emphasis:Less mud
+41757eedb2d013cb factory:device:Emphasis:Search
+fdcf6e11014bca5e factory:device:Emphasis:Air
+6f0b2ce72724cd86 factory:device:Passive:Deep and tight
+c374f165b4b2f466 factory:device:Passive:Silk
+7ae542e739a5b19c factory:device:Passive:Smile
+37d2779247c2c41c factory:device:Passive:Dark room
+7c57b276e01cc38e factory:device:Mids:Voice to the front
+3d27b3cf4e14417b factory:device:Mids:Room for a voice
+bf6108b1c0007460 factory:device:Mids:Body and bite
+c2b36f8f52c158e7 factory:device:Ladder:Warm and low
+0dc08f0582eb5e1d factory:device:Ladder:Auto wah
+b33677cba28e82aa factory:device:Ladder:Bar sweep
+7b544b3ca8202e98 factory:device:Ladder:Whistle
+415eaf41da8947ef factory:device:Ladder:Folded bass
+1db278c7505f3b46 factory:device:FilterPair:Teeth between
+06edee833e9d6109 factory:device:FilterPair:Telephone band
+f77be0be833e414c factory:device:FilterPair:Touch wah
+c7f8140773daaaa3 factory:device:FilterPair:Slow opposite
+6bd6dae57f283fe4 factory:device:FilterPair:Driven comb
+68c28bc0798b7bc1 factory:device:Comb:String
+0a3b039d5d479a09 factory:device:Comb:Hollow
+f8a2922e761bf34e factory:device:Comb:Notches
+46f219216c777f20 factory:device:Comb:Plays along
+b11bc6c634d76e20 factory:device:CompPlus:Gentle bus
+3f575abe9107d132 factory:device:CompPlus:Drum smack
+217c48848cb9fe1b factory:device:CompPlus:Level voice
+aa4b04afd63ea021 factory:device:CompPlus:Pump to the key
+6de0218371d1f6f9 factory:device:CompPlus:Mix without pumping
+f93711882960f578 factory:device:CompPlus:Turned inside out
+18a80561705fc0fa factory:device:CompPlus:Warm and close
+0a2ab81bb37a0b2d factory:device:Multiband:Master glue
+67fbf20a434e8c9c factory:device:Multiband:Tight bass
+1733ffcd4ae1bc6c factory:device:Multiband:Loud four
+6d580c291cf08459 factory:device:UpDown:Bring it closer
+ba821a3d93119c50 factory:device:UpDown:Room up
+a7c3311dd926e1a9 factory:device:UpDown:Steady speech
+f54df758d7823900 factory:device:DeEsser:Soft voice
+293473ce39abc565 factory:device:DeEsser:Any level
+42c12fe11e72174b factory:device:DeEsser:Cymbals
+d71d7443563e8095 factory:device:Expander:Clean up
+bc8184682f622e7f factory:device:Expander:Tight drums
+f41b517b13f0496f factory:device:Expander:Open with the key
+9121717f9004b021 factory:device:TruePeak:Streaming
+f8b956259330f621 factory:device:TruePeak:Safety
+033f631b9edafc61 factory:device:TruePeak:Louder
+5fc99155c6b528cd factory:device:ReverbPlus:Small room
+443c45366210632c factory:device:ReverbPlus:Vocal plate
+2e228cdbf82d72b8 factory:device:ReverbPlus:Concert hall
+a092ed9669c6264d factory:device:ReverbPlus:Endless
+8ca5e539869a5096 factory:device:Convolver:In the room
+acbe925e1ab57bcb factory:device:Convolver:Bright plate
+4d7597a4e61c2851 factory:device:Convolver:Surf spring
+dec13e03b27bfb55 factory:device:Convolver:Into the light
+7950a4edc8fd0503 factory:device:Convolver:All around
+69838595e6c0af7a factory:device:Convolver:Slow gate
+78d1419c45777926 factory:device:Convolver:Under the ground
+55e388af1537f570 factory:device:Convolver:Out among trees
+34890dd205c3084e factory:device:Convolver:Shut at once
+5ab0e2654c85702f factory:device:Blur:Soft edges
+f45cbfba18ee38b8 factory:device:Blur:Pad from chords
+cd398188878fb0b9 factory:device:Blur:Metal plate
+103814b762d8bb72 factory:device:Blur:Wide and thin
+3f8793559cff37c5 factory:device:DelayPlus:Tape eighths
+f062b47c5c995b1c factory:device:DelayPlus:Slap
+dd1d1d8aa50f2ee5 factory:device:DelayPlus:Clear of the voice
+f17f44a382d62b1c factory:device:DelayPlus:Cloud
+1afab3071a8bd620 factory:device:DelayPlus:Backwards
+3da52ec98292c6af factory:device:DelayPlus:Never ending
+06589e2b7cdb0d7c factory:device:DelayPlus:Rising light
+952ac5273dbed668 factory:device:DelayPlus:Wound wire
+3c305167e43ac3a6 factory:device:DualDelay:Three against four
+da651ea698228cc5 factory:device:DualDelay:Wide double
+966ac4ee7c307d8a factory:device:DualDelay:Woven
+0eea09a941447bb6 factory:device:DualDelay:Two clouds
+3507b1d8b003d619 factory:device:PingPong:Eighth bounce
+e63f6e50d579bd24 factory:device:PingPong:Dark quarters
+43fec3bb88e54e07 factory:device:PingPong:Dotted dub
+f17f44a382d62b1c factory:device:PingPong:Turned around
+39eb8c4a6bdefe4b factory:device:FourTap:Gallop
+7cd685d06e99909b factory:device:FourTap:Fan out
+21f24596e9aabb67 factory:device:FourTap:Swell
+3420438ecda6b7ba factory:device:FourTap:Web of filters
+d2f297844873d2a6 factory:device:Resonator:Sympathetic
+25bd42a82a9e16d7 factory:device:Resonator:Tuned drums
+ef66ed2c06cc7a9a factory:device:Resonator:Glass bells
+d1303a0fc3a33fb4 factory:device:Saturator:Warm up
+34e2e1defbe355b4 factory:device:Saturator:Tape push
+66cd0af75cfffb41 factory:device:Saturator:Clip the peaks
+783330b1462e78e3 factory:device:Saturator:Broken
+b1902cb543e051e3 factory:device:Saturator:Detail forward
+208e87f21cfe3c2b factory:device:Folder:One fold
+766b474e951dbd97 factory:device:Folder:West
+e4e316b033bff5b2 factory:device:Folder:Shards
+a5f3c0b8cd7bcd40 factory:device:Amp:Clean combo
+ae172f417d8b1797 factory:device:Amp:Rhythm stack
+625a106e7a46fda8 factory:device:Amp:Singing lead
+20e5cd334907956d factory:device:Amp:Bass rig
+f791df3007358494 factory:device:Amp:Kitchen radio
+f3dae4be0128cbb9 factory:device:Clipper:Loud drums
+23b1ca7cb5dddafc factory:device:Clipper:Round bass
+771f41b2e1727369 factory:device:Clipper:Tame the top
+250227554367d9df factory:device:Clipper:Torn apart
+b6d97636e8818d65 factory:device:Crusher:In tune
+8c92a5b4ee23a469 factory:device:Crusher:Clean twelve
+bf2fea4e8ac8aaad factory:device:Crusher:Broken counter
+98ec87af89a25888 factory:device:Crusher:Gated grit
+d7d047b257e7cc0a factory:device:Chorus:String machine
+4e6f52b26f87e812 factory:device:Chorus:Old pedal
+2b43814ab0c963dc factory:device:Chorus:Many players
+3f0e8bd749a6a254 factory:device:Chorus:Ever higher
+602a8d7a588b5245 factory:device:Flanger:Two machines
+5e30fd325ce25762 factory:device:Flanger:Take-off
+65a37a65b6826b60 factory:device:Flanger:Falling forever
+d57211daa50c4209 factory:device:Flanger:Standing comb
+1d1e0902fa4995f3 factory:device:Phaser:Soft keys
+ee2522d065f2d844 factory:device:Phaser:Slow lamp
+e1e0e5ef720429a8 factory:device:Phaser:Climbing
+fe3a782bf579ec05 factory:device:Phaser:Talking
+f6307294843e65e8 factory:device:Rotary:Church
+9634f65d3f34ed3e factory:device:Rotary:Full spin
+6321b0be9a32042f factory:device:Rotary:Only a shimmer
+37aa42ac63ffbe65 factory:device:PitchPlus:Octave down
+2401dedc614d3ef2 factory:device:PitchPlus:Fifth above
+455ae7abcbcee6dd factory:device:PitchPlus:Same voice, higher
+46ed5bfc07c84173 factory:device:PitchPlus:Thicken
+47197210c116c085 factory:device:Vocoder:Robot
+9aaf58a871359239 factory:device:Vocoder:Sing along
+a6da34f3a358cd49 factory:device:Vocoder:Whisper
+fe702680a8d4772d factory:device:Vocoder:Key as carrier
+20c00ffeeec4e325 factory:device:Freeze:Hold this
+a062616226e143e2 factory:device:Freeze:Fog
+043abee7307b8b0b factory:device:Freeze:Trail
+fdb47ca5c82d2424 factory:device:FreqShift:Beat phasing
+3a96f1fc78d19297 factory:device:FreqShift:Falling echoes
+dc8d3334bf74f08f factory:device:FreqShift:Stairs
+acba30ce28197e20 factory:device:PitchFollower:Sub octave
+8093658227f9c413 factory:device:PitchFollower:Fifth above
+e8028c352af70762 factory:device:PitchFollower:Robot ring
+0e6a06d9b6055479 factory:device:PitchFollower:Slow shadow
+4fed4c86917687cd factory:device:Contour:Falling
+b08e89d1e6941d98 factory:device:Contour:Hole in the middle
+a3c7754fa406770a factory:device:Contour:Morph to vowels
+8b72a56e667a585d factory:device:FreqSplit:Bass, body, air
+70cafe711e580abd factory:device:FreqSplit:Sharp fourths
+d88ae730b6e49eb2 factory:device:FreqSplit:Gentle
+c4af0e6c77b380e0 factory:device:FreqSplit:Sixteen by turns
+db2bc123bd6c6e37 factory:device:FreqSplit:Rolling upward
+723629e13de45ef4 factory:device:FreqSplit:Eight chains
+2f57e81e52feb262 factory:device:HarmonicSplit:Voice
+5ec282e2cadb0e0d factory:device:HarmonicSplit:Bass notes
+e757377cf55a7a55 factory:device:HarmonicSplit:First partials
+a7fca7930bf97b6a factory:device:HarmonicSplit:Odd and even
+90cee800693fb436 factory:device:TransientSplit:Drums
+56d2be816c888064 factory:device:TransientSplit:Plucks
+0fac939548cde4b9 factory:device:TransientSplit:Only the clicks
+bf34e5056a0cc4df factory:device:TransientSplit:Whole drum hits
+653e751100e49d10 factory:device:LoudSplit:Lift the detail
+d5bfc982ab89a346 factory:device:LoudSplit:Hiss apart
+60f4338a2d37d047 factory:device:LoudSplit:Peaks only
+6015ec07a37574c4 factory:device:LoudSplit:Three layers
+51c360e2005d8d0e factory:device:BandSplit:Bass and the rest
+47ff38e6a811f437 factory:device:BandSplit:Gentle
+1d50ce92b80dcdf6 factory:device:BandSplit:Exact sum
+aa4b04afd63ea021 factory:device:Chain:Half
+aa4b04afd63ea021 factory:device:Chain:A touch
+bb7d5d78e84566e3 factory:device:Chain:Louder
+aa4b04afd63ea021 factory:device:Layers:Half
+aa4b04afd63ea021 factory:device:Layers:A touch
+bb7d5d78e84566e3 factory:device:Layers:Louder
+aa4b04afd63ea021 factory:device:Selector:At once
+aa4b04afd63ea021 factory:device:Selector:Slow change
+aa4b04afd63ea021 factory:device:Selector:No tails
+aa4b04afd63ea021 factory:device:Corners:First corner
+aa4b04afd63ea021 factory:device:Corners:Upper edge
+e172ce60bcd499a3 factory:device:Corners:Equal power
+e242d71671b16ff4 factory:device:TwoWay:Bass apart
+5304298883ddd91b factory:device:TwoWay:Steep
+adb1431ffe79319d factory:device:TwoWay:Exact sum
+aa4b04afd63ea021 factory:device:MidSide:Half
+aa4b04afd63ea021 factory:device:MidSide:A touch
+bb7d5d78e84566e3 factory:device:MidSide:Louder
+aa4b04afd63ea021 factory:device:LeftRight:Half
+aa4b04afd63ea021 factory:device:LeftRight:A touch
+bb7d5d78e84566e3 factory:device:LeftRight:Louder
+bb23e58dbee822fa factory:device:Tool:Mono bass
+be8232c359f08b4a factory:device:Tool:Mono check
+043d3d80ad37e921 factory:device:Tool:Flip the left
+fcd4c633b95f828b factory:device:Tool:Wider
+43a07bf08091f011 factory:device:Tone:Line-up tone
+42f0467739c04c15 factory:device:Tone:Pink noise
+2d1e121d6a4b2cc9 factory:device:Tone:Room sweep
+aa4b04afd63ea021 factory:device:Scope:One cycle
+aa4b04afd63ea021 factory:device:Scope:Beat
+aa4b04afd63ea021 factory:device:Scope:Quiet detail
+aa4b04afd63ea021 factory:device:Spectrum:Mix balance
+aa4b04afd63ea021 factory:device:Spectrum:Fast
+aa4b04afd63ea021 factory:device:Spectrum:Find the hum
+aa4b04afd63ea021 factory:device:Vector:Mix width
+aa4b04afd63ea021 factory:device:Vector:Trace
+aa4b04afd63ea021 factory:device:Vector:Quiet detail
+20c00ffeeec4e325 factory:device:Tuner:Silent tuning
+aa4b04afd63ea021 factory:device:Tuner:Orchestra
+aa4b04afd63ea021 factory:device:Tuner:Old pitch
+aa4b04afd63ea021 factory:device:Tuner:Quick look
+5215c2ddd3c264a0 factory:device:Nudge:A little early
+da622c79605fc021 factory:device:Nudge:Behind the beat
+d9dbea0658c69155 factory:device:Nudge:Wide by delay
+3f991d27062d780d factory:device:Nudge:Next eighth
+ca620ab38ec0d2c5 factory:device:Places:Closer together
+ac3df1eebbdd5611 factory:device:Places:Swap sides
+bb23e58dbee822fa factory:device:Places:Mono bass
+081b751529d062b6 factory:device:Places:Both to the left
+e93ac37968c88563 factory:device:Offset:Up a little
+deb3f141131c76e1 factory:device:Offset:Down a little
+83d2505f7efaab82 factory:device:Offset:Apart
+afe53084d3ace2df factory:device:HardwareFx:Half and half
+20c00ffeeec4e325 factory:device:HardwareFx:Quiet send
+20c00ffeeec4e325 factory:device:HardwareFx:Hot send
+aa4b04afd63ea021 factory:device:HardwareSynth:Over the track
+afe53084d3ace2df factory:device:HardwareSynth:Half of the track
+aa4b04afd63ea021 factory:device:HardwareSynth:Behind the track
+aa4b04afd63ea021 factory:device:VoltClock:Eighths
+aa4b04afd63ea021 factory:device:VoltClock:24 pulses
+aa4b04afd63ea021 factory:device:VoltClock:Swung
+aa4b04afd63ea021 factory:device:VoltClock:One per bar
+7c40069e9954c725 factory:device:VoltSynth:Hertz per volt
+7c40069e9954c725 factory:device:VoltSynth:Low notes, sliding
+7c40069e9954c725 factory:device:VoltSynth:High notes
+aa4b04afd63ea021 factory:device:VoltOut:Both ways
+aa4b04afd63ea021 factory:device:VoltOut:Slow
+aa4b04afd63ea021 factory:device:VoltOut:Downwards
+aa4b04afd63ea021 factory:device:MidiControl:Filter and envelope
+aa4b04afd63ea021 factory:device:MidiControl:Wheel, bend, press
+aa4b04afd63ea021 factory:device:MidiControl:Fine sweeps
+aa4b04afd63ea021 factory:device:MidiProgram:With a bank
+aa4b04afd63ea021 factory:device:MidiProgram:Only when it changes
+aa4b04afd63ea021 factory:device:MidiProgram:Only on start
+aa4b04afd63ea021 factory:device:MidiSong:Songs of scenes
+aa4b04afd63ea021 factory:device:MidiSong:With start and stop
+aa4b04afd63ea021 factory:device:MidiSong:Scenes, start, stop
+aa4b04afd63ea021 factory:device:MidiClock:Half speed
+aa4b04afd63ea021 factory:device:MidiClock:Double speed
+aa4b04afd63ea021 factory:device:MidiClock:Ticks alone
+20c00ffeeec4e325 factory:device:Receiver:Only the other
+aa4b04afd63ea021 factory:device:Receiver:A little of it
+aa4b04afd63ea021 factory:device:Receiver:Off
+b15a50e646e4719a factory:chain:Glue
+2f1063788281d487 factory:chain:Wide motion
+66eada2254f8abb6 factory:chain:Deep space
+c20e45394ab9d024 factory:chain:Split bands
+192cb6bfc728e151 factory:instrument:Polysynth:Soft brass
+88893237497593a5 factory:instrument:Polysynth:Deep bass
+5fe7d40e3a2843ff factory:instrument:Polysynth:Supersaw
+a6e48ccceb7ab171 factory:instrument:Polysynth:Pluck
+7bec5cbd952ecb61 factory:instrument:Polysynth:Sync lead
+cfa60d1246c0256c factory:instrument:Polysynth:Warm pad
+7788b68cc9f42cc5 factory:instrument:Polysynth:Wind
+28c0a8e60faa85fd factory:instrument:Fm:Electric piano
+902027b5c1be29f9 factory:instrument:Fm:Glass bell
+e4bcc25c8fec7f75 factory:instrument:Fm:Solid bass
+122ee9882b0e1389 factory:instrument:Fm:Reed organ
+b46e0d0e0bdb9805 factory:instrument:Fm:Metal strike
+df48f4f2962d139d factory:instrument:Fm:Slow voice
+abf3bb1abda0599e factory:instrument:Wavetable:Moving pad
+3b66073f3202b495 factory:instrument:Wavetable:Talking bass
+e151d9b270a13461 factory:instrument:Wavetable:Digital keys
+722b6c74f6574f2f factory:instrument:Wavetable:Bell choir
+794907cc5aa34fd4 factory:instrument:Wavetable:Comb sweep
+c13b46d89bfc98ad factory:instrument:Wavetable:Reed lead
+1002360189b96db9 factory:instrument:Phase:Bright strings
+6f0e6045dd614a41 factory:instrument:Phase:Glass pluck
+5d158661e5905939 factory:instrument:Phase:Hollow lead
+dc0035871360b45d factory:instrument:Phase:Rubber bass
+b64afd3804df44ad factory:instrument:Phase:Ringing sweep
+b2989372a2259c09 factory:instrument:Organ:Full drawbars
+90cb99a4931bf219 factory:instrument:Organ:Jazz three
+aa2919243aaae6be factory:instrument:Organ:Gospel
+1b275edc1d73992d factory:instrument:Organ:Flutes
+4702acc4713b7a31 factory:instrument:Organ:Church
+fb04134c13846979 factory:instrument:Sampler:Plain
+643d86d4249008bd factory:instrument:Sampler:Soft keys
+1fbf0172f70e0d01 factory:instrument:Sampler:Slow swell
+8bf8dc92855dfb89 factory:instrument:Sampler:Muted
+101fc3d0b5bae73a factory:instrument:Drums:Studio kit
+875e8a454035f8f8 factory:instrument:Drums:Machine kit
+daec99ed541c7fd1 factory:instrument:Drums:Copper analogue
+a02d509fa11ea43e factory:instrument:Drums:Club engine
+e9b8cdbd1d21f5ba factory:instrument:Drums:Deep room
+98e303082e937506 factory:instrument:Drums:Street hammer
+558cef0b40ecc280 factory:instrument:Drums:Small hours
+68e66744ece90555 factory:instrument:Drums:Alloy works
+93469cea8016c782 factory:instrument:Drums:Paper toys
+c98ee4550e6b13d1 factory:instrument:Drums:Wide storm
+f6cc945c168b40a4 factory:instrument:Drums:Ringing circuits
+25a2f28ca8857773 factory:instrument:Drums:Bent sines
+762f63b5bd03910d factory:instrument:Drums:Classic kit
+2ff60037007ad4c1 factory:instrument:Drum:Round kick
+0ce5e62dfe20f8d1 factory:instrument:Drum:Long bridge kick
+8ff0f2629882f10d factory:instrument:Drum:Dry snare
+0f6db3f52f9d7337 factory:instrument:Drum:Broad clap
+a6f1d15732733382 factory:instrument:Drum:Bright hats
+8fc122c2e88c0195 factory:instrument:Drum:Tuned toms
+fdf41b45f66c2d4f factory:instrument:Drum:Played bell
+bbfebd22032f5b7e factory:instrument:Drum:Tube melody
+a5f1c1371a0a041d factory:instrument:Drum:Laser line
+cef8e569f5bd787f factory:instrument:Drum:Slow riser
+a852ed99b71ba1dd factory:instrument:Drum:Narrow clap
+457b7f14e360a4ed factory:instrument:Drum:Crushed clap
+6a902b9934ce0329 factory:instrument:Drum:Ringing rim
+a5695c08c7b29955 factory:instrument:Drum:Glass rim
+dfa5526312e433e5 factory:instrument:Drum:Open cowbell
+b3077fa9df3cf9c7 factory:instrument:Drum:Toy cowbell
+d54ffef7257640f9 factory:instrument:Drum:Struck toms
+ebeceb345916b2f5 factory:instrument:Drum:Sine toms
+2949910960cfd0ae factory:instrument:Drum:Tin tick
+00394eee98e57332 factory:instrument:Drum:Long rods
+beaded01771c449a factory:instrument:Drum:Glass tick
+258dd98200f96c97 factory:instrument:Drum:Glass hats
+00d0071de20ca766 factory:instrument:Drum:Dark crash
+7ff739671da3eb70 factory:instrument:Drum:Beating cymbal
+11edeebe37428df5 factory:instrument:Drum:Falling wall
+9e624b00b7c54531 factory:instrument:Parts:Plain saw
+9fe16bf0b7dddbd1 factory:instrument:Parts:Rubber bass
+a457f551bb19e68a factory:instrument:Parts:Wide strings
+283f45856d22dcc9 factory:instrument:Parts:Plucked glass
+c2015fb0c2096d99 factory:instrument:Parts:Moving table
+896e9f49d6a39ead factory:instrument:Parts:Hollow wind
+c6ca2658ff9a9165 factory:drum:Sweep kick
+ae158d30418e97dd factory:drum:Bridge kick
+fd229a042dc7fa51 factory:drum:FM kick
+f0b4a823e92b5521 factory:drum:Tone snare
+35c42299e7efeb85 factory:drum:Bridge snare
+a4d7d559bdc9eef5 factory:drum:FM snare
+097cd2b376eabd75 factory:drum:Rimshot
+7ed901a8994c6275 factory:drum:Burst clap
+bd34ac37e7e0a716 factory:drum:Closed hat
+d563eade517d80d3 factory:drum:Open hat
+faf81d9b3a71297f factory:drum:Ride
+e625c4ae191d170f factory:drum:Crash
+77d3a6a29a496955 factory:drum:Twin cowbell
+9245ff1c00b36cd9 factory:drum:Claves
+3feeb28ada8408e5 factory:drum:Low tom
+bc76bd2a0e2612f9 factory:drum:Mid tom
+88bb5c03c0a74e51 factory:drum:High tom
+f35c2f3f163b5ea9 factory:drum:Low conga
+279bceee26d6d4a1 factory:drum:High conga
+a414ca2fe909a54d factory:drum:Shaker
+8cd67dc85ae28a0a factory:drum:Tambourine
+de23fe0b99ec40bd factory:drum:Zap
+62bcb5e466b51fd4 factory:drum:Alloy bell
+20e84a1ad37e9789 factory:drum:Air sweep
+2b1cbc1849f2e539 factory:drum:Struck tube
+c3f8d83e85706525 factory:drum:Wood block
+acf27c1915e20a75 factory:drum:Two-band clap
+13309226f18ccc21 factory:drum:FM clap
+782af4d55673902d factory:drum:Ring rimshot
+8acc06afd8bd2bc1 factory:drum:FM rimshot
+94572887d5838635 factory:drum:Struck cowbell
+8d6efe2301256807 factory:drum:FM cowbell
+a59fbde6f7612169 factory:drum:Bridge tom
+64750f03c189cded factory:drum:FM tom
+dd409b82bc0fb18c factory:drum:Rod closed hat
+79198cac0341ef7c factory:drum:Rod open hat
+73071920f98f36ab factory:drum:FM closed hat
+5216fd63564e13bc factory:drum:FM open hat
+27ff9784b275cdf7 factory:drum:Split cymbal
+c45ae4bb08d00fb1 factory:drum:FM cymbal
+dffebed7cf409a51 factory:drum:Fold kick
+efd368d8d73bd787 factory:notes:Rising arp
+9eb41d7eaeb09cc7 factory:notes:Octave bounce
+8bdabe16b121b402 factory:notes:Strummed triad
+861813a211807064 factory:notes:Fading echo
+64777724859971ad factory:notes:Uneven hats
+72ddbb2c37c0abee factory:notes:Loose hands
+4c5bf4b69eef207b factory:notes:Minor wander
+965fb70909f50437 factory:notes:Held drone
+32c32d01a2dc10e2 factory:notes:Scoop
+679fb781d5f33580 factory:notes:Dropped ball
+ff41a43212d48e77 factory:notes:Ball in a room
+0303a5d11efd462f factory:notes:Bass line
+11891ed926c019e0 factory:notes:Quarter tones
+2943b8797e0a2de3 factory:notes:Tight hands
+d14fc668c689d159 factory:patch:Poly saw
+7860c9afcdeebe69 factory:patch:FM keys
+d313f1a31d9f5de5 factory:patch:Mono bass
+485060682796b179 factory:patch:Soft pad
+f325befccf506d89 factory:patch:Filter echo
+d051afc7995fa376 factory:patch:Ducked hall
+5e76cb1c9ede6859 factory:patch:Auto pan
+438e9af1422a372f factory:patch:Fold drive
+0902805da335e7dd factory:patch:Ladder poly
+611d2644906f14e5 factory:patch:FM bell
+86b13ceee7c21eeb factory:patch:Plucked string
+e3d5814a496619a4 factory:patch:Drifting pad
+e218e9fb3d7d6efd factory:patch:Deep kick
+44c958643862c754 factory:patch:Crack snare
+d990eeef20287511 factory:patch:Closed hat
+e034c437010b509d factory:patch:Step bass
+27e495a31ea3f3bc factory:patch:Swarm lead
+3580182bc24000f0 factory:patch:Drawbar organ
+f0cd0f2b750564cc factory:patch:Vowel choir
+350c8ebeb03ac1b5 factory:patch:Phase bass
+c0c93336c9dbf3d9 factory:patch:Glass keys
+b9e3c12aaa9419ad factory:patch:Dice melody
+3a14a671645e9586 factory:patch:Ping delay
+7f073e8d62f5a351 factory:patch:Ensemble
+1293ca51d217e28f factory:patch:Gated bloom
+ba5fb5d2a0fb8dcf factory:patch:Rhythm gate
+2f1cbcd23428c021 factory:patch:Ring tremolo
+b058abaedd75cd3c factory:patch:Envelope wah
+e5823b279e992b5d factory:patch:Slow phaser
+9cea651e1211f916 factory:patch:Worn tape
+1ab0a81afcb211c7 factory:patch:Tuned combs
+468387e55e9af8f8 factory:patch:Drawn glass
+87da9cdb59d12495 factory:patch:Sync growl
+e4f52f10cb0ecd11 factory:patch:Struck wood
+a6e17418718aa89f factory:patch:Warped keys
+459adf92e7d7595a factory:patch:Shifted echo
+fdd94640f9767de4 factory:patch:Three colours
+7ca6c9b0366391d2 factory:patch:Bar in reverse
+d4a27616e89cc297 factory:patch:Key wanderer
+5a1b0dc80df99290 factory:patch:Rippling keys
+c516c44046b69459 factory:patch:Moving light
+c88b15354ed8e941 factory:instrument:Polysynth:Cellar door
+0b47c28eb3dd2ad9 factory:instrument:Polysynth:Tar road
+9e07f04ef68ef335 factory:instrument:Polysynth:Coin drop
+a929e65dac990a41 factory:instrument:Polysynth:Night bus
+904f97d783777d15 factory:instrument:Polysynth:Acid rain
+c4ee1e897b27d4a5 factory:instrument:Polysynth:Hull
+89a753b1520ff5d5 factory:instrument:Polysynth:Knuckle
+e3bc1a7e781ab0b9 factory:instrument:Polysynth:Fifth floor
+8faa6810fdde6d19 factory:instrument:Polysynth:Rubber sole
+6bc12e4ee8e0bea1 factory:instrument:Polysynth:Foundry
+7734ae1db57276e1 factory:instrument:Polysynth:Paper kite
+f99cd98fe5fb7715 factory:instrument:Polysynth:Torch
+087d3bf69ed083af factory:instrument:Polysynth:Siren street
+89ec78938b75b185 factory:instrument:Polysynth:Hard shoulder
+977c1cf9d8f946e9 factory:instrument:Polysynth:Clay pipe
+98f0d1aa969d79ad factory:instrument:Polysynth:Copper wire
+631e8859c470888d factory:instrument:Polysynth:Two doors down
+2f512ccede78cb29 factory:instrument:Polysynth:Needle
+796f6c7c71dcea12 factory:instrument:Polysynth:Slow comet
+8986be481114b6b6 factory:instrument:Polysynth:Wool blanket
+633f06fd89814425 factory:instrument:Polysynth:Morning fog
+cfadcf6079df2683 factory:instrument:Polysynth:Glass roof
+6a5d07faa5e64714 factory:instrument:Polysynth:Tide table
+ae48174c77b4113e factory:instrument:Polysynth:Brass rubbing
+8a6e5bcc8e2054f1 factory:instrument:Polysynth:Hollow hill
+2fccc53425306995 factory:instrument:Polysynth:Long exposure
+418b7c7b4fdd80c8 factory:instrument:Polysynth:Velvet rope
+7dd03b6cdf8569ee factory:instrument:Polysynth:Weather vane
+7b45ddf837736f4d factory:instrument:Polysynth:Kitchen upright
+d91ed6f92766a8b9 factory:instrument:Polysynth:Tin piano
+cc699850ddb98925 factory:instrument:Polysynth:Plain stage
+cd4b3c5a9ee95165 factory:instrument:Polysynth:Claw
+a60fa0f3d55031e5 factory:instrument:Polysynth:Loft chords
+2290656b95b1ce05 factory:instrument:Polysynth:Lamp light
+ea6d1c740402fd81 factory:instrument:Polysynth:Receipt
+da5d6307e2217e19 factory:instrument:Polysynth:Harbour keys
+e511c696569164ad factory:instrument:Polysynth:Corner chapel
+976b982ec6d9c885 factory:instrument:Polysynth:Roller rink
+0f70be57d91b8621 factory:instrument:Polysynth:Basement organ
+8afac82971204271 factory:instrument:Polysynth:Reed box
+ddb6be25ea3f787a factory:instrument:Polysynth:Distant mass
+8bf230ddb2856d5d factory:instrument:Polysynth:Shop door
+2e5ca33d757a4cd1 factory:instrument:Polysynth:Ice tray
+f2cda13517c6da91 factory:instrument:Polysynth:Temple yard
+717f29c1f1770d29 factory:instrument:Polysynth:Music box lid
+f5992259e78b79c5 factory:instrument:Polysynth:Railway tie
+bd23aa8c33b05324 factory:instrument:Polysynth:Frost flower
+7641500674ec8371 factory:instrument:Polysynth:Dry twig
+f95ba96dea791605 factory:instrument:Polysynth:Nylon thread
+e4dd5c7d98e65c85 factory:instrument:Polysynth:Wide awake
+a6be3403b70d6155 factory:instrument:Polysynth:Hail
+9480643e0cd44085 factory:instrument:Polysynth:Double bass pizz
+c02d9f09162186a9 factory:instrument:Polysynth:Rubber band
+3d92b951c1099469 factory:instrument:Polysynth:Lantern
+80889e94ee7e6f3d factory:instrument:Polysynth:Abacus
+1a6e2d42d94de90b factory:instrument:Polysynth:Second row
+b1def9c21651aab9 factory:instrument:Polysynth:Old machine
+e3cf1602e4228e66 factory:instrument:Polysynth:Low section
+53860406272e1b6c factory:instrument:Polysynth:Short bow
+3604c6d55c8d78fd factory:instrument:Polysynth:Alone at night
+c0b4ffcffa403a86 factory:instrument:Polysynth:High wire
+eaa03bf21f61c053 factory:instrument:Polysynth:Town band
+95cb1c6d88a45aa9 factory:instrument:Polysynth:Gold leaf
+8152c2cf9f0cd039 factory:instrument:Polysynth:Fog horn
+5e44a439391002d9 factory:instrument:Polysynth:Mute
+a1556d7cb3c35041 factory:instrument:Polysynth:Parade
+1bbf18b14d7f557d factory:instrument:Polysynth:Hollow reed
+a94559a5a4a9ea01 factory:instrument:Polysynth:Duck pond
+eab85350154e7e19 factory:instrument:Polysynth:Smoke break
+68a03f2f9072d047 factory:instrument:Polysynth:Squeeze
+a544ac9ca252aa9b factory:instrument:Polysynth:Ah
+5f3e0c0f7338eb45 factory:instrument:Polysynth:Ooh
+04f9ff7413312c26 factory:instrument:Polysynth:Ee
+123d118190f6fc24 factory:instrument:Polysynth:Whispered psalm
+0599149b2a23b975 factory:instrument:Polysynth:Monk
+202363cd40237aa5 factory:instrument:Polysynth:Dust drum
+92041d49e576db6d factory:instrument:Polysynth:Tick
+553a311255e02775 factory:instrument:Polysynth:Tin lid
+9807377e6afa7275 factory:instrument:Polysynth:Log
+c6c5f2f01975bcd9 factory:instrument:Polysynth:Brush
+64f5bffd3897c675 factory:instrument:Polysynth:Falling lift
+ec931b6f031a5ff9 factory:instrument:Polysynth:Alarm clock
+0e972e5183dcda39 factory:instrument:Polysynth:Rising steam
+a0dc958c613c7511 factory:instrument:Polysynth:Broken radio
+5cf1f9d6a2c35b61 factory:instrument:Polysynth:Ray
+832f3e9d9cfa2d39 factory:instrument:Polysynth:Eighth wonder
+db9821c376f65e15 factory:instrument:Polysynth:Engine room
+5c0e8622c603f055 factory:instrument:Polysynth:Waltz in the wires
+98b621d30f95b12d factory:instrument:Polysynth:Dice
+4d43021ec2b1004d factory:instrument:Polysynth:Limping horse
+4669d1f06ab3df54 factory:instrument:Polysynth:Power line
+bd318b43c340cf0d factory:instrument:Polysynth:Wind in the attic
+a8b8460684148afe factory:instrument:Polysynth:Slow machine
+bf7c04b390819018 factory:instrument:Polysynth:Deep field
+8a5f0bb52d9f1af2 factory:instrument:Polysynth:Swarm
+3976d714cc2882e1 factory:instrument:Wavetable:Throat clear
+48c7588d7b6045c5 factory:instrument:Wavetable:Folded map
+32c75fa0f4f38485 factory:instrument:Wavetable:Copper pipe
+96d3001f8994303d factory:instrument:Wavetable:Night shift
+2f959532ee0b0f5d factory:instrument:Wavetable:Square root
+df1c9a4680e12541 factory:instrument:Wavetable:Zip line
+f22ed3ed4c7c8581 factory:instrument:Wavetable:Two lifts
+8d2ca92ef4b07cf1 factory:instrument:Wavetable:Basement hum
+f4c4f118a5584579 factory:instrument:Wavetable:Torn sail
+6931a9c1443b0109 factory:instrument:Wavetable:One climbs
+287f00df7cbc6531 factory:instrument:Wavetable:Small voice
+b6b44ef7e5e0a0ea factory:instrument:Wavetable:Crowd surfer
+44a17ff28822f141 factory:instrument:Wavetable:Warm wire
+abc8ab3c7d5b1421 factory:instrument:Wavetable:Paper cut
+e4754ffe404e7a01 factory:instrument:Wavetable:Third rail
+9037754c9ca3d261 factory:instrument:Wavetable:Lowered flag
+2c54e2ecb03abf00 factory:instrument:Wavetable:Opening mouth
+f184e171245d94a6 factory:instrument:Wavetable:Stacked octaves
+507d65601b5d3e5b factory:instrument:Wavetable:Gap year
+b9553eead49c0abc factory:instrument:Wavetable:Paper sky
+e19c0988e5345be4 factory:instrument:Wavetable:Cellar light
+781befb9ea6a32f5 factory:instrument:Wavetable:Sea glass
+5017fb6fef026cde factory:instrument:Wavetable:Breathing room
+6c29b07803fa49a3 factory:instrument:Wavetable:Brass monkey
+e5445fe45717ead9 factory:instrument:Wavetable:Electric parlour
+2adfcad0faa82fc1 factory:instrument:Wavetable:Folding piano
+77d5c1cfd7bfbf41 factory:instrument:Wavetable:Tack board
+9de244b49e670535 factory:instrument:Wavetable:Steady hands
+5e51e44fec3a3419 factory:instrument:Wavetable:Bit of a piano
+2269fbafd2ec2779 factory:instrument:Wavetable:Nasal clavier
+b668ed0bab5f7e32 factory:instrument:Wavetable:Wide parlour
+d21be0b53a9c55ad factory:instrument:Wavetable:Pulled stops
+67892571dc9ed92e factory:instrument:Wavetable:Cathedral fifths
+072c63a3d0b9ebe5 factory:instrument:Wavetable:Closed pipes
+50dd66a8b06e2bd1 factory:instrument:Wavetable:Handbell row
+42fd595aef39b27d factory:instrument:Wavetable:Town clock
+a0c48aba3634db21 factory:instrument:Wavetable:Wine glass
+5b016e8448f3f859 factory:instrument:Wavetable:Sheet metal
+7cb581026a476b1b factory:instrument:Wavetable:Gong in the hall
+04f204af974dd33d factory:instrument:Wavetable:Saw tooth fairy
+d64cf864fe277f71 factory:instrument:Wavetable:Combed strings
+2774597acd169dd9 factory:instrument:Wavetable:Prime time
+61f559290bb9b519 factory:instrument:Wavetable:Wrapped wire
+ed2be96c5d959d99 factory:instrument:Wavetable:Pebble
+380de91d9b582fb5 factory:instrument:Wavetable:Stair runner
+947b451b196e61e6 factory:instrument:Wavetable:Wide harpist
+d7b0d21a0ddb2c3b factory:instrument:Wavetable:Three desks
+8b972087735a22a6 factory:instrument:Wavetable:Thin ice strings
+00b13a9b0e11d039 factory:instrument:Wavetable:Rosin
+bd76fa23b1df2751 factory:instrument:Wavetable:Short strokes
+91d31b636d75ce6d factory:instrument:Wavetable:Section A
+07b8ad7b3b1c0fb1 factory:instrument:Wavetable:Long tuba
+94d51fde15b323d6 factory:instrument:Wavetable:Saw brass
+594af2da410428ad factory:instrument:Wavetable:Bass clarinet walk
+10d04ab2df0c8c9d factory:instrument:Wavetable:Cane
+2ec30f5a2fbaedb9 factory:instrument:Wavetable:Street corner
+04b6211d40de2ba2 factory:instrument:Wavetable:Evensong
+d415598fdaa637c5 factory:instrument:Wavetable:Low voices
+8377fbcf8bd3b97b factory:instrument:Wavetable:Yes and no
+1d11070cd003e402 factory:instrument:Wavetable:Cold air
+b34dcfda2435bc7a factory:instrument:Wavetable:Crossed throats
+d4a1d0583cdeb04d factory:instrument:Wavetable:Gong drum
+972c2b55e8545ba1 factory:instrument:Wavetable:Dust storm
+ca1584e14ede6a8d factory:instrument:Wavetable:Domino
+c6f88970e1575c39 factory:instrument:Wavetable:Band climb
+293a94bf3158047d factory:instrument:Wavetable:Robot sneeze
+6dd066c4a6e40289 factory:instrument:Wavetable:Tape dives
+909e28468f10d07d factory:instrument:Wavetable:Talking eighths
+23beaa4091596d09 factory:instrument:Wavetable:Row of overtones
+c0c2bac27ebfef6d factory:instrument:Wavetable:Chopped glass
+617e54f295006771 factory:instrument:Wavetable:Factory gate
+31ceaf3751c80c7c factory:instrument:Wavetable:Under the ice
+cf89cb8f4d9a047d factory:instrument:Wavetable:Storm window
+e402c3b6da2023d3 factory:instrument:Wavetable:Radio static
+b40f2a1aa267fd5d factory:instrument:Wavetable:Bees in a jar
+ed3dd3ae3bcf9afd factory:instrument:Wavetable:Deep space laundry
+d37abe125ad6ac21 factory:instrument:Fm:Drain pipe
+ed7f9b7042e6c80d factory:instrument:Fm:Solid slab
+b5f34bd945f84bf9 factory:instrument:Fm:Slap tin
+768cc0ca302cd1f9 factory:instrument:Fm:Grinder
+5bbaa1e40ca96719 factory:instrument:Fm:Monorail
+af812b97b119d375 factory:instrument:Fm:Deep well
+72c3509c58c8fd15 factory:instrument:Fm:Wobble board
+379157c8eab558dd factory:instrument:Fm:Blue neon
+3dc5a55a94e326e9 factory:instrument:Fm:Angle iron
+80cd2a4fec726595 factory:instrument:Fm:Ghost flute
+c6e03ea50f1e710d factory:instrument:Fm:Telegram
+b98ba48480ac123d factory:instrument:Fm:Long signal
+c09d835389c72661 factory:instrument:Fm:Electric eel
+d6173ebcf19eba75 factory:instrument:Fm:Porcelain
+f8092961493ef435 factory:instrument:Fm:Undertow
+e94a5e06c89c1bf1 factory:instrument:Fm:Cold store
+9b70ac9835bf302d factory:instrument:Fm:Evening choir hall
+0f96ab7cb8f0f609 factory:instrument:Fm:Slow sunrise
+d21b59e6b7db6fe5 factory:instrument:Fm:Stage tines
+014450696bbcb4f1 factory:instrument:Fm:Reed keys
+292bc95c58c82b75 factory:instrument:Fm:Clockwork clavier
+d2f579a09a9166fd factory:instrument:Fm:Dust cover
+db71509621a518c1 factory:instrument:Fm:Glazed keys
+fe044bf716ae7f8d factory:instrument:Fm:Talking plate
+f0a2097dd9f7748d factory:instrument:Fm:Four pipes
+43075b9d4d769589 factory:instrument:Fm:Knock and hum
+8fb630331965e2e1 factory:instrument:Fm:Overblown
+e0b632bd5b380be9 factory:instrument:Fm:Village tower
+30046f152fad0e41 factory:instrument:Fm:Reception desk
+77da0a44b52e6275 factory:instrument:Fm:Glass harp
+5a8a1627bf9a437d factory:instrument:Fm:Tubes
+70893eab49a5d515 factory:instrument:Fm:Broken chandelier
+3beebe1a765e9d31 factory:instrument:Fm:Toy carillon
+528129ea595fec31 factory:instrument:Fm:Wire harp
+d91c26121557c54d factory:instrument:Fm:Thumb piano
+cd76370906f23679 factory:instrument:Fm:Gut string
+aea2d8bf82e76c09 factory:instrument:Fm:Zither alley
+1976d2c65b043359 factory:instrument:Fm:Dew
+cef2904b56235199 factory:instrument:Fm:Marimba lane
+a94bb0af042bf38d factory:instrument:Fm:Cold section
+955a34dec45cfb3d factory:instrument:Fm:Saw bow
+78ceb7f1549d6081 factory:instrument:Fm:Felted strings
+90939469f90fd69d factory:instrument:Fm:Tin soldiers
+b83b136729dee8e5 factory:instrument:Fm:Low cloud
+e793c4d9c0ca0495 factory:instrument:Fm:Cornet
+cde338b5b94b73bd factory:instrument:Fm:Liquorice stick
+2ade304949a87a41 factory:instrument:Fm:Shawm
+619b8e1e84a5a7a5 factory:instrument:Fm:Mouth organ
+4c1049a4d9ff1179 factory:instrument:Fm:Glass boys
+d85ae2adadf208b9 factory:instrument:Fm:Basement singers
+49ea7ffb7f18c8a1 factory:instrument:Fm:Robots at prayer
+08b1ad7f96af2221 factory:instrument:Fm:Wood chip
+acdfd3f5ccf0735d factory:instrument:Fm:Anvil
+8e997b623d2fdd39 factory:instrument:Fm:Boxed tom
+751aef1bd48d51ad factory:instrument:Fm:Radio tick
+1e66f53b63cca8ad factory:instrument:Fm:Scrap bin
+e25fc3f9bd0e6f05 factory:instrument:Fm:Fax line
+d82fa00480a5f205 factory:instrument:Fm:Meteor
+b1e08d8a8a605be1 factory:instrument:Fm:Hatch
+2f223489cbd86b35 factory:instrument:Fm:Morse chords
+c32bae3ba612d159 factory:instrument:Fm:Loom
+c4af90c6a04cf1c9 factory:instrument:Fm:Turnstile
+87b8ea9dd7638941 factory:instrument:Fm:Submarine
+ed4bd0938f06c111 factory:instrument:Fm:Cathedral ice
+ac5cda2bd2d9c6d1 factory:instrument:Fm:Transformer
+eb17012e9dc0b899 factory:instrument:Phase:Office tower
+91bd64c10b821861 factory:instrument:Phase:Square meal
+a1125d01b66af28d factory:instrument:Phase:Cable car
+5ee9acd9e162a9b5 factory:instrument:Phase:Quiet floor
+62b55c6546408b7d factory:instrument:Phase:Pressed steel
+9fbefb489f9eed31 factory:instrument:Phase:Plastic trumpet
+bb3b048185be9e65 factory:instrument:Phase:Hollow point
+e8deb81398e4eaed factory:instrument:Phase:Falcon
+09fd1759ce37ab09 factory:instrument:Phase:Two hands
+778676af64479f8d factory:instrument:Phase:Pocket solo
+85dd4435cc8e4ce1 factory:instrument:Phase:Slow shutters
+aa4b41c500fb84dd factory:instrument:Phase:Blue hour
+d27c2802c3944d41 factory:instrument:Phase:Silk road
+023e1eb489f8fe59 factory:instrument:Phase:Greenhouse
+5ddd4640ecfebf09 factory:instrument:Phase:Resonant mist
+ed62a3923a4310d1 factory:instrument:Phase:Office piano
+791cbe5698cf1e71 factory:instrument:Phase:Pocket electric
+a14c2c1c4509c52d factory:instrument:Phase:Square clavier
+2148db3bdcd15185 factory:instrument:Phase:Chorus keys
+afaf140b96cf6499 factory:instrument:Phase:Desk toy
+a1a99cb4a310a011 factory:instrument:Phase:Paper pipes
+3ff45def9b0e76cd factory:instrument:Phase:Combo
+444fa47c0dfc0705 factory:instrument:Phase:Round table organ
+cb590ff92dd00f19 factory:instrument:Phase:Vending machine bell
+6d8723bb049a10ed factory:instrument:Phase:Ring of plates
+2fffc173961df2bd factory:instrument:Phase:Watchman's bell
+21880c6b1b3d1fe5 factory:instrument:Phase:Paper clip
+e57f575c8e3c7a15 factory:instrument:Phase:Koi pond
+3de0527e929330b5 factory:instrument:Phase:Low harp
+885774865b157e2d factory:instrument:Phase:Snap back
+76ce7a9336959e55 factory:instrument:Phase:Catalogue strings
+a44a08f4399a6085 factory:instrument:Phase:Lone bow
+cebcc758dd207149 factory:instrument:Phase:Dark section
+445a776744ac4265 factory:instrument:Phase:Press release
+72e1626fc29d1f71 factory:instrument:Phase:Basement horns
+1df678e83773883d factory:instrument:Phase:Saxon
+9c8e1c03b946f295 factory:instrument:Phase:Chalk line
+2a03578fcd9af231 factory:instrument:Phase:Goose step
+2c89fc7f575674ad factory:instrument:Phase:Plaster angels
+1193c758a72b6811 factory:instrument:Phase:Hum along
+d09ca2d08bbaa54d factory:instrument:Phase:Cardboard tom
+3de0b7cfe796ee35 factory:instrument:Phase:Stapler
+f7c4d2a21374cf99 factory:instrument:Phase:Cog
+d9f870ba55ee0e35 factory:instrument:Phase:Deep breath
+ffbdb2136977a0fd factory:instrument:Phase:Lost signal
+c1aa1da4b8560645 factory:instrument:Phase:Window blinds
+9670e9fc8506702d factory:instrument:Phase:Ratchet
+d51e0e9722b93351 factory:instrument:Phase:Long corridor
+ef86c33dc4d41ac1 factory:instrument:Phase:Boiler
+5a126c322932269f factory:instrument:Organ:Sunday morning
+7a6209024fdbd479 factory:instrument:Organ:Corner table
+a45e5d8a4af85242 factory:instrument:Organ:Full house
+1cbb9c840de75871 factory:instrument:Organ:Empty pews
+de4bdd455ed029aa factory:instrument:Organ:Smoke ring
+baa85f5a813957ac factory:instrument:Organ:Whistle stop
+c18d53b84d3226e1 factory:instrument:Organ:Sharp suit
+35d9a35eb97e2d87 factory:instrument:Organ:Ferris wheel
+db88e0d4776ca455 factory:instrument:Organ:Big stone church
+04c866a99a63712b factory:instrument:Organ:Soap opera
+27447aed9a7f89a7 factory:instrument:Organ:Green room
+87869e3df7c66e37 factory:instrument:Organ:Gravel road
+b69d9843f7d34875 factory:instrument:Organ:Third floor
+fd21ead13dc8fc32 factory:instrument:Organ:Silver spoon
+20cb1f087db51574 factory:instrument:Organ:Long service
+6b920c35d7934f8d factory:instrument:Organ:Pedal board
+79c9ccf8173f1e01 factory:instrument:Organ:Left hand
+948b14a301ebfef9 factory:instrument:Organ:House floor
+5a4a6d9c41f655a4 factory:instrument:Organ:Rumble seat
+4aa8bd7876186191 factory:instrument:Organ:Toy organ keys
+93109d1202cbd191 factory:instrument:Organ:Glass drawbars
+523050f5eb493af5 factory:instrument:Organ:Wooden keys
+3f4854da5b6f8201 factory:instrument:Organ:Solo drawbars
+98fb575a6d42ebe7 factory:instrument:Organ:Third hand
+02394da0e98d6e98 factory:instrument:Organ:Burnt toast
+463b08adebda7abb factory:instrument:Organ:Candle smoke
+ec41e82304dd41a6 factory:instrument:Organ:Winter light
+3fc323106f1dc998 factory:instrument:Organ:Slow carousel
+434d41dafc80c619 factory:instrument:Organ:Drawbar strings
+8bf587a057b1dfde factory:instrument:Organ:Cello stop
+f91b290645ff8361 factory:instrument:Organ:Trumpet stop
+22db0fd4f90587d9 factory:instrument:Organ:Trombone stop
+820e34b2585c8079 factory:instrument:Organ:Clarinet stop
+777c9a12317199d5 factory:instrument:Organ:Parlour pump
+5373d9caa8006962 factory:instrument:Organ:Voices stop
+8e1ba7af9715f587 factory:instrument:Organ:Children in row two
+2ecec5076c70ec5d factory:instrument:Organ:Struck second
+2860bffda8176f31 factory:instrument:Organ:Struck third
+a99220e292173410 factory:instrument:Organ:Altar bells
+39a88c944810e211 factory:instrument:Organ:Key click
+8efbad3e11bd48cd factory:instrument:Organ:Speaker takes off
+33f7ec35ad63ec7d factory:instrument:Organ:Pumping bars
+c6d7e39e00f5c6e9 factory:instrument:Organ:Organ sequencer
+d76708f1ab4be987 factory:instrument:Organ:Blower room
+affffc3ace43b3ac factory:instrument:Organ:Cipher
+56943fd6b80a6249 factory:instrument:Parts:Ladder to the cellar
+c6f8f304ddfcbf9d factory:instrument:Parts:Rust belt
+add366167783331e factory:instrument:Parts:Swarm below
+347420527a44eb65 factory:instrument:Parts:Screech owl
+d7806623e4864c41 factory:instrument:Parts:Plain truth
+4869bd016a5d7ca9 factory:instrument:Parts:Table leg
+6ade6381045d0145 factory:instrument:Parts:Vowel movement
+04d77c2202a0e7cf factory:instrument:Parts:Night parade
+fa8715df3b248921 factory:instrument:Parts:Torn velvet
+61c870f31251973d factory:instrument:Parts:Bent nail
+7c601d2d1828ca99 factory:instrument:Parts:Warm pencil
+b2f5d7a1ddd92ec1 factory:instrument:Parts:Kite string
+fb0041c5d7ec4929 factory:instrument:Parts:Talking head
+e3fbfae7d56864e1 factory:instrument:Parts:Overpass
+b568140586305cad factory:instrument:Parts:Twin sirens
+b7c726c9057e5967 factory:instrument:Parts:Silver lining
+1c947db706d74742 factory:instrument:Parts:Attic window
+fa3ad9c1c554c10d factory:instrument:Parts:Warm engine
+390abbf1e80ceca6 factory:instrument:Parts:Slow opening
+57ef26c2a7350979 factory:instrument:Parts:Two lamps
+040b0af9fc3676d9 factory:instrument:Parts:Pale vowels
+43f365c57813ae65 factory:instrument:Parts:Parlour upright
+29fad9bf7db52567 factory:instrument:Parts:Stab memory
+17ce6f0a97b12d69 factory:instrument:Parts:Bell-hop
+ab84774caead3609 factory:instrument:Parts:Post office
+116e67a057ff7585 factory:instrument:Parts:Double manual
+5b2c804e6cefd0ad factory:instrument:Parts:Rented room
+e8157b76c15779be factory:instrument:Parts:Table organ
+bc947be071a58b8c factory:instrument:Parts:Reed chest
+7e967b2ecc3cdf2e factory:instrument:Parts:Last evening organ
+2ec0174079fe380d factory:instrument:Parts:Cupboard bell
+3034004622fbab89 factory:instrument:Parts:Ring around
+b430512f0c153229 factory:instrument:Parts:Snow globe
+a81d745483648555 factory:instrument:Parts:Ladder drops
+94d1dedb0638ec2d factory:instrument:Parts:Fence wire
+b1c73dabbc3e2db6 factory:instrument:Parts:Festival gate
+8787c7fc760ab879 factory:instrument:Parts:Wooden spoon
+7d90d9a3cd03ba59 factory:instrument:Parts:Porch guitar
+9036ff6cb5580581 factory:instrument:Parts:Bent string
+42aa025ee032b951 factory:instrument:Parts:Nine desks
+2860a7a4f970a409 factory:instrument:Parts:Village quartet
+22c0c0b071a36dcc factory:instrument:Parts:Cellos in fog
+3ebe5be403e34000 factory:instrument:Parts:Marching bows
+52bb6e7dbfd5e85d factory:instrument:Parts:Brass ladder
+35c8f829f4c9cbf9 factory:instrument:Parts:Harbour trumpets
+a8905c6f80a9c815 factory:instrument:Parts:Old bugle
+29ccbbf1d16c459c factory:instrument:Parts:Slow fanfare
+8c055612dcdcf2b9 factory:instrument:Parts:Cork and cane
+6c73a50b5533fb51 factory:instrument:Parts:Market reed
+f3481c30663638c9 factory:instrument:Parts:Blue corner
+f4cb2a0016c35358 factory:instrument:Parts:Peaks and people
+4ab7cf7c04b5cc0a factory:instrument:Parts:Hooded figures
+b9bf93b1a7965b05 factory:instrument:Parts:Paper choir
+d0a36068c1a0f345 factory:instrument:Parts:Shoe box
+0cf427d054dc2d81 factory:instrument:Parts:Ring pull
+6760b5b629d886a9 factory:instrument:Parts:Sand paper
+3f02e2d35a5163d5 factory:instrument:Parts:Pressure valve
+8238843244b384fd factory:instrument:Parts:Swarm takes off
+e87517902c8ca62d factory:instrument:Parts:Ringing off
+fac4d5379d174653 factory:instrument:Parts:Self winding
+1568a249bca438a7 factory:instrument:Parts:Typing pool
+bf17653ff52e6908 factory:instrument:Parts:Steam hammer
+b8f2c41cdd512bca factory:instrument:Parts:Low tide
+2edcac2696254dbf factory:instrument:Parts:Hive
+030053a75b85a50d factory:instrument:Parts:Magnet room
+289f1d8eb69115d1 factory:instrument:Sampler:Any floor
+7835d6da4ee3afa5 factory:instrument:Sampler:Short change
+e9164013397f1cad factory:instrument:Sampler:Borrowed weight
+c02f9551ec0e8fed factory:instrument:Sampler:Any line
+21b66330555eaee1 factory:instrument:Sampler:Found siren
+88ae2bd15723eb31 factory:instrument:Sampler:Loose tape
+bfa086aa3a0f78b9 factory:instrument:Sampler:Any cloud
+2b880a479983892d factory:instrument:Sampler:High haze
+2e8c74310bcfae75 factory:instrument:Sampler:Opening gate
+733ecbf6adcc972d factory:instrument:Sampler:Passing lights
+bd3718ed142df55d factory:instrument:Sampler:Any piano
+69e33977fdfce57d factory:instrument:Sampler:Old memory keys
+867420dd1b46c925 factory:instrument:Sampler:Half a harpsichord
+2a5d8dcdb4ad49e9 factory:instrument:Sampler:Stage chord
+6532ffdd35da29a5 factory:instrument:Sampler:Any pipe
+533a1d061da73f65 factory:instrument:Sampler:Fairground find
+370415efceb31c6d factory:instrument:Sampler:Any bell
+6f26fe95b9b46d35 factory:instrument:Sampler:Shifted bell
+2f419d43b2edea81 factory:instrument:Sampler:Any string
+c8f1eb9bb122f5dd factory:instrument:Sampler:Cut short
+11111a48c1243e75 factory:instrument:Sampler:Rubber stamp
+fbff0654383c3415 factory:instrument:Sampler:Ringing fence
+fab337f89be6588d factory:instrument:Sampler:Any section
+23faf667e0a428a9 factory:instrument:Sampler:Quick bow
+45b657138e98d71d factory:instrument:Sampler:Bowed wire
+b1fac10585425f09 factory:instrument:Sampler:Any horn
+cf2154d5129014b1 factory:instrument:Sampler:Short horn
+9601929b591c1f21 factory:instrument:Sampler:Any reed
+8cf3809e980b55d9 factory:instrument:Sampler:Hoarse reed
+ddecacb31c38a551 factory:instrument:Sampler:Any voice
+2416040092df23d1 factory:instrument:Sampler:Any whisper
+9b630446b640cba5 factory:instrument:Sampler:Any drum
+2506a03e45cd1ecd factory:instrument:Sampler:Any tick
+b48293f186a29c29 factory:instrument:Sampler:Any block
+35f8b9cf6ecb5511 factory:instrument:Sampler:Any dive
+25c931eac84c155d factory:instrument:Sampler:Any climb
+e35bec565c876fb1 factory:instrument:Sampler:Any panic
+96f9c36876bee55d factory:instrument:Sampler:Any eighths
+747dee00db9f6b61 factory:instrument:Sampler:Any sixteenths
+2ec2ae3b6f705dc5 factory:instrument:Sampler:Any riddle
+ee7eab0ffedc6971 factory:instrument:Sampler:Any weather
+519c3055d6166651 factory:instrument:Sampler:Sunken bell tower
+30169cea7cf62e65 factory:instrument:Sampler:Distant factory
+7997a11e619b0d25 factory:instrument:Drum:Front door kick
+11edcc86732b5fc9 factory:instrument:Drum:Carpet kick
+d4710fb2b9a1fa81 factory:instrument:Drum:Warehouse kick
+94324821cb185041 factory:instrument:Drum:Long distance kick
+008baa0d0f486dd1 factory:instrument:Drum:Tap kick
+026708910d63cf21 factory:instrument:Drum:Cable kick
+d6a9c8e4cf803099 factory:instrument:Drum:Mud kick
+2c4a8e6f7635a9c9 factory:instrument:Drum:Folding chair
+f10e336e8f1d1985 factory:instrument:Drum:Dry skin snare
+1d8f190969a70b2d factory:instrument:Drum:Loose wires
+09a1915577b593b9 factory:instrument:Drum:Crack shot
+bd237a43fc370bb9 factory:instrument:Drum:Fat Tuesday snare
+5e2f69b8606ab8a9 factory:instrument:Drum:Battery snare
+567e2e91000079cd factory:instrument:Drum:Paper snare
+6068fe9e8a0a1975 factory:instrument:Drum:Stick on the edge
+4ab921c497314f49 factory:instrument:Drum:Side stick
+67fd5b8deee2fbf5 factory:instrument:Drum:Glass stick
+83ee5dd5a19af70a factory:instrument:Drum:Five people
+6b7a35b64da63e9c factory:instrument:Drum:One person
+a10bc11fbd075fa4 factory:instrument:Drum:Stadium clap
+3de7016d22f5db21 factory:instrument:Drum:Machine clap
+2cf2d67232f1bdbb factory:instrument:Drum:Closed for lunch
+958d8eb046b19468 factory:instrument:Drum:Heavy hats
+5b8885a0c469a736 factory:instrument:Drum:Sizzle
+697c073693bcc876 factory:instrument:Drum:Short breath hat
+5bf08f4a4f47d74b factory:instrument:Drum:Tin foil
+f59a999bf70e1488 factory:instrument:Drum:Rain on rods
+9e0aa4a290e873f6 factory:instrument:Drum:Pocket hats
+bc2b782aaf48caa4 factory:instrument:Drum:Steam hats
+5c405b2930b0c804 factory:instrument:Drum:Slow ride
+6dcf5f06b6ee0e70 factory:instrument:Drum:Cup ride
+9d9f9727fc4aa0f4 factory:instrument:Drum:Full crash
+91dfd3f6750287a5 factory:instrument:Drum:Small splash
+d6b9846aea61b8d5 factory:instrument:Drum:Split plate
+258a6545b9bff202 factory:instrument:Drum:Bronze fog
+17c1207b20001ef9 factory:instrument:Drum:Two bells on a stick
+2d396afb52f8918d factory:instrument:Drum:Farm bell
+c2836eb68c54d507 factory:instrument:Drum:Plastic cowbell
+f3fada1119581139 factory:instrument:Drum:Two sticks
+8f2969ebdb2f6f89 factory:instrument:Drum:Empty block
+e0109bb0d679ee2d factory:instrument:Drum:Temple block
+cd9abf29f285742d factory:instrument:Drum:Floor tom
+473a6889d39cf851 factory:instrument:Drum:Roto
+55a256d971c29635 factory:instrument:Drum:Box tom
+b3e85f21ddfd6a05 factory:instrument:Drum:Space tom
+9dbcd9e01ebc1a0d factory:instrument:Drum:Open palm
+25e9c6596a8f29ed factory:instrument:Drum:Slap in the corner
+0893bae30083c1eb factory:instrument:Drum:Rice
+ab4aa75421ec962c factory:instrument:Drum:Gravel shaker
+4a2161cd77e06469 factory:instrument:Drum:Hand ring
+8110fdf153ca940f factory:instrument:Drum:Full tambourine
+2900badf8b07a54d factory:instrument:Drum:Kick in tune
+6e1ffa6de06535c1 factory:instrument:Drum:Low folded bass
+d62bc7912139fe70 factory:instrument:Drum:Alloy in A
+a131d851b71d116c factory:instrument:Drum:Small cast bell
+5d10b8f4218a4602 factory:instrument:Drum:Wooden bars
+89755c1c496812b3 factory:instrument:Drum:Steel tongue
+73cac5c85fbbaaed factory:instrument:Drum:Laser pointer
+094e61b26ff711f5 factory:instrument:Drum:Dying battery
+4f1bd57479b89df7 factory:instrument:Drum:Curtain up
+c22d12635b79649c factory:instrument:Drum:Curtain down
+1496ac0a848c06cc factory:kit:Living room
+2c01f221d3d19253 factory:kit:Barn door
+5187fd7ca1c8b0ab factory:kit:Brushed evening
+be9204a44bed052a factory:kit:Marching orders
+ca735e6cdadae794 factory:kit:Studio B
+e3f7dde6fb80e034 factory:kit:Old tape drums
+0291fc695f80cd63 factory:kit:Church hall kit
+5f4e1da93e187458 factory:kit:Rehearsal at ten
+45b08376bc084142 factory:kit:Chamber drums
+a71a53dc7e56f478 factory:kit:First transistors
+42548e6f7b83bd85 factory:kit:Ten years later
+6591c0c1e1b7346b factory:kit:Numbers only
+3914b1f9a6697ee5 factory:kit:Eight small bits
+d65ca76bcad4b2fb factory:kit:Wire frame
+f8ad4966e33ca118 factory:kit:Soft machine kit
+fa5d9881a9342b83 factory:kit:Live circuits
+b19f93e830c404b9 factory:kit:Night display
+31332e521a8a6c88 factory:kit:Toy laboratory
+b5e1b15c947b57f5 factory:kit:Deep end
+2fbba84778b0880d factory:kit:Saturday piano
+a294d04194e0f93d factory:kit:Sun terrace
+79c41ad86ebd697d factory:kit:Filter chapter
+8f97e03718802db0 factory:kit:White label
+cdc7e5083d3da565 factory:kit:Glasshouse
+79d76955050f3134 factory:kit:Two in the morning
+6268b81e0258e28c factory:kit:Concrete
+155f1535fbb7ce07 factory:kit:Strobe
+14d4d43c0e8b105a factory:kit:Hypnosis
+2a480e94ceacd32a factory:kit:Assembly hall
+89dfa8753a6a6055 factory:kit:Acid test
+505d45f11ccab56b factory:kit:Under the motorway
+75164ae79945aced factory:kit:Silk and wire
+cb4e5821ceb6ecfe factory:kit:Blast furnace
+f692a2d085305fdf factory:kit:Dusty crate
+d895a43ccddddbf5 factory:kit:Long bass
+9b8c10182da6aba8 factory:kit:Front stoop
+984e41dcb87eceaa factory:kit:Late bus home
+4090518b245bacdc factory:kit:Brass knuckles
+32821ece3c027fbd factory:kit:Cassette four
+1f80f490195369be factory:kit:Window seat
+1ecc3aaa9cf5029d factory:kit:Hundred and seventy
+08dad289c6215ddf factory:kit:Heavy traffic
+1a1fd214bda88095 factory:kit:Funk drawer
+19eaea5ee9ba754e factory:kit:Cut and pasted
+b68323bd89944970 factory:kit:Open window
+2c46f0f2e9282381 factory:kit:Sunday league
+d57fb157eb29f7a4 factory:kit:Glitch market
+22fa4a1f672039e2 factory:kit:Harbour hands
+2ff0e09485ae39b0 factory:kit:Kitchen drawer
+bcdbb01ad1eaff5b factory:kit:Tuned wood
+66b9c61a98879816 factory:kit:Bell garden
+ea31212f7f05b770 factory:kit:Rain forest at four
+f55cd4a5018f5feb factory:kit:Temple steps
+8a350a3afe32c9c4 factory:kit:Parade square
+e3bd63bc0726f7c9 factory:kit:Night watch
+78cc2db2d4d32bc9 factory:kit:Before the drop
+67cc6c3adcb0691f factory:kit:Broken machinery
+12d3b17a77f30fe4 factory:kit:Soft landing
+45f3696e15ed58f7 factory:kit:Small stage
+2f26ddda53f53979 factory:device:Eq:Kick and hat room
+6461a813ab7ece4d factory:device:Eq:Voice without mumble
+1c5947b322bd6ad9 factory:device:Eq:Bass that reads on small speakers
+8c40c758a0eaf455 factory:device:Eq:Dull the cymbals
+8ac9e142adda570d factory:device:Eq:Acoustic sparkle
+fcc71c716af66bf1 factory:device:Eq:Warm blanket
+c496dc49008a1cdd factory:device:Lowpass:Behind the door
+50cbad81e22e4c65 factory:device:Lowpass:Dusk
+99aa4aa0d477629d factory:device:Lowpass:Round and nasal
+b9bc6fbf77d138b5 factory:device:Lowpass:Half in shadow
+b07ea7698f1a337d factory:device:Highpass:Out of the kick's way
+38ea991840112599 factory:device:Highpass:Thin line
+f1e2b1c662962b1d factory:device:Highpass:Peak at the gate
+65b2e6c0f47142ed factory:device:Highpass:Only the sizzle
+8503fbe520a3a241 factory:device:Bandpass:Small radio
+de93e04fdbed960d factory:device:Bandpass:One string
+3e00c1d4ca07af0d factory:device:Bandpass:Through the wall
+142a1f6775bafd95 factory:device:Bandpass:Vowel frame
+ddc2083f1027dc09 factory:device:Drive:A touch of heat
+31a79cde0af5fe2d factory:device:Drive:Hot desk
+c44cb174fa288575 factory:device:Drive:Beside the fuzz
+7fa08dfd73b2129d factory:device:Drive:Everything in the red
+0a9681c0f5d27e61 factory:device:Compressor:Hold the singer
+f69f66deef3f6209 factory:device:Compressor:Snap on the front
+a044c92320199b89 factory:device:Compressor:Bass on a rail
+c53d8b6c96c192dd factory:device:Compressor:Hardly there
+cc09bfbaef4748c5 factory:device:Compressor:Flat out
+b45bd08e68ff400d factory:device:Compressor:Underneath
+2dff6a9d9915bf41 factory:device:Limiter:Catch what jumps out
+0295992e7e383199 factory:device:Limiter:Against the wall
+b0ca3a5010de8789 factory:device:Limiter:Breathing wall
+a30603db99536451 factory:device:Reverb:Tiled corner
+d11c17fba6a48828 factory:device:Reverb:Behind the singer
+85a0854eba3c5643 factory:device:Reverb:Snowed in
+f2415c4503b46db0 factory:device:Reverb:Only the echo of it
+28431f9d1967bc33 factory:device:Reverb:Middle of the stage
+11f222ac8f19c55a factory:device:Chorus:Two of you
+db37b14fa97742c9 factory:device:Chorus:String evening
+f9bc120d56cbb925 factory:device:Chorus:Seasick
+6dcd576303169f3e factory:device:Chorus:Thick twelve
+da23f03b97cff110 factory:device:Chorus:Bass with sides
+e1bfb25d0de4af5a factory:device:Chorus:Always rising
+e1e673bdf8e177a0 factory:device:Chorus:Once in two bars
+e80f9afcdfa2fedd factory:device:Flanger:Jet over the yard
+e8fbb076efa36625 factory:device:Flanger:Metal throat
+be80e7e7c3793c05 factory:device:Flanger:Tape crossing itself
+3c710ab2d829da6f factory:device:Flanger:Upside down
+95abf0aa6fd0c7f3 factory:device:Flanger:Two bars of shimmer
+b5019756696f2d72 factory:device:Flanger:Downhill for ever
+1f68499da3dda9c7 factory:device:Phaser:Sunday organ
+288fa8debba41007 factory:device:Phaser:Rubber chord
+8fd38d5ecad6545c factory:device:Phaser:Lamp in the fog
+c6856973ff2a99c9 factory:device:Phaser:Endless stair
+032a87814131897a factory:device:Phaser:In three quarters
+e7db5de9f6daaa45 factory:device:Phaser:Wide and slow
+bc6d53148ae1f979 factory:device:Phaser:Standing notches
+cab9237c63bc8d65 factory:device:Tremolo:Lonely guitar
+bd798ef606e0a4cb factory:device:Tremolo:From side to side
+43383a7b6954db6d factory:device:Tremolo:Chopper
+48a1a316a5852ec9 factory:device:Tremolo:Nervous
+5b8247678b216775 factory:device:Tremolo:Breathing in halves
+e97998b1e491a119 factory:device:Echo:Slap behind the voice
+0c60e50186bedcfd factory:device:Echo:Dark quarters, one by one
+5846a41d662991e4 factory:device:Echo:Across the room
+7f446d9342e48bd9 factory:device:Echo:Dotted rain
+b510f94ce53ccc21 factory:device:Echo:Tin corridor
+30ddc9e0e9d4d34c factory:device:Echo:Thin triplets
+9421e75d4acbdd55 factory:device:Stereo:Sides up
+9421e75d4acbdd55 factory:device:Stereo:Close to the middle
+9421e75d4acbdd55 factory:device:Stereo:Low end on one leg
+e16925c850291c89 factory:device:Stereo:Ear trick
+612bfde5c5b33e4d factory:device:Crusher:First home computer
+15c51eb57f77a895 factory:device:Crusher:Telephone answering machine
+81989a1008f74285 factory:device:Crusher:Sand in the gears
+42f1a3f653cf397d factory:device:Crusher:Just the grain
+5d22fe2ebe073065 factory:device:Crusher:Folded in on itself
+01c15165f0d7b35d factory:device:Crusher:Half a wave
+2f6d1aa035561221 factory:device:RingMod:Small tin robot
+8f3cb6591cb3b189 factory:device:RingMod:Bell tower
+a7adf6435b6a2039 factory:device:RingMod:Trembling
+620e16c876642f55 factory:device:RingMod:Metal dust
+a251d435d823074d factory:device:RingMod:Two different bells
+8840c71c1056cd3d factory:device:FreqShift:Barber
+4bc294297c85e121 factory:device:FreqShift:Off the rails
+ca4335b331b1abe5 factory:device:FreqShift:Sinking echoes
+ec60ec95105e36cc factory:device:FreqShift:Both ways at once
+4c76c101c7422de5 factory:device:FreqShift:Climbing wires
+a141b730137ba2b5 factory:device:Pitch:Octave under the bass
+c4ff8d7db0deab21 factory:device:Pitch:Fourth hand
+611cb20543e6a111 factory:device:Pitch:Stairway out
+dfcec15ee873acc1 factory:device:Pitch:Small people
+cd2059758d6d1691 factory:device:Pitch:Out by a little
+ef98fb95413a532d factory:device:Gate:Close the door behind it
+9144a23ba2b515a9 factory:device:Gate:Only hum goes
+a6e69983a757a6a9 factory:device:Gate:Chopped short
+3ffdf7e42aad1631 factory:device:Transient:More stick
+47a8c33b3d15514d factory:device:Transient:More room
+1aeb8c668524b4d9 factory:device:Transient:Felt hammers
+01f55eefca5622b5 factory:device:Transient:Dry as a box
+67631c25c2ffac5d factory:device:EqPlus:Lead voice, first pass
+ffb903dfea478799 factory:device:EqPlus:Backing voices
+17fad692514decdd factory:device:EqPlus:Snare out of the box
+22966046a9631da9 factory:device:EqPlus:Felt piano, closer
+9969678c2f9986c9 factory:device:EqPlus:Bass with a floor and a face
+a02d6d549ec1fa19 factory:device:EqPlus:Mix, a breath of air
+9a7ff8bd6370e971 factory:device:EqPlus:Wide guitars, clear middle
+71e23f09111f8f21 factory:device:EqPlus:Comb of notches
+1c5681287c20cddd factory:device:EqPlus:Steep walls
+2b4a7e1161cef5dd factory:device:CompPlus:Slow hands on the fader
+b5ddb6c13efc5d39 factory:device:CompPlus:Snare in the face
+f089860b1f566989 factory:device:CompPlus:Glue for eight drums
+16abb64354a64d59 factory:device:CompPlus:Bass does not pull
+7917e65ffc63642d factory:device:CompPlus:Pinned down
+60d0c4f3cb0109fd factory:device:CompPlus:Thick with iron
+470cb76d52862b51 factory:device:CompPlus:Three decibels and no more
+99e33fc1f654d0a9 factory:device:CompPlus:Half squeezed
+174e3fee52af3021 factory:device:Multiband:Low end held, top left alone
+a53ace629fbfa31d factory:device:Multiband:Smile with brakes
+bc367e217c6d6c15 factory:device:Multiband:Calm the middle
+a1e135c3b687fb21 factory:device:Multiband:Everything forward
+7098e6ff0a390d91 factory:device:Multiband:Four gentle hands
+9421e75d4acbdd55 factory:device:DeEsser:Sharp S, soft hand
+9421e75d4acbdd55 factory:device:DeEsser:Hats on a leash
+9421e75d4acbdd55 factory:device:DeEsser:Harsh middle
+9421e75d4acbdd55 factory:device:DeEsser:Turn it all down
+75d92d8d5fa8d6fd factory:device:UpDown:Whisper and shout
+3487a5525c42f119 factory:device:UpDown:All that was hiding
+9134d21dfa3b7b55 factory:device:UpDown:Level ground
+2bf34cf9e9d35d09 factory:device:UpDown:Lift the tails
+002817f6ffc5a059 factory:device:Expander:Soft step down
+b129728df79fd3b1 factory:device:Expander:Livelier than it was
+04de24215d1c0729 factory:device:Expander:Night between words
+eecc75d0d02a0d11 factory:device:TruePeak:Two decibels of room
+95d69cc5a4a3335d factory:device:TruePeak:Loud and still clean
+f6dfc58177b346ad factory:device:TruePeak:Hard top
+6d733dc42b5a4bc6 factory:device:ReverbPlus:Broom cupboard
+dfd05c25349c4701 factory:device:ReverbPlus:Wooden studio
+25ea703a59c4cef8 factory:device:ReverbPlus:Steel sheet
+2c05950b880811fe factory:device:ReverbPlus:Dark hall, row twelve
+ae788b2daecd7350 factory:device:ReverbPlus:Stone nave
+7a941971a98f800b factory:device:ReverbPlus:Breathing cloud
+bc9c73d25d90e402 factory:device:ReverbPlus:Thin air
+acf36a5adad4a98d factory:device:ReverbPlus:Nothing but distance
+679549eead5a12bf factory:device:Convolver:In the next room
+f2d5dfe4441785bb factory:device:Convolver:Plate for a snare
+96c98cbdacd6c4c7 factory:device:Convolver:Spring behind the amp
+223c4ded8c392fe2 factory:device:Convolver:Backwards into it
+9a6d8ce9db12578b factory:device:Convolver:Cathedral, last pew
+336ec6f789f87fe2 factory:device:Convolver:Well shaft
+5a1ebf978c70d974 factory:device:Convolver:Forest edge
+7ffa4e31a2822894 factory:device:Convolver:Stretched to a drone
+0399977240b4414e factory:device:Convolver:Hall with a door
+bedfe24a45ff0de2 factory:device:DelayPlus:Tired reels
+337923d49aef6f65 factory:device:DelayPlus:Steps aside
+8cb024fdb6f96bb9 factory:device:DelayPlus:Quarter mile
+8cb024fdb6f96bb9 factory:device:DelayPlus:Looking back
+5ab7cc09cdbeb7ea factory:device:DelayPlus:Doubled by hand
+292b4b0469287df3 factory:device:DelayPlus:Warped record
+8f71f4e574ed594f factory:device:DelayPlus:Falls to pieces
+6fcf7b0f0e86fc0b factory:device:DelayPlus:Cloud behind a note
+4a7ee740fe9d75ed factory:device:DelayPlus:Dub siren bait
+a8722db7ce24f398 factory:device:DualDelay:Eighths against dotted
+24ebfe6d706fb499 factory:device:DualDelay:Close walls
+0b35c45797a8beb9 factory:device:DualDelay:Handed over
+b5e590b82eed3c2b factory:device:DualDelay:Long and short
+16a0bf75aa91e6ab factory:device:DualDelay:Haze on both sides
+19e54e108eb52330 factory:device:PingPong:Sixteenth rally
+4b85737c3153e919 factory:device:PingPong:Table tennis at night
+b97ff102da856923 factory:device:PingPong:Triplet bounce
+5121a2f727e86efd factory:device:PingPong:Starts on the right
+82ed6ff017a50163 factory:device:PingPong:Scattered light
+2eb74923e5433a4c factory:device:FourTap:Horse on stone
+dd389aa8654fdba8 factory:device:FourTap:Away from you
+e4d0003563262422 factory:device:FourTap:Growing
+d4389d579e4b93c6 factory:device:FourTap:Five against four
+4ae11bb2345b6421 factory:device:FourTap:Four rooms
+ebc01e84201bda4a factory:device:Resonator:Open strings
+318015105e2dc521 factory:device:Resonator:Beaten pipes
+2836fff65cb6022b factory:device:Resonator:Bell above the beat
+98001d1325d86e15 factory:device:Resonator:Minor room
+d84a9bf53361d63f factory:device:Resonator:Short wood
+abe115efda4007b1 factory:device:Saturator:Tube breath
+d8a44e66ced4cef5 factory:device:Saturator:Tape, a good evening
+b3d329fcfeba4f01 factory:device:Saturator:Broken cone
+8f920f0cbcbf41ad factory:device:Saturator:Hard edge, soft body
+99e072ba0827f3e9 factory:device:Saturator:Dark growl
+893605c9c33ab0c5 factory:device:Saturator:Bright spit
+f7eda313a2bf2459 factory:device:Saturator:Quiet parts come up
+5d2e8f7e10003dbd factory:device:Folder:Ripple
+dce8def1b1c9bfbd factory:device:Folder:Uneven folds
+70f965874f55bfa1 factory:device:Folder:Ground glass
+6c391ef451549be5 factory:device:Folder:Only a seam
+117a6ff517eaa26a factory:device:Amp:Front room combo
+9371dd4832461a36 factory:device:Amp:Edge of breaking
+fb9c91401273f413 factory:device:Amp:Wall at the back
+de1c0538f48a3f26 factory:device:Amp:Cellar bass
+c9234d77a137462e factory:device:Amp:Transistor on the beach
+a4e175fbaf8762d9 factory:device:Amp:No cabinet at all
+f6fa4d46dfe8fe84 factory:device:Amp:Dirty keys
+e912752d2b9580dc factory:device:Rotary:Slow in the chapel
+12f7afe0b1885460 factory:device:Rotary:Last chorus
+7f1f28f90e9aceee factory:device:Rotary:Overheated cabinet
+5eb85fa1a742c749 factory:device:Rotary:Guitar through the wrong box
+663bf6ab051ec0ea factory:device:Rotary:Standing still
+27f676a1eda9693d factory:device:Vocoder:Machine announcer
+dbdbfa8c82665209 factory:device:Vocoder:Hollow pulse
+d3a0d8165f4c1201 factory:device:Vocoder:Breath alone
+5f9f7fdf952fea69 factory:device:Vocoder:Giant
+cff6b25777128cbd factory:device:Vocoder:Beside the real one
+113ca7078b52f6fc factory:device:Freeze:Mist on the lake
+4acb0d9f8be20f0e factory:device:Freeze:Long shadow
+db6b3402a3895cc2 factory:device:Freeze:Scrambled
+ec32648073a575f8 factory:device:PitchPlus:Octave below, cleanly
+7bc5973fd7d31333 factory:device:PitchPlus:Larger singer
+78f01268b1867a68 factory:device:PitchPlus:Third above
+e4cfef897ecaf2f9 factory:device:PitchPlus:Thin octave above
+31e2292c1043f6f6 factory:device:PitchPlus:Two cents wide
+9421e75d4acbdd55 factory:device:Tool:Sides away, lows in the middle
+f3cea3f2040b8441 factory:device:Tool:As wide as it goes
+86d09bf7d5defb35 factory:device:Tool:One step back
+42223d3fe62ed305 factory:device:Isolator:Bass killed
+0bca599cdcbeb5a5 factory:device:Isolator:Only the floor
+e3ffbd234b5b7fe5 factory:device:Isolator:No middle
+3ac6481a360cae1d factory:device:Isolator:Hats out
+fe1ce43d9e295be1 factory:device:Isolator:Drum shop
+1089d30f1e2f72ad factory:device:Tilt:Towards the light
+754aba49da5eeb79 factory:device:Tilt:Towards the dark
+7d8178d7395382bd factory:device:Tilt:Seesaw at the low end
+2e547f0e0e70387d factory:device:Emphasis:Chest
+54f06b59c4606575 factory:device:Emphasis:Nose out
+6dc13a6bd79a3551 factory:device:Emphasis:Click of the beater
+4b3b9c5e121f46b9 factory:device:Emphasis:Box out of the room
+9e17a57ea313c565 factory:device:Emphasis:Sky
+1ac3ed59368f434e factory:device:Nudge:Right side late
+3bc79a3cbc7b480e factory:device:Nudge:Left side late
+b09d07c7757f3e15 factory:device:Places:Half as wide
+c25a51dff6444bb4 factory:device:Places:Leaning right
+83b62ce0ac340ffd factory:device:Places:Wide top, firm floor
+ee183e5b43ad4d5d factory:device:PitchFollower:Sine under the bass
+5f33a1cea5c26a6d factory:device:PitchFollower:Square shadow
+2815bd5bff4f2e95 factory:device:PitchFollower:Fifth machine
+9bf761a28e152735 factory:device:PitchFollower:Slow learner
+03bc1e71c7be77d5 factory:device:FilterPair:Two peaks apart
+f3593595db3e35d5 factory:device:FilterPair:Thin and sharp
+5abfb88ceb306b31 factory:device:FilterPair:Opens when struck
+1c2f754e11ad3739 factory:device:FilterPair:Comb over a closed door
+a64d2a149e9e3b71 factory:device:FilterPair:Slow crossing
+ba3ebcdc6eb34db1 factory:device:FilterPair:Burnt between
+132b3307a264e2d1 factory:device:Ladder:Thick and shut
+d1aab9c69dcabd05 factory:device:Ladder:Talking back
+39d6254f728311cd factory:device:Ladder:Two bars there and back
+97be4da9807b34b5 factory:device:Ladder:Rhythm in eighths
+fd26562d97d2cf95 factory:device:Ladder:Top only
+67f2328f2732a3f5 factory:device:Ladder:Hot transistors
+ab281ad191613799 factory:device:Ladder:Sings by itself
+9beb987de250408d factory:device:Comb:Plucked from the air
+43dc2e017b068075 factory:device:Comb:Drainpipe
+b284d903997c7d49 factory:device:Comb:Thin notches
+97eabb7fa2f2613a factory:device:Comb:Each side its own
+dbd758cf015b651a factory:device:Contour:Mid scoop
+203c25bc9682c079 factory:device:Contour:Only three windows
+7a117725f1b81796 factory:device:Contour:Steep into the dark
+3147caef57d285fd factory:device:Blur:Out of focus
+1eb7aa7f3617d404 factory:device:Blur:Halo
+0fca2cca62deb662 factory:device:Blur:Grainy plate
+12e89842eb3a888e factory:device:Blur:Dark wool
+03898f4885546e51 factory:device:Clipper:Shave the snare
+7835ebd98219cf21 factory:device:Clipper:Square low end
+9cfce1d8ac850199 factory:device:Clipper:Rough all over
+c15deb41fc3e81ed factory:device:Clipper:Soft shoulders
+385613cde185123d factory:device:Passive:Kick with a neck
+6419f8abe0eee1f1 factory:device:Passive:Voice in silk
+49ac7c3a51fef875 factory:device:Passive:Brown
+c1c5633b302fb7a9 factory:device:Passive:Old master bus
+bc8374ef7473b5bd factory:device:Mids:Guitar that cuts
+70fba0056fb2a8bd factory:device:Mids:Mud drain
+5b76fd1f4b8560c1 factory:device:Mids:Radio presenter
+163c311d7afa2871 factory:device:Mids:Steps back
+2717eaab46a4b90a factory:chain:Lead voice, ready to sing
+1fc46df734f422d5 factory:chain:Close and dry
+59d46f5a2ffd979a factory:chain:Backing voices in a row
+7208a9e4959711c5 factory:chain:Voice down the line
+3c71fbf63646dd49 factory:chain:Spoken word
+608cb02ee7b0608a factory:chain:Thrown into the hall
+68cfbb4486d2086c factory:chain:Two singers out of one
+a75b9272c8a1a254 factory:chain:Robot with manners
+4650b171c830ad69 factory:chain:Breathy and near
+1510657a8e476789 factory:chain:Shouted across a yard
+01094a1824995e09 factory:chain:Drum group, glued
+54991c3d3c66af0a factory:chain:Room that was not there
+72f7ff0ed381cea5 factory:chain:Crushed below, open above
+1c46f680252836f5 factory:chain:Lo-fi loop
+70be6f221ce6ed89 factory:chain:Tight and short
+c5b26d10d85b3dda factory:chain:Dub drums
+fd3d988f4e9a694a factory:chain:Snare, from thin to thick
+2e732096f59f9619 factory:chain:Cymbals behind glass
+e40b3b51dd6d30cb factory:chain:Broken beat box
+c19bbf033cbccdfd factory:chain:Kick under the floor
+8ff23d480324c568 factory:chain:Percussion in a tin
+1e21f6d13c3dfafd factory:chain:Bass, ready for the mix
+54ad034bc6925efd factory:chain:Growl without losing the floor
+6d2df4b1903fb525 factory:chain:Picked through an amp
+6ae7b75a8d0ea975 factory:chain:One octave lower
+be51ef3d8c85bfdd factory:chain:Rubber filter
+0e59f02deaf75d61 factory:chain:Wide above, narrow below
+0ece7ab88e6ffa19 factory:chain:Synth bass with teeth
+5d251488d0445be4 factory:chain:Upright, in the corner
+aeb276415214c9f0 factory:chain:Clean with a pool
+f267a561544ffe87 factory:chain:Crunch in a small room
+0704be554c5f836d factory:chain:Solo over the edge
+4f1f970aec6397ed factory:chain:Slow hand on the wah
+9beaedb2a90d0e18 factory:chain:Surf
+8d62df44c288892d factory:chain:Two amps, left and right
+dc46f2f90349e81d factory:chain:Acoustic, one microphone
+c570397d02dfea5a factory:chain:Wall of fuzz
+83b7980e4dd7404a factory:chain:Electric piano, late set
+859345e23fb98875 factory:chain:Organ through the box
+d439d45a79cc86c1 factory:chain:Piano with the lid closed
+1d5d80d4ee9b9815 factory:chain:Strings out of a machine
+ecf9cd878f76ee68 factory:chain:Plucks in a row
+8f30b68e83014ade factory:chain:Synth that stands still
+53eeb70dcbed5c2d factory:chain:Everything a little closer
+74f0c0452fd3bd31 factory:chain:Music steps back for the voice
+fc0c9716d990bcc1 factory:chain:Parallel dirt
+35348b70cf83bcdd factory:chain:Strings and pads, tidied
+40301c6be08ffffe factory:chain:Choir loft
+a3aa03f6fe57e629 factory:chain:Loud group, still breathing
+893ce2c21344b582 factory:chain:Everything to the sides
+92b3ca467319cdfd factory:chain:First listen in the car
+8265e41bd531ee31 factory:chain:Warm finish
+9340b21b47234441 factory:chain:Open and bright
+c34201131f1343cd factory:chain:As loud as it goes
+e5978c01ca23f4ed factory:chain:For a record player
+350fa4f23a5cc195 factory:chain:Just a ceiling
+1214a3bb3bdd4e6a factory:chain:Small, then large
+2409174d9adefa0a factory:chain:Echo that turns to fog
+b0f8caca65818d5f factory:chain:Backwards room
+99cddd492cefa5d1 factory:chain:Glass stairwell
+a16a9ad427c6f12c factory:chain:Dark cistern
+f9d1f1a99f6bf68c factory:chain:Room that squeezes
+1659a7b239e54ee3 factory:chain:Gate on the hall
+a9ba80bd3de0a2f7 factory:chain:Around the head
+181c807bee784ba1 factory:chain:Frozen lake
+bc85e6e18d450e12 factory:chain:Valley with an answer
+df24269df49a00f8 factory:chain:Fall apart
+fc344ece61ad553a factory:chain:Under water
+356d8cfabf2fcec9 factory:chain:From an old film
+60f60191d2f05092 factory:chain:Chopped to pieces
+801b227b3b517020 factory:chain:Metal shop
+da07ba324340780f factory:chain:Spiral
+78cc5f0202229769 factory:chain:Giant in the cellar
+8b0b6dfe6354ccc5 factory:chain:Talking wires
+6ed64af49733c4c3 factory:chain:Warp drive
+fa94770fe4c0d2bb factory:chain:Pressed through a speaker
+f17c15bf9b9e795a factory:chain:Slow motion
+1a57a5ebe1c9c87f factory:chain:Tuned storm
+683554634d8775f4 factory:chain:Side door
+ef07475a58d0f8a5 factory:chain:Breathing with the beat
+9805d549a9c971bd factory:chain:Crowded telephone box
+6c12b8d197cf125d factory:notes:Two hands apart
+2f14e5b658ab720e factory:notes:Sleepy climb
+de43baca0d1544fc factory:notes:Rain gauge
+9fdf8e7d8bb8b14b factory:notes:Ends before the middle
+a06f9e813b42a1ef factory:notes:Trance gate for ten fingers
+1e4c4599bc2d1bc7 factory:notes:Long ladder
+92749fa857389e26 factory:notes:Lazy triplets
+d051588ae9c10db5 factory:notes:Pairs of shoes
+e65d4a3b33a93496 factory:notes:Hold me
+dbdcc2cb2eaf3003 factory:notes:Typewriter
+457024e0a1ce1b37 factory:notes:Drunk spider
+eb4a4f8f387e8917 factory:notes:Bass and bells
+683533c5e2094ff5 factory:notes:Seven over four
+358a4d5f361e44a9 factory:notes:Second wind
+0d7ea7b1044e82f9 factory:notes:Octaves of the left hand
+9b8ba9a5c616bb1c factory:notes:Sequence with a hole
+4daf03d79e346e4c factory:notes:Three hands on one harp
+b9b22f3415f272b7 factory:notes:One finger minor
+028c753c3c62c743 factory:notes:Stacked fourths
+08d92ae3cc78ebf5 factory:notes:Wide ninth
+1fb9a61392d82b39 factory:notes:Rave stab
+3a8566de860094d7 factory:notes:Slow guitar
+66b9b8547b84d7bc factory:notes:Up and down the strings
+a6d30427e4c67a0d factory:notes:Just fifths
+8d5b89a7d0fa99cf factory:notes:Choir of doubles
+c0b995dea196e4f3 factory:notes:In the key, in threes
+98c801a6f39028fd factory:notes:Sometimes a seventh
+5a9661ac50774c36 factory:notes:Dropped in from above
+8e97c16ad1c5a163 factory:notes:Diminished corridor
+bfc85f3456c429aa factory:notes:Knock three times
+bebfaff8f4f4fada factory:notes:On horseback
+e670a46132fdeacb factory:notes:Answer a fifth lower
+78a5185198d6c20e factory:notes:Down the well
+50798e1d98b95720 factory:notes:Up to the gallery
+fc82c2f814c00c0e factory:notes:Closer and closer
+2e375ab96b1968ef factory:notes:Dropped coin
+154a18b34d00bd19 factory:notes:Heavy ball
+09a0b2ae34b95401 factory:notes:Five in eight
+310c52f0fbdf2e10 factory:notes:Machine with an accent
+68924451f58a416a factory:notes:Half the time
+30fb335ce345ae96 factory:notes:Room with four walls
+47b176fb44b42fc0 factory:notes:Into the grid
+fb3699b9c06ae022 factory:notes:Shuffle it
+1f251d82e39a7d9d factory:notes:Morse
+a96ee5ab4646674a factory:notes:Fading roll
+1cdf3825c2620f12 factory:notes:Swelling roll
+8a5d46af979fe260 factory:notes:Coin toss
+8f15017f259d20c7 factory:notes:Player who sits back
+4d065ebe1e1ddeb1 factory:notes:Hard hands
+278ac0cc33142078 factory:notes:Soft hands
+ce1748a6018ebdf7 factory:notes:One loudness
+6d427747213da014 factory:notes:Short of breath
+4a49f0b3592cdc58 factory:notes:Nothing ends
+3d6a7c737de68fb2 factory:notes:Twice as long
+bdf0686b2f8e8b83 factory:notes:Only as the key comes up
+9978c360ecf6e25d factory:notes:Third time lucky
+ba0e8030bbd97ab9 factory:notes:Breathing velocities
+8c64fb88fb83de27 factory:notes:Left hand only
+850a40c579a620c7 factory:notes:Right hand only
+7316a34fdb3ac32d factory:notes:All white
+540a13e3cfe691e7 factory:notes:Five notes of the desert
+0dcdcf9765ce2895 factory:notes:Blue in C
+279c2898779b0a7b factory:notes:Without a floor
+4a4f434a564988d7 factory:notes:Up an octave, in the key
+22dc82edabf510b9 factory:notes:Third voice
+29c2bb99a907382b factory:notes:Majors become minors
+b1fb232a09bd5378 factory:notes:Old church tuning
+ae87dd433c64849f factory:notes:Pure on C
+aa51ff7fcfc452ac factory:notes:Sunk by a quarter
+96b5b93d4699786c factory:notes:Slides into place
+4d1587ab5052d52c factory:notes:Siren
+fd8278202c2193d0 factory:notes:Falls off the chair
+6f716539f4aca1a1 factory:notes:Wandering melody
+f72c9f754b7da1cd factory:notes:Constellation
+db7609fd2466b8ad factory:notes:Player piano
+408ca0676edc3953 factory:notes:Music box out of order
+c07909df501a2e55 factory:notes:Cloud of fifths
+2057d13275e80578 factory:notes:Shadow one bar later
+5e188d391b3f0386 factory:notes:Ghost left hand
+f8328e2371af1fad factory:notes:Broken toy
+d5451b2ce2eecc19 factory:modulator:Lfo:Slow tide
+ee53db926b5442d1 factory:modulator:Lfo:Half a breath
+cac395c6ea12de04 factory:modulator:Lfo:Singer's shake
+c867b598f567248a factory:modulator:Lfo:Eighth switch
+b76edbc6d0093073 factory:modulator:Lfo:Quarter ramp
+a7ffeb2506d1ca1e factory:modulator:Lfo:Climb for a bar
+069804d3ce63d019 factory:modulator:Lfo:Triplet wobble
+d8be5a060d7b0107 factory:modulator:Lfo:Narrow pulse
+963d32365dbe7b6e factory:modulator:Lfo:Uneven ground
+b979a761d957f6b7 factory:modulator:Lfo:Loose dice
+45e1142c421460d5 factory:modulator:Adsr:Short snap
+7c18118f326108ad factory:modulator:Adsr:Long swell
+23cbed8365f53fc7 factory:modulator:Adsr:Strike and hold
+491a60c63be92c80 factory:modulator:Adsr:Late arrival
+bf7b4c4b961ff315 factory:modulator:Ahdsr:Plateau
+3f2f17eae351e591 factory:modulator:Ahdsr:Two-step fall
+3cab154c405c5058 factory:modulator:Stages:Three knocks
+4a6d10acd0387c3d factory:modulator:Stages:Round while you hold
+e963b7ba7730215f factory:modulator:Steps:Two against three
+4c02fcf5c18bba44 factory:modulator:Steps:Stairs up
+83c2ae9637f6f019 factory:modulator:Steps:Off beats only
+2d26b847c583ca59 factory:modulator:Steps:Acid pattern
+a1cb938dfbd31d09 factory:modulator:Steps:Sliding stones
+38eb3c5d555842f1 factory:modulator:Steps:Seven to the bar
+b69fed4b174b42fd factory:modulator:Random:Weather
+4c7a1bfa516b4d74 factory:modulator:Random:Sparks
+f032e28933d51732 factory:modulator:Random:Another colour each time
+77b23c987936e0a8 factory:modulator:Drawn:Two beats and a rest
+dc449950f429c7ba factory:modulator:Drawn:Shark fin
+ed70ae7096022d40 factory:modulator:Drawn:Dip on the beat
+3c627a0e7608d529 factory:modulator:Drawn:Once and stay
+8234fc3caff174d9 factory:modulator:Path:Ball that comes to rest
+13dcf5172219cc50 factory:modulator:Path:Long way home
+42a915d2d71a2864 factory:modulator:Scan:Folding wave
+cb208f4185291bd8 factory:modulator:Scan:Bouncing shape
+cadb13086a525926 factory:modulator:Scan:Staircase wave
+543f9667cccd05c2 factory:modulator:Scan:Leaning saw
+491a60c63be92c80 factory:modulator:Vibrato:Violin hand
+8a2efa7379c6d149 factory:modulator:Vibrato:Old amplifier tremble
+7d116a0deb43d3d4 factory:modulator:Vibrato:Goat
+b76eec6dbbd3c78e factory:modulator:Swung:Swung eighths
+6350c33b5da48fa2 factory:modulator:Swung:Shuffled square
+06738785c783ce7e factory:modulator:After:Last word
+ff732827bcec06bd factory:modulator:After:Slow goodbye
+3815e23943eec4a5 factory:modulator:Ramp:Rise over four bars
+3dd190d77a890220 factory:modulator:Ramp:Fall within a beat
+dc50298cdc167833 factory:modulator:Ramp:Again each two bars
+edf33c0de5946cc9 factory:modulator:Gate:Soft switch
+54ebc7acbfc5229c factory:modulator:Gate:Slow door
+52059307b2b2faa7 factory:modulator:Velocity:Only the loud ones
+aef8b100bca82e9f factory:modulator:Velocity:Even the soft ones
+172110b457dcd1db factory:modulator:Velocity:Middle of the touch
+c8753524ca5acd80 factory:modulator:Key:Low to high
+2889763c1c8362dd factory:modulator:Key:Only the top octave
+491a60c63be92c80 factory:modulator:Count:Every fourth note
+39775675cb447ff5 factory:modulator:Count:Eight notes up
+70773e44ed229338 factory:modulator:Count:There and back in five
+5a25ebe4cf0d9d4b factory:modulator:Toggle:Every other note
+59ebf67610d5d56d factory:modulator:Toggle:Two on, two off
+307d2cf94b06fcdc factory:modulator:Voice:Fan
+b311c5f4c9a5af00 factory:modulator:Voice:Alternate
+74981ff30234ad4d factory:patch:Two cliffs
+2bbb079703882fd1 factory:patch:Bent sine floor
+56396b3439bc81e9 factory:patch:Loop of its own
+14c2600ac85f5e85 factory:patch:Divided twice
+80403ae4cd8b548d factory:patch:Low string on a board
+e77b9f4f97e2b6f9 factory:patch:Singing edge
+0a03e2166bdf91ed factory:patch:Whistle on the wind
+0d1afc085a571835 factory:patch:Folded paper
+b9d9aabc465722b8 factory:patch:Three of me
+e2f5983804e13f7e factory:patch:Answering itself
+a3eb41ba25d0646b factory:patch:Pulse in two minds
+029604f5cfa6a051 factory:patch:Two notes at odds
+8e0fa9b4cadb695a factory:patch:Crossing clouds
+7b6e5107fe78226f factory:patch:Breathing in turns
+97409b0954f042fc factory:patch:Long way down the combs
+c531765c769efef9 factory:patch:Frozen in the river
+b16afd3ab613c36d factory:patch:Sine choir in a chapel
+c61518fb229f95b7 factory:patch:Opens by the bar
+3c270c348265ba1d factory:patch:Hammers on glass
+e7dcdafbc9745926 factory:patch:Loose tines
+2850dedc37bf67d9 factory:patch:Struck string, two bridges
+3cdc1a302c238dbd factory:patch:Bent clock keys
+9614da1e2cb1b555 factory:patch:Typewriter piano
+3ea51bd3c492622b factory:patch:Rain on a wire
+8a7d093b0d186c49 factory:patch:Koto for robots
+96bf4d0ad3736e6d factory:patch:Gate that lets light in
+d22e4063d99361d1 factory:patch:Harmonics under a thumb
+3b72c03458e7d0b9 factory:patch:Seven dishes
+f2950fe00f39cab5 factory:patch:Bell from a clock tower
+f2b5b4ff7c55cc3b factory:patch:Finger on a rim
+5f186175d2bdf2f1 factory:patch:Gong that turns over
+7f86880412f9f537 factory:patch:Nine sliders in one table
+a4cfce8943379dba factory:patch:Pipe with a valve
+5450ba98b1e6e75e factory:patch:Organ in a seashell
+c589bba854374e85 factory:patch:Bow on the edge
+6610937069f887fd factory:patch:Sixteen chairs
+607bb9b99e3269d0 factory:patch:Plucked and bowed at once
+de7bdeabe748c575 factory:patch:Lips and a tube
+2c6f2507b13e6f5f factory:patch:Section with a mute
+e268fb03e9316889 factory:patch:Horns behind a hill
+b53bba7137ffa807 factory:patch:Reed that closes
+7492d729747617b9 factory:patch:Box of reeds
+07a55380b5dab04f factory:patch:Pipe that jumps
+29a1b7aa41770677 factory:patch:Mouths of a crowd
+9ca29ecdedd62ba9 factory:patch:Formants without a filter
+d98b07e6a4d7f555 factory:patch:Anything can be a kick
+d588cd3044a4ec50 factory:patch:Snare of two halves
+5e1153eb17ffb464 factory:patch:Clap of four hands
+de1e7ea7fae4a36d factory:patch:Six coins for a hat
+9ddd693a32d11cb9 factory:patch:Wood that answers
+4e819eb4fa12cec1 factory:patch:Tabla by feel
+cb07cda3c0dfcf04 factory:patch:Water in a bottle
+4e10ed70182d3db1 factory:patch:Small change
+f31dd822cf616e5d factory:patch:Siren with a mind
+7aa7a6abf141a584 factory:patch:Geiger counter
+a541eb7645dc51c9 factory:patch:Dive through the floor
+2b850d86aa8c9ede factory:patch:Radio between towns
+7162d23656f951fd factory:patch:Euclid at the door
+b9a1c070da54b34f factory:patch:Chord in the letterbox
+e89dc3df9a42cad5 factory:patch:One chord, two clocks
+198f52b4e28f5f9b factory:patch:Finds its own tune
+f04004370dbf13ed factory:patch:Walks up and waits
+66577cb0eb1baa6d factory:patch:Sixteen steps of cellar
+8450313e7fc10ec6 factory:patch:Says the same word
+60037a6e72e1f0ee factory:patch:Snow on a screen
+c4a316a8b4ab6bb9 factory:patch:Below the deck
+856b0fc0df296183 factory:patch:Slow glass
+3619d9dafa94c336 factory:patch:Insects at dusk
+6cfe3597b7d39935 factory:patch:Everything is a loop
+9e8d904ce5b7fe59 factory:patch:Echo that learns to sing
+827fe8b9288fa3f9 factory:patch:Echo that gives way
+b98aae14f7d23c75 factory:patch:Three rooms in a row
+ae84358366c4df4f factory:patch:Gate that plays along
+d8ce9b239c59fad4 factory:patch:Ring that follows the tune
+f235b5cbb80901e9 factory:patch:Left hears right
+35e108789d3ceb39 factory:patch:Filter with a memory
+7742a43501a7cc4c factory:patch:Tape that is running out
+7da1bd59e3ac9af4 factory:patch:Cut above, kept below
+f11bc6b2b9aecd3f factory:patch:Comb that breathes
+87fc7c66aba3c454 factory:patch:Stutter on demand
+28e8afa7e4024a87 factory:patch:Room behind the door
+9b64846392304445 factory:patch:Second voice from below
+ad9dad907d9ce32c factory:patch:Eight mirrors
+4f957548d8522c04 factory:patch:Vowels for a drum
+f711202754f80555 factory:patch:Frequency ladder
+6f1f39d8b8e6734b factory:patch:Loud side, quiet side
+be11cfe18a4ca69a factory:patch:Turns with the bar
+ef089db9549a2c80 factory:patch:Duck for the kick
+b6617755c7734f5a factory:patch:Sixty-four to the second
+a72514395b73ba2f factory:patch:Resonance for a chord
+cadab70412914602 factory:patch:Backwards by halves
+cc08834e477ff171 factory:patch:Bias that sags
+23cc9e26b0214c6b factory:patch:Shimmer with no end
+f2a51ea7518cceaa factory:patch:Slow down the walls
+1a4246cad439ae6a factory:patch:Soft on the left
+8ec0defdd6405fd2 factory:patch:Noise comes with you
+cd234abcb3ac308e factory:patch:Gate with a tail
+5a370d46918c3cc5 factory:patch:Four phasers, one hand
+df8ff155061b7d29 factory:patch:Loud enough to be seen
+f9a9f10bb7bcabdf factory:patch:Scattered to the corners
+ba4dd067f3b38524 factory:patch:Drone under everything
+030e1ffe15aee41d factory:patch:Lowest and highest in turns
+7caa428d19094520 factory:patch:Staircase in the key
+aa1713e086011c29 factory:patch:Spread over the bar
+f39c11e33769955f factory:patch:Sleepwalker
+4227a11441f9cca4 factory:patch:Fifth that comes late
+cbb9bfcac2d545bf factory:patch:Hard hands bring octaves
+7c8bf9a060379069 factory:patch:Mirror in the middle
+344afcf73417e448 factory:patch:Every third one is louder
+2b160b2416b735fb factory:patch:Faster as you press
+e27921477c2178b2 factory:patch:Notes that answer the bar
+0c80be4f9a6fcc76 factory:patch:Two speeds of one key
+0498f7bb13f5e7df factory:patch:Softer and softer
+0f6550617fe7a216 factory:patch:Longer when low
+c516c44046b69459 factory:patch:Brightness by the beat
+1e2c0e4cbe3a334a factory:patch:Echo that climbs the scale
+dd0c4d3aac10b505 factory:patch:Second opinion
+35407f785f92a209 factory:patch:Melody from one finger
+fdecc6326bcad4e4 factory:patch:Trill on demand
