@@ -359,7 +359,10 @@ pub const SHOWN: [(&str, Way); 80] = [
     ("palette", |a| run(a, "help.palette")),
     ("projects", |a| run(a, "project.recent")),
     ("help", |a| run(a, "help.manual")),
-    ("browser", |a| keys(a, "Ctrl+B")),
+    ("browser", |a| {
+        keys(a, "Ctrl+B")?;
+        crate::studio::browser::tests::settle(a)
+    }),
     ("comment", |a| run(a, "comment.track")),
     ("keys for notes", |a| run(a, "help.notes")),
     ("keys for audio clips", |a| run(a, "help.audio")),

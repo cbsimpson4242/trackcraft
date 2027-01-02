@@ -320,9 +320,18 @@ fn pages_in(profile: &str) -> Result<()> {
 }
 /// What looks at the program in one of its states, and the name of that.
 pub type Look<'a> = &'a mut dyn FnMut(&mut Studio, &str) -> Result<()>;
+/// Looks once the browser has found what it was asked for. Threads work that
+/// out, and a picture from before they answer shows less.
+fn found<'a>(look: Look<'a>) -> impl FnMut(&mut Studio, &str) -> Result<()> + 'a {
+    |a, what| {
+        crate::studio::browser::tests::settle(a).with_context(|| what.to_string())?;
+        look(a, what)
+    }
+}
 /// Every page in this arrangement of windows, in every state that changes what
 /// is on it.
 pub fn every_place(profile: &str, look: Look) -> Result<()> {
+    let look = &mut found(look);
     let mut wrong = None;
     let mut known = vec![];
     every_page(&mut |a| {
@@ -375,6 +384,7 @@ fn shown_in(profile: &str) -> Result<()> {
 /// Everything that the pages and lists of later days show, and every page with
 /// something on it.
 pub fn every_panel(profile: &str, look: Look) -> Result<()> {
+    let look = &mut found(look);
     for (name, open) in SHOWN {
         let mut a = in_layout(profile, Theme::Dark)?;
         let what = format!("{name} {profile:?}");
@@ -450,6 +460,7 @@ fn whatever_a_command_opens_has_room() -> Result<()> {
     found.none()
 }
 pub fn every_opening(look: Look) -> Result<()> {
+    let look = &mut found(look);
     let mut seen = BTreeSet::new();
     let all = &commands::registry().list;
     // What a command opens is known after a few places that it works in.
@@ -512,6 +523,7 @@ fn every_question_has_room() -> Result<()> {
 }
 pub fn every_question(look: Look) -> Result<()> {
     use crate::studio::entry::{Ask, Matter};
+    let look = &mut found(look);
     let name = "A project with a rather long name for the second album";
     let long = |matter, title: String, choices: &[&'static str]| Ask {
         matter,
@@ -579,6 +591,7 @@ fn what_explains_the_program_has_room() -> Result<()> {
 pub fn every_hint(look: Look) -> Result<()> {
     use crate::studio::{help, palette};
     use sdl2::keyboard::{Keycode as K, Mod};
+    let look = &mut found(look);
     for profile in PROFILES {
         let new = || -> Result<Studio> {
             let mut a = wide(4)?;
@@ -648,6 +661,27 @@ fn every_article_has_room() -> Result<()> {
     for id in all {
         a.help_open(help::Place::topic(id.clone()));
         found.once(&mut a, 0, 1.25, &format!("article {id}"));
+    }
+    found.none()
+}
+/// The window of the browser shows a few values of each column. All others have
+/// room there as well, in the smallest window.
+#[test]
+fn every_value_of_the_browser_has_room() -> Result<()> {
+    use crate::studio::browser::{tests::settle, Place, RESULTS};
+    let mut found = Found::default();
+    let mut a = wide(4)?;
+    a.browser_show(Place::Popup, None)?;
+    settle(&mut a)?;
+    let most = (0..RESULTS).map(|k| a.browser.column(k).len()).max().unwrap_or(0);
+    ensure!(most > 100, "only {most} values");
+    for top in (0..most).step_by(6) {
+        for k in 0..RESULTS {
+            a.browser.values[k].1 = top.min(a.browser.column(k).len().saturating_sub(6));
+        }
+        for s in SCALES {
+            found.once(&mut a, 0, s, &format!("values from {top}"));
+        }
     }
     found.none()
 }
