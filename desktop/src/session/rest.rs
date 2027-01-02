@@ -703,6 +703,15 @@ impl Marks {
             self.tracks[track] = hash.finish();
         }
     }
+    /// Give these and those of the other part of a project the same of every
+    /// track, as it is where it plays. `there` tells whether that is the other
+    /// part.
+    pub fn share(&mut self, other: &mut Self, there: impl Fn(usize) -> bool) {
+        for (i, (own, other)) in self.tracks.iter_mut().zip(&mut other.tracks).enumerate() {
+            let (to, from) = if there(i) { (own, other) } else { (other, own) };
+            *to = *from;
+        }
+    }
     /// Where this state differs from another one.
     pub fn against(&self, old: &Self) -> Turning {
         let lost = |i: usize, j: usize| match (self.ways.get(i), old.ways.get(j)) {

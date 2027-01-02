@@ -622,6 +622,25 @@ impl Rack {
     pub(in crate::audio) fn stands(&self, old: &Self) -> bool {
         self.delay() == old.delay() && self.key.is_some() == old.key.is_some() && self.ears().eq(old.ears())
     }
+    /// The notes go on without a jump, from the other one into this one.
+    pub(in crate::audio) fn straight(&mut self, old: &mut Self) {
+        self.notes.straight();
+        old.notes.straight();
+    }
+    /// Know of every key that is down, whatever became of the log. `down` tells
+    /// them for a track that had no devices.
+    pub(in crate::audio) fn recall(&mut self, old: &Self, down: &mut dyn FnMut(&mut dyn FnMut(u8))) {
+        let log = old.made.is_some().then_some(&old.notes);
+        self.notes.recall(log, down);
+    }
+    /// Whether its devices still know of the notes that are held, without being
+    /// told again. Where they begin anew, or the log does not go on, they do not.
+    pub(in crate::audio) fn recalls(&self, old: &Self) -> bool {
+        let plain = |r: &Self| r.hosted.is_none() && r.delay() == 0;
+        self.notes.full.is_none()
+            || self.as_it_was(old) && self.stands(old)
+            || old.notes.full.is_some() && plain(self) && plain(old)
+    }
     /// Go on with everything that is under way in another rack of the same
     /// devices, where nothing is heard again beforehand. False if it is another
     /// one.
