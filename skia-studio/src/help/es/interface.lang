@@ -2979,6 +2979,14 @@ plural other:
 < A part has no ways
 > Una parte no tiene caminos
 
+# audio.live.inputs.nothing-is-played-live
+< Nothing is played live
+> Nada se toca en directo
+
+# audio.preview.the-audio-output-does-not-answer
+< The audio output does not answer
+> La salida de audio no responde
+
 # audio.master.constant-power
 < Constant power
 > Potencia constante
@@ -8255,10 +8263,6 @@ plural other:
 < Plugin returned a partial block
 > El plug-in devolvió un bloque incompleto
 
-# audio.preview.the-audio-output-does-not-answer
-< The audio output does not answer
-> La salida de audio no responde
-
 # audio.preview.the-audio-output-was-interrupted
 < The audio output was interrupted
 > La salida de audio se interrumpió
@@ -10233,10 +10237,6 @@ plural other:
 # audio.takes.mix.joined.the-recording-is-in
 < The recording is in {kept}
 > La grabación está en {kept}
-
-# audio.takes.thru.choose-an-input-to-listen-to
-< Choose an input to listen to
-> Elegir una entrada para escuchar
 
 # audio.typed.without-a-type
 < Without a type
@@ -41362,8 +41362,8 @@ plural other:
 > Paso a auriculares
 
 # controls.hear-the-inputs-of-armed-tracks-through
-< Hear the inputs of armed tracks through their devices. Use headphones
-> Oír las entradas de las pistas armadas a través de sus dispositivos. Usar auriculares
+< Hear the inputs of armed tracks through everything that their tracks go through. Use headphones
+> Oír las entradas de las pistas armadas a través de todo lo que recorren sus pistas. Usar auriculares
 
 # controls.offset-frames
 < Offset frames
@@ -59855,17 +59855,9 @@ plural other:
 < Check the audio input
 > Revisar la entrada de audio
 
-# record.input.the-monitor-lost-its-output-recording-is
-< The monitor lost its output. Recording is not touched by that
-> El monitor perdió su salida. Eso no afecta a la grabación
-
 # record.input.inputs-are-not-heard-2
 < Inputs are not heard: {e}
 > Las entradas no se oyen: {e}
-
-# record.input.the-monitor-plays-as-before
-< The monitor plays as before: {e}
-> El monitor suena como antes: {e}
 
 # record.page.how-takes-are-recorded-f2-returns-to
 < How takes are recorded   •   F2 returns to Takes

@@ -249,6 +249,10 @@ impl Outlet {
     pub fn ready(&mut self, frames: usize) -> bool {
         self.news();
         let full = |p: &Player| {
+            // What is played live is only made in the callback.
+            if let Some(front) = &p.speaker.front {
+                return front.ready(frames);
+            }
             let rx = &p.speaker.rx;
             // Playing faster takes more, and the filter looks ahead.
             let more = match p.speaker.stats.steer.load(Relaxed) {
@@ -302,6 +306,10 @@ pub(in crate::audio) struct Lane {
     holes: Consumer<Hole>,
     zero: Option<i64>,
     next: i64,
+    /// The first frame that is wanted, or none yet.
+    from: Arc<AtomicU64>,
+    /// It has come.
+    on: bool,
     lost: Arc<AtomicU64>,
 }
 impl Lane {
@@ -312,6 +320,13 @@ impl Lane {
             self.zero = self.stats.born();
         }
         let Some(mut zero) = self.zero else { return };
+        if !self.on {
+            let from = self.from.load(Relaxed);
+            if from == u64::MAX {
+                return;
+            }
+            (self.on, self.next) = (true, from as i64);
+        }
         for (i, f) in data.chunks_exact(channels).enumerate() {
             let sent = at + i as i64 - self.late;
             let mut gone = false;
@@ -1028,7 +1043,7 @@ impl Rig {
         picks: [usize; 2],
         late: usize,
         room: usize,
-        player: &Arc<Stats>,
+        (player, from): (&Arc<Stats>, Arc<AtomicU64>),
         lost: Arc<AtomicU64>,
     ) -> Result<(Plug, Consumer<Frame>, Holes)> {
         self.input()?;
@@ -1042,6 +1057,8 @@ impl Rig {
             holes,
             zero: None,
             next: 0,
+            from,
+            on: false,
             lost,
         };
         let mut rig = locked(&self.0);

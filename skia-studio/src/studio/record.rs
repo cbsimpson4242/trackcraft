@@ -16,9 +16,9 @@ use audio::{
     performance::Clock,
     takes::{
         journal::{self, Journal},
-        thru::{Thru, Voice as Heard},
         Depth, Keep, Lane, Line, Reel, Roll, Tap, Watch,
     },
+    Listening,
 };
 use session::catalog::usual::Kind;
 use session::{
@@ -163,9 +163,7 @@ pub(super) struct Tape {
     line: Option<Line>,
     /// What the line was opened with.
     wired: Option<audio::AudioConfig>,
-    thru: Option<Thru>,
-    /// The state of the project that the monitor knows.
-    seen: Option<(u64, u64)>,
+    thru: Option<Listening>,
     /// The monitor could not be opened for these tracks.
     refused: Option<Vec<usize>>,
     pub(super) pass: Option<Pass>,
@@ -184,7 +182,7 @@ pub(super) struct Tape {
 impl Tape {
     /// Hand over what belongs to the program when another project is shown.
     pub fn moved_on(&mut self) {
-        (self.thru, self.line, self.seen, self.refused) = (None, None, None, None);
+        (self.thru, self.line, self.refused) = (None, None, None);
         self.played.clear();
     }
     pub fn line_mut(&mut self) -> Result<&mut Line> {

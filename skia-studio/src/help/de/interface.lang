@@ -2974,6 +2974,14 @@ plural other:
 < A part has no ways
 > Ein Teil hat keine Wege
 
+# audio.live.inputs.nothing-is-played-live
+< Nothing is played live
+> Nichts wird live gespielt
+
+# audio.preview.the-audio-output-does-not-answer
+< The audio output does not answer
+> Die Audioausgabe antwortet nicht
+
 # audio.master.constant-power
 < Constant power
 > Konstante Leistung
@@ -8272,10 +8280,6 @@ plural other:
 < Plugin returned a partial block
 > Das Plug-in gab einen unvollständigen Block zurück
 
-# audio.preview.the-audio-output-does-not-answer
-< The audio output does not answer
-> Die Audioausgabe antwortet nicht
-
 # audio.preview.the-audio-output-was-interrupted
 < The audio output was interrupted
 > Die Audioausgabe wurde unterbrochen
@@ -10254,10 +10258,6 @@ plural other:
 # audio.takes.mix.joined.the-recording-is-in
 < The recording is in {kept}
 > Die Aufnahme liegt in {kept}
-
-# audio.takes.thru.choose-an-input-to-listen-to
-< Choose an input to listen to
-> Einen Eingang zum Hören wählen
 
 # audio.typed.without-a-type
 < Without a type
@@ -41371,8 +41371,8 @@ plural other:
 > Kopfhörer durch
 
 # controls.hear-the-inputs-of-armed-tracks-through
-< Hear the inputs of armed tracks through their devices. Use headphones
-> Die Eingänge scharfer Spuren durch ihre Geräte hören. Kopfhörer benutzen
+< Hear the inputs of armed tracks through everything that their tracks go through. Use headphones
+> Die Eingänge scharfer Spuren durch alles hören, was ihre Spuren durchlaufen. Kopfhörer benutzen
 
 # controls.offset-frames
 < Offset frames
@@ -59834,17 +59834,9 @@ plural other:
 < Check the audio input
 > Den Audioeingang prüfen
 
-# record.input.the-monitor-lost-its-output-recording-is
-< The monitor lost its output. Recording is not touched by that
-> Das Mithören hat seinen Ausgang verloren. Die Aufnahme berührt das nicht
-
 # record.input.inputs-are-not-heard-2
 < Inputs are not heard: {e}
 > Eingänge sind nicht zu hören: {e}
-
-# record.input.the-monitor-plays-as-before
-< The monitor plays as before: {e}
-> Das Mithören spielt wie vorher: {e}
 
 # record.page.how-takes-are-recorded-f2-returns-to
 < How takes are recorded   •   F2 returns to Takes

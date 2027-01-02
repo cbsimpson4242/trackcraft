@@ -3,6 +3,7 @@
 //! remote controls, and where the notes of a track come from and go to.
 use super::*;
 use crate::{
+    audio::{Listened, Listening},
     bridge::Tool,
     session::{
         control::{Input as In, Output, Signal},
@@ -56,6 +57,13 @@ pub struct Page {
 }
 /// What a track leaves to others.
 const PART: &str = "Keys it takes";
+/// An instrument outside that is listened to, beside the mix.
+#[allow(dead_code)] // They only have to live as long as it is heard.
+pub struct Return {
+    heard: Listening,
+    line: audio::takes::Line,
+    play: Playback,
+}
 /// Mappings listed at once.
 const ROWS: usize = 8;
 
@@ -939,12 +947,22 @@ impl Studio {
         let s = Session {
             tracks: vec![plain],
             master: 1.,
+            chosen: self.now.session.chosen,
             ..Session::default()
         };
-        let voice = audio::takes::thru::Voice { track: 0, picks };
-        let thru = audio::takes::thru::Thru::through(&rig, &mut line, &s, vec![voice])?;
-        thru.gate(0, true);
-        self.control.listen = Some((line, thru));
+        let roll = audio::takes::Roll {
+            live: vec![0],
+            stand: true,
+            ..Default::default()
+        };
+        let play = Playback::on(&rig, &s.still(0), 0, false, None, roll)?;
+        let voice = Listened {
+            track: audio::track_number(&s, 0),
+            picks,
+        };
+        let heard = Listening::open(&mut line, play.keys(), s.chosen, vec![voice])?;
+        heard.gate(0, true);
+        self.control.listen = Some(Return { heard, line, play });
         self.status = say("Listening to the input   •   It plays beside the mix").into();
         Ok(())
     }

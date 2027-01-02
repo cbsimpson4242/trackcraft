@@ -24,7 +24,7 @@ use crate::{
 };
 use std::time::Instant;
 
-fn devices(all: Vec<Module>) -> Patch {
+pub(super) fn devices(all: Vec<Module>) -> Patch {
     Patch {
         enabled: true,
         modules: all
@@ -86,7 +86,7 @@ fn tremolo() -> Modulator {
 /// The first track is played. It has devices, one of which listens to another
 /// track, a key, sends of both kinds, a folder's bus and a bus for the mix. The
 /// third track listens to the first one.
-fn studio(late: bool) -> Result<Session> {
+pub(super) fn studio(late: bool) -> Result<Session> {
     let mut s = session(track("Polysynth", Default::default())?);
     for name in ["Organ", "FM synth"] {
         s.tracks.push(track(name, Default::default())?);

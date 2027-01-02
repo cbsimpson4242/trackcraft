@@ -15,6 +15,12 @@
 //! Outside of real time there is no hardware. A pass in real time can keep every
 //! return in a file, and with those any export can run as fast as it likes and
 //! gives what was heard, bit for bit.
+//!
+//! What is played live does not run ahead of the speakers (`audio/live.rs`), so
+//! there a return only has to be in time for the callback after the one in
+//! which it came. Each of the two parts has a bay of its own, and `near` of it
+//! says how much less the devices there are late. Everything else is the same:
+//! the number of a frame is that of the moment at which it goes out.
 use crate::lang::say;
 use super::{
     ports::Jack,
@@ -38,6 +44,28 @@ pub const HEAD: usize = 8192;
 /// more frames in a second has as many times more of them.
 pub fn head(rate: Rate) -> usize {
     HEAD * rate.fold()
+}
+/// The same for hardware in the callback of a device that asks for `block`
+/// frames of the timeline at a time: what goes out in one callback may come
+/// back after the next one has begun, and there are the filters.
+pub fn near(block: usize) -> usize {
+    (block.max(64) * 2 + 64).next_multiple_of(16)
+}
+thread_local! {
+    /// What takes the place of `head` for devices that are built on this thread.
+    static NEAR: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+/// While this lives, devices are built for a bay with so much `near`.
+pub(in crate::audio) struct Nearby(Option<usize>);
+impl Nearby {
+    fn enter(near: Option<usize>) -> Self {
+        Self(NEAR.replace(near))
+    }
+}
+impl Drop for Nearby {
+    fn drop(&mut self) {
+        NEAR.set(self.0);
+    }
 }
 /// Frames that a mix with hardware is further behind than it has to be if it has
 /// plug-ins, so that these can take so much longer while it plays.
@@ -135,27 +163,6 @@ fn gauges(all: &mut Vec<Spot>, at: (Owner, Way), list: &modulation::Modulators, 
             notes: None,
         });
     }
-}
-/// Switch the hardware of a track off, for a copy that plays by itself.
-pub fn silence(lane: &mut session::Lane) {
-    fn walk(list: &mut [Module]) {
-        for m in list {
-            m.on &= !hardware(m.kind) && !volts::sends(m.kind);
-            m.chains.iter_mut().for_each(|c| walk(c));
-        }
-    }
-    lane.lanes_mut(&mut |l| {
-        walk(&mut l.sound.modules);
-        session::hosted::chain_taps_mut(l, &mut |t| {
-            t.take_if(|t| t.jack().is_some());
-        });
-        for m in &mut l.modulation.list {
-            m.on &= m.kind != modulation::Kind::VoltIn;
-        }
-        for n in &mut l.modular.nodes {
-            n.on &= !n.kind.gear();
-        }
-    });
 }
 /// The inputs that somebody in a chain has as a key.
 fn keys(
@@ -319,8 +326,12 @@ pub struct Loop {
     pub spot: Spot,
     /// Frames that the device is late.
     lead: u64,
-    /// The first frame that was ever sent.
-    origin: Arc<AtomicU64>,
+    /// The first frame that was ever sent. None before this takes part.
+    origin: AtomicU64,
+    /// The first one of the device whose return is taken, or none yet.
+    from: Arc<AtomicU64>,
+    /// Somebody takes its returns.
+    wired: AtomicBool,
     /// Frames that its track or bus is late in this mix, but for its devices.
     base: AtomicU64,
     now: Arc<AtomicU64>,
@@ -340,12 +351,22 @@ fn unpack(x: u64) -> Frame {
     [f32::from_bits((x >> 32) as u32), f32::from_bits(x as u32)]
 }
 impl Loop {
+    /// It takes part from frame `at` on, unless it does already. What comes
+    /// back is counted from frame `from` of the device.
+    fn join(&self, at: u64, from: u64) -> bool {
+        let fresh = self.origin.load(Relaxed) == u64::MAX;
+        if fresh {
+            self.origin.store(at, Relaxed);
+            self.from.store(from, Relaxed);
+        }
+        fresh
+    }
     pub fn hold(&self, frames: usize) {
         self.base.store(frames as u64, Relaxed);
     }
     /// The first frame that belongs to the song.
     fn first(&self) -> u64 {
-        self.origin.load(Relaxed) + self.base.load(Relaxed)
+        self.origin.load(Relaxed).saturating_add(self.base.load(Relaxed))
     }
     /// Frames sent before the block that is worked on.
     pub fn now(&self) -> u64 {
@@ -384,7 +405,8 @@ impl Loop {
 /// Frames of the timeline that a device is late whose return takes `late` of
 /// them at the rate of files.
 pub fn latency(late: usize, rate: Rate) -> usize {
-    (rate.of(late.min(LATEST)) + head(rate)).next_multiple_of(16)
+    let head = NEAR.get().unwrap_or_else(|| head(rate));
+    (rate.of(late.min(LATEST)) + head).next_multiple_of(16)
 }
 
 /// All hardware of one playback.
@@ -393,16 +415,36 @@ pub struct Bay {
     loops: Vec<Arc<Loop>>,
     pub volts: volts::Volts,
     now: Arc<AtomicU64>,
-    origin: Arc<AtomicU64>,
+    /// In the callback of a device: see `near`.
+    near: Option<usize>,
 }
 impl Bay {
     fn new(s: &Session) -> Arc<Self> {
-        let (now, origin): (Arc<AtomicU64>, Arc<AtomicU64>) = Default::default();
+        Self::after(s, None, None)
+    }
+    /// The one for another version of what an old one was for. What is the same
+    /// in both stays as it is, with everything that is on its way.
+    pub(in crate::audio) fn after(
+        s: &Session,
+        old: Option<&Arc<Self>>,
+        near: Option<usize>,
+    ) -> Arc<Self> {
+        let _near = Nearby::enter(near);
+        if let Some(old) = old.filter(|o| o.fits(s)) {
+            return old.clone();
+        }
+        let now: Arc<AtomicU64> = old.map_or_else(Default::default, |o| o.now.clone());
         let make = |spot: Spot| {
+            let own = old.and_then(|o| o.loops.iter().find(|l| l.spot == spot));
+            if let Some(own) = own {
+                return own.clone();
+            }
             let ring = |n: usize| (0..n).map(|_| AtomicU64::new(0)).collect();
             Arc::new(Loop {
                 lead: spot.lead as u64,
-                origin: origin.clone(),
+                origin: AtomicU64::new(u64::MAX),
+                from: Arc::new(AtomicU64::new(u64::MAX)),
+                wired: AtomicBool::new(false),
                 base: AtomicU64::new(0),
                 now: now.clone(),
                 back_in: AtomicU64::new(u64::MAX),
@@ -416,15 +458,17 @@ impl Bay {
         Arc::new(Self {
             rate: s.rate,
             loops: spots(s).into_iter().map(make).collect(),
-            volts: volts::Volts::new(s, &now),
+            volts: volts::Volts::after(s, &now, old.map(|o| &o.volts)),
             now,
-            origin,
+            near,
         })
     }
     /// So many frames are played before the first is sent.
     pub fn begin(&self, origin: u64) {
         self.now.store(origin, Relaxed);
-        self.origin.store(origin, Relaxed);
+        for l in &self.loops {
+            l.join(origin, 0);
+        }
     }
     pub fn find(&self, owner: Owner, way: Way, module: u16) -> Option<Arc<Loop>> {
         self.find_at(owner, way, Seat::Device, module)
@@ -452,6 +496,7 @@ impl Bay {
     }
     /// Whether another version of the project can go on with these.
     pub fn fits(&self, s: &Session) -> bool {
+        let _near = Nearby::enter(self.near);
         let same = |(a, b): (&Arc<Loop>, &Spot)| a.spot == *b;
         let all = spots(s);
         all.len() == self.loops.len() && self.loops.iter().zip(&all).all(same) && self.volts.fits(s)
@@ -462,35 +507,73 @@ impl Bay {
     }
     /// The strands that its sends go out on.
     pub fn feeds(&self) -> Vec<Feed> {
-        let mut all: Vec<Feed> = vec![];
-        for jack in self.loops.iter().filter_map(|l| l.spot.to) {
-            if !all.contains(&Feed::Send(jack)) {
-                all.push(Feed::Send(jack));
-            }
-        }
-        for feed in self.volts.feeds() {
-            if !all.contains(&feed) {
-                all.push(feed);
-            }
-        }
-        all
+        strands(self.loops.iter().filter_map(|l| l.spot.to), &self.volts)
     }
+    /// Everything in it was there in another one.
+    pub fn among(&self, old: &Self) -> bool {
+        let there = |l: &Arc<Loop>| old.loops.iter().any(|o| Arc::ptr_eq(l, o));
+        self.loops.iter().all(there)
+    }
+}
+
+fn strands(sends: impl Iterator<Item = Jack>, volts: &volts::Volts) -> Vec<Feed> {
+    let mut all: Vec<Feed> = vec![];
+    for feed in sends.map(Feed::Send).chain(volts.feeds()) {
+        if !all.contains(&feed) {
+            all.push(feed);
+        }
+    }
+    all
+}
+/// The strands that all sends of a project go out on.
+pub(in crate::audio) fn feeds(s: &Session) -> Vec<Feed> {
+    let volts = volts::Volts::new(s, &Default::default());
+    strands(spots(s).into_iter().filter_map(|x| x.to), &volts)
 }
 
 thread_local! {
     /// The bay for mixes that are prepared on this thread.
     static BAY: RefCell<Option<Arc<Bay>>> = const { RefCell::new(None) };
+    /// The one for the live part, where a mix has one.
+    static LIVE: RefCell<Option<Arc<Bay>>> = const { RefCell::new(None) };
+}
+/// While this lives, the live part of a mix is made on this thread.
+pub(in crate::audio) struct Live {
+    before: Option<Arc<Bay>>,
+    /// Ends with this.
+    _near: Nearby,
+}
+impl Live {
+    pub fn enter() -> Self {
+        let own = LIVE.with_borrow(Clone::clone);
+        let near = own.as_ref().and_then(|b| b.near);
+        Self {
+            before: BAY.replace(own),
+            _near: Nearby::enter(near),
+        }
+    }
+}
+impl Drop for Live {
+    fn drop(&mut self) {
+        BAY.set(self.before.take());
+    }
 }
 /// While this lives, mixes made on this thread are given the hardware.
-pub struct Stage(Option<Arc<Bay>>);
+pub struct Stage([Option<Arc<Bay>>; 2]);
 impl Stage {
     pub fn enter(bay: Option<Arc<Bay>>) -> Self {
-        Self(BAY.replace(bay))
+        Self::both([bay, None])
+    }
+    /// The same with a live part that has hardware of its own.
+    pub(in crate::audio) fn both([bay, live]: [Option<Arc<Bay>>; 2]) -> Self {
+        Self([BAY.replace(bay), LIVE.replace(live)])
     }
 }
 impl Drop for Stage {
     fn drop(&mut self) {
-        BAY.set(self.0.take());
+        let [bay, live] = &mut self.0;
+        BAY.set(bay.take());
+        LIVE.set(live.take());
     }
 }
 pub(in crate::audio) fn current() -> Option<Arc<Bay>> {
@@ -573,11 +656,70 @@ pub(in crate::audio) struct Crane {
     /// Blocks for which a return came too late.
     missed: Arc<AtomicU64>,
     lost: Arc<AtomicU64>,
+    /// In the callback, where the device says which frame is next.
+    clock: Option<Arc<Stats>>,
+    /// Frames of the next step.
+    span: usize,
+    /// Frames of the device for one of the timeline.
+    scale: f64,
 }
 impl Crane {
     /// Frames of returns that the next block wants of a device.
     fn wants(&self, l: &Loop) -> u64 {
-        (self.bay.now.load(Relaxed) + BLOCK as u64).saturating_sub(l.lead)
+        (self.bay.now.load(Relaxed) + self.span as u64).saturating_sub(l.lead)
+    }
+    /// The next step is for `span` frames, and the first of them goes out as
+    /// frame `sat` of the device, with `ratio` frames of the timeline for each
+    /// of it. Only in the callback.
+    pub fn next(&mut self, sat: u64, ratio: f64, span: usize) {
+        let Some(clock) = &self.clock else { return };
+        clock.sit(sat, 0);
+        self.span = span;
+        let born = clock.born().unwrap_or(sat as i64);
+        let at = (sat as i64 - born).max(0) as f64 * ratio;
+        let (at, now) = (at.round() as u64, self.bay.now.load(Relaxed));
+        // A filter between two rates asks for a frame more or less at times.
+        // Anything else is a gap in what was played.
+        let slack = if ratio == 1. { 0 } else { BLOCK as u64 };
+        if at.abs_diff(now) > slack {
+            self.bay.now.store(at, Relaxed);
+        }
+        self.join();
+    }
+    /// What is new takes part from here on.
+    fn join(&mut self) {
+        let now = self.bay.now.load(Relaxed);
+        for b in &mut self.backs {
+            if b.of.join(now, (now as f64 * self.scale).round() as u64) {
+                b.got = now;
+            }
+        }
+    }
+    /// Go on with what is the same in a graph before.
+    pub fn take_over(&mut self, old: &mut Self) {
+        // The sum of both fits in, as it was made for all that is there.
+        for i in (0..old.backs.len()).rev() {
+            let of = &old.backs[i].of;
+            if self.bay.loops.iter().any(|l| Arc::ptr_eq(l, of)) {
+                self.backs.push(old.backs.swap_remove(i));
+            }
+        }
+        if self.clock.is_some() == old.clock.is_some() {
+            std::mem::swap(&mut self.missed, &mut old.missed);
+            std::mem::swap(&mut self.lost, &mut old.lost);
+        }
+    }
+    /// What is made from here on is never heard, so nothing comes back for it.
+    /// Returns what `resume` has to be told.
+    pub fn pause(&self) -> u64 {
+        self.bay.now.swap(0, Relaxed)
+    }
+    /// It is heard again, and what was sent in between is forgotten.
+    pub fn resume(&self, now: u64) {
+        for l in &self.bay.loops {
+            l.sent.iter().for_each(|x| x.store(0, Relaxed));
+        }
+        self.bay.now.store(now, Relaxed);
     }
     /// Take what has come back. True if the next block can be made with it.
     pub fn ready(&mut self) -> bool {
@@ -609,6 +751,15 @@ impl Crane {
     /// A block of so many frames is made.
     pub fn after(&mut self, frames: usize) {
         self.bay.now.fetch_add(frames as u64, Relaxed);
+    }
+    /// Add what leaves on a strand with the last `frames`, which are no more than
+    /// a block.
+    pub fn feed(&self, feed: Feed, frames: usize, out: &mut [Frame]) {
+        match feed {
+            Feed::Send(jack) => self.sent(jack, frames, out),
+            Feed::Volts(jack) => self.volts(jack, frames, out),
+            _ => {}
+        }
     }
     /// Add what was sent to a connector in the last block of `frames`.
     pub fn sent(&self, jack: Jack, frames: usize, out: &mut [Frame]) {
@@ -713,11 +864,15 @@ impl Print {
                 keep: None,
             });
         }
+        bay.begin(0);
         Ok(Crane {
             bay,
             backs,
             missed: Default::default(),
             lost: Default::default(),
+            clock: None,
+            span: BLOCK,
+            scale: 1.,
         })
     }
 }
@@ -761,18 +916,42 @@ pub(in crate::audio) fn offline(s: &Session) -> Result<Option<Crane>> {
     }
 }
 
+/// How the hardware of a mix is connected.
+pub(in crate::audio) struct Plan<'a> {
+    pub rig: &'a Rig,
+    /// Of the device.
+    pub rate: u32,
+    pub print: Option<&'a Print>,
+}
 /// Connect the hardware of a project to an open device.
 pub(in crate::audio) fn connect(
     s: &Session,
-    rig: &Rig,
-    rate: u32,
+    plan: &Plan,
     player: &Arc<Stats>,
-    print: Option<&Print>,
 ) -> Result<(Crane, Vec<Holes>)> {
     let bay = Bay::new(s);
+    let (crane, holes) = join(&bay, plan, player, false)?;
+    let missed = &crane.missed;
+    missed.store(0, Relaxed);
+    Ok((crane, holes))
+}
+/// Connect what is new in a bay. The rest of it comes from the crane before.
+/// `clock` is where the device tells of its frames: the playback, or where the
+/// callback itself works on it, something that only its crane tells.
+pub(in crate::audio) fn join(
+    bay: &Arc<Bay>,
+    plan: &Plan,
+    clock: &Arc<Stats>,
+    near: bool,
+) -> Result<(Crane, Vec<Holes>)> {
+    let Plan { rig, rate, print } = *plan;
     let lost: Arc<AtomicU64> = Default::default();
-    let (mut backs, mut holes) = (vec![], vec![]);
+    let mut backs = Vec::with_capacity(bay.loops.len());
+    let mut holes = vec![];
     for (i, l) in bay.loops.iter().enumerate() {
+        if l.wired.swap(true, Relaxed) {
+            continue;
+        }
         let channels = match l.spot.from {
             Some(_) => rig.input()?.channels,
             None => 0,
@@ -788,7 +967,7 @@ pub(in crate::audio) fn connect(
                     [jack.first(), jack.last()],
                     late.round() as usize,
                     scale(l.back.len()),
-                    player,
+                    (clock, l.from.clone()),
                     lost.clone(),
                 )?;
                 holes.push(tell);
@@ -815,13 +994,14 @@ pub(in crate::audio) fn connect(
             keep,
         });
     }
-    let missed = print.map_or_else(Default::default, |p| p.trouble.clone());
-    missed.store(0, Relaxed);
     let crane = Crane {
-        bay,
+        bay: bay.clone(),
         backs,
-        missed,
+        missed: print.map_or_else(Default::default, |p| p.trouble.clone()),
         lost,
+        clock: near.then(|| clock.clone()),
+        span: BLOCK,
+        scale: f64::from(rate) / bay.rate.f64(),
     };
     Ok((crane, holes))
 }

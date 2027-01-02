@@ -2211,6 +2211,12 @@ plural other:
 # audio.live.a-part-has-no-ways
 < A part has no ways
 
+# audio.live.inputs.nothing-is-played-live
+< Nothing is played live
+
+# audio.preview.the-audio-output-does-not-answer
+< The audio output does not answer
+
 # audio.master.constant-power
 < Constant power
 
@@ -6141,9 +6147,6 @@ plural other:
 # audio.plugins.wire.plugin-returned-a-partial-block
 < Plugin returned a partial block
 
-# audio.preview.the-audio-output-does-not-answer
-< The audio output does not answer
-
 # audio.preview.the-audio-output-was-interrupted
 < The audio output was interrupted
 
@@ -7616,9 +7619,6 @@ plural other:
 
 # audio.takes.mix.joined.the-recording-is-in
 < The recording is in {kept}
-
-# audio.takes.thru.choose-an-input-to-listen-to
-< Choose an input to listen to
 
 # audio.typed.without-a-type
 < Without a type
@@ -30803,7 +30803,7 @@ plural other:
 < Headphone thru
 
 # controls.hear-the-inputs-of-armed-tracks-through
-< Hear the inputs of armed tracks through their devices. Use headphones
+< Hear the inputs of armed tracks through everything that their tracks go through. Use headphones
 
 # controls.offset-frames
 < Offset frames
@@ -44589,14 +44589,8 @@ plural other:
 # record.input.check-the-audio-input
 < Check the audio input
 
-# record.input.the-monitor-lost-its-output-recording-is
-< The monitor lost its output. Recording is not touched by that
-
 # record.input.inputs-are-not-heard-2
 < Inputs are not heard: {e}
-
-# record.input.the-monitor-plays-as-before
-< The monitor plays as before: {e}
 
 # record.page.how-takes-are-recorded-f2-returns-to
 < How takes are recorded   •   F2 returns to Takes

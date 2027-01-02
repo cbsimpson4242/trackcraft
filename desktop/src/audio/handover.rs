@@ -283,6 +283,10 @@ impl Speaker {
                         guest.recount(was, is);
                     }
                     let late = std::mem::take(&mut next.late);
+                    if late > 0 {
+                        // Its first frame would have been so much earlier.
+                        next.stats.sit(sat + from as u64, late as u64);
+                    }
                     let joined = self.join_live(&mut next);
                     std::mem::swap(self, &mut *next);
                     relay.old = Some((next, if joined { most } else { 0 }));
@@ -467,16 +471,13 @@ impl Playback {
     /// sounds cannot go on at another rate.
     pub fn hands_on(&self, s: &Session) -> bool {
         let free = self.hand.as_ref().is_some_and(|h| !h.to.is_full());
-        let fits = self.own == s.chosen && self.desk.fits(s);
-        free && (!self.done() || self.lives()) && !self.desk.bound() && fits
+        let hardware = !self.desk.bound() || self.lives();
+        let fits = self.own == s.chosen && self.desk.carries(s);
+        free && (!self.done() || self.lives()) && hardware && fits
     }
     /// Something is played live here.
     pub fn lives(&self) -> bool {
         self.keys.open()
-    }
-    /// Hardware takes part in this song.
-    pub fn bound(&self) -> bool {
-        self.desk.bound()
     }
     fn go_over(
         &mut self,
@@ -490,9 +491,14 @@ impl Playback {
         let Some(hand) = self.hand.as_ref().filter(|_| self.hands_on(s)) else {
             return Ok(None);
         };
-        // Hardware is in step with the queue that it began with, and other
-        // connectors need another queue.
-        let Some(desk) = self.desk.twin(s) else {
+        // Hardware that takes part in two songs at once is in step with neither.
+        if count.is_some() && self.desk.bound() {
+            return Ok(None);
+        }
+        // What is played live in both sounds on.
+        let on = self.lives() && !roll.live.is_empty();
+        // Other connectors need another queue.
+        let Some(desk) = self.desk.twin(s, on) else {
             return Ok(None);
         };
         let mut roll = roll;
@@ -500,8 +506,6 @@ impl Playback {
             roll.begin = None;
         }
         roll.carried = count.and_then(|count| self.carried(count, roll.slip));
-        // What is played live in both sounds on.
-        let on = self.lives() && !roll.live.is_empty() && !desk.bound();
         roll.tenant = on.then_some(self.tenant);
         let (rate, buffer) = (self.rate, hand.buffer);
         let (mut p, mut speaker) =
@@ -524,6 +528,7 @@ impl Playback {
         p.hand = self.hand.take();
         std::mem::swap(&mut p.cue, &mut self.cue);
         std::mem::swap(&mut p.preview, &mut self.preview);
+        speaker.holes = p.desk.holes();
         if let Some(hand) = &mut p.hand {
             speaker.cue = hand.cue;
             let _ = hand.to.push(Box::new(speaker));

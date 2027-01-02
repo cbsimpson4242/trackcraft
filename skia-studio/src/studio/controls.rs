@@ -727,7 +727,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
         Sheet::Takes,
         &[
             ("Capture", "Record / stop", "=", "@transport.record"),
-            ("Capture", "Headphone thru", "=", "Hear the inputs of armed tracks through their devices. Use headphones"),
+            ("Capture", "Headphone thru", "=", "Hear the inputs of armed tracks through everything that their tracks go through. Use headphones"),
             ("Capture", "Offset frames", "", "Move new takes earlier than the devices ask for, 1 ms at a time"),
             ("Capture", "Takes", "=", "Browse recorded takes"),
             ("Punch", "In at cursor", "=", "Keep recorded audio from the playhead on"),
