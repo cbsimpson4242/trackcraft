@@ -656,6 +656,8 @@ fn autosave_keeps_to_its_interval_and_never_stands_in_the_way() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = home(dir.path(), true)?;
     let copies = dir.path().join("music/Recovery");
+    // The audio that they share lies in a folder beside them.
+    let count = || names(&copies).iter().filter(|n| n.starts_with("Skia-")).count();
     a.action(Mute(0))?;
     // Nothing before its time.
     a.panel_tick()?;
@@ -679,7 +681,7 @@ fn autosave_keeps_to_its_interval_and_never_stands_in_the_way() -> Result<()> {
     keys(&mut a, "Enter")?;
     assert!(a.job.is_some(), "{}", a.status);
     settle(&mut a)?;
-    assert!(!a.dirty() && file.is_file() && names(&copies).len() == 1);
+    assert!(!a.dirty() && file.is_file() && count() == 1);
     // The newest copy of unsaved work outlives any number of others.
     a.action(Mute(1))?;
     autosave(&mut a)?;
@@ -692,11 +694,13 @@ fn autosave_keeps_to_its_interval_and_never_stands_in_the_way() -> Result<()> {
     };
     assert_eq!(a.lost(own.clone()).copy, lost.copy);
     for n in 0..8 {
-        let name = format!("Skia-{n}-Now.tcs");
+        let name = format!("Skia-{n}-Now.{}", session::snapshots::ENDING);
         fs::copy(&own, copies.join(name))?;
     }
+    assert!(count() > 8);
     a.prune_versions();
-    assert!(own.is_file() && names(&copies).len() < 9);
+    settle(&mut a)?;
+    assert!(own.is_file() && count() < 9);
     Ok(())
 }
 
