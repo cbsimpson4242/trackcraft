@@ -51,6 +51,8 @@ Everything on the selected track from top to bottom, in the order in which notes
 - Click a row to choose it. A double click or a right click opens its page. The small triangle folds a container, and the lamp turns a device off. A right click on the lamp [page.rest|deactivates] the device.
 - Drag a row to another place. A line shows where it would go; a frame means that it goes inside.
 - Presets and plug-ins dragged from the browser drop on a row in the same way.
+## Knobs of plain devices
+The plain filter, drive and delay have no page of their own. While the list has the keys, <tree.knob-next> and <tree.knob-previous> give them to the knobs of the chosen one. <tree.knob-more> and <tree.knob-less> turn that knob, and <tree.knob-more-fine> and <tree.knob-less-fine> do so in fine steps.
 ## What goes where
 Note effects stand ahead of the instrument, sound devices behind it, and a device never goes where it cannot work. Containers of instruments fit into each other eight levels deep. A chain in one of them holds an instrument with effects of its own. An instrument in a chain has the same pages as on a track, with its own voices and its own stack.
 <rest.device> deactivates all chosen rows, whatever level they are on. Their names are struck through, and so are those of all that rests with them.
