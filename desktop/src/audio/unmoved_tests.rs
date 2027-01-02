@@ -9,7 +9,7 @@ use super::{
     reshape_tests::steepest,
     *,
 };
-use crate::session::{Device, Rate};
+use crate::session::{notefx, Device, Note, Rate};
 
 const AT: u64 = 20_224;
 const PARTS: usize = 40;
@@ -232,6 +232,40 @@ fn devices_come_and_go_without_a_click() -> Result<()> {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// An edit by which written notes get played ones, and the next by which they are
+/// written again, strike nothing that is held a second time. What ends or begins
+/// before, between and after them does so as ever.
+#[test]
+fn no_held_note_notices_another_way_of_playing() -> Result<()> {
+    let mut seq = chord()?.sequence()?.clone();
+    let like = seq.notes[0].clone();
+    // The edits come at the ticks 455 and 507.
+    for (tick, len, key) in [(0, 430, 50), (10, 480, 57), (20, 500, 60), (470, 200, 62), (480, 15, 67), (520, 300, 50)] {
+        seq.notes.push(Note { tick, len, key, ..like });
+    }
+    seq.notes.sort_by_key(|n| (n.tick, n.key));
+    let mut wrong = vec![];
+    for (i, name) in modular::PRESETS.iter().enumerate() {
+        if modular::preset_is_effect(i) || modular::preset_is_notes(i) {
+            continue;
+        }
+        let mut s = song(Rate::FILE)?;
+        s.tracks[0] = chord()?;
+        s.tracks[0].lane.sequence = Some(seq.clone());
+        s.tracks[0].lane.modular = modular::Patch::preset(i);
+        let mut next = s.clone();
+        let fx = &mut next.tracks[0].lane.sequence.as_mut().context("no notes")?.fx;
+        // It moves nothing.
+        fx.0.push(notefx::Device::new(notefx::Kind::Transpose));
+        let off = apart(&s, &next)?;
+        if off > 0. {
+            wrong.push((name, off));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
     Ok(())
 }
 
