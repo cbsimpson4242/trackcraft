@@ -86,6 +86,15 @@ impl Near {
             set: Vec::with_capacity(count),
         }
     }
+    /// Go on with what an earlier one has heard. `next` is the frame that comes.
+    pub(in crate::audio) fn go_on(&mut self, old: &mut Self, next: u64) {
+        if let (Some(to), Some(from)) = (&self.line.sway, &old.line.sway) {
+            to.near_after(from, old.line.heard(next | (TICK - 1)) + 1);
+        }
+        self.line.follow(&old.line);
+        std::mem::swap(&mut self.state, &mut old.state);
+        std::mem::swap(&mut self.sift, &mut old.sift);
+    }
     /// A tick begins, and this is the last frame of it. Whoever asks about the
     /// tick is told what was heard up to its beginning.
     pub(in crate::audio) fn mark(&mut self, last: u64, first: bool) {

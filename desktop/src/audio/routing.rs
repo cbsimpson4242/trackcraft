@@ -35,6 +35,7 @@ use std::{
 };
 use trackcraft_native::{
     dsp::pan_matrix,
+    glide::Glide,
     mixer::{BlockMixer, Controls},
     room::{Kernel, Room},
 };
@@ -775,16 +776,26 @@ struct Node {
     follows: f32,
     open: bool,
     open_sends: Vec<bool>,
+    /// The same on their way from one block to the next, with the level of
+    /// every send beside it. What goes to the output while that moves is kept
+    /// in `leaving`.
+    opens: Glide<1>,
+    sent: Vec<[Glide<1>; 2]>,
+    /// The number of the bus that each send goes to, whether it is taken ahead
+    /// of the fader, and where several do that, which of them this is.
+    goals: Vec<(u16, bool, usize)>,
+    leaving: Vec<f32>,
+    swings: bool,
     /// Never silenced by the solo of another.
     safe: bool,
     pre: Vec<f32>,
     post: Vec<f32>,
     /// What comes ahead of its devices, if someone listens to that.
     raw: Vec<f32>,
-    /// What layers of its instrument send, in the order of `Links::spouts`, and
-    /// how far these are open while the track is muted.
+    /// What layers of its instrument send, in the order of `Links::spouts`.
     spouts: Vec<Vec<f32>>,
-    hush: Option<f32>,
+    /// How far open it is where a mute is handled here.
+    shut: Glide<1>,
     level: [f32; 2],
     /// Deepest reduction in the last block, in dB.
     worst: f32,
@@ -831,6 +842,15 @@ fn lead(spouts: &mut [Vec<f32>], taps: &[To], i: usize, m: [f32; 4]) {
         x[2 * i + 1] = m[2] * a + m[3] * b;
     }
 }
+/// Whether a send opens, closes or gets another level.
+fn moving(sent: &[Glide<1>; 2]) -> bool {
+    sent.iter().any(Glide::moving)
+}
+/// What it takes of the next frame.
+fn along(sent: &mut [Glide<1>; 2]) -> f32 {
+    let [open, level] = sent;
+    (open.next()[0] * level.next()[0]) as f32
+}
 /// The gain of every frame on a straight way over one block.
 fn ramp([from, to]: [f32; 2], frames: usize) -> impl Iterator<Item = f32> {
     (1..=frames).map(move |i| from + (to - from) * i as f32 / frames as f32)
@@ -840,8 +860,18 @@ impl Node {
     fn speaks(&self) -> bool {
         self.open || self.apart
     }
+    /// Whether the output has something of it.
+    fn goes(&self) -> bool {
+        self.open || self.swings
+    }
     /// What is given to the output, where the crossfader has been over it.
     fn given(&self) -> &[f32] {
+        if self.swings {
+            return &self.leaving;
+        }
+        self.whole()
+    }
+    fn whole(&self) -> &[f32] {
         match self.side {
             Some(_) => &self.faded,
             None => &self.post,
@@ -874,13 +904,7 @@ impl Node {
         } else {
             self.post[..frames * 2].copy_from_slice(stem);
         }
-        if self.shared && self.controls.mute {
-            self.pre[..frames * 2].fill(0.);
-            self.post[..frames * 2].fill(0.);
-        }
-        if !self.spouts.is_empty() {
-            self.hush(frames);
-        }
+        self.hush(frames);
         self.waits.early[0].run(&mut self.pre[..frames * 2]);
         self.waits.early[1].run(&mut self.post[..frames * 2]);
     }
@@ -899,20 +923,47 @@ impl Node {
             own[..sound.len()].copy_from_slice(sound);
         }
     }
-    /// The mixer mutes the track. This has not come through there.
+    /// Mute what does not come through the mixer: a bus, a track that others
+    /// play from, and what layers send.
     fn hush(&mut self, frames: usize) {
-        let to = if self.controls.mute { 0. } else { 1. };
-        let from = self.hush.replace(to).unwrap_or(to);
-        for (own, wait) in self.spouts.iter_mut().zip(&mut self.waits.spouts) {
-            let own = &mut own[..frames * 2];
-            if (from, to) != (1., 1.) {
-                for (f, gain) in own.chunks_exact_mut(2).zip(ramp([from, to], frames)) {
-                    f[0] *= gain;
-                    f[1] *= gain;
+        self.shut.aim([if self.controls.mute { 0. } else { 1. }]);
+        if self.shut.moving() || self.controls.mute {
+            let own = self.id != 0 || self.shared;
+            for i in 0..frames {
+                let gain = self.shut.next()[0] as f32;
+                let whole = [&mut self.pre, &mut self.post].into_iter().filter(|_| own);
+                for x in whole.chain(&mut self.spouts) {
+                    x[2 * i] *= gain;
+                    x[2 * i + 1] *= gain;
                 }
             }
-            wait.run(own);
         }
+        for (own, wait) in self.spouts.iter_mut().zip(&mut self.waits.spouts) {
+            wait.run(&mut own[..frames * 2]);
+        }
+    }
+    /// What goes to the output while a solo opens or closes it.
+    fn leave(&mut self, frames: usize) {
+        self.opens.aim([if self.open { 1. } else { 0. }]);
+        self.swings = self.opens.moving();
+        if self.swings {
+            let mut way = self.opens;
+            let mut out = std::mem::take(&mut self.leaving);
+            let pairs = out.chunks_exact_mut(2).zip(self.whole().chunks_exact(2));
+            for (y, x) in pairs.take(frames) {
+                let gain = way.next()[0] as f32;
+                (y[0], y[1]) = (x[0] * gain, x[1] * gain);
+            }
+            (self.leaving, self.opens) = (out, way);
+        }
+    }
+    /// Where send `s` goes in this block, which may be nowhere.
+    fn sends(&mut self, s: usize) -> bool {
+        let level = f64::from(self.links.sends[s].1);
+        let [open, own] = &mut self.sent[s];
+        open.aim([if self.open_sends[s] { 1. } else { 0. }]);
+        own.aim([level]);
+        open.open()
     }
     /// Those behind the fader.
     fn behind(&mut self) -> impl Iterator<Item = &mut Vec<f32>> {
@@ -1026,10 +1077,7 @@ impl Node {
             n.listen_in(frames);
             n.ahead(spans, frames);
             n.fade(spans, frames);
-            if n.controls.mute {
-                n.pre[..frames * 2].fill(0.);
-                n.post[..frames * 2].fill(0.);
-            }
+            n.hush(frames);
         }
         // Behind its own fader and all that moves it.
         for (x, to) in n.spouts.iter_mut().zip(&n.links.spouts) {
@@ -1052,6 +1100,7 @@ impl Node {
             let len = frames * 2;
             master.fade(side, n.waits.own, &n.post[..len], &mut n.faded[..len]);
         }
+        n.leave(frames);
     }
     fn scale(&mut self, gains: &[f32; BLOCK]) {
         let by = |x: &mut [f32]| {
@@ -1066,10 +1115,11 @@ impl Node {
     /// Keep what stems and the master read, where that has to wait.
     fn print(&mut self, silence: &[f32], frames: usize) {
         if !self.waits.printed.is_empty() {
-            let heard = match (self.open, self.side) {
-                (false, _) => silence,
-                (_, None) => &self.post,
-                (_, Some(_)) => &self.faded,
+            let heard = match (self.goes(), self.swings, self.side) {
+                (false, ..) => silence,
+                (_, true, _) => &self.leaving,
+                (.., None) => &self.post,
+                (.., Some(_)) => &self.faded,
             };
             self.waits.printed.copy_from_slice(heard);
             self.waits.stem.run(&mut self.waits.printed[..frames * 2]);
@@ -1335,6 +1385,7 @@ impl Router {
             early[*k] |= tap.pre;
             raw[*k] |= tap.first;
         }
+        let moment = trackcraft_native::mixer::moment(s.rate.hz());
         let mut nodes = Vec::with_capacity(links.len());
         let trims = trim::Parts::new(s);
         for (i, links) in links.into_iter().enumerate() {
@@ -1386,7 +1437,19 @@ impl Router {
                 },
                 open_sends: vec![true; links.sends.len()],
                 spouts: links.spouts.iter().map(|_| vec![0.; BLOCK * 2]).collect(),
-                hush: None,
+                goals: (0..links.sends.len())
+                    .map(|k| {
+                        let to = |k: usize| (links.sends[k].0, links.sends[k].2);
+                        let before = (0..k).filter(|o| to(*o) == to(k)).count();
+                        let bus = to(k).0.checked_sub(tracks);
+                        (bus.map_or(0, |b| s.routing.buses[b].id), to(k).1, before)
+                    })
+                    .collect(),
+                shut: Glide::new(moment),
+                opens: Glide::new(moment),
+                sent: vec![[Glide::new(moment); 2]; links.sends.len()],
+                leaving: vec![0.; BLOCK * 2],
+                swings: false,
                 links,
                 fader: i >= tracks || early[i] || s.outs_of(i) > 0,
                 shared: i < tracks && s.outs_of(i) > 0,
@@ -1508,7 +1571,7 @@ impl Router {
             }
             any |= old.waits.finish(&mut new.waits, more);
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
-                any |= a.0 != b.0 && b.1.finish_pads(&mut a.1);
+                any |= a.0 != b.0 && b.1.part(&a.1) | b.1.finish_pads(&mut a.1);
             }
         }
         any
@@ -1530,7 +1593,18 @@ impl Router {
                 new.follows = old.follows;
             }
             new.gain = old.gain;
-            new.hush = old.hush;
+            new.shut.follow(&old.shut);
+            new.opens.follow(&old.opens);
+            // A send is known by where it goes.
+            for (k, goal) in new.goals.iter().enumerate() {
+                match old.goals.iter().position(|o| o == goal) {
+                    Some(j) => {
+                        let pairs = new.sent[k].iter_mut().zip(&old.sent[j]);
+                        pairs.for_each(|(new, old)| new.follow(old));
+                    }
+                    None => new.sent[k][0].hold([0.]),
+                }
+            }
             new.tap = old.tap;
             new.trim.follow(&old.trim);
             if let (Some(a), Some(b)) = (&mut new.modulation, &mut old.modulation) {
@@ -1542,9 +1616,11 @@ impl Router {
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
                 if a.0 != b.0 {
                     a.1.follow_pads(&mut b.1);
-                    a.1.keep_rounds(&mut b.1);
+                    a.1.keep_devices(&mut b.1, true);
+                } else if !a.1.resume(&mut b.1) {
+                    // A curve came or went.
+                    a.1.keep_devices(&mut b.1, true);
                 } else {
-                    a.1.resume(&mut b.1);
                     // The rack that goes on still speaks to the old followers.
                     for (id, ear) in new.modulation.iter().flat_map(|m| m.modules()) {
                         a.1.overhear(*id, ear);
@@ -1784,16 +1860,20 @@ impl Router {
         let post = std::mem::take(&mut self.nodes[i].post);
         let spouts = std::mem::take(&mut self.nodes[i].spouts);
         let own = self.nodes[i].links.buses.len();
-        if let (Out::Node(to), true) = (self.nodes[i].links.out, self.nodes[i].open) {
+        if let (Out::Node(to), true) = (self.nodes[i].links.out, self.nodes[i].goes()) {
             let pair = self.nodes.get_disjoint_mut([i, to]);
             let [n, to] = pair.expect("no node feeds itself");
-            let given = if n.side.is_some() { &n.faded } else { &post };
+            let given = match (n.swings, n.side) {
+                (true, _) => &n.leaving,
+                (_, Some(_)) => &n.faded,
+                _ => &post,
+            };
             for (y, x) in to.pre.iter_mut().zip(&given[..frames * 2]) {
                 *y += x;
             }
         }
         for s in 0..self.nodes[i].links.sends.len() {
-            if !self.nodes[i].open_sends[s] {
+            if !self.nodes[i].sends(s) {
                 continue;
             }
             let (to, level, early) = self.nodes[i].links.sends[s];
@@ -1806,12 +1886,15 @@ impl Router {
             let mut strip = self.nodes[i].strip.take();
             let line = strip.as_mut().and_then(|x| x.sends[s].as_mut());
             if let Some(line) = line.filter(|l| !l.still()) {
-                let pairs = self.nodes[to]
+                let pair = self.nodes.get_disjoint_mut([i, to]);
+                let [n, to] = pair.expect("no node feeds itself");
+                let pairs = to
                     .pre
                     .chunks_exact_mut(2)
                     .zip(tap[..frames * 2].chunks_exact(2));
+                let [open, _] = &mut n.sent[s];
                 for ((y, x), at) in pairs.zip(self::frames(spans)) {
-                    let level = read(line, at) * MAX_GAIN;
+                    let level = read(line, at) * MAX_GAIN * open.next()[0] as f32;
                     y[0] += x[0] * level;
                     y[1] += x[1] * level;
                 }
@@ -1819,6 +1902,17 @@ impl Router {
                 continue;
             }
             self.nodes[i].strip = strip;
+            if moving(&self.nodes[i].sent[s]) {
+                let pair = self.nodes.get_disjoint_mut([i, to]);
+                let [n, to] = pair.expect("no node feeds itself");
+                let pairs = to.pre.chunks_exact_mut(2).zip(tap.chunks_exact(2));
+                for (y, x) in pairs.take(frames) {
+                    let level = along(&mut n.sent[s]);
+                    y[0] += x[0] * level;
+                    y[1] += x[1] * level;
+                }
+                continue;
+            }
             for (y, x) in self.nodes[to].pre.iter_mut().zip(&tap[..frames * 2]) {
                 *y += x * level;
             }
@@ -1872,7 +1966,7 @@ impl Router {
                 false => &n.ghost,
             };
         }
-        match (n.waits.printed.is_empty(), n.open) {
+        match (n.waits.printed.is_empty(), n.goes()) {
             (false, _) => &n.waits.printed,
             (true, true) => n.given(),
             (true, false) => &self.silence,
@@ -1972,10 +2066,24 @@ impl Router {
             self.nodes[i].cued = on;
         }
     }
-    /// Take the next block of a bus from one gain to another.
-    pub fn veil(&mut self, id: u16, from: f32, to: f32) {
+    /// Take the next block of a bus from one gain to another, and what its
+    /// devices hear in so many frames.
+    pub fn veil(&mut self, id: u16, gains: [f32; 2], frames: usize) {
         if let Some(i) = self.bus(id) {
-            self.nodes[i].veil = Some([from, to]);
+            let n = &mut self.nodes[i];
+            n.veil = Some(gains);
+            if let Some((_, rack)) = &mut n.rack {
+                rack.brim(Some((gains, frames)));
+            }
+        }
+    }
+    /// The block is over, whoever had nothing to do in it.
+    pub fn unveil(&mut self) {
+        for n in &mut self.nodes {
+            n.veil = None;
+            if let Some((_, rack)) = &mut n.rack {
+                rack.brim(None);
+            }
         }
     }
     pub fn level(&self, i: usize) -> [f32; 2] {

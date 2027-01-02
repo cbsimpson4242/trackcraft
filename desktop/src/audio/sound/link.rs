@@ -318,6 +318,8 @@ pub(super) struct Keys {
     /// This began with a key that went down, and not with one that came up.
     struck: bool,
 }
+/// Tells all keys that are down, one after the other.
+pub type Down<'a> = dyn FnMut(&mut dyn FnMut(u8)) + 'a;
 const LOG: usize = 256;
 pub(super) struct NoteLog {
     log: Box<[(u64, Keys)]>,
@@ -326,6 +328,8 @@ pub(super) struct NoteLog {
     late: usize,
     /// Its rack goes on in another version of the project.
     pub again: bool,
+    /// And so do the notes, without a jump: nobody tells them again.
+    straight: bool,
     /// All there is to know, for a sound with a device that asks for it.
     pub full: Option<Box<volts::score::Score>>,
 }
@@ -337,6 +341,7 @@ impl NoteLog {
             now: 0,
             late: 0,
             again: false,
+            straight: false,
             full,
         }
     }
@@ -360,11 +365,31 @@ impl NoteLog {
     }
     /// Whoever tells the notes from now on tells those again that are held.
     pub fn go_on(&mut self) {
+        if std::mem::take(&mut self.straight) {
+            return;
+        }
         let mut keys = self.log[self.count % LOG].1;
         keys.count = 0;
         self.count += 1;
         self.log[self.count % LOG] = (self.now, keys);
         self.again = true;
+    }
+    pub fn straight(&mut self) {
+        self.straight = true;
+    }
+    /// The keys that are down, where the log of the rack before did not come
+    /// along with them. Without one, `down` tells them.
+    pub fn recall(&mut self, old: Option<&Self>, down: &mut Down) {
+        if !std::mem::take(&mut self.straight) {
+            return;
+        }
+        match old {
+            Some(old) => {
+                self.count += 1;
+                self.log[self.count % LOG] = (self.now, old.log[old.count % LOG].1);
+            }
+            None => down(&mut |k| self.play(&[(0, k, 1)])),
+        }
     }
     pub fn advance(&mut self, frames: usize) {
         self.now += frames as u64;

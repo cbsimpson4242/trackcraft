@@ -130,7 +130,21 @@ pub struct Veil {
     /// Both belong to the thread for audio.
     end: [AtomicU32; WIDTH],
     rest: [AtomicU32; WIDTH],
+    /// Where both were on their way to, for each frame. A wave that stood still
+    /// at once would have a corner there.
+    slope: [AtomicU32; WIDTH],
+    lean: [AtomicU32; WIDTH],
 }
+/// How far something goes on that was on its way, for each of its steps, until
+/// it has come back.
+fn carried(n: u32, fade: u32) -> f32 {
+    let over = fade as f32 / 4.;
+    let left = (1. - n as f32 / over).max(0.);
+    n as f32 * left * left
+}
+/// The steepest way that is gone on with. What is steeper is bright enough to
+/// cover a corner, and would swing far.
+const STEEP: f32 = 0.02;
 impl Default for Veil {
     fn default() -> Self {
         Self {
@@ -143,6 +157,8 @@ impl Default for Veil {
             fresh: AtomicBool::default(),
             end: [const { AtomicU32::new(0) }; WIDTH],
             rest: [const { AtomicU32::new(0) }; WIDTH],
+            slope: [const { AtomicU32::new(0) }; WIDTH],
+            lean: [const { AtomicU32::new(0) }; WIDTH],
         }
     }
 }
@@ -162,45 +178,61 @@ impl Veil {
             for (rest, end) in self.rest.iter().zip(&self.end) {
                 rest.store(end.load(Relaxed), Relaxed);
             }
+            for (lean, slope) in self.lean.iter().zip(&self.slope) {
+                lean.store(slope.load(Relaxed), Relaxed);
+            }
         }
         let from = [&self.level, &self.left].map(|x| f32::from_bits(x.load(Relaxed)));
-        // How much there is of both on a frame of this block.
+        // How much there is of both on a frame of this block, and how far what
+        // dies away goes on.
+        let on = |i: usize| carried(gone.saturating_add(i as u32 + 1), fade);
         let part = |i: usize| match state {
-            OPEN => (1., 0.),
+            OPEN => (1., 0., 0.),
             CLOSING => {
                 // Without a corner of its own, as this may come upon the end of
                 // another break, which has one there.
                 let past = (i + 1) as f32 / frames as f32;
                 let rest = 1. - past * past * (3. - 2. * past);
-                (from[0] * rest, from[1] * rest)
+                (from[0] * rest, from[1] * rest, on(i) * rest)
             }
-            CLOSED => (0., 0.),
+            CLOSED => (0., 0., 0.),
             _ => {
                 let past = gone.saturating_add(i as u32);
                 let part = |n: u32| (n as f32 / fade as f32).min(1.);
                 let gain = past.checked_sub(hold).map_or(0., part);
-                (gain, 1. - part(past.saturating_add(1)))
+                (gain, 1. - part(past.saturating_add(1)), on(i))
             }
         };
         let buses = buses.into_iter();
         let buses = buses.flat_map(|b| b.chunks_exact_mut(frames * 2));
         let places = self.rest.chunks_exact(2).zip(self.end.chunks_exact(2));
-        for (bus, (rest, end)) in buses.zip(places) {
+        let ways = self.lean.chunks_exact(2).zip(self.slope.chunks_exact(2));
+        for (bus, ((rest, end), (lean, slope))) in buses.zip(places.zip(ways)) {
             let rest = [0, 1].map(|c| f32::from_bits(rest[c].load(Relaxed)));
+            let lean = [0, 1].map(|c| f32::from_bits(lean[c].load(Relaxed)));
             for (i, frame) in bus.chunks_exact_mut(2).enumerate() {
                 if state == OPEN {
                     break;
                 }
-                let (gain, left) = part(i);
-                for (x, rest) in frame.iter_mut().zip(rest) {
-                    *x = *x * gain + rest * left;
+                let (gain, left, on) = part(i);
+                for (x, (rest, lean)) in frame.iter_mut().zip(rest.into_iter().zip(lean)) {
+                    *x = *x * gain + rest * left + lean * on;
                 }
+            }
+            for (c, slope) in slope.iter().enumerate() {
+                let last = bus[frames * 2 - 2 + c];
+                let before = match frames {
+                    1 => f32::from_bits(end[c].load(Relaxed)),
+                    _ => bus[frames * 2 - 4 + c],
+                };
+                slope.store((last - before).clamp(-STEEP, STEEP).to_bits(), Relaxed);
             }
             for (end, x) in end.iter().zip(&bus[frames * 2 - 2..]) {
                 end.store(x.to_bits(), Relaxed);
             }
         }
-        self.stand(part(frames - 1));
+        let (level, left, _) = part(frames - 1);
+        self.stand((level, left));
         if state == CLOSING {
             let _ = self.state.compare_exchange(CLOSING, CLOSED, SeqCst, SeqCst);
         } else if state == OPENING {
@@ -250,7 +282,9 @@ impl Veil {
             self.state.store(OPEN, SeqCst);
             self.stand((1., 0.));
             self.fresh.store(false, SeqCst);
-            self.end.iter().for_each(|x| x.store(0, Relaxed));
+            for x in self.end.iter().chain(&self.slope).chain(&self.lean) {
+                x.store(0, Relaxed);
+            }
         } else if self.state.load(SeqCst) == OPENING {
             self.renew();
         }

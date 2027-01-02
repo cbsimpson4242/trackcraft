@@ -345,12 +345,12 @@ impl Node {
         let n = self;
         let (to, level, early, open) = match s.checked_sub(1) {
             None => match n.links.out {
-                Out::Node(to) => (to, 1., false, n.open),
+                Out::Node(to) => (to, 1., false, n.goes()),
                 _ => return None,
             },
             Some(s) => {
                 let (to, level, early) = n.links.sends[s];
-                (to, level, early, n.open_sends[s])
+                (to, level, early, n.sends(s))
             }
         };
         if open {
@@ -362,26 +362,37 @@ impl Node {
         } else {
             buf.fill(0.);
         }
+        // All that moves is taken ahead of the wait.
         let line = s.checked_sub(1).and_then(|s| {
             let line = n.strip.as_mut()?.sends[s].as_mut()?;
             (!line.still()).then_some(line)
         });
-        let level = match line {
+        match line {
             Some(line) => {
+                let [gate, _] = &mut n.sent[s - 1];
                 for (f, at) in buf.chunks_exact_mut(2).zip(super::frames(spans)) {
-                    let level = super::read(line, at) * MAX_GAIN;
+                    let level = super::read(line, at) * MAX_GAIN * gate.next()[0] as f32;
                     f[0] *= level;
                     f[1] *= level;
                 }
-                1.
             }
-            None => level,
+            None if s > 0 && open => {
+                for f in buf.chunks_exact_mut(2) {
+                    let level = match super::moving(&n.sent[s - 1]) {
+                        true => super::along(&mut n.sent[s - 1]),
+                        false => level,
+                    };
+                    f[0] *= level;
+                    f[1] *= level;
+                }
+            }
+            None => {}
         };
         match s.checked_sub(1) {
             None => n.waits.out.run(buf),
             Some(s) => n.waits.sends[s].run(buf),
         }
-        Some((to, level))
+        Some((to, 1.))
     }
 }
 
@@ -465,8 +476,12 @@ impl Graph {
     /// Before another graph takes over, end softly wherever it goes on at
     /// another moment than this one. True if it does anywhere.
     pub(in crate::audio) fn finish(&mut self, new: &mut Self) -> bool {
+        let mut any = false;
+        for (old, new) in self.sources.iter_mut().zip(&mut new.sources) {
+            any |= !old.away && !new.away && old.part(new);
+        }
         let more = new.more(self);
-        match (&mut self.router, &mut new.router) {
+        any | match (&mut self.router, &mut new.router) {
             (Some(old), Some(new)) => old.finish(new, more),
             _ => false,
         }
@@ -474,8 +489,46 @@ impl Graph {
     /// What is under way on the buses goes on in this graph.
     pub(in crate::audio) fn adopt_router(&mut self, old: &mut Self) {
         let more = self.more(old);
+        self.lift.follow(&old.lift);
         if let (Some(new), Some(old)) = (&mut self.router, &mut old.router) {
             new.take_over(old, more);
+        }
+    }
+    /// The gains of a track go on, whoever had them and has them now: its fader
+    /// is in the mixer until somebody wants the sound ahead of it.
+    pub(in crate::audio) fn follow_strip(&mut self, i: usize, old: &Self) {
+        self.mixer.follow_track(i, &old.mixer);
+        let faded = |g: &Self| {
+            let n = g.router.as_ref().and_then(|r| r.nodes[..r.tracks].get(i));
+            n.filter(|n| n.fader).map(|n| n.gain)
+        };
+        match (faded(self), faded(old)) {
+            (Some(_), None) => {
+                if let (Some(r), Some([a, b, c, d, _])) = (&mut self.router, old.mixer.gains(i)) {
+                    r.nodes[i].gain = Some([a, b, c, d].map(|x| x as f32));
+                }
+                self.mixer.stand(i, None);
+            }
+            (None, Some(Some(m))) => {
+                let [a, b, c, d] = m.map(f64::from);
+                self.mixer.stand(i, Some([a, b, c, d, a.max(d)]));
+            }
+            _ => {}
+        }
+        // What a solo kept away was silent behind the mixer.
+        let shut = old.router.as_ref().and_then(|r| r.nodes.get(i));
+        if self.router.is_none() && shut.is_some_and(|n| !n.goes()) {
+            self.mixer.stand(i, Some([0.; 5]));
+        }
+    }
+    /// The same for all tracks.
+    pub(in crate::audio) fn follow_strips(&mut self, old: &Self) {
+        (0..self.mixer.len()).for_each(|i| self.follow_strip(i, old));
+    }
+    /// The inserts that the mixer has go on with what they hold.
+    pub(in crate::audio) fn follow_inserts(&mut self, old: &mut Self) {
+        for i in 0..self.sources.len().min(old.sources.len()) {
+            self.mixer.follow_sound(i, &mut old.mixer);
         }
     }
     /// Frames of the mix that are under way behind the cursor.
@@ -496,6 +549,7 @@ impl Graph {
         self.crane.iter_mut().for_each(|c| c.before());
         let before = self.now;
         let frames = self.step(out)?;
+        self.unveil();
         self.stepped = (self.now - before) as usize;
         let stepped = self.stepped;
         self.crane.iter_mut().for_each(|c| c.after(stepped));
