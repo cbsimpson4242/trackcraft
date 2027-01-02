@@ -617,7 +617,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Saving", "Open last projects", "=", "@project.reopen-all"),
             ("Saving", "Start page", "=", "Whether the program begins with the start page or with a new project"),
             ("Library", "Library folder", "goes back to the usual place", "Where your presets are kept"),
-            ("Library", "Other folders", "takes the last one away", "Add a folder with samples or presets to the browser. Their files always stay"),
+            ("Library", "Other folders", "takes the last one away", "Add a folder with samples or presets to the browser. Its files stay"),
             ("Library", "Project folders", "takes the last one away", "Add a folder with projects to the start page. Files are never touched"),
             ("Library", "New files", "forgets the folder", "@file.folder"),
             ("Library", "Creator", "=", "The name that new presets carry as their creator"),
