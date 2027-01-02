@@ -10,7 +10,8 @@
 //! This belongs to the program and moves along from tab to tab. Files that are
 //! imported remember which project they were dropped on, and go there even if
 //! another one is on show by then. Whole projects open in a tab of their own.
-use super::*;
+use super::{filing::Sort, *};
+use crate::audio::takes::mix::unused;
 use crate::{
     audio::mastering,
     bridge::Tool,
@@ -598,9 +599,10 @@ impl Studio {
             Done::Added(a) => self.exchange_landed(key, *a),
             Done::Opened(p, plain) => self.exchange_opened(*p, plain),
             Done::Written(path, report) => {
-                self.status = format!("Exported • ~/Music/TrackCraft/Skia/{}", short(&path));
-                self.exchange_note(short(&path), report, false);
-                self.out_made([path]);
+                let (files, said) = self.files_landed(vec![path]);
+                self.status = format!("Exported • {}{said}", Self::told_at(&files[0]));
+                self.exchange_note(short(&files[0]), report, false);
+                self.out_made(files);
                 Ok(())
             }
         }
@@ -809,6 +811,13 @@ impl Studio {
             None => all,
         }
     }
+    /// The name of the track that all of these clips are on.
+    fn track_of(&self, clips: &[(usize, usize)]) -> String {
+        let first = clips.first().map_or(0, |c| c.0);
+        let one = clips.iter().all(|c| c.0 == first);
+        let t = self.now.session.tracks.get(first).filter(|_| one);
+        t.map_or(String::new(), |t| t.lane.name.clone())
+    }
     fn export_ready(&self) -> Result<()> {
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
         ensure!(!self.busy(), "Wait for the current file to finish");
@@ -819,7 +828,9 @@ impl Studio {
             return Ok(());
         }
         self.export_ready()?;
-        let path = output_path("dawproject")?;
+        let Some(path) = self.file_aimed(Sort::Exchange, "", "dawproject", Self::export_dawproject)? else {
+            return Ok(());
+        };
         let (s, title) = (self.now.session.clone(), self.title.clone());
         self.exchange_start(Work::Export, self.key, 1, move |shared| {
             shared.begin(&short(&path));
@@ -833,7 +844,9 @@ impl Studio {
             return Ok(());
         }
         self.export_ready()?;
-        let path = output_path("project")?;
+        let Some(path) = self.file_aimed(Sort::Exchange, "", "project", Self::export_folder)? else {
+            return Ok(());
+        };
         let (s, title) = (self.now.session.clone(), self.title.clone());
         self.exchange_start(Work::Export, self.key, 1, move |shared| {
             shared.begin(&short(&path));
@@ -843,7 +856,9 @@ impl Studio {
     }
     pub(super) fn export_midi(&mut self) -> Result<()> {
         self.export_ready()?;
-        let path = output_path("mid")?;
+        let Some(path) = self.file_aimed(Sort::Midi, "", "mid", Self::export_midi)? else {
+            return Ok(());
+        };
         let (s, title) = (self.now.session.clone(), self.title.clone());
         let played = self.exchange.settings.played;
         self.exchange_start(Work::Export, self.key, 1, move |shared| {
@@ -860,7 +875,10 @@ impl Studio {
         self.export_ready()?;
         let picks = self.clips_to_export();
         ensure!(!picks.is_empty(), "Select a clip first");
-        let path = output_path("clips")?;
+        let track = self.track_of(&picks);
+        let Some(path) = self.file_aimed(Sort::Exchange, &track, "clips", Self::export_clips)? else {
+            return Ok(());
+        };
         let (s, spec) = (self.now.session.clone(), self.mastering_spec());
         self.exchange_start(Work::Render, self.key, picks.len(), move |shared| {
             let report = interchange::write_clips(&s, &picks, &path, spec, &shared.export, |i| {
@@ -875,7 +893,10 @@ impl Studio {
         self.export_ready()?;
         let picks = self.clips_to_export();
         ensure!(!picks.is_empty(), "Select a clip first");
-        let path = output_path("clips")?;
+        let track = self.track_of(&picks);
+        let Some(path) = self.file_aimed(Sort::Midi, &track, "clips", Self::export_note_clips)? else {
+            return Ok(());
+        };
         let (s, played) = (self.now.session.clone(), self.exchange.settings.played);
         self.exchange_start(Work::Export, self.key, 1, move |shared| {
             shared.begin(&short(&path));
@@ -886,7 +907,10 @@ impl Studio {
     /// All clips of the selected track in one MIDI file.
     pub(super) fn export_track_midi(&mut self) -> Result<()> {
         self.export_ready()?;
-        let path = output_path("mid")?;
+        let track = self.now.session.tracks[self.now.track].lane.name.clone();
+        let Some(path) = self.file_aimed(Sort::Midi, &track, "mid", Self::export_track_midi)? else {
+            return Ok(());
+        };
         let (s, i) = (self.now.session.clone(), self.now.track);
         let played = self.exchange.settings.played;
         self.exchange_start(Work::Export, self.key, 1, move |shared| {
@@ -918,7 +942,9 @@ impl Studio {
         self.export_ready()?;
         let options = self.mastering_options()?;
         let labels = self.stem_labels()?;
-        let path = output_path("parts")?;
+        let Some(path) = self.file_aimed(Sort::Stems, "", "parts", Self::export_parts)? else {
+            return Ok(());
+        };
         let (s, title) = (self.now.session.clone(), self.title.clone());
         let played = self.exchange.settings.played;
         self.exchange_start(Work::Render, self.key, 1, move |shared| {
@@ -1137,6 +1163,8 @@ impl Studio {
                 running.clone().unwrap_or("Idle".into()),
                 running.is_some(),
             ),
+            self.folder_tool("Projects", "Goes to", Some(Sort::Exchange)),
+            self.folder_tool("MIDI files", "MIDI folder", Some(Sort::Midi)),
         ]
     }
     pub(super) fn exchange_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -1170,6 +1198,8 @@ impl Studio {
             9 => return self.export_dawproject(),
             10 => return self.export_folder(),
             11 => return self.open_results(),
+            16 => return self.folder_press(Some(Sort::Exchange), d),
+            17 => return self.folder_press(Some(Sort::Midi), d),
             12 => return self.export_clips(),
             13 => return self.export_parts(),
             14 => return self.open_mastering(),
@@ -1195,9 +1225,11 @@ impl Studio {
             2 => self.exchange.top = (self.exchange.top + 3).min(count.saturating_sub(1)),
             _ => {
                 let (title, report) = self.exchange.last.as_ref().context("No results yet")?;
-                let path = output_path("txt")?;
+                let dir = self.folder_for(Sort::Exchange)?;
+                let path = unused(&dir, &format!("{} results", self.title), "txt")?;
                 std::fs::write(&path, format!("{title}\n\n{report}"))?;
-                self.status = format!("Saved • ~/Music/TrackCraft/Skia/{}", short(&path));
+                self.status = format!("Saved • {}", Self::told_at(&path));
+                self.out_made([path]);
             }
         }
         Ok(())

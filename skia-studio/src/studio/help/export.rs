@@ -265,7 +265,7 @@ impl Studio {
     pub(in crate::studio) fn help_ask_folder(&mut self) -> Result<()> {
         self.release()?;
         self.desk.help.manual = None;
-        let folder = panels::folder("Skia").map(|f| f.join("Manual"));
+        let folder = self.folder_for(filing::Sort::Exchange).map(|f| f.join("Manual"));
         let text = folder.map_or(String::new(), |f| f.display().to_string());
         self.enter(
             entry::What::Manual,

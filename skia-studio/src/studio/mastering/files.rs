@@ -4,9 +4,11 @@
 //! chosen in small forms that show what would come of it.
 use super::{
     super::dialog::{Dialog, Field, Item, Purpose},
+    super::filing::{self, Sort},
     *,
 };
 use crate::{
+    audio::takes::mix::Name,
     audio::mastering::{
         names::{plan, Clash, Facts, Planned, Scheme, USUAL},
         parts::{Labels, Part},
@@ -14,7 +16,6 @@ use crate::{
         stem_names,
         tags::{takes, Tag, Tags, Told},
     },
-    session::library::{day, now},
 };
 
 /// Settings of the program.
@@ -66,18 +67,16 @@ struct Span {
     number: String,
 }
 
-/// What stands in the way of names, and what helps.
+/// What stands in the way of names, and what helps. One that is there already
+/// is a question for later.
 fn refuse(all: &[Planned]) -> Result<()> {
-    let clash = |c: Clash| all.iter().find(|p| p.clash == Some(c)).map(|p| &p.file);
-    if let Some(file) = clash(Clash::Twice) {
-        anyhow::bail!(
-            "Several files would be called {file}. Put {{marker}} or {{number}} into the names"
-        );
+    match all.iter().find(|p| p.clash == Some(Clash::Twice)) {
+        Some(p) => anyhow::bail!(
+            "Several files would be called {}. Put {{marker}} or {{number}} into the names",
+            p.file
+        ),
+        None => Ok(()),
     }
-    if let Some(file) = clash(Clash::There) {
-        anyhow::bail!("{file} is there already. Put {{take}} into the names, or change them");
-    }
-    Ok(())
 }
 /// So many of these names as lines of text, and what the others are.
 fn listed(what: &str, all: Result<Vec<Planned>>, most: usize) -> Vec<(String, bool)> {
@@ -90,6 +89,7 @@ fn listed(what: &str, all: Result<Vec<Planned>>, most: usize) -> Vec<(String, bo
                 .take(some)
                 .map(|p| match p.clash {
                     Some(c) => (format!("{}   •   {}", p.file, c.why()), true),
+                    None if p.mended => (format!("{}   •   changed for the disk", p.file), false),
                     None => (p.file.clone(), false),
                 })
                 .collect();
@@ -167,14 +167,10 @@ impl Studio {
         Ok(vec![self.export_one()?])
     }
     fn export_facts(&self, span: &Span) -> Facts {
-        let time = now();
-        let here = trackcraft_native::util::ahead_of_utc(time as i64);
         Facts {
-            project: self.title.clone(),
             marker: span.marker.clone(),
             number: span.number.clone(),
-            date: day(time.saturating_add_signed(here)),
-            ..Facts::default()
+            ..self.project_facts()
         }
     }
     /// How a recording of the master that begins at a frame is called, if there
@@ -194,43 +190,36 @@ impl Studio {
         };
         Ok(Some((scheme, self.export_facts(&span))))
     }
-    /// What the files of the master would be called. Without a text a single
-    /// one has the time in its name, so that is left to the caller.
-    fn export_named(&self, spans: &[Span], text: &str) -> Result<Option<Vec<Planned>>> {
+    /// What the files of the master would be called.
+    fn export_named(&self, spans: &[Span], text: &str) -> Result<Vec<Planned>> {
         let scheme = match read(text)? {
             Some(scheme) => scheme,
             None if self.mastering.settings.which.several() => Scheme::read(USUAL)?,
-            None => return Ok(None),
+            None => Scheme::read(filing::USUAL)?,
         };
         let facts: Vec<Facts> = spans.iter().map(|s| self.export_facts(s)).collect();
         let spec = self.mastering_spec();
-        let dir = self.place("Skia")?;
+        let dir = self.folder_for(Sort::Songs)?;
         let ending = spec.format.extension();
-        Ok(Some(plan(&scheme, &facts, &spec, ending, &dir)))
+        Ok(plan(&scheme, &facts, &spec, ending, &dir))
     }
-    /// The files that an export of the master writes.
-    fn export_paths(&self) -> Result<Vec<PathBuf>> {
+    /// The files that an export of the master writes, and whether a name had
+    /// to be changed for the disk.
+    fn export_paths(&self) -> Result<(Vec<PathBuf>, bool)> {
         let spans = self.export_spans()?;
-        let text = &self.shelf.settings.export.files;
-        match self.export_named(&spans, text)? {
-            None => Ok(vec![self.stamped(self.mastering_spec().format.extension())?]),
-            Some(all) => {
-                refuse(&all)?;
-                let dir = self.place("Skia")?;
-                Ok(all.iter().map(|p| dir.join(&p.file)).collect())
-            }
-        }
-    }
-    /// A new folder for stems. It is called like a file of the same part.
-    fn export_stems_to(&self, ending: &str) -> Result<PathBuf> {
-        let Some(scheme) = read(&self.shelf.settings.export.files)? else {
-            return self.stamped(ending);
-        };
-        let facts = [self.export_facts(&self.export_one()?)];
-        let dir = self.place("Skia")?;
-        let all = plan(&scheme, &facts, &self.mastering_spec(), ending, &dir);
+        let all = self.export_named(&spans, &self.shelf.settings.export.files)?;
         refuse(&all)?;
-        Ok(dir.join(&all[0].file))
+        let dir = self.folder_for(Sort::Songs)?;
+        let mended = all.iter().any(|p| p.mended);
+        Ok((all.iter().map(|p| dir.join(&p.file)).collect(), mended))
+    }
+    /// One file or folder that is called like a file of the same part.
+    fn export_one_to(&self, sort: Sort, ending: &str) -> Result<(Vec<PathBuf>, bool)> {
+        self.mastering_options()?;
+        let facts = [self.export_facts(&self.export_one()?)];
+        let dir = self.folder_for(sort)?;
+        let all = plan(&self.scheme()?, &facts, &self.mastering_spec(), ending, &dir);
+        Ok((vec![dir.join(&all[0].file)], all[0].mended))
     }
     /// The one part that stems are made of.
     fn export_one(&self) -> Result<Span> {
@@ -245,12 +234,9 @@ impl Studio {
             number: String::new(),
         })
     }
-    fn stamped(&self, ending: &str) -> Result<PathBuf> {
-        let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        Ok(self.place("Skia")?.join(format!("Studio-{time}.{ending}")))
-    }
-    /// Where an export goes, once it is known that it can be made.
-    pub(super) fn export_targets(&self, work: Work) -> Result<Vec<PathBuf>> {
+    /// Where an export goes, once it is known that it can be made, and whether
+    /// its name had to be changed for the disk.
+    pub(super) fn export_targets(&self, work: Work) -> Result<(Vec<PathBuf>, bool)> {
         match work {
             Work::Master => self.export_paths(),
             Work::Stems => {
@@ -258,20 +244,17 @@ impl Studio {
                 let labels = self.stem_labels()?;
                 stem_names(&self.now.session, &self.mastering_spec(), &labels)
                     .and_then(|all| refuse_stems(&all))?;
-                Ok(vec![self.export_stems_to("stems")?])
+                self.export_one_to(Sort::Stems, "stems")
             }
-            Work::Types => {
-                self.mastering_options()?;
-                Ok(vec![self.export_stems_to("types")?])
-            }
+            Work::Types => self.export_one_to(Sort::Stems, "types"),
             Work::Click => {
-                self.mastering_options()?;
                 let ending = self.mastering_spec().format.extension();
-                Ok(vec![self.stamped(&format!("click.{ending}"))?])
+                self.export_one_to(Sort::Songs, &format!("click.{ending}"))
             }
             Work::Analyze => {
                 self.mastering_options()?;
-                Ok(vec![self.stamped("wav")?])
+                // Nothing is written but what it needs on the way.
+                Ok((vec![self.place("Skia")?.join("Analysis.wav")], false))
             }
         }
     }
@@ -339,11 +322,7 @@ impl Studio {
             tool(
                 "Files",
                 "File names",
-                match (set.files.trim(), set.stems.trim()) {
-                    ("", "") => "Usual",
-                    ("", stems) => stems,
-                    (files, _) => files,
-                },
+                self.names_told(),
                 !set.files.trim().is_empty() || !set.stems.trim().is_empty(),
             ),
             tool(
@@ -356,7 +335,18 @@ impl Studio {
                 },
                 set.tags && filled > 0,
             ),
+            self.folder_tool("Files", "Export folder", Some(Sort::Songs)),
+            self.folder_tool("Files", "Stems folder", Some(Sort::Stems)),
         ]
+    }
+    /// The texts for names, for a control.
+    pub(in crate::studio) fn names_told(&self) -> &str {
+        let set = &self.shelf.settings.export;
+        match (set.files.trim(), set.stems.trim()) {
+            ("", "") => "Usual",
+            ("", stems) => stems,
+            (files, _) => files,
+        }
     }
     fn export_filled(&self) -> usize {
         let i = &self.now.session.info;
@@ -387,6 +377,8 @@ impl Studio {
             }
             1 => self.names_ask(),
             2 => self.tags_ask(),
+            3 => self.folder_press(Some(Sort::Songs), d),
+            4 => self.folder_press(Some(Sort::Stems), d),
             _ => anyhow::bail!("Unknown mastering control"),
         }
     }
@@ -400,7 +392,7 @@ impl Studio {
         let set = self.shelf.settings.export.clone();
         let ready = ready_of(&set.files);
         let names = READY.map(|r| r.0.to_string()).to_vec();
-        let hint = "Studio and the time, or project, take and part";
+        let hint = "Project, track and take, or project, take and part";
         let items = vec![
             Item::pick("Ready-made", names, ready, "Puts a name of this kind into the field below"),
             Item::text("Files", set.files, hint, TEXT),
@@ -438,12 +430,7 @@ impl Studio {
         }
         f.purpose = Purpose::Names(ready);
         let files = self.export_spans().and_then(|spans| {
-            let named = self.export_named(&spans, f.said(1))?;
-            Ok(named.unwrap_or_else(|| {
-                let ending = self.mastering_spec().format.extension();
-                let file = format!("Studio-(time).{ending}");
-                vec![Planned { file, clash: None }]
-            }))
+            self.export_named(&spans, f.said(1))
         });
         let stems = read(f.said(2)).and_then(|scheme| {
             let labels = Labels {
@@ -454,6 +441,29 @@ impl Studio {
         });
         f.shows = listed("Files", files, SHOWN.0);
         f.shows.extend(listed("Stems", stems, SHOWN.1));
+        f.shows.extend(listed("Bounces", self.bounce_named(f.said(1)), 1));
+        f.shows.extend(listed("MIDI files", self.midi_named(f.said(1)), 1));
+    }
+    /// The selected track, as a bounce of it would be called.
+    fn bounce_named(&self, text: &str) -> Result<Vec<Planned>> {
+        let dir = self.folder_for(Sort::Bounces)?;
+        let spec = self.mastering_spec();
+        let t = self.now.session.tracks.get(self.now.track);
+        let track = t.map_or("Track", |t| &t.lane.name);
+        let name = self.bounce_name(read(text)?, track);
+        let mended = match &name {
+            Name::Export(scheme, facts) => scheme.mends(facts, &spec),
+            Name::Title(_) => false,
+        };
+        let file = saving::short(&name.path(&dir, &spec)?);
+        Ok(vec![Planned { file, clash: None, mended }])
+    }
+    /// The whole song as a MIDI file.
+    fn midi_named(&self, text: &str) -> Result<Vec<Planned>> {
+        let scheme = read(text)?.map_or_else(|| Scheme::read(filing::USUAL), Ok)?;
+        let dir = self.folder_for(Sort::Midi)?;
+        let facts = [self.plain_facts("")];
+        Ok(plan(&scheme, &facts, &self.mastering_spec(), "mid", &dir))
     }
     /// What the preview of stems needs, whatever the kept text says.
     fn stem_labels_plain(&self) -> Result<Labels> {
@@ -469,7 +479,7 @@ impl Studio {
         let set = &mut self.shelf.settings.export;
         (set.files, set.stems) = (files.into(), stems.into());
         self.status = match files {
-            "" => "Files have the names of the program".into(),
+            "" => "Files have their usual names".into(),
             text => format!("Files are called {text}"),
         };
         self.keep_settings();

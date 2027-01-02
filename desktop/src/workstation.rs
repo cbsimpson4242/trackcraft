@@ -213,6 +213,9 @@ fn run(path: Option<PathBuf>) -> Result<()> {
         keys.as_ref().map(|p| p.with_file_name("projects.json")),
         path.is_none(),
     );
+    let config = folder("XDG_CONFIG_HOME").filter(|p| p.is_absolute());
+    let config = config.or_else(|| Some(home.as_ref()?.join(".config")));
+    app.find_music(config.as_deref(), home.as_deref());
     app.load_engine(keys.as_ref().map(|p| p.with_file_name("engine.json")));
     app.load_audio(keys.as_ref().map(|p| p.with_file_name("audio.json")));
     app.load_listening(keys.as_ref().map(|p| p.with_file_name("listening.json")));

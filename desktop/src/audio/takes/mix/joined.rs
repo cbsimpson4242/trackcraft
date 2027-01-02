@@ -19,7 +19,19 @@ pub enum Name {
     Export(Scheme, Box<Facts>),
 }
 impl Name {
-    fn path(&self, dir: &Path, spec: &Spec) -> Result<PathBuf> {
+    /// The same for a track.
+    pub fn of(&self, track: &str) -> Self {
+        match self {
+            Self::Title(title) => Self::Title(format!("{} {track}", title.trim_end())),
+            Self::Export(scheme, facts) => {
+                let mut facts = facts.clone();
+                facts.track = track.into();
+                Self::Export(scheme.clone(), facts)
+            }
+        }
+    }
+    /// The file of this name that is free in a folder.
+    pub fn path(&self, dir: &Path, spec: &Spec) -> Result<PathBuf> {
         let ending = spec.format.extension();
         let (scheme, facts) = match self {
             Self::Title(title) => return unused(dir, title, ending),

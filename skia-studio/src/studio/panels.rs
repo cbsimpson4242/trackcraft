@@ -25,13 +25,6 @@ pub(super) fn folder(name: &str) -> Result<PathBuf> {
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
-pub(super) fn output_path(ext: &str) -> Result<PathBuf> {
-    Ok(folder("Skia")?.join(format!(
-        "Studio-{}.{}",
-        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
-        ext
-    )))
-}
 pub(super) struct Browser {
     dir: PathBuf,
     entries: Vec<PathBuf>,
@@ -718,7 +711,7 @@ impl Studio {
             (0, 2) if d < 0 => self.save_as()?,
             (0, 2) => self.action(Save)?,
             (0, 3) => self.action(Export)?,
-            (0, 4) => self.browse(folder("Skia")?)?,
+            (0, 4) => self.browse(self.folder_for(filing::Sort::Songs)?)?,
             (0, 5) => self.browse(folder("Recovery")?)?,
             (0, 6) | (1, 3) => self.browse(folder("Takes")?)?,
             (0, 7) => {

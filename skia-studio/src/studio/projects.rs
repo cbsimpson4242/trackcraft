@@ -75,6 +75,8 @@ pub struct Settings {
     pub(super) stems: stems::Settings,
     /// Names and tags of exported files.
     pub(super) export: mastering::Files,
+    /// Where new files go.
+    pub(super) targets: filing::Folders,
     /// Folders with projects, once others than the usual one were chosen.
     pub(super) folders: Option<Vec<PathBuf>>,
     /// Projects at the top of the start page, and those off its list.
@@ -92,6 +94,7 @@ impl Settings {
         let mut s: Self = serde_json::from_slice(&fs::read(path)?)?;
         s.recent.retain(|p| p.is_absolute());
         s.recent.truncate(RECENT);
+        s.targets.check();
         s.open.retain(|p| p.is_absolute());
         s.open.truncate(MOST_TABS);
         for list in [&mut s.pinned, &mut s.hidden] {
@@ -128,6 +131,8 @@ pub struct Shelf {
     report: Option<Arc<Mutex<Option<String>>>>,
     /// Snapshots being written, and what is known of those that are there.
     pub(super) versions: snapshots::Desk,
+    /// Names and folders of files under way.
+    pub(super) filing: filing::Filing,
     /// Notes and templates are shown in place of the session page.
     pub page: bool,
     /// Size of the last file written or read, for the page.
@@ -148,6 +153,7 @@ impl Default for Shelf {
             lifted: 0,
             report: None,
             versions: Default::default(),
+            filing: Default::default(),
             page: false,
             size: None,
         }

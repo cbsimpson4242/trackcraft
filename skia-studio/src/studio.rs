@@ -60,6 +60,8 @@ pub mod dialog;
 pub mod newtracks;
 #[path = "studio/entry.rs"]
 pub mod entry;
+#[path = "studio/filing.rs"]
+pub mod filing;
 #[path = "studio/envelope.rs"]
 pub mod envelope;
 #[path = "studio/events.rs"]

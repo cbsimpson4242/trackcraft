@@ -1011,17 +1011,20 @@ impl Studio {
                 // The notes of the open clip. The arrangement writes whole tracks.
                 let seq = self.sheet_notes()?;
                 ensure!(!seq.notes.is_empty(), "Add notes before exporting MIDI");
-                let path = output_path("mid")?;
+                let track = self.now.session.tracks[i].lane.name.clone();
+                let again = move |a: &mut Self| a.midi_tool(15, d);
+                let Some(path) = self.file_aimed(filing::Sort::Midi, &track, "mid", again)? else {
+                    return Ok(());
+                };
                 let zone = (d < 0).then(Zone::default);
                 // The key at the start of the clip that is selected.
                 let from = self.now.session.tracks[i].lane.clips.get(self.now.clip);
                 let key = self.now.session.tonal.at(from.map_or(0, |c| c.start));
                 session::write_sequence_in(&path, &seq, zone, key)?;
                 let how = if d < 0 { "MPE" } else { "MIDI" };
-                self.status = format!(
-                    "{how} exported   •   {}",
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                );
+                let (files, said) = self.files_landed(vec![path]);
+                self.status = format!("{how} exported   •   {}{said}", Self::told_at(&files[0]));
+                self.out_made(files);
             }
             16 => self.open_notefx(Page::Devices)?,
             17 => self.open_notefx(Page::Operators)?,
@@ -1901,7 +1904,9 @@ impl Studio {
         };
         if let Err(e) = add(self, seq.clone()) {
             // Never lose a performance to a render or session limit.
-            let path = output_path("mid")?;
+            let dir = self.folder_for(filing::Sort::Midi).or_else(|_| self.place("Skia"))?;
+            let name = format!("{} take", self.title);
+            let path = crate::audio::takes::mix::unused(&dir, &name, "mid")?;
             write_sequence_as(&path, &seq, None)?;
             return Err(e.context(format!("Take kept at {}", path.display())));
         }

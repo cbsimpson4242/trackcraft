@@ -199,7 +199,6 @@ struct Worker {
     progress: Arc<Progress>,
     work: Work,
     /// The new file or folder. None while only analyzing.
-    path: Option<PathBuf>,
     /// All files, if the export has several parts.
     files: Vec<PathBuf>,
     id: u64,
@@ -254,14 +253,14 @@ fn level(v: f64, unit: &str) -> String {
     }
 }
 /// What was written, before the figures: a narrow footer cuts the end off.
-fn exported(what: &str, spec: Spec, clipped: u64, name: &str) -> String {
+fn exported(what: &str, spec: Spec, clipped: u64, path: &str) -> String {
     let over = match clipped {
         0 => String::new(),
         // Floating point and lossy files keep these for a later gain change.
         n if spec.float() => format!(" • {n} samples over 0 dBFS"),
         n => format!(" • {n} samples clipped"),
     };
-    format!("Exported {what}{spec}{over} • ~/Music/TrackCraft/Skia/{name}")
+    format!("Exported {what}{spec}{over} • {path}")
 }
 fn summary(r: &Report) -> String {
     format!(
@@ -633,7 +632,14 @@ impl Studio {
         );
         ensure!(!self.busy(), "Wait for the current file to finish");
         self.hosted_flush();
-        let paths = self.export_targets(work)?;
+        let (paths, mended) = self.export_targets(work)?;
+        if work != Work::Analyze {
+            self.note_mended(mended, &paths);
+            let Some(paths) = self.cleared(paths, move |a| a.mastering_start(work))? else {
+                return Ok(());
+            };
+            return self.mastering_launch(work, paths);
+        }
         self.mastering_launch(work, paths)
     }
     fn mastering_launch(&mut self, work: Work, paths: Vec<PathBuf>) -> Result<()> {
@@ -717,7 +723,6 @@ impl Studio {
             handle,
             progress,
             work,
-            path: (work != Work::Analyze).then_some(path),
             files,
             id: self.now.id,
             settings,
@@ -787,9 +792,9 @@ impl Studio {
             Work::Analyze => "Analysis failed",
             Work::Click => "Click track failed",
         })?;
-        self.out_made(w.files);
-        let name = w.path.as_ref().and_then(|p| p.file_name());
-        let name = name.unwrap_or_default().to_string_lossy();
+        let (files, said) = self.files_landed(w.files);
+        let name = files.first().map_or(String::new(), |p| Self::told_at(p));
+        self.out_made(files);
         let spec = w.settings.spec();
         self.status = match &done {
             Done::Report(r) if w.work == Work::Analyze => format!("Analyzed • {}", summary(r)),
@@ -832,6 +837,7 @@ impl Studio {
                 clock_at(s.frames, s.rate),
             ),
         };
+        self.status += &said;
         // The beats say nothing about the song.
         if w.work == Work::Click {
             return Ok(());

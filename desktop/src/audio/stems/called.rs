@@ -101,6 +101,7 @@ fn listed(session: &Session, spec: &Spec, labels: &Labels) -> Result<Vec<(Stem, 
         .map(|s| Planned {
             file: s.file.clone(),
             clash: None,
+            mended: false,
         })
         .collect();
     let Some(scheme) = &labels.scheme else {

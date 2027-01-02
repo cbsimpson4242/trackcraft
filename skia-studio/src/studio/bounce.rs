@@ -5,12 +5,15 @@
 //!
 //! The render runs on a thread of its own and changes nothing. What it gives
 //! goes into the project in one step, if that is still as it was.
-use super::{arrange::On, *};
+use super::{arrange::On, filing::Sort, *};
 use crate::{
     audio::{
         bounce::{save, Point},
-        mastering::Progress,
-        takes::mix::unused,
+        mastering::{
+            names::{Facts, Scheme},
+            Progress,
+        },
+        takes::mix::Name,
     },
     bridge::Tool,
 };
@@ -192,12 +195,20 @@ impl Studio {
     }
     /// Where files and recordings go.
     pub(super) fn bounce_folder(&self) -> Result<PathBuf> {
-        match &self.bouncer().folder {
-            Some(dir) => {
-                ensure!(dir.is_dir(), "{} is not there any more", dir.display());
-                Ok(dir.clone())
-            }
-            None => self.place("Bounces"),
+        self.folder_for(Sort::Bounces)
+    }
+    /// What a file of a track is called: by the names that were chosen, or
+    /// after the project and the track. Either gets a number that is free.
+    pub(super) fn bounce_name(&self, scheme: Option<Scheme>, track: &str) -> Name {
+        match scheme {
+            Some(scheme) => Name::Export(
+                scheme,
+                Box::new(Facts {
+                    track: track.into(),
+                    ..self.project_facts()
+                }),
+            ),
+            None => Name::Title(format!("{} {track}", self.title)),
         }
     }
 
@@ -526,7 +537,11 @@ impl Studio {
             Way::Files => Some((self.bounce_folder()?, self.mastering_spec())),
             _ => None,
         };
-        let title = self.title.clone();
+        let scheme = match self.shelf.settings.export.files.trim() {
+            "" => None,
+            _ => Some(self.scheme()?),
+        };
+        let named = self.bounce_name(scheme, "");
         let session = self.now.session.phrased()?;
         let progress = Arc::new(Progress::default());
         let gauge = Gauge::Render(progress.clone());
@@ -541,9 +556,9 @@ impl Studio {
             };
             let mut all = Files(vec![]);
             for t in &takes {
-                let name = format!("{title} {}", session.spot_name(t.spot));
+                let name = named.of(&session.spot_name(t.spot));
                 for print in &t.printed.prints {
-                    let path = unused(&folder, &name, spec.format.extension())?;
+                    let path = name.path(&folder, &spec)?;
                     save(&t.printed, print, &path, spec, &progress)?;
                     all.0.push(path);
                 }
@@ -748,7 +763,7 @@ impl Studio {
                 let files = std::mem::take(&mut files.0);
                 self.out_made(files.iter().cloned());
                 let folder = files.first().and_then(|f| f.parent());
-                let folder = folder.map_or(String::new(), |f| f.display().to_string());
+                let folder = filing::middle(&folder.map_or(String::new(), filing::at_home), 40);
                 self.status = match &files[..] {
                     [one] => format!("Bounced to {} in {folder}", saving::short(one)),
                     all => format!("Bounced to {} files in {folder}", all.len()),
@@ -796,33 +811,6 @@ impl Studio {
         self.printer.page = true;
         self.printer.about = about;
         self.status = INTRO.into();
-        Ok(())
-    }
-    pub(super) fn bounce_folder_ask(&mut self) {
-        let now = self.bouncer().folder.clone();
-        let text = now.map_or(String::new(), |p| p.display().to_string());
-        self.enter(
-            entry::What::Bounces,
-            "Folder for bounces and recordings",
-            text,
-            "A full path. Nothing takes the usual folder",
-        );
-    }
-    pub(super) fn bounce_folder_set(&mut self, text: &str) -> Result<()> {
-        let folder = match text {
-            "" => None,
-            text => {
-                let dir = match (text.strip_prefix("~/"), std::env::var_os("HOME")) {
-                    (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-                    _ => PathBuf::from(text),
-                };
-                ensure!(dir.is_absolute(), "Type the whole path, from / on");
-                ensure!(dir.is_dir(), "There is no folder {}", dir.display());
-                Some(dir)
-            }
-        };
-        self.bouncer_set(|s| s.folder = folder);
-        self.status = format!("Files go to {}", self.bounce_folder()?.display());
         Ok(())
     }
     /// The rows for the Clip page that lead here.
@@ -909,11 +897,7 @@ impl Studio {
             group: "Files",
             ..t
         }));
-        let folder = match &set.folder {
-            Some(p) => saving::short(p),
-            None => "Bounces".into(),
-        };
-        all.push(tool("Files", "Folder", folder, set.folder.is_some()));
+        all.push(self.folder_tool("Files", "Folder", Some(Sort::Bounces)));
         all.extend(self.master_rows());
         all.extend(self.split_rows());
         all
@@ -978,7 +962,7 @@ impl Studio {
                 .into();
             }
             12..=14 => self.mastering_tool(k - 8, d)?,
-            15 => self.bounce_folder_ask(),
+            15 => self.folder_press(Some(Sort::Bounces), d)?,
             16..=19 => self.master_tool(k - 16, d)?,
             k => self.split_row(k - 20, d)?,
         }

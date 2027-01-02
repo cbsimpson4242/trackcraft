@@ -131,7 +131,19 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 80] = [
+pub const SHOWN: [(&str, Way); 86] = [
+    ("export with folders far away", |a| far(a, Studio::open_mastering)),
+    ("exchange with folders far away", |a| far(a, Studio::open_exchange)),
+    ("bounces with folders far away", |a| far(a, Studio::open_bounce)),
+    ("settings with folders far away", |a| far(a, |a| run(a, "go.settings"))),
+    ("names with folders far away", |a| far(a, Studio::names_ask)),
+    ("folders to choose from", |a| {
+        let dir = tempfile::tempdir()?;
+        let long = dir.path().join("A disk with a long name").join("Recordings of the last summer");
+        std::fs::create_dir_all(long.join("Mixes for the evening with friends"))?;
+        a.folder_typed(Some(filing::Sort::Stems), &long.display().to_string())?;
+        run(a, "file.folder-stems")
+    }),
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -487,6 +499,13 @@ fn carrying(a: &mut Studio) -> Result<()> {
     seen(a);
     ensure!(a.carried_shown(), "No curves: {}", a.status);
     Ok(())
+}
+/// Every sort of file goes to a folder with a long path.
+fn far(a: &mut Studio, open: fn(&mut Studio) -> Result<()>) -> Result<()> {
+    let path = "/path/to/a disk with a long name/Recordings of the last summer/Mixes/Second try";
+    let all = serde_json::json!({ "all": path, "own": { "songs": path, "stems": path, "midi": path } });
+    a.shelf.settings.targets = serde_json::from_value(all)?;
+    open(a)
 }
 /// With a project and a template to show, once they have been read.
 fn homely(a: &mut Studio, open: fn(&mut Studio, &Path) -> Result<()>) -> Result<()> {

@@ -126,7 +126,7 @@ impl Studio {
             let name = set.as_deref().unwrap_or("Shortcuts");
             let fine = |c: char| if c.is_alphanumeric() || " -_".contains(c) { c } else { '-' };
             let name: String = name.chars().map(fine).collect();
-            let path = panels::folder("Skia").map(|f| f.join(format!("{name}.keys.txt")));
+            let path = self.folder_for(filing::Sort::Exchange).map(|f| f.join(format!("{name}.keys.txt")));
             path.map_or(String::new(), |p| p.display().to_string())
         };
         let (title, text, note) = match what {
@@ -147,7 +147,7 @@ impl Studio {
             ),
             Text::Read => (
                 "Read shortcuts from this file",
-                panels::folder("Skia").map_or(String::new(), |p| format!("{}/", p.display())),
+                self.folder_for(filing::Sort::Exchange).map_or(String::new(), |p| format!("{}/", p.display())),
                 "Enter checks the file and uses its shortcuts, Esc cancels",
             ),
         };

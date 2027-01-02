@@ -388,7 +388,27 @@ fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
 }
 #[cfg_attr(test, track_caller)]
 fn fit(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
+    if is_path(label) {
+        return cut_path(label, max, |s| d.measure(s, size));
+    }
     trim(label, max, |s| d.measure(s, size))
+}
+fn is_path(text: &str) -> bool {
+    text.starts_with("~/") || text.starts_with('/') && text[1..].contains('/')
+}
+/// The ends of a path say the most, so a long one loses its middle.
+#[cfg_attr(test, track_caller)]
+fn cut_path(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(label) <= max {
+        return label.into();
+    }
+    let count = label.chars().count();
+    let mut all = (2..count).rev().map(|n| crate::studio::filing::middle(label, n));
+    let short = all.find(|s| measure(s) <= max).unwrap_or_default();
+    #[cfg(test)]
+    crate::paint::marks::short(label, &short);
+    crate::paint::words::short(label, &short);
+    short
 }
 #[cfg_attr(test, track_caller)]
 fn fit_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
@@ -2369,7 +2389,8 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         let mut lines = vec![];
         for (text, ink) in [(&*t.label, TEXT), (&*t.value, ink)] {
             let long = d.measure(text, least) > inner;
-            match text.rsplit_once(' ').filter(|_| long && h >= 34.) {
+            let parts = text.rsplit_once(' ').filter(|_| !is_path(text));
+            match parts.filter(|_| long && h >= 34.) {
                 Some((a, b)) => lines.extend([(a, ink), (b, ink)]),
                 None => lines.push((text, ink)),
             }
@@ -2745,7 +2766,7 @@ fn hint(a: Action) -> &'static str {
         Action::Stop => "Stop playback",
         Action::Loop => "Loop the arrangement",
         Action::Save => "Save the project",
-        Action::Export => "Export a new audio file to Music/TrackCraft/Skia",
+        Action::Export => "Export the song to a new audio file",
         Action::Undo => "Undo the last edit",
         Action::Redo => "Redo the last undone edit",
         Action::Snap => "Snap edits to the grid",

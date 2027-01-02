@@ -691,14 +691,13 @@ impl Studio {
         }
         self.out.made.truncate(MADE);
     }
+    /// What was made last.
+    #[cfg(test)]
+    pub(super) fn newest_made(&self) -> Option<PathBuf> {
+        self.out.made.first().cloned()
+    }
     fn facts_out(&self) -> Facts {
-        let now = session::library::now();
-        let here = trackcraft_native::util::ahead_of_utc(now as i64);
-        Facts {
-            project: self.title.clone(),
-            date: session::library::day(now.saturating_add_signed(here)),
-            ..Facts::default()
-        }
+        self.project_facts()
     }
     /// The folders for new files, the best one first.
     fn folders_out(&self) -> Vec<PathBuf> {

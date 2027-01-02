@@ -192,7 +192,7 @@ Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth,
 The sample rate is that of the [page.project|project] until you choose another one. A file at the rate of the project has just the frames that you hear; at any other it is converted.
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
 “Parts”, “File names” and “Tags” decide [guide.export-files|what becomes a file, what it is called and what it says about itself].
-- Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
+- “Export folder” and “Stems folder” say [guide.new-files|where the files go]. A file that is there is never written over without a question.
 - FLAC, AIFF, AIFF-C, WAV and ALAC keep every sample as it is. MP3, AAC, Vorbis and Opus are smaller and leave something out; “Quality” says how much.
 - MP3, AAC, ALAC, Vorbis and Opus are written by an encoder program that has to be installed beside this one. If there is none, or if it does not know the format, “Format” says so, and the footer names what is missing.
 - Stems are one file for every track, all of the same length, so that they line up in another program.
@@ -221,16 +221,35 @@ All files of an export appear together once they are complete. If one cannot be 
 “File names”, or <file.export-names>, opens a form with a text for files and one for stems. Words in braces are fields, and what they stand for is filled in for each file:
 - {project} is the name of the project, {date} the day of today and {take} the first number that is free in the folder.
 - {marker} is the name of the marker that a part begins at, and {number} counts the parts. For stems {number} is the number of the track, and buses have a B in front of it.
-- {track} is the name of a track or bus, and {stem} the outermost folder that a track lies in. Both are for stems.
-- {depth} is the bit depth or the quality, and {rate} the sample rate.
-A field that has nothing to say is left out together with the dash or the space beside it. Characters that some disks refuse become an underscore, and very long names are cut.
-Below the texts you see the names that would come of them. One that is there already, or that two files would share, is marked, and such an export is refused before anything is written. {take} helps with the first and {marker}, {number} or {track} with the second. Stems get a new folder each time, which is called like a file, so {take} is always 01 in them.
-Without a text a file is called Studio with the time, parts have project, take, number and marker, and stems their number and track.
+- {track} is the name of a track or bus. Stems, bounces and MIDI files of a track have one. {stem} is the outermost folder that a track lies in, for stems alone.
+- {depth} is the bit depth or the quality, and {rate} the sample rate. MIDI files and projects for other programs have neither.
+A field that has nothing to say is left out together with the dash or the space beside it. Characters that some disks refuse become an underscore, and very long names are cut. The form says “changed for the disk” beside such a name, and so does the footer after the export.
+Below the texts you see the names that would come of them. One that is there already is marked; an export asks then whether to [guide.new-files|replace the file or to add a number]. Names that two files of an export would share are refused before anything is written. {take} helps with the first and {marker}, {number} or {track} with the second. Stems get a new folder each time, which is called like a file, so {take} is always 01 in them.
+Without a text a file has project, track and take, parts have project, take, number and marker, and stems their number and track.
 ## Tags
 “Tags”, or <file.export-tags>, has the title, the artist, the album and the year. They belong to the project, like the comment on the [page.project|project page], which goes into the files too. Where the title is empty the name of the project takes its place; if nothing at all is filled in, files have no tags. Parts and stems have their own name behind the title.
 “Tempo” and “Key” add what the song says about itself. Either is left out if it changes within the file, and only major and minor keys have a name that other programs understand. AAC and ALAC files have no place for a key and hold the tempo as a whole number; all other formats take everything.
 Bounces, exported clips and recordings of the master have no tags.
 ! file.export-which file.export-names file.export-tags
+
+# guide.new-files
+title: Where new files go
+see: page.export, guide.export-files, page.exchange, page.bounce, page.settings
+Exports, stems, bounces, files for other programs and MIDI files are made in a folder that you choose. At first that is your own music folder, which the program asks the desktop for. If the desktop names none, they go to Music/TrackCraft in your home folder. Whoever had exports or bounces there before goes on with that place.
+## Choose a folder
+“New files go to” on the [page.settings|settings page], or <file.folder>, is for all of them at once. Each sort can have a folder of its own as well, which it keeps until you choose another one:
+- “Export folder” and “Stems folder” on the [page.export|Export page], or <file.folder-exports> and <file.folder-stems>. Stems with MIDI go with the stems, and the click track with the exports.
+- “Folder” on the [page.bounce|Bounce page], or <file.folder-bounces>, which is also for recordings of the master.
+- “Goes to” and “MIDI folder” on the [page.exchange|import and export page], or <file.folder-exchange> and <file.folder-midi>. Lists that are written as text go with the files for other programs.
+The choice that you made last counts: a folder for all takes the place of each of the others. A right click on a control goes back to the usual folder.
+The list begins in the folder that is used now. Enter opens a folder, “Go up” leaves it, and “Use this folder” takes the one that is shown. Typing searches the list, and “Type a path” takes a whole path. A folder in which nothing can be written is refused at once. One that is gone later, such as one on a disk that is not connected, is named when you export, and nothing is written anywhere else.
+## Names
+[guide.export-files|“File names”] makes the names of all these files. Bounces and recordings without a text of yours are called after project and track, with a number.
+No file is written over by itself. Where a name is taken, the program asks:
+- “Replace” puts the new file in place of the old one, once the new one is complete. If the export is cancelled or the old file changes meanwhile, the old one stays.
+- “Add a number” keeps both. For a folder, as stems and project folders are, this is the only way, since it may hold more than the program knows of.
+Bounces and recordings never ask. They take the next number that is free.
+! file.folder file.folder-exports file.folder-stems file.folder-bounces file.folder-exchange file.folder-midi
 
 # page.new-tracks
 title: New tracks and their defaults
@@ -276,7 +295,7 @@ see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help
 How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
 The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the display and the window. The high contrast theme has the clearest lines and text. “Motion” under Displays, set to Less, stops a view where your finger lets go of it, and turns the page with the playhead instead of moving along. Levels and the playhead go on moving, as they are what is shown.
 Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program] and the [page.display-system|display system].
-Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file. “Start page” says whether the program begins with [page.start|all your projects] or with a new one, and “Project folders” where they are looked for.
+Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file. “Start page” says whether the program begins with [page.start|all your projects] or with a new one, and “Project folders” where they are looked for. “New files go to” is [guide.new-files|the folder for everything that is exported], and “File names” makes [guide.export-files|the names].
 When the system asks the program to end, as it does when you log out, unsaved work is kept first, also with autosave off, and offered at the next start.
 ! go.settings view.theme
 
@@ -313,6 +332,7 @@ see: page.export, page.files, page.browser, guide.set-files
 How imported files become tracks, and how the project gets into other programs.
 DAWproject is an open format that keeps tracks, clips, notes, levels and automation. The project folder holds the audio files and a readable description. Neither can carry everything, so “Results” lists what was kept, changed and left out. Read it before you delete the original.
 - What a device [guide.listening|listens to] is in a DAWproject file as well, but only TrackCraft reads it. If another program has written the file again, tracks and buses are no longer known as sources; inputs still are.
+- “Goes to” and “MIDI folder” say [guide.new-files|where new files go].
 - Imports run in the background. A file that cannot be read says why, and the others go on.
 - Loops that carry their length in beats can follow the tempo of the song at once.
 - “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove. What note plug-ins do to them, or modulators to the effects, is only known while they play and is never in the file. <plugin.record> notes down what the plug-ins play.
@@ -391,7 +411,7 @@ Turns what is played live into audio: clips, a marked time, whole tracks, folder
 “Source” says what is bounced. Usually that is whatever you selected last; the other choices always take clips, the marked time, tracks or slots. “Tap point” says where the sound is taken: ahead of the devices, ahead of the fader, or behind volume and pan.
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
 - “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. With clips selected, only those are turned into audio, [guide.mixed-tracks|beside all others], and the devices stay on for the rest: what was taken behind them comes in behind them. “Old clip” removes what they were made of, or keeps it there, switched off. In the launcher the old clip goes to the next free slot below. Folders and buses have no clips of their own and go to a new track.
-- “To files” writes audio files and leaves the project as it is.
+- “To files” writes audio files and leaves the project as it is. “Folder” says [guide.new-files|where they go].
 - “Join selected” makes one clip out of several. Notes stay notes, unless there is audio among them: then [guide.mixed-tracks|all of it becomes audio].
 - “Split into stems” takes a recording, or what the notes of a clip play, apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
 “Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. A tail that goes on past the end of the song makes the song longer. A modulator that follows the whole song, as [modulator.Song|Song] can, still moves as before: for it, the song ends where it ended, and the tail does not count. The program says so after the bounce. If you move, cut or stretch the new clip, its tail stays a tail. Without a tail, and as files, nothing of this matters.

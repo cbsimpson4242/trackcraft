@@ -328,6 +328,7 @@ fn names_of_many_combinations_are_found_out_ahead() -> Result<()> {
                 number: format!("{:02}", n + 1),
                 date: "2026-01-31".into(),
                 stem: String::new(),
+                silent: false,
             });
         }
     }

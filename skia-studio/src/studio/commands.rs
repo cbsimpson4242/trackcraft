@@ -648,6 +648,18 @@ fn files(r: &mut Rows) {
     r.add("file.export-which", &[], "Choose what is exported", "One file of a range, the loop or the marked time, or a file for each part between markers", Call(Studio::export_which));
     r.add("file.export-names", &[], "Names of exported files", "Make names from fields such as {project} and {take}, and see what comes of them", Call(Studio::names_ask))
         .when(|a| a.filing().then_some(BUSY));
+    r.add("file.folder", &[], "Folder for new files", "Choose one folder for exports, stems, bounces, files for other programs and MIDI files", Call(|a| a.folder_choose(None)))
+        .when(|a| a.filing().then_some(BUSY));
+    r.add("file.folder-exports", &[], "Folder for exports", "Choose where exported songs go", Call(|a| a.folder_choose(Some(filing::Sort::Songs))))
+        .when(|a| a.filing().then_some(BUSY));
+    r.add("file.folder-stems", &[], "Folder for stems", "Choose where exported stems go, each time as a folder of their own", Call(|a| a.folder_choose(Some(filing::Sort::Stems))))
+        .when(|a| a.filing().then_some(BUSY));
+    r.add("file.folder-bounces", &[], "Folder for bounces", "Choose where bounced files and recordings of the master go", Call(|a| a.folder_choose(Some(filing::Sort::Bounces))))
+        .when(|a| a.filing().then_some(BUSY));
+    r.add("file.folder-exchange", &[], "Folder for other programs", "Choose where projects and clips for other programs go, and lists as text", Call(|a| a.folder_choose(Some(filing::Sort::Exchange))))
+        .when(|a| a.filing().then_some(BUSY));
+    r.add("file.folder-midi", &[], "Folder for MIDI files", "Choose where exported MIDI files go", Call(|a| a.folder_choose(Some(filing::Sort::Midi))))
+        .when(|a| a.filing().then_some(BUSY));
     r.add("file.export-tags", &[], "Tags of exported files", "Title, artist, album and year of the song, and whether files say its tempo and key", Call(Studio::tags_ask))
         .when(recording_or_live);
     r.add("file.exchange", &["Ctrl+Shift+F1"], "Import and export page", "Options for imported files, projects of other programs and MIDI", Call(Studio::open_exchange))
@@ -1361,7 +1373,7 @@ fn help(r: &mut Rows) {
         Ok(())
     }))
         .when(|a| a.wave_clip().is_none().then_some("Select an audio clip first"));
-    r.add("help.write-keys", &[], "Write key list", "Save every action and its keys as a Markdown file in Music/TrackCraft/Skia", Call(Studio::write_key_list));
+    r.add("help.write-keys", &[], "Write key list", "Save every action and its keys as a Markdown file, in the folder for other programs", Call(Studio::write_key_list));
     help_pages(r);
 }
 
@@ -3313,11 +3325,11 @@ impl Studio {
         Ok(())
     }
     fn write_key_list(&mut self) -> Result<()> {
-        let path = output_path("md")?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let path = path.with_file_name(name.replacen("Studio", "Shortcuts", 1));
+        let dir = self.folder_for(filing::Sort::Exchange)?;
+        let path = crate::audio::takes::mix::unused(&dir, "Shortcuts", "md")?;
         self.desk.map.write_list(&path)?;
-        self.status = format!("Key list written   •   {}", path.display());
+        self.status = format!("Key list written   •   {}", Self::told_at(&path));
+        self.out_made([path]);
         Ok(())
     }
 

@@ -627,6 +627,8 @@ impl Studio {
                 s.autosave != 0,
             ),
             tool("Saving", "Snapshots", key("project.versions"), false),
+            self.folder_tool("Saving", "New files go to", None),
+            tool("Saving", "File names", self.names_told(), false),
             tool(
                 "Saving",
                 "Open last projects",
@@ -822,6 +824,8 @@ impl Studio {
                 };
                 return Ok(());
             }
+            (_, "New files go to") => return self.folder_press(None, d),
+            (_, "File names") => return self.names_ask(),
             (_, "Snapshots") => return self.show_list(lists::Scope::Versions),
             (_, "Open last projects") => return self.toggle_reopen(),
             (_, "Start page") => {

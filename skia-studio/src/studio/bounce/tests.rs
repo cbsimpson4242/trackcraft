@@ -265,13 +265,13 @@ fn files_are_written_in_every_format_and_the_project_is_left_alone() -> Result<(
     assert_eq!((a.now.id, a.undo.len()), (id, 0));
     // A folder of one's own.
     let own = a.dir.path().join("own");
-    assert!(a.bounce_folder_set(&own.display().to_string()).is_err());
+    assert!(a.folder_typed(Some(Sort::Bounces), &own.display().to_string()).is_err());
     fs::create_dir(&own)?;
-    a.bounce_folder_set(&own.display().to_string())?;
+    a.folder_typed(Some(Sort::Bounces), &own.display().to_string())?;
     a.bounce_go(Way::Files)?;
     a.wait()?;
     assert_eq!(a.files("own").len(), 2);
-    a.bounce_folder_set("")?;
+    a.folder_typed(Some(Sort::Bounces), "")?;
     assert!(a.bounce_folder()?.ends_with("Bounces"));
     Ok(())
 }

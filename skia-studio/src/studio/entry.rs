@@ -60,7 +60,8 @@ pub enum What {
     /// Meter in force at a frame, or a new one from its bar on.
     Meter(u64, bool),
     /// Folder that bounces and recordings go to.
-    Bounces,
+    /// Where new files of one sort go, or all of them.
+    FolderFor(Option<filing::Sort>),
     /// Names of files for other programs.
     OutNames,
     /// The program that splits audio.
@@ -130,6 +131,8 @@ pub enum Matter {
     Unsaved,
     /// Bring back what an earlier run has left unsaved.
     Recover,
+    /// A file is there that an export would be called like.
+    Taken,
     /// Bounce a track for an edit that needs its sound.
     Bounce,
     /// A project of the same name may be the one that is missing.
@@ -155,7 +158,7 @@ impl Studio {
         let limit = match what {
             What::Collect
             | What::SaveAs
-            | What::Bounces
+            | What::FolderFor(_)
             | What::Splitter
             | What::Manual
             | What::LibraryFolder
@@ -280,7 +283,7 @@ impl Studio {
             What::Tempo(at) => self.tempo_typed(*at, text),
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
             What::CodeStart => self.code_start_typed(text),
-            What::Bounces => self.bounce_folder_set(text),
+            What::FolderFor(of) => self.folder_typed(*of, text),
             What::OutNames => self.out_names_set(text),
             What::Splitter => self.split_program_set(text),
             What::StemType => self.stem_typed(text),
@@ -323,6 +326,7 @@ impl Studio {
             Step::Accept => return self.answer(self.desk.ask.as_ref().map_or(0, |a| a.at)),
             Step::Close => {
                 self.desk.ask = None;
+                self.filing_drop();
                 self.closing = false;
                 self.status = "Cancelled".into();
             }
@@ -353,6 +357,7 @@ impl Studio {
             Matter::Close(tab) => self.close_answer(tab, n),
             Matter::Recover => self.recover_answer(n),
             Matter::Bounce => self.bounce_answer(n),
+            Matter::Taken => self.taken_answer(a.choices.get(n).copied().unwrap_or("Cancel")),
             Matter::Moved(was, to) => self.moved_answer(was, to, n),
             Matter::Discard(path) => self.discard_answer(&path, n),
             Matter::EmptyTrash => self.trash_answer(n),

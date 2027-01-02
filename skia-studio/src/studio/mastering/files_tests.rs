@@ -60,11 +60,14 @@ fn names_are_shown_while_they_are_typed() -> Result<()> {
     let (_dir, mut a) = room()?;
     markers(&mut a)?;
     a.command("file.export-names")?;
-    let height = SHOWN.0 + SHOWN.1;
+    let height = SHOWN.0 + SHOWN.1 + 2;
     assert_eq!(shown(&a).len(), height);
-    // As they were before anybody chose something.
-    assert!(shown(&a)[0].0.starts_with("Files: Studio-(time).wav"));
+    // As they are before anybody chose something.
+    assert!(shown(&a)[0].0.starts_with("Files: Evening 01.wav"));
     assert!(shown(&a)[SHOWN.0].0.starts_with("Stems: 01 "));
+    // A bounce of the selected track, and the song as a MIDI file.
+    assert!(shown(&a)[height - 2].0.starts_with("Bounces: Evening "));
+    assert_eq!(shown(&a)[height - 1].0, "MIDI files: Evening 01.mid");
     // Letter by letter. A field that is not closed says what fields there are.
     a.dialog_step(Step::Move(1))?;
     a.dialog_type("{proj");
@@ -90,7 +93,7 @@ fn names_are_shown_while_they_are_typed() -> Result<()> {
     assert_eq!(a.desk.dialog.as_ref().unwrap().picked(0), 0);
     // Stems with one name are marked before anything is written.
     text(&mut a, 2, "{project}")?;
-    let stems = shown(&a)[SHOWN.0..].to_vec();
+    let stems = shown(&a)[SHOWN.0..SHOWN.0 + SHOWN.1].to_vec();
     assert!(stems.iter().all(|s| s.1), "{stems:?}");
     assert!(stems[0].0.contains("the same name twice"));
     assert!(stems[SHOWN.1 - 1].0.contains("more"));
@@ -127,8 +130,9 @@ fn a_clash_stops_the_export_and_a_take_goes_on() -> Result<()> {
     finish(&mut a)?;
     assert_eq!(made(&a)?, ["Evening.wav"]);
     let first = fs::read(a.place("Skia")?.join("Evening.wav"))?;
-    let why = a.action(Export).unwrap_err().to_string();
-    assert!(why.contains("Evening.wav is there already"), "{why}");
+    a.action(Export)?;
+    let q = a.desk.ask.take().context("Nothing was asked")?;
+    assert_eq!(q.title, "Evening.wav is there already");
     assert!(!a.mastering_busy());
     a.command("file.export-names")?;
     let (says, bad) = shown(&a)[0].clone();

@@ -57,6 +57,8 @@ pub struct Facts {
     pub number: String,
     /// As in 2026-01-31.
     pub date: String,
+    /// A file without audio, which has no depth and no rate.
+    pub silent: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Part {
@@ -124,6 +126,29 @@ impl Scheme {
     }
     /// The name of a file without its ending.
     pub fn name(&self, f: &Facts, spec: &Spec, take: u32) -> String {
+        let name = clean(&self.raw(f, spec, take), (LONGEST, BYTES));
+        match name.is_empty() {
+            true => "Untitled".into(),
+            false => name,
+        }
+    }
+    /// Whether that name leaves something out, or says it with other signs,
+    /// because a disk would not take it.
+    pub fn mends(&self, f: &Facts, spec: &Spec) -> bool {
+        let other = |text: &str, most| {
+            let plain: Vec<&str> = text.split_whitespace().collect();
+            clean(text, most) != plain.join(" ")
+        };
+        let said = |p: &Part| match p {
+            Part::Field(Field::Project) => other(&f.project, FIELD),
+            Part::Field(Field::Track) => other(&f.track, FIELD),
+            Part::Field(Field::Stem) => other(&f.stem, FIELD),
+            Part::Field(Field::Marker) => other(&f.marker, FIELD),
+            _ => false,
+        };
+        self.0.iter().any(said) || other(&self.raw(f, spec, 1), (LONGEST, BYTES))
+    }
+    fn raw(&self, f: &Facts, spec: &Spec, take: u32) -> String {
         let say = |field: Field| match field {
             Field::Project => clean(&f.project, FIELD),
             Field::Track => clean(&f.track, FIELD),
@@ -132,6 +157,7 @@ impl Scheme {
             Field::Number => clean(&f.number, FIELD),
             Field::Date => clean(&f.date, FIELD),
             Field::Take => format!("{take:02}"),
+            Field::Depth | Field::Rate if f.silent => String::new(),
             Field::Depth if spec.format.lossy() => spec.format.quality_name(spec.quality),
             Field::Depth => spec.depth_name(),
             Field::Rate => format!("{} kHz", f64::from(spec.rate) / 1000.),
@@ -165,11 +191,7 @@ impl Scheme {
         if let Some(t) = between.filter(|t| t.contains([')', ']'])) {
             out += t.trim_end();
         }
-        let name = clean(&out, (LONGEST, BYTES));
-        match name.is_empty() {
-            true => "Untitled".into(),
-            false => name,
-        }
+        out
     }
 }
 /// Why a name cannot be used.
@@ -193,6 +215,8 @@ pub struct Planned {
     /// With its ending.
     pub file: String,
     pub clash: Option<Clash>,
+    /// The disk would not take all that it should say.
+    pub mended: bool,
 }
 /// The names for files with these facts in a folder. A take is the first one
 /// that is free for all of them, so files made together share a number.
@@ -222,9 +246,11 @@ pub fn plan(scheme: &Scheme, all: &[Facts], spec: &Spec, ending: &str, dir: &Pat
     };
     files
         .iter()
-        .map(|n| Planned {
+        .zip(all)
+        .map(|(n, f)| Planned {
             file: n.clone(),
             clash: clash(n),
+            mended: scheme.mends(f, spec),
         })
         .collect()
 }
@@ -241,6 +267,7 @@ mod tests {
             marker: "Verse 1".into(),
             number: "07".into(),
             date: "2026-01-31".into(),
+            silent: false,
         }
     }
     fn name(text: &str, f: &Facts) -> String {
@@ -326,6 +353,32 @@ mod tests {
             let e = Scheme::read(bad).unwrap_err().to_string();
             assert!(e.contains("fields") || e.contains("{take}"), "{e}");
         }
+    }
+    #[test]
+    fn what_a_disk_does_not_take_is_mended_and_said() {
+        let spec = Spec::default();
+        let says = |text: &str, f: &Facts| Scheme::read(text).unwrap().mends(f, &spec);
+        // The track has a colon, which matters where it is named.
+        let odd = |project: &str| Facts {
+            project: project.into(),
+            ..facts()
+        };
+        assert!(says("{project} {track}", &facts()));
+        assert!(!says("{project} {marker} {take} ({depth}, {rate})", &facts()));
+        assert!(says("{project}/{marker}", &facts()) && says("{project}..", &odd("a?")));
+        for text in ["a/b", "a\u{7}b", ".hidden", "x?"] {
+            assert!(says("{project}", &odd(text)), "{text}");
+        }
+        assert!(says("{project}", &odd(&"x".repeat(51))));
+        // Spaces more or less are nothing to talk about.
+        assert!(!says("{project}", &odd("  two   words ")));
+        // A file without audio has no depth and no rate.
+        let f = Facts {
+            silent: true,
+            ..facts()
+        };
+        assert_eq!(name("{project} ({depth}, {rate})", &f), "Evening");
+        assert_eq!(name("{project} {rate} {take}", &f), "Evening 03");
     }
     #[test]
     fn clashes_are_found_before_anything_is_written() {

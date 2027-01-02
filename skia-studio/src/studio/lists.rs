@@ -52,6 +52,8 @@ pub enum Scope {
     Patterns(Aim),
     /// What a device, side input, module or modulator can listen to.
     Sources,
+    /// Folders, for new files of one sort or of all.
+    Folders(Option<super::filing::Sort>),
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -82,6 +84,8 @@ impl Scope {
             Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
             Self::Patterns(_) => "Patterns of the project   •   Enter puts one into the clip",
             Self::Sources => "Listen to a track, bus or input   •   Enter chooses it",
+            Self::Folders(None) => "Folder for all new files   •   Enter opens one, or takes it",
+            Self::Folders(Some(sort)) => sort.hint(),
             Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
             Self::KeySets => "Sets of shortcuts   •   Enter uses one",
             Self::Pins => "Pin a command   •   Enter puts one on the bar or takes it off",
@@ -215,6 +219,7 @@ impl Studio {
             Scope::Patterns(to) => self.pattern_entries(to),
             Scope::Devices => self.nest_entries(why),
             Scope::KeySets => self.keysets_entries(),
+            Scope::Folders(of) => self.folder_entries(of),
             Scope::Pins | Scope::PinMenu => self.pins_entries(scope),
             Scope::Sources => self.source_entries(why),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
@@ -303,6 +308,7 @@ impl Studio {
             Scope::Patterns(to) => self.pattern_run(to, n, name),
             Scope::Devices => self.nest_run(n),
             Scope::KeySets => self.keysets_run(n, name),
+            Scope::Folders(of) => self.folder_run(of, n, name),
             Scope::Pins | Scope::PinMenu => self.pins_picked(scope, n),
             Scope::Sources => self.source_run(n, name),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),

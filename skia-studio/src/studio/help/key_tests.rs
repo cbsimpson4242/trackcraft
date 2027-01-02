@@ -162,6 +162,7 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("panel.piano", "The row from A holds the white keys and the row above it the black ones. Z and X change the octave, C and V the velocity", Done("piano_tests.rs", "letters_are_a_piano_by_their_place_and_shortcuts_wait")),
     ("panel.piano", "Escape gives the letters back", Done("piano_tests.rs", "letters_play_where_modulators_have_keys_and_esc_ends_one_thing_at_a_time")),
     ("guide.keyboard", "with Shift, Ctrl and Alt they select, snap, zoom and choose layers", Keys(&[("4", "tool.pointer"), ("8", "tool.eraser"), ("Shift+6", "select.track"), ("Alt+Shift+4", "snap.relative"), ("Alt+0", "view.zoom-back"), ("Ctrl+4", "layers.show")])),
+    ("guide.new-files", "Enter opens a folder", Done("filing/tests.rs", "a_folder_is_chosen_by_keys")),
     ("guide.keyboard", "Type part of a name, then Enter", PALETTE),
     ("guide.pointer", "Hold Ctrl on instrument and modulator pages", FINE),
     ("guide.pointer", "Alt+click on a knob", AUTOMATE),

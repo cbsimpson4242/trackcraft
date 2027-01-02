@@ -422,20 +422,21 @@ arrangements! {
 }
 /// Every list. A new one does not compile until it is here, too.
 fn lists() -> Vec<Scope> {
-    use crate::studio::clips::patterns::Aim;
+    use crate::studio::{clips::patterns::Aim, filing::Sort};
     use Scope::*;
     let all = vec![
         All, History, Recent, Templates, Versions, Tracks, Flags, Keys, KeyHere, Ghosts, Devices,
         Panels, Displays, PluginMenu, PluginPrograms, PluginPresets, PluginWords, Plugins,
         PluginTroubles, PluginFolders, Remotes, RemoteSettings, Curves, KeySets, Pins, PinMenu,
         Behind, Patterns(Aim::Clips), Patterns(Aim::Slot), Patterns(Aim::Roll), Sources,
+        Folders(None), Folders(Some(Sort::Songs)), Folders(Some(Sort::Exchange)),
     ];
     let known = |s: &Scope| match s {
         All | History | Recent | Templates | Versions | Tracks | Flags | Keys | KeyHere => true,
         Ghosts | Devices | Panels | Displays | PluginMenu | PluginPrograms => true,
         PluginPresets | PluginWords | Plugins | PluginTroubles | PluginFolders => true,
         Remotes | RemoteSettings | Curves | KeySets | Pins | PinMenu => true,
-        Behind | Patterns(_) | Sources => true,
+        Behind | Patterns(_) | Sources | Folders(_) => true,
     };
     assert!(all.iter().all(known));
     all
@@ -563,6 +564,11 @@ pub fn every_question(look: Look) -> Result<()> {
                 Matter::Recover,
                 "TrackCraft ended with unsaved work last time".into(),
                 &["Recover", "Leave in snapshots"],
+            ),
+            long(
+                Matter::Taken,
+                format!("{name}.wav is there already"),
+                &["Replace", "Add a number", "Cancel"],
             ),
             long(Matter::EmptyTrash, "Delete 1000 templates for good?".into(), &["Delete for good", "Cancel"]),
         ] {
