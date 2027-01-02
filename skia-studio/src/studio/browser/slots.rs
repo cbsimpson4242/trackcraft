@@ -4,7 +4,7 @@
 //! that save and load a slot go on working: a slot is a name in the user's
 //! notes that stands for a preset.
 use super::*;
-use crate::audio::{instruments, modular, sound};
+use crate::audio::{instruments, modular, modulation::Modulators, sound};
 use session::{
     library::scan,
     notefx,
@@ -71,9 +71,14 @@ impl Slots {
     }
 }
 
-pub(in crate::studio) fn of_sound(p: sound::Patch, device: bool) -> Content {
+pub(in crate::studio) fn of_sound(
+    p: sound::Patch,
+    modulation: Modulators,
+    device: bool,
+) -> Content {
     let rack = Rack {
         sound: p,
+        modulation,
         ..Rack::default()
     };
     Content::Rack(
@@ -175,13 +180,13 @@ fn import(old: &Path, folder: &Path, known: &BTreeSet<String>, creator: &str) ->
             super::super::sound::slot_path(&dir, n),
             key,
             &|| {
-                let p = super::super::sound::recall(&dir, n)?;
+                let (p, movers) = super::super::sound::recall(&dir, n)?;
                 let one = lone(&p);
                 let name = match (one, p.modules.first()) {
                     (true, Some(m)) => format!("{} slot {}", m.title(), n + 1),
                     _ => format!("Sound slot {}", n + 1),
                 };
-                Ok((name, of_sound(p, one)))
+                Ok((name, of_sound(p, movers, one)))
             },
         );
         let dir = old.join("Instruments");

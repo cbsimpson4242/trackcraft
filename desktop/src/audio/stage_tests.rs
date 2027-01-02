@@ -182,7 +182,7 @@ pub(super) fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
     // clips that hold several events with the third. The fifth has operators on
     // events, curves that they and notes carry, and more ways to stretch.
     let has = |word: &[u8]| header.windows(word.len()).any(|x| x == word);
-    let acts = [&b"\"carry\""[..], b"\"cycle\"", b"\"cutting\"", b"\"number\"", b"\"stretching\"", b"\"Over\"", b"\"blocks\""];
+    let acts = [&b"\"carry\""[..], b"\"cycle\"", b"\"cutting\"", b"\"number\"", b"\"stretching\"", b"\"Over\"", b"\"blocks\"", b"\"sweeps\""];
     let mut file = match () {
         _ if acts.into_iter().any(has) => *b"TCSTUD05",
         _ if has(b"\"reel\"") => *b"TCSTUD03",

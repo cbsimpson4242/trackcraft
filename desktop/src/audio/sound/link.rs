@@ -131,6 +131,7 @@ impl Rack {
         let late = self.late + self.held.frames();
         self.notes.late = late;
         self.macro_lines.iter_mut().for_each(|l| l.1.behind(late));
+        self.near.iter_mut().for_each(|n| n.line.behind(late));
         for p in &mut self.modules {
             p.each(&mut |p| {
                 let lag = late + p.lag;

@@ -260,6 +260,7 @@ fn modulator(
             label: String::new(),
             around: false,
             down: false,
+            eased: false,
         });
     }
     Ok(m)
