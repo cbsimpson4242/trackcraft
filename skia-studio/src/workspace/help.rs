@@ -774,26 +774,29 @@ fn beside(h: &crate::bridge::Hit, cw: f32, ch: f32, w: f32, tall: f32) -> Option
     };
     spots.into_iter().find(inside)
 }
-fn hint(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+/// What the note about a control says: its heading and the lines below.
+pub fn note_words(v: &View<'_>, a: Action) -> Option<(String, Vec<String>)> {
     let g = &v.desk.help;
-    let Some(a) = g.hint.shown else { return };
-    let Some(hit) = d.hits.iter().rev().find(|h| h.action == a).copied() else {
-        return;
-    };
     let help = commands::explain(v, a);
-    let title = match &help {
-        Some(h) => h.title.clone(),
+    let row = v.studio.row_words(a);
+    let mut lines = vec![];
+    let title = match (&help, row) {
+        (Some(h), _) => h.title.clone(),
+        // The rows of the inspector are all handled in one way, which says
+        // nothing about what one of them is.
+        (None, Some((name, about))) => {
+            lines.extend([about, spoken(v, a)].into_iter().filter(|l| !l.is_empty()));
+            name
+        }
         // A knob is called what its curve is called.
-        None => {
+        (None, None) => {
             let about = || hands::use_of(v, a).map_or_else(|| spoken(v, a), Into::into);
             v.studio.name_of(a).unwrap_or_else(about)
         }
     };
     if title.is_empty() {
-        return;
+        return None;
     }
-    const ROOM: f32 = 250.;
-    let mut lines = vec![];
     let value = v.studio.value_of(a);
     lines.extend(value.map(|t| g.texts.say("value", &[&t])));
     let key = help.map(|h| h.keys).unwrap_or_default();
@@ -804,6 +807,17 @@ fn hint(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     if !more.is_empty() {
         lines.push(g.texts.say("more", &[&more]));
     }
+    Some((title, lines))
+}
+fn hint(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    let Some(a) = v.desk.help.hint.shown else { return };
+    let Some(hit) = d.hits.iter().rev().find(|h| h.action == a).copied() else {
+        return;
+    };
+    let Some((title, lines)) = note_words(v, a) else {
+        return;
+    };
+    const ROOM: f32 = 250.;
     let titles = wrap(d, &title, 11., ROOM);
     let lines: Vec<String> = lines.iter().flat_map(|l| wrap(d, l, 10., ROOM)).collect();
     let widths = titles.iter().map(|t| d.measure_bold(t, 11.));
@@ -853,7 +867,7 @@ fn tour(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         breaks.push(lines.len());
     }
     if t.is_done() {
-        lines.push((texts.word("done"), true));
+        lines.push((texts.word(t.done_word()), true));
     } else if !t.note.is_empty() {
         lines.extend(wrap(d, &t.note, 11., ROOM).into_iter().map(|l| (l, true)));
     }
@@ -880,7 +894,18 @@ fn tour(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         74. + lines.len() as f32 * 17. + breaks.len() as f32 * 6.,
     );
     let low = h - FOOT;
-    let spot = target.and_then(|t| beside(&t, cw, ch, w, low));
+    let side = v.studio.browser_side();
+    let about = target.map(|h| match t.browses() && side > 0. {
+        true => crate::bridge::Hit {
+            x: w - side,
+            y: TOP,
+            w: side,
+            h: low - TOP,
+            ..h
+        },
+        false => h,
+    });
+    let spot = about.and_then(|t| beside(&t, cw, ch, w, low));
     // In the middle for what has no place, or fills all of it.
     let middle = ((w - cw) / 2., (low - ch) / 2.);
     let corner = (w - cw - 24., TOP + 60.);

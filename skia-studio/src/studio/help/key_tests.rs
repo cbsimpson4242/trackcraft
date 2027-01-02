@@ -170,6 +170,8 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("guide.pointer", "Alt with a right click", Done("nest/tests.rs", "a_value_goes_to_all_layers_in_one_step")),
     ("guide.sounds", "Go through the list with the arrows", Keys(&[("Up", "browse.up"), ("Down", "browse.down")])),
     ("guide.stems-view", "click the fader with Alt", Done("stemview/tests.rs", "alt_and_a_click_show_the_curve_of_a_trim")),
+    ("guide.fade-out", "click the fader of “Mix” with Alt held", AUTOMATE),
+    ("guide.fade-out", "click its own fader with Alt held", AUTOMATE),
     ("guide.screen-reader", "with Up and Down, and press Enter", PALETTE),
     ("page.tools", "Shift extends what is marked", Done("arrange_tests.rs", "marked_time_is_cut_pasted_rippled_and_looped")),
     ("page.tools", "Hold Ctrl for the pointer", LENT),
