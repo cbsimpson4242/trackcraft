@@ -2408,7 +2408,7 @@ impl Rack {
             r.visit(&mut |_| n += 1);
             n
         };
-        let mut same = count(self) == count(old);
+        let mut same = count(self) == count(old) && self.same_hosts(old);
         self.visit(&mut |new| {
             let mut found = false;
             old.visit(&mut |l| found |= l.param == new.param);

@@ -202,8 +202,11 @@ pub(super) struct Notes {
     pub ends: Option<Vec<Touch>>,
     base: u64,
     chase: Option<u64>,
-    /// Keys to let go with the next block, after the way of playing changed.
+    /// Keys that were down when the way of playing changed. The next block goes
+    /// on with those whose notes are still there, and lets go of the others.
     loose: Option<Vec<u8>>,
+    /// The same while that block is worked out, and who of them goes on.
+    kept: Vec<(u8, bool)>,
     /// This block does not follow the last one, and nothing is held any more.
     pub fresh: bool,
     /// How far the performance is ahead of the timeline, on which automation
@@ -353,6 +356,9 @@ impl Notes {
     }
     /// Every key that is down now.
     pub fn each_down(&self, f: &mut dyn FnMut(u8)) {
+        if let Some(keys) = &self.loose {
+            return keys.iter().for_each(|k| f(*k));
+        }
         match &self.live {
             Some(live) => (0..128).filter(|k| live.owners[*k as usize].is_some()).for_each(f),
             None => self.held.iter().for_each(|h| f(h.1)),
@@ -475,7 +481,10 @@ impl Notes {
         if jump {
             self.held.clear();
         } else if let Some(keys) = loose {
-            self.events.extend(keys.into_iter().map(|key| (0, key, 0)));
+            match &mut self.live {
+                Some(live) => live.claim(start, &keys),
+                None => self.kept.extend(keys.into_iter().map(|key| (key, false))),
+            }
             self.chase = Some(start);
         }
         if let Some(told) = &mut self.told {
@@ -522,12 +531,13 @@ impl Notes {
         }
     }
     /// Whether what is held here is held there as well: notes that are played
-    /// live settle that by themselves.
+    /// live settle that by themselves, and so does a change between those and
+    /// written ones, see `follow`.
     pub fn alike(&self, old: &Self) -> bool {
         match (&self.live, &old.live) {
             (Some(new), Some(old)) => new.hosted == old.hosted,
             (None, None) => self.notes == old.notes && self.whole == old.whole,
-            _ => false,
+            _ => self.whole == old.whole,
         }
     }
     /// Follow a track whose notes have changed. What sounds now goes on.
@@ -547,7 +557,8 @@ impl Notes {
                     moves: next.moves,
                     whole: next.whole,
                     ends: next.ends,
-                    loose: Some(keys),
+                    loose: Some(self.loose.take().unwrap_or(keys)),
+                    feels: std::mem::take(&mut self.feels),
                     shift: self.shift,
                     ..Self::default()
                 };
@@ -603,6 +614,13 @@ impl Notes {
             }
             let frame = start + on.saturating_sub(offset);
             let end = start + (off.min(bounds.1) - offset);
+            // It was struck before the way of playing changed, and sounds on.
+            let down = self.kept.iter_mut().find(|k| k.0 == key && on < offset);
+            if let Some(down) = down {
+                down.1 = true;
+                self.held.push((end, key));
+                continue;
+            }
             ensure!(
                 self.events.len() < 8192 && self.held.len() < 8192,
                 "Too many simultaneous note events"
@@ -664,6 +682,8 @@ impl Notes {
                 });
             }
         } else {
+            let over = self.kept.drain(..).filter(|k| !k.1);
+            self.events.extend(over.map(|k| (0, k.0, 0)));
             self.flush(end, false);
             self.events
                 .sort_unstable_by_key(|&(at, key, v)| (at, v != 0, key));
@@ -977,6 +997,9 @@ struct Live {
     next: Option<Box<Live>>,
     /// Keys that the version before has left held, for this one to take on.
     loose: Option<[bool; 128]>,
+    /// The frame at which these took the place of written ones, whose keys are
+    /// the loose ones.
+    claims: Option<u64>,
     /// Modulators of notes that are over, for the next ones.
     spares: Spares<modulation::voices::Solo>,
     /// The same for voices of whole stages.
@@ -1096,6 +1119,7 @@ impl Live {
             turned: None,
             next: None,
             loose: None,
+            claims: None,
             spares: Vec::with_capacity(4 * SOLOS),
             guides: vec![],
             owners: [None; 128],
@@ -1192,6 +1216,7 @@ impl Live {
             }
             self.owners = [None; 128];
             self.loose = None;
+            self.claims = None;
             self.turned = None;
             self.jumped = true;
         }
@@ -1328,6 +1353,14 @@ impl Live {
         if kept && self.left.is_empty() {
             self.leave(at);
         }
+    }
+    /// Begin where written notes were played until now. What of them is held goes
+    /// on. Earlier passes may still ring, as after a jump.
+    fn claim(&mut self, at: u64, keys: &[u8]) {
+        let mut loose = [false; 128];
+        keys.iter().for_each(|k| loose[*k as usize & 127] = true);
+        (self.loose, self.jumped) = (Some(loose), true);
+        self.claims = Some(at + self.epoch);
     }
     /// Keys an instrument holds now.
     fn down(&self) -> Vec<u8> {
@@ -1626,7 +1659,8 @@ impl Live {
                 r.fade(hush, false, &mut vec![], &mut []);
             } else {
                 // Instruments with voices of their own are told what is held.
-                let loose = self.loose.as_mut().filter(|_| taken.is_some_and(|t| t.1));
+                let even = taken.is_some_and(|t| t.1) || self.claims == Some(at);
+                let loose = self.loose.as_mut().filter(|_| even);
                 self.cues.extend(match loose {
                     Some(keys) => {
                         for v in r.voices.iter().filter(|v| v.held) {

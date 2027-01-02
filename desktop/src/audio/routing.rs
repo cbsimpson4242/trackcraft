@@ -36,7 +36,7 @@ use std::{
 };
 use trackcraft_native::{
     dsp::pan_matrix,
-    glide::Glide,
+    glide::{rounded, Glide},
     mixer::{BlockMixer, Controls},
     room::{Kernel, Room},
 };
@@ -852,9 +852,9 @@ fn along(sent: &mut [Glide<1>; 2]) -> f32 {
     let [open, level] = sent;
     (open.next()[0] * level.next()[0]) as f32
 }
-/// The gain of every frame on a straight way over one block.
+/// The gain of every frame on the way over one block, or over a part of one.
 fn ramp([from, to]: [f32; 2], frames: usize) -> impl Iterator<Item = f32> {
-    (1..=frames).map(move |i| from + (to - from) * i as f32 / frames as f32)
+    (1..=frames).map(move |i| rounded(from + (to - from) * i as f32 / frames as f32))
 }
 impl Node {
     /// Whether those who follow this track hear it.

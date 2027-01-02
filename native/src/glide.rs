@@ -3,6 +3,15 @@
 //! somebody sets while a song plays is not heard as a click. They begin where
 //! they are first aimed at, so a mix in which nothing is set never moves one.
 
+/// How far a fade has got after this part of its time, 0 to 1. It sets out and
+/// arrives without a corner. A straight line has one at each end, as large as
+/// the sound at that frame over the frames of the fade, so whether it is heard
+/// would depend on where in its wave the sound is at that moment.
+#[inline]
+pub fn rounded(part: f32) -> f32 {
+    part * part * (3.0 - 2.0 * part)
+}
+
 /// Some gains that go together, with a place on their way for every frame. It
 /// does not depend on how many frames are made at once.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +104,17 @@ impl<const N: usize> Glide<N> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_fade_sets_out_and_arrives_without_a_corner() {
+        assert_eq!((rounded(0.0), rounded(1.0)), (0.0, 1.0));
+        let all: Vec<f32> = (-2..=258).map(|i| rounded((i as f32 / 256.0).clamp(0.0, 1.0))).collect();
+        assert!(all.windows(2).all(|w| w[0] <= w[1]));
+        // A straight line has corners of 1 / 256 at its ends.
+        let corner = |w: &[f32]| (w[2] - 2.0 * w[1] + w[0]).abs();
+        assert!(all.windows(3).all(|w| corner(w) < 1e-4));
+        // One way and back come to the whole, so two sounds may cross over.
+        assert!((0..=256).all(|i| (rounded(i as f32 / 256.0) + rounded(1.0 - i as f32 / 256.0) - 1.0).abs() < 1e-6));
+    }
     #[test]
     fn a_glide_begins_at_rest_and_arrives_at_the_value_itself() {
         let mut g = Glide::<1>::new(4);

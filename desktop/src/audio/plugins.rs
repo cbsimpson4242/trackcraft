@@ -1377,16 +1377,18 @@ impl Host {
         self.stand(frame, section, true);
         Ok(())
     }
-    /// Notes the position for the next block. A reset that is still to come
-    /// does not get lost.
+    /// Whether both are the same running instance. One that failed and was
+    /// started anew is another one.
+    pub(super) fn same(&self, old: &Self) -> bool {
+        match (&self.live, &old.live) {
+            (Some(a), Some(b)) => a.same(b),
+            _ => false,
+        }
+    }
     /// Go on right where another mix has left the same instance. False if that
     /// is another one, which begins anew.
     pub(super) fn go_on(&mut self, old: &mut Self) -> bool {
-        let same = match (&self.live, &old.live) {
-            (Some(a), Some(b)) => a.same(b),
-            _ => false,
-        };
-        if !same || self.latency != old.latency {
+        if !self.same(old) || self.latency != old.latency {
             return false;
         }
         (self.frame, self.missed) = (old.frame, old.missed);
@@ -1399,6 +1401,8 @@ impl Host {
         }
         true
     }
+    /// Notes the position for the next block. A reset that is still to come
+    /// does not get lost.
     fn stand(&mut self, at: u64, s: crate::session::Section, reset: bool) {
         let reset = reset || self.place.is_some_and(|p| p[41] != 0);
         // Bars are counted from the last change of meter.

@@ -40,6 +40,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::VecDeque, sync::Arc};
 use trackcraft_native::dsp::{lowpass, Effect};
+use trackcraft_native::glide::rounded;
 
 #[path = "automation/twins.rs"]
 pub mod twins;
@@ -4326,7 +4327,7 @@ impl Inserts {
         if let Some([from, to]) = self.1.take() {
             let frames = dst.len() / 2;
             for (i, f) in dst.chunks_exact_mut(2).enumerate() {
-                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                let gain = rounded(from + (to - from) * (i + 1) as f32 / frames as f32);
                 f.iter_mut().for_each(|x| *x *= gain);
             }
         }
