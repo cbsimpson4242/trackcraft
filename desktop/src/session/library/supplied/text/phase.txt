@@ -1,0 +1,259 @@
+# Sounds of Phase. Each operator bends its own sine into the shape that it names.
+** feel.pressure_depth 50, feel.timbre_depth 80, extra.key 40
+== Bass
+* voice.mode 1, env op1_env 1 700 65 80, env op2_env 1 700 65 80, env bend_env 0 300 20 100
+* wheel op1_bend.bend 0.25, lfo1_to.pitch 0.006
+* knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Depth, to1.from2 Growl, filter.cutoff Cutoff, filter.resonance Edge, op1_env.release Release
+Office tower | hard clean club mellow still | A saw that closes again before the next step
+  op1_bend.bend 90, op2.ratio 0.5, op2.out 50, op2_bend.bend 0, filter.cutoff 6000
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Depth, to1.from2 Growl, op2.ratio Colour, lfo1_to.pitch Wobble, op1_env.release Release
+  level -10.6
+Square meal | hollow hard song mellow still | A square with weight below it
+  op1_bend.shape 2, op1_bend.bend 96, bend_env.decay 500, bend_env.sustain 40, op2.ratio 0.5, op2.out 65, op2_bend.bend 20, filter.cutoff 2500
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Depth, to1.from2 Growl, lfo1_to.pitch Wobble, op2.ratio Colour, op1_env.release Release
+  level -12.7
+Cable car | nasal rough club mellow still | A whistle that runs down inside the note
+  op1_bend.shape 2, op1_bend.bend 95, bend_env.decay 420, bend_env.sustain 45, op2.ratio 0.5, op2.out 50, op2_bend.bend 0, to1.from2 20, filter.cutoff 7000
+  mod Pressure | | to1.from2 0.15
+  knobs op2.ratio Colour, bend_env.decay Length, bend_env.sustain Hold, op2.out Depth, to1.from2 Growl, lfo1_to.pitch Wobble, to1.from4 Strike, op1_env.release Release
+  level -12.6
+Quiet floor | soft round song mellow still | A sine that only leans a little
+  op1_bend.bend 35, env bend_env 0 500 40 100, op2.ratio 0.5, op2.out 30, op2_bend.bend 10, filter.cutoff 2000, env op1_env 35 900 85 380, env op2_env 35 900 85 380
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Depth, to1.from2 Growl, op2.ratio Colour, lfo1_to.pitch Wobble, op1_env.release Release
+  level -11.7
+Pressed steel | rough dirty club bright still | Bent, and bent again by its neighbour
+  op1_bend.bend 80, env bend_env 0 600 60 100, op2.ratio 1, op2.out 50, op2_bend.bend 90, op3.ratio 0.5, op3.out 18, to1.from2 26, op2_bend.bend 70, filter.cutoff 6500, filter.resonance 15, env op1_env 25 700 90 260, env op2_env 25 700 90 260
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Depth, to1.from2 Growl, lfo1_to.pitch Wobble, op2.ratio Colour, op1_env.release Release
+  level -16.1
+== Lead
+* voice.mode 1, voice.glide 30, env op1_env 4 600 88 140, env op2_env 4 600 88 140, env bend_env 2 700 55 150, lfo1.rate 5.5, lfo1.fade 350
+* wheel lfo1_to.pitch 0.01, op1_bend.bend 0.2
+* knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Second, to1.from2 Growl, filter.cutoff Cutoff, filter.resonance Edge, op1_env.release Release
+Plastic trumpet | nasal hard solo mellow still | Through the nose and made of one piece
+  op1_bend.bend 88, env bend_env 30 500 65 120, op2.ratio 3, op2.out 30, op2_bend.shape 3, filter.cutoff 8000, op1_bend.shape 1
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Second, to1.from2 Growl, filter.cutoff Cutoff, lfo1_to.pitch Wobble, op1_env.release Release
+  level -15.4
+Hollow point | hollow cold solo dark still | A square that opens in the middle of the note
+  op1_bend.shape 2, op1_bend.bend 92, env bend_env 500 900 55 150, op2.ratio 2, op2.out 12, op2_bend.bend 30
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, op2.out Second, to1.from2 Growl, lfo1_to.pitch Wobble, op2.ratio Colour, op1_env.release Release
+  level -16.6
+Falcon | thin hard solo bright still | The whistle of a closed filter that was never there
+  op1_bend.shape 7, op1_bend.bend 80, env bend_env 5 900 45 150, voice.mode 2, voice.glide 60, op2.ratio 1, op2.out 20, op2_bend.bend 30
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, lfo1_to.pitch Wobble, to1.from2 Growl, filter.cutoff Cutoff, to1.from4 Strike, op1_env.release Release
+  level -17.4
+Two hands | wide warm song dark moving | Saw and pulse side by side, a little apart
+  voice.mode 0, voice.glide 0, op1_bend.bend 75, op1.fine -6, op2.ratio 1, op2.fine 7, op2.out 70, op2_bend.shape 3, op2_bend.bend 55, env op1_env 15 600 88 350, env op2_env 15 600 88 350, filter.cutoff 5000
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, lfo1_to.pitch Wobble, to1.from2 Growl, filter.cutoff Cutoff, op2.ratio Colour, op1_env.release Release
+  level -23
+Pocket solo | clean thin song mellow still | Small, dry and easy to place
+  op1_bend.shape 4, op1_bend.bend 60, env bend_env 0 250 35 80, op2.ratio 5, op2.out 20, op2_bend.bend 0, env op1_env 2 400 80 70, env op2_env 2 200 40 70
+  knobs op1_bend.bend Bend, bend_env.decay Length, bend_env.sustain Hold, lfo1_to.pitch Wobble, to1.from2 Growl, to1.from4 Strike, filter.drive Drive, op1_env.release Release
+  level -14.3
+== Pad
+* env op1_env 500 1500 88 1500, env op2_env 600 1500 88 1500, env bend_env 1200 2500 60 1500, lfo1.restart 0, lfo1.rate 0.3, op2.ratio 1, op2.fine 8, op2.out 70
+* wheel op1_bend.bend 0.2, lfo1_to.level 0.3
+* knobs op1_bend.bend Bend, op2_bend.bend Second, bend_env.attack Swell, lfo1_to.depth Movement, to1.from2 Growl, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+Slow shutters | warm soft chords mellow moving | Light comes in and goes again
+  op1_bend.bend 60, op2_bend.shape 1, op2_bend.bend 50, filter.cutoff 1500, op2.ratio 2
+  level -23
+Blue hour | cold hollow film mellow moving | Squares that hardly open
+  op1_bend.shape 2, op1_bend.bend 70, op2_bend.shape 2, op2_bend.bend 40, op2.ratio 2, op2.out 30, lfo1_to.depth 90
+  knobs op1_bend.bend Bend, lfo1_to.pitch Wobble, bend_env.attack Swell, lfo1_to.depth Movement, to1.from2 Growl, op2.ratio Colour, op1_env.attack Attack, op1_env.release Release
+  level -22.4
+Silk road | wide thin film dark moving | Pulses that drift against each other
+  op1_bend.shape 3, op1_bend.bend 60, op2_bend.shape 3, op2_bend.bend 70, op2.fine 12, lfo1_to.depth 60, lfo1.rate 0.17
+  knobs op1_bend.bend Bend, op2_bend.bend Second, bend_env.attack Swell, lfo1_to.depth Movement, to1.from2 Growl, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release
+  level -23.1
+Greenhouse | warm thick chords dark still | Close, damp and full
+  op1_bend.bend 70, op2_bend.bend 65, op2_bend.shape 1, op2.ratio 0.5, op2.fine 5, filter.cutoff 1500, env op1_env 250 1500 90 900, env op2_env 300 1500 90 900, env bend_env 400 2000 55 900
+  level -22.5
+Resonant mist | glassy wide film bright moving | A tone wanders through the overtones
+  op1_bend.shape 7, op1_bend.bend 60, op2_bend.shape 6, op2_bend.bend 40, env bend_env 3000 4000 30 2000, lfo1_to.depth 40, lfo1.rate 0.2
+  knobs op1_bend.bend Bend, op2_bend.bend Second, bend_env.attack Swell, lfo1_to.depth Movement, to1.from2 Growl, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release
+  level -21.9
+== Keys
+* env op1_env 0 1800 0 220, env op2_env 0 1400 0 220, env bend_env 0 450 10 200
+* wheel lfo1_to.level 0.5, op1_bend.bend 0.1
+* knobs op1_bend.bend Bend, bend_env.decay Length, op2.out Second, op2_bend.bend Colour, to1.from2 Bark, op1_env.decay Decay, filter.cutoff Cutoff, op1_env.release Release
+Office piano | hard clean song mellow fading | A piano as an office machine would think of it
+  op1_bend.bend 75, op2.ratio 2, op2.out 20, op2_bend.bend 80, env op1_env 0 1500 0 200, env op2_env 0 1100 0 200, to1.from2 4
+  knobs op1_bend.bend Bend, bend_env.decay Length, op2.out Second, lfo1_to.pitch Wobble, to1.from2 Bark, op1_env.decay Decay, op2.ratio Colour, op1_env.release Release
+  level -17
+Pocket electric | round warm chords bright moving | Small electric keys with soft hammers
+  op1_bend.shape 4, op1_bend.bend 50, env bend_env 0 700 15 200, op2.ratio 1, op2.fine 5, op2.out 50, op2_bend.bend 25, env op1_env 0 2600 0 260, env op2_env 0 2200 0 260
+  knobs op1_bend.bend Bend, bend_env.decay Length, op2.out Second, lfo1_to.pitch Wobble, to1.from2 Bark, op1_env.decay Decay, op2.ratio Colour, op1_env.release Release
+  level -20
+Square clavier | hollow hard song dark fading | Plucked squares with a short release
+  op1_bend.shape 2, op1_bend.bend 90, env bend_env 0 300 30 60, op2.ratio 4, op2.out 12, op2_bend.bend 40, env op1_env 0 1100 0 60, env op2_env 0 250 0 60
+  knobs op1_bend.bend Bend, bend_env.decay Length, lfo1_to.pitch Wobble, op1_env.sustain Sustain, to1.from2 Bark, op1_env.decay Decay, op3.out Third, to1.from4 Strike
+  level -17
+Chorus keys | wide soft layer dark moving | Two of them, each a little off
+  op1_bend.bend 55, op1.fine -7, op2.ratio 1, op2.fine 8, op2.out 75, op2_bend.shape 2, op2_bend.bend 45, env op1_env 2 3000 25 500, env op2_env 2 3000 25 500, filter.cutoff 4000
+  level -22.3
+Desk toy | thin nasal song mellow still | Loud for its size
+  op1_bend.shape 3, op1_bend.bend 80, env bend_env 0 900 40 80, op2.ratio 2, op2.out 20, op2_bend.shape 3, op2_bend.bend 70, env op1_env 0 900 40 80, env op2_env 0 900 40 80
+  knobs op1_bend.bend Bend, bend_env.decay Length, op2.out Second, op2_bend.bend Colour, to1.from2 Bark, op1_env.decay Decay, lfo1_to.pitch Wobble, op1_env.release Release
+  level -18.2
+== Organ
+* env op1_env 3 10 100 50, env op2_env 3 10 100 50, env op3_env 3 10 100 50, env bend_env 2 10 100 50
+* wheel lfo1_to.pitch 0.008, lfo1_to.level 0.5
+* knobs op1_bend.bend Bend, op2.out Octave, op3.out Top, to1.from2 Growl, op1.out Root, filter.cutoff Cutoff, op2_bend.bend Colour, op1_env.release Release
+Paper pipes | hollow clean chords mellow still | Squares that are almost sines
+  op1_bend.shape 2, op1_bend.bend 40, op2.ratio 2, op2.out 35, op2_bend.shape 2, op2_bend.bend 30, op3.ratio 4, op3.out 15, op3_bend.bend 10, env op1_env 25 10 100 140, env op2_env 25 10 100 140, env op3_env 25 10 100 140
+  knobs op1_bend.bend Bend, op2.out Octave, op3.out Top, to1.from2 Growl, op1.out Root, lfo1_to.pitch Wobble, op2_bend.bend Colour, op1_env.release Release
+  level -23.4
+Combo | nasal hard song bright still | The thin organ of a garage band
+  op1_bend.shape 3, op1_bend.bend 85, op2.ratio 2, op2.out 38, op2_bend.shape 3, op2_bend.bend 60, op3.ratio 3, op3.out 30, op3_bend.bend 80, lfo1.rate 6.5, lfo1_to.pitch 0.1
+  knobs op1_bend.bend Bend, op2.out Octave, op3.out Top, to1.from2 Growl, op1.out Root, lfo1_to.pitch Wobble, op2_bend.bend Colour, op1_env.release Release
+  level -23.7
+Round table organ | round soft song mellow still | Three sines and a knock
+  op1_bend.bend 12, op2.ratio 6, op2.out 35, op2_bend.bend 0, op3.ratio 4, op3.out 30, op3_bend.bend 0, to1.from2 5, env op2_env 0 250 35 40
+  mod Timbre | | to1.from2 0.15
+  knobs op1_bend.bend Bend, op2.out Octave, op3.out Top, to1.from2 Growl, op1.out Root, lfo1_to.pitch Wobble, op2_bend.bend Colour, op1_env.release Release
+  level -22.1
+== Bell
+* env op1_env 0 4200 0 2600, env op2_env 0 2600 0 2000, env bend_env 0 900 0 600
+* wheel lfo1_to.level 0.5, to1.from2 0.06
+* knobs to1.from2 Metal, op2.ratio Alloy, op1_bend.bend Strike, op2.out Second, op1_env.decay Decay, bend_env.decay Length, filter.cutoff Cutoff, op1_env.release Release
+Vending machine bell | clean thin song bright fading | Tells that the coin was taken
+  op1.ratio 2, op1_bend.bend 30, op2.ratio 5.3, op2.out 20, op2_bend.bend 20, to1.from2 8, env op1_env 0 1600 0 1000, env op2_env 0 700 0 500
+  knobs to1.from2 Metal, op2.ratio Alloy, op1_bend.bend Strike, op2.out Second, op1_env.decay Decay, bend_env.decay Length, lfo1_to.pitch Wobble, op1_env.release Release
+  level -17.2
+Ring of plates | metallic rough film bright moving | Thin brass, hit at the edge
+  op1_bend.shape 7, op1_bend.bend 50, op2.ratio 3.6, op2.out 30, op2_bend.bend 50, to1.from2 20
+  knobs to1.from2 Metal, op2.ratio Alloy, op1_bend.bend Strike, lfo1_to.pitch Wobble, op1_env.decay Decay, bend_env.decay Length, filter.cutoff Cutoff, op1_env.release Release
+  level -20.5
+Watchman's bell | round metallic film mellow moving | A deep bell with a slow shine on it
+  op1_bend.shape 1, op1_bend.bend 25, op2.ratio 2.8, op2.out 30, op2_bend.bend 10, to1.from2 14, env op1_env 0 6500 0 3800, env op2_env 0 4000 0 3000, env bend_env 300 2500 10 1500
+  knobs to1.from2 Metal, op2.ratio Alloy, op1_bend.bend Strike, op2.out Second, op1_env.decay Decay, lfo1_to.pitch Wobble, op2_env.decay Length, op1_env.release Release
+  level -20.3
+== Pluck
+* env op1_env 0 900 0 250, env op2_env 0 600 0 250, env bend_env 0 200 0 150
+* wheel op1_bend.bend 0.2, lfo1_to.level 0.4
+* knobs op1_bend.bend Snap, bend_env.decay Length, op2.out Second, op2_bend.bend Colour, to1.from2 Growl, op1_env.decay Decay, filter.cutoff Cutoff, op1_env.release Release
+Paper clip | hard clean arpeggio mellow short | Bent, let go, gone
+  op1_bend.bend 90, op2.ratio 7, op2.out 40, op2_bend.bend 50, env op1_env 0 220 0 60, env op2_env 0 160 0 60, op1_env.velocity 60, env bend_env 0 110 0 100
+  wheel op1_bend.bend -0.4, to1.from2 0.15
+  knobs lfo1_to.pitch Wobble, bend_env.decay Length, op2.out Second, op1_env.sustain Sustain, to1.from2 Growl, op1_env.decay Decay, op1_env.attack Attack, op3.out Third
+  level -11.2
+Koi pond | glassy soft arpeggio mellow fading | Each note leaves a ring on the water
+  op1_bend.shape 6, op1_bend.bend 50, op2.ratio 2, op2.out 25, op2_bend.bend 0, env op1_env 0 1600 0 1000, env op2_env 0 1100 0 900, env bend_env 0 500 0 400
+  knobs op1_bend.bend Snap, bend_env.decay Length, lfo1_to.pitch Wobble, to1.from4 Strike, to1.from2 Growl, op1_env.decay Decay, bend_env.sustain Rest, op1_env.release Release
+  level -16
+Low harp | warm round song dark fading | Soft strings below middle C
+  op1_bend.bend 60, op2.ratio 1, op2.fine 5, op2.out 40, op2_bend.bend 30, env bend_env 0 350 5 200, env op1_env 0 1500 0 350, env op2_env 0 1200 0 350, filter.cutoff 4000
+  knobs op1_bend.bend Snap, bend_env.decay Length, lfo1_to.pitch Wobble, op2.ratio Colour, to1.from2 Growl, op1_env.decay Decay, op1_env.sustain Sustain, op1_env.release Release
+  level -19.1
+Snap back | nasal rough beat mellow short | A rubber pulse for off beats
+  op1_bend.shape 4, op1_bend.bend 95, env bend_env 0 240 0 100, op2.ratio 3, op2.out 35, op2_bend.shape 1, op2_bend.bend 70, to1.from2 8, env op1_env 0 560 0 200, env op2_env 0 560 0 200
+  mod Pressure | | to1.from3 0.38
+  wheel op1_bend.bend -0.35, to1.from2 0.2
+  knobs op1_bend.bend Snap, bend_env.decay Length, op2.out Second, lfo1_to.pitch Wobble, to1.from2 Growl, op1_env.decay Decay, op1_env.sustain Sustain, op2_env.sustain Hold
+  level -15.7
+== Strings
+* env op1_env 150 900 90 450, env op2_env 190 900 90 450, env bend_env 200 900 75 450, lfo1.rate 5.3, lfo1.fade 500, lfo1_to.pitch 0.07
+* wheel lfo1_to.pitch 0.006, op1_bend.bend 0.18
+* knobs op1_bend.bend Rosin, op2_bend.bend Edge, op2.out Second, to1.from2 Scratch, op2.fine Players, filter.cutoff Cutoff, op1_env.attack Bow, op1_env.release Release
+Catalogue strings | wide clean chords dark moving | What the first digital keyboards called an orchestra
+  op1_bend.bend 82, op1.fine -6, op2.ratio 1, op2.fine 9, op2.out 78, op2_bend.shape 1, op2_bend.bend 78
+  knobs op1_bend.bend Rosin, op2_bend.bend Edge, op2.out Second, to1.from2 Scratch, op2.fine Players, lfo1_to.pitch Wobble, op1_env.attack Bow, op1_env.release Release
+  level -23.4
+Lone bow | warm nasal solo dark moving | One string, slow and close
+  voice.mode 2, voice.glide 80, op1_bend.bend 76, op2.ratio 2, op2.out 12, op2_bend.bend 50, to1.from2 5, lfo1_to.pitch 0.2, env op1_env 90 900 92 220, filter.cutoff 5000
+  knobs op1_bend.bend Rosin, lfo1_to.pitch Wobble, op2.out Second, to1.from2 Scratch, op2.fine Players, filter.cutoff Cutoff, op1_env.attack Bow, op1_env.release Release
+  level -15.3
+Dark section | round warm film dark still | Low strings with the curtains drawn
+  op1_bend.bend 60, op2.ratio 0.5, op2.fine 6, op2.out 60, op2_bend.shape 1, op2_bend.bend 55, filter.cutoff 1800, env op1_env 260 900 90 700, env op2_env 300 900 90 700
+  level -22
+== Brass
+* env op1_env 15 600 88 130, env op2_env 20 600 88 130, env bend_env 50 600 60 130, lfo1.rate 5.2, lfo1.fade 500
+* wheel lfo1_to.pitch 0.006, op1_bend.bend 0.18
+* knobs op1_bend.bend Blare, bend_env.attack Lip, bend_env.sustain Hold, op2.out Second, to1.from2 Rasp, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+Press release | hard clean song mellow moving | A short loud sentence
+  op1_bend.bend 90, op1.fine -2, op2.ratio 1, op2.fine 3, op2.out 45, op2_bend.shape 1, op2_bend.bend 85, env bend_env 20 300 50 90
+  knobs op1_bend.bend Blare, bend_env.attack Lip, bend_env.sustain Hold, op2.out Second, to1.from2 Rasp, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release
+  level -22.1
+Basement horns | round warm song dark still | Played into a pillow
+  op1_bend.bend 62, op2.ratio 0.5, op2.out 45, op2_bend.shape 1, op2_bend.bend 50, env bend_env 80 700 65 180, filter.cutoff 2200, env op1_env 40 600 90 180, env op2_env 45 600 90 180
+  level -21.7
+Saxon | rough nasal solo mellow still | Half horn, half engine
+  voice.mode 2, voice.glide 25, op1_bend.bend 88, op2.ratio 1, op2.out 15, op2_bend.bend 50, to1.from2 20, filter.cutoff 6000
+  knobs op1_bend.bend Blare, bend_env.attack Lip, bend_env.sustain Hold, lfo1_to.pitch Wobble, to1.from2 Rasp, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -15.5
+== Reed
+* voice.mode 2, voice.glide 15, env op1_env 28 400 92 90, env op2_env 30 400 90 90, env bend_env 35 500 80 90, lfo1.rate 5, lfo1.fade 450
+* wheel lfo1_to.pitch 0.008, op1_bend.bend 0.18
+* knobs op1_bend.bend Reed, bend_env.sustain Hold, op2.out Second, extra.noise_hold Breath, to1.from2 Rasp, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+Chalk line | hollow soft solo dark still | Low and woody, with very little edge
+  op1_bend.shape 2, op1_bend.bend 50, op2.ratio 3, op2.out 10, op2_bend.bend 10, extra.noise 12, extra.noise_hold 12
+  knobs op1_bend.bend Reed, bend_env.sustain Hold, op2.out Second, extra.noise_hold Breath, to1.from2 Rasp, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release
+  level -15.9
+Goose step | nasal thin solo mellow still | A narrow pulse with opinions
+  op1_bend.shape 3, op1_bend.bend 88, op2.ratio 2, op2.out 18, op2_bend.shape 3, op2_bend.bend 80, lfo1_to.pitch 0.1, extra.noise 8, extra.noise_hold 10
+  knobs op1_bend.bend Reed, bend_env.sustain Hold, op2.out Second, extra.noise_hold Breath, to1.from2 Rasp, lfo1_to.pitch Wobble, op1_env.attack Attack, op1_env.release Release
+  level -14.7
+== Choir
+* env op1_env 180 800 92 600, env op2_env 200 800 92 600, env bend_env 260 900 75 600, lfo1.rate 4.9, lfo1.fade 500, lfo1_to.pitch 0.08
+* wheel lfo1_to.pitch 0.006, op1_bend.bend 0.18
+* knobs op1_bend.bend Vowel, op2_bend.bend Mouth, op2.out Second, extra.noise_hold Breath, to1.from2 Throat, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+Plaster angels | cold clean film mellow moving | Their mouths open and close, and their faces stay as they are
+  op1_bend.shape 6, op1_bend.bend 48, op2.ratio 1, op2.fine 8, op2.out 70, op2_bend.shape 7, op2_bend.bend 40, extra.noise 10, extra.noise_hold 14
+  knobs op1_bend.bend Vowel, op2_bend.bend Mouth, lfo1_to.pitch Wobble, extra.noise_hold Breath, to1.from2 Throat, op2.ratio Colour, op1_env.attack Attack, op1_env.release Release
+  level -23
+Hum along | round soft chords dark moving | Lips closed, all together
+  op1_bend.shape 4, op1_bend.bend 40, op2.ratio 1, op2.fine -7, op2.out 70, op2_bend.shape 1, op2_bend.bend 30, filter.cutoff 1500, extra.noise 8, extra.noise_hold 14
+  knobs op1_bend.bend Vowel, lfo1_to.pitch Wobble, op2.ratio Colour, bend_env.attack Rise, to1.from2 Throat, filter.cutoff Cutoff, op1_env.attack Attack, op1_env.release Release
+  level -23.1
+== Percussion
+* voice.mode 1, env op1_env 0 260 0 120, env op2_env 0 160 0 100, env bend_env 0 80 0 60, extra.key 20
+* wheel op1_bend.bend 0.25, extra.noise 0.3
+* knobs op1_bend.bend Snap, bend_env.decay Length, op2.ratio Alloy, to1.from2 Metal, op1_env.decay Decay, extra.noise Noise, op2.out Second, filter.cutoff Cutoff
+Cardboard tom | round dirty beat dark short | A drum out of a moving box
+  op1.ratio 0.5, op1_bend.bend 88, op2.ratio 0.8, op2.out 30, op2_bend.bend 20, to1.from2 8, extra.noise 25, extra.noise_tilt -30, extra.noise_decay 45, env op1_env 0 190 0 70
+  mod Pressure | | to1.from2 0.35
+  wheel to1.from2 0.3, op1_env.decay 0.12
+  knobs op1_env.sustain Sustain, bend_env.decay Length, op2.ratio Alloy, to1.from2 Metal, op1_env.decay Decay, lfo1_to.pitch Wobble, op2.out Second, op2_env.sustain Hold
+  level -3.2
+Stapler | thin hard beat bright short | Two clicks, one after the other
+  op1.ratio 5, op1_bend.shape 7, op1_bend.bend 90, op2.ratio 7.3, op2.out 50, op2_bend.bend 60, to1.from2 40, env op1_env 0 55 0 40, env op2_env 0 90 0 40, extra.noise 35, extra.noise_tilt 30, extra.noise_decay 30
+  knobs op1_bend.bend Snap, bend_env.decay Length, op2.ratio Alloy, to1.from2 Metal, op1_env.decay Decay, extra.noise_hold Breath, op1_env.sustain Sustain, filter.cutoff Cutoff
+  level -3.8
+Cog | metallic hard beat mellow short | A tooth of a wheel
+  op1.ratio 2, op1_bend.shape 6, op1_bend.bend 70, op2.ratio 5.7, op2.out 45, op2_bend.bend 40, to1.from2 30, env op1_env 0 280 0 150, env op2_env 0 380 0 150, extra.noise 12, extra.noise_decay 15
+  knobs op1_bend.bend Snap, bend_env.decay Length, op2.ratio Alloy, to1.from2 Metal, op1_env.decay Decay, lfo1_to.pitch Wobble, op1_env.sustain Sustain, filter.cutoff Cutoff
+  level -6.8
+== Effect
+* voice.mode 1, env op1_env 2 2000 75 500, env op2_env 2 2000 75 500, env bend_env 2 2500 40 500
+* wheel op1_bend.bend 0.25, lfo1.rate 0.2
+* knobs op1_bend.bend Bend, bend_env.decay Time, op2.ratio Colour, to1.from2 Metal, lfo1.rate Speed, lfo1_to.pitch Wobble, filter.cutoff Cutoff, op1_env.release Release
+Deep breath | glassy wide transition dark moving | A tone climbs through the overtones and comes back
+  op1.ratio 0.5, op1_bend.shape 7, op1_bend.bend 100, env bend_env 1500 1500 0 500, op2.ratio 1, op2.out 30, op2_bend.bend 20, lfo1_to.pitch 0.1, lfo1.rate 0.8, to1.from2 4
+  knobs op1_bend.bend Bend, to1.from4 Strike, op2.ratio Colour, to1.from2 Metal, bend_env.attack Rise, lfo1_to.pitch Wobble, to1.from1 Edge, op1_env.release Release
+  level -14.3
+Lost signal | rough cold transition mellow moving | Somebody turns the dial too fast
+  op1_bend.shape 5, op1_bend.bend 90, op2.ratio 3.7, op2.out 35, op2_bend.bend 60, to1.from2 30, lfo1.shape 5, lfo1.rate 11, lfo1_to.pitch 9, lfo1_to.depth 70
+  level -16.2
+== Rhythm
+* env op1_env 2 300 92 120, env op2_env 2 300 92 120, env bend_env 1 300 90 120, lfo1.restart 1
+* wheel op1_bend.bend 0.2, lfo1_to.pitch 0.01
+* knobs op1_bend.bend Bend, lfo1_to.depth Depth, lfo1_to.level Gate, op2.out Second, op2_bend.bend Colour, to1.from2 Growl, filter.cutoff Cutoff, op1_env.release Release
+Window blinds | warm clean club mellow moving | The bend goes up and down in eighths
+  op1_bend.bend 85, op1.fine -5, op2.ratio 1, op2.fine 7, op2.out 70, op2_bend.shape 1, op2_bend.bend 70, lfo1.clock 6, lfo1.shape 3, lfo1_to.depth 90, lfo1_to.level 45
+  knobs op1_bend.bend Bend, lfo1_to.depth Depth, lfo1_to.pitch Wobble, bend_env.sustain Rest, op2_bend.bend Colour, to1.from2 Growl, filter.cutoff Cutoff, op1_env.release Release
+  level -21.6
+Ratchet | nasal hard club bright moving | Sixteenths with teeth
+  op1_bend.shape 5, op1_bend.bend 90, op2.ratio 2, op2.out 25, op2_bend.shape 3, op2_bend.bend 70, lfo1.clock 8, lfo1.shape 3, lfo1_to.depth 80, lfo1_to.level 80
+  knobs op1_bend.bend Bend, lfo1_to.depth Depth, lfo1_to.pitch Wobble, op2.out Second, op2_bend.bend Colour, to1.from2 Growl, filter.cutoff Cutoff, op1_env.release Release
+  level -17
+== Texture
+* env op1_env 1200 3000 95 2600, env op2_env 1500 3000 95 2600, env bend_env 2000 4000 70 2600, lfo1.restart 0, lfo1.shape 6, lfo1.rate 0.4
+* wheel op1_bend.bend 0.2, lfo1_to.level 0.4
+* knobs op1_bend.bend Bend, op2_bend.bend Second, op2.out Layer, to1.from2 Metal, lfo1.rate Speed, lfo1_to.depth Movement, filter.cutoff Cutoff, op1_env.release Release
+Long corridor | cold hollow film dark moving | A tone at the far end that never comes nearer
+  op1.ratio 0.5, op1_bend.shape 2, op1_bend.bend 60, op2.ratio 1.5, op2.out 30, op2_bend.bend 30, lfo1_to.depth 70
+  knobs lfo1_to.pitch Wobble, op1_env.attack Attack, op2.out Layer, to1.from2 Metal, op2.ratio Colour, to1.from4 Strike, op3.out Third, op1_env.release Release
+  level -22.1
+Boiler | rough dirty film dark moving | Under pressure, for hours
+  op1.ratio 0.5, op1_bend.shape 5, op1_bend.bend 80, op2.ratio 0.5, op2.fine 12, op2.out 70, op2_bend.bend 80, to1.from2 20, lfo1_to.depth 50, filter.cutoff 1800
+  knobs op1_bend.bend Bend, lfo1_to.pitch Wobble, op2.out Layer, to1.from2 Metal, lfo1.rate Speed, op2.ratio Colour, filter.cutoff Cutoff, op1_env.release Release
+  level -23

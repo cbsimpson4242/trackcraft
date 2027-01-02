@@ -3,7 +3,8 @@
 //! and what went to the speakers both times is laid side by side.
 //!
 //! What was played live is heard a fixed number of frames after the place at
-//! which it is written down. Where that number is a multiple of a block of the
+//! which it is written down: a block of the device, and what the devices need
+//! that it goes through. Where that number is a multiple of a block of the
 //! engine, both are the same to the bit. Otherwise whatever goes by blocks or
 //! by the time of the song (envelopes in steps of 16 frames, devices that move
 //! by themselves) is that much out of phase, as it is for a clip that somebody
@@ -16,8 +17,11 @@ use audio::{
     sound::{Kind as Fx, Module, Patch},
 };
 
-/// From the speakers to the ears, a block like all others here.
-const AIR: u64 = N;
+/// From the moment at which a frame is heard to the one at which what was
+/// played then is heard: a block of the device, and together with the devices
+/// and the way from the speakers to the ears another one. So everything that
+/// goes by blocks stands the same in both.
+const LATER: u64 = 2 * N;
 
 fn chain(kinds: &[Fx]) -> Patch {
     let module = |(i, k): (usize, &Fx)| {
@@ -81,6 +85,14 @@ impl Rig {
         }
         Ok(())
     }
+    /// One callback of a device that is open while the song stands.
+    fn stand(&mut self) -> Result<()> {
+        let at = self.time(self.turns * N);
+        self.turn()?;
+        let out = self.app.live.desk.as_mut().and_then(|d| d.last_mut());
+        out.context("nothing stands")?.play(N as usize, at);
+        Ok(())
+    }
     /// What went out since the song began, and where that is in `heard`.
     fn run(&mut self, until: u64) -> Result<Vec<f32>> {
         self.app.cursor = 0;
@@ -90,6 +102,12 @@ impl Rig {
         self.action(Play)?;
         Ok(self.heard[from..].to_vec())
     }
+}
+/// How late the devices of `dress` are that a note goes through. One that is
+/// played is heard so much later, and a clip begins so much sooner.
+fn ahead(s: &Session) -> u64 {
+    let bus = |i: usize| s.routing.buses[i].effects.latency();
+    (s.tracks[0].lane.sound.latency() + bus(0).max(bus(1)) + bus(2)) as u64
 }
 fn loud(all: &[f32]) -> f32 {
     all.iter().fold(0., |m, x| m.max(x.abs()))
@@ -129,10 +147,10 @@ const PLAYED: [(u64, u8, u8); 14] = [
 const UNTIL: u64 = BEAT + 900 * TICK;
 
 /// Play these keys while they are recorded, and the take after that.
-fn both(t: Track, keys: &[(u64, u8, u8)], air: u64) -> Result<(Vec<f32>, Vec<f32>, Rig)> {
+fn both(t: Track, keys: &[(u64, u8, u8)]) -> Result<(Vec<f32>, Vec<f32>, Rig)> {
     let mut r = Rig::new(vec![t, long()])?;
     dress(&mut r)?;
-    r.late.0 = air;
+    r.late.0 = LATER - N - ahead(&r.now.session);
     r.midi.monitor = true;
     r.arm(&[0])?;
     r.toggle_record()?;
@@ -157,21 +175,29 @@ fn a_take_of_notes_sounds_as_it_did_when_it_was_played() -> Result<()> {
     ] {
         let mut t = keys();
         let seq = t.lane.sequence.as_mut().context("no notes")?;
-        seq.patch = Some(instruments::Patch::new(kind).into());
+        seq.instrument = session::Instrument::Patch;
+        let mut patch = instruments::Patch::new(kind);
+        if kind == instruments::Kind::Organ {
+            // Its clicks are noise, drawn for each note, and its speaker turns
+            // by the time of the song.
+            for id in ["percussion.click", "percussion.click_off", "speaker.depth"] {
+                assert!(patch.set(id, 0.), "{id}");
+            }
+        }
+        seq.patch = Some(patch.into());
         all.push((kind.name(), t));
     }
     let mut patch = keys();
     patch.lane.modular = audio::modular::Patch::preset(0);
     all.push(("patch", patch));
     for (name, t) in all {
-        let (live, back, r) = both(t, &PLAYED, AIR)?;
+        let (live, back, r) = both(t, &PLAYED)?;
         assert!(loud(&live) > 0.01 && loud(&back) > 0.01, "{name} is silent");
         // On the beat where it was played on the beat.
         let notes = r.notes(0);
         let struck = PLAYED.iter().filter(|k| k.2 > 0).map(|k| (k.0, k.1));
         assert_eq!(notes, struck.collect::<Vec<_>>(), "{name}");
-        // One block after the key, on top of the way to the ears.
-        assert_eq!(shift(&live, &back), Ok((N + AIR) as usize), "{name}");
+        assert_eq!(shift(&live, &back), Ok(LATER as usize), "{name}");
     }
     Ok(())
 }
@@ -180,12 +206,12 @@ fn a_take_of_notes_sounds_as_it_did_when_it_was_played() -> Result<()> {
 #[test]
 fn notes_between_ticks_move_by_half_a_tick() -> Result<()> {
     let keys_ = [(BEAT + 17, 48, 100), (BEAT + 5_033, 48, 0)];
-    let (live, back, r) = both(keys(), &keys_, AIR)?;
+    let (live, back, r) = both(keys(), &keys_)?;
     let (at, _) = r.notes(0)[0];
     assert_eq!(at, BEAT);
     let first = |all: &[f32]| all.iter().position(|x| x.abs() > 1e-7).unwrap() as u64;
     let by = first(&live) - first(&back);
-    assert!(by.abs_diff(N + AIR + 17) <= 1, "{by}");
+    assert!(ahead(&r.now.session) > 0 && by.abs_diff(LATER + 17) <= 1, "{by}");
     Ok(())
 }
 /// An input through the same devices.
@@ -196,15 +222,24 @@ fn a_take_of_an_input_sounds_as_it_did_when_it_was_sung() -> Result<()> {
     r.now.session.tracks[0].lane.record.input = Input::Mono(0);
     r.now.session.tracks[0].lane.record.monitor = Monitor::On;
     dress(&mut r)?;
-    r.late = (AIR, 0);
+    // One repeat, or what was sung before the song would never quite go.
+    let echo = &mut r.now.session.routing.buses[1].effects.modules[0];
+    let back = echo.kind.specs().iter().position(|s| s.name == "Feedback");
+    echo.params[back.context("no feedback")?] = 0.;
+    r.late = (LATER - N - ahead(&r.now.session), 0);
     r.arm(&[0])?;
     r.listen_toggle();
     for _ in 0..40 {
-        r.turn()?;
+        r.stand()?;
     }
     r.toggle_record()?;
-    r.turn()?;
-    let from = r.heard.len() - N as usize;
+    for _ in 0..20 {
+        r.turn()?;
+    }
+    // The input sounded already, so the song began a moment later.
+    let next = r.time(r.turns * N);
+    let frame = r.play.as_ref().and_then(|p| p.clock().count_at(next));
+    let from = r.heard.len() - frame.context("nothing plays")?.round() as usize;
     r.until(UNTIL)?;
     let live = r.heard[from..].to_vec();
     r.finish()?;
@@ -215,7 +250,7 @@ fn a_take_of_an_input_sounds_as_it_did_when_it_was_sung() -> Result<()> {
     // The take begins with the song, and what was sung just before that is in
     // the devices of the one and not of the other. Once that has gone, both
     // are the same but for the rounding of what it left behind.
-    let by = (N + AIR) as usize;
+    let by = LATER as usize;
     let skip = BEAT as usize;
     let far = live[by + skip..].iter().zip(&back[skip..]);
     let far = far.fold(0f32, |m, (x, y)| m.max((x - y).abs()));
