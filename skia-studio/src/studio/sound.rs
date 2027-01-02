@@ -42,8 +42,8 @@ pub(super) fn of_today((p, all): Whole) -> Whole {
 #[derive(Default)]
 pub(super) struct Editor {
     pub(super) page: usize,
-    module: usize,
-    param: usize,
+    pub(super) module: usize,
+    pub(super) param: usize,
     chain: usize,
     pub(super) slot: usize,
     pub(super) copied: Option<Whole>,

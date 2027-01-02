@@ -734,6 +734,7 @@ fn browser(r: &mut Rows) {
     add("browse.erase", &["Backspace"], "Delete a character of the search", "Delete the last character", |a| a.browser_key(B::Erase));
     add("browse.wipe", &["Ctrl+Backspace"], "Clear search and filters", "Show everything again", |a| a.browser_key(B::Wipe));
     add("browse.hear", &["Ctrl+Space"], "Hear result", "Play the chosen result, or stop. The project is not changed", |a| a.browser_key(B::Hear));
+    add("browse.all", &["Alt+H"], "Hear all results", "Play what the filters leave one after the other, a few seconds each, or stop", |a| a.browser_key(B::All));
     add("browse.auto", &["Alt+A"], "Hear while choosing", "Play every result as it is chosen, or only when asked", |a| a.browser_key(B::Auto));
     add("browse.fit", &["Alt+B"], "Samples in tempo", "Samples follow the tempo of the song and begin on a beat, or stay as they are", |a| a.browser_key(B::Fit));
     add("browse.keep", &["Alt+R"], "Keep mappings", "Whether curves, mappings and modulation go on with a new device", |a| a.browser_key(B::Keep));

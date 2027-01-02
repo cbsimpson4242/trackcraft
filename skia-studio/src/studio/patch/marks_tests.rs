@@ -729,3 +729,52 @@ fn a_patch_without_texts_says_nothing_of_them() -> Result<()> {
     assert!(serde_json::from_str::<Patch>(&odd).is_err());
     Ok(())
 }
+/// What stands on the canvas of a patch that comes with the program covers no
+/// module and no other text.
+#[test]
+fn the_texts_on_patches_of_the_library_cover_nothing() {
+    use crate::session::library::{factory, Origin};
+    let (mut seen, mut wrong) = (0, vec![]);
+    for item in factory::all() {
+        let Origin::Factory(thing) = item.origin else {
+            continue;
+        };
+        if thing.plain() {
+            continue;
+        }
+        let Ok(content) = thing.content() else {
+            continue;
+        };
+        let Some(rack) = content.rack() else {
+            continue;
+        };
+        let notes = rack.notes.0.iter().filter_map(|d| Some(d.patch.as_ref()?.patch()));
+        for p in notes.chain([&rack.modular]).filter(|p| !p.remarks.is_empty()) {
+            seen += 1;
+            let mut laid = p.clone();
+            settle(&mut laid);
+            let nodes = laid.nodes.iter().map(|n| {
+                let (at, s) = (n.at.unwrap(), shape(n.kind));
+                Area {
+                    x: at[0] as f32 * GRID,
+                    y: at[1] as f32 * GRID,
+                    w: s.w,
+                    h: s.h,
+                }
+            });
+            let texts: Vec<Area> = p.remarks.iter().map(text_area).collect();
+            let all: Vec<Area> = texts.iter().copied().chain(nodes).collect();
+            for (i, a) in texts.iter().enumerate() {
+                let over = |b: &Area| {
+                    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+                };
+                if all[i + 1..].iter().any(over) {
+                    wrong.push(format!("{}: text {i} {a:?}", item.id));
+                }
+            }
+        }
+    }
+    // Every patch says how it works.
+    assert!(seen >= 41 + 119, "{seen}");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

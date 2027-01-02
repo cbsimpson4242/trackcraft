@@ -8,6 +8,7 @@ use super::{
         rack::{Rack, Voice},
         Kind,
     },
+    supplied::Sort,
     *,
 };
 use crate::audio::{
@@ -40,6 +41,8 @@ pub enum Thing {
     Shape(usize),
     /// A wavetable, worked out when somebody takes it.
     Table(usize),
+    /// One of those that were made to an aim, see `supplied`.
+    Sound(usize),
 }
 const FROM: &str = "factory:";
 /// The words that tell a category, the first that fits.
@@ -74,6 +77,11 @@ const TELLING: &[(&str, &str)] = &[
     ("wind", "Texture"),
     ("sweep", "Texture"),
     ("riser", "Effect"),
+    ("drawbar", "Organ"),
+    ("moving table", "Pad"),
+    ("slow swell", "Pad"),
+    ("plain saw", "Lead"),
+    ("plain", "Keys"),
 ];
 fn told(name: &str) -> &'static str {
     let name = name.to_lowercase();
@@ -102,12 +110,20 @@ impl Thing {
         out.extend(modulation::Kind::ALL.map(Self::Modulator));
         out.extend((0..built_in::all().len()).map(Self::Shape));
         out.extend((0..supply::ALL.len()).map(Self::Table));
+        out.extend((0..supplied::all().len()).map(Self::Sound));
         out
+    }
+    /// One of the first patches, with a text that says how it works.
+    fn patch(i: usize) -> modular::Patch {
+        let mut p = modular::Patch::preset(i);
+        p.remarks = supplied::older::canvas_of(modular::PRESETS[i]);
+        p
     }
     /// Ready to be put into a project.
     pub fn content(self) -> Result<Content> {
         let mut rack = Rack::default();
         let kind = match self {
+            Self::Sound(i) => return supplied::all()[i].content(),
             Self::Shape(i) => return Ok(Content::Shape(built_in::all()[i].drawing.clone())),
             Self::Table(i) => {
                 let own = supply::own(i).context("This wavetable is gone")?;
@@ -173,12 +189,12 @@ impl Thing {
             }
             Self::Patch(i) if modular::preset_is_notes(i) => {
                 let mut d = notefx::Device::new(notefx::Kind::Patch);
-                d.patch = Some(notefx::Program::new(modular::Patch::preset(i))?);
+                d.patch = Some(notefx::Program::new(Self::patch(i))?);
                 rack.notes.0.push(d);
                 Kind::Notes
             }
             Self::Patch(i) => {
-                rack.modular = modular::Patch::preset(i);
+                rack.modular = Self::patch(i);
                 Kind::Patch
             }
             Self::Modulator(kind) => {
@@ -194,7 +210,7 @@ impl Thing {
     /// The part of a rack that it is, for a list of devices.
     #[cfg(test)]
     pub fn which(self) -> super::preset::rack::Which {
-        use super::preset::rack::Which;
+        use super::{preset::rack::Which, supplied::Role};
         match self {
             Self::Module(..) | Self::Row(_) | Self::NoteRow(_) => Which::All,
             Self::Instrument(..) => Which::Voice,
@@ -204,6 +220,13 @@ impl Thing {
             Self::Patch(i) if modular::preset_is_notes(i) => Which::Notes(0),
             Self::Patch(_) => Which::Patch,
             Self::Modulator(_) => Which::Modulator(1),
+            Self::Sound(i) => match supplied::all()[i].sort {
+                Sort::Instrument(_) | Sort::Kit => Which::Voice,
+                Sort::Patch(Role::Notes) => Which::Notes(0),
+                Sort::Patch(_) => Which::Patch,
+                Sort::Modulator(_) => Which::Modulator(1),
+                Sort::Effect(_) | Sort::Row | Sort::Notes => Which::All,
+            },
             // It is no part of one.
             Self::Shape(_) | Self::Table(_) => Which::All,
         }
@@ -234,6 +257,7 @@ impl Thing {
             Self::Shape(_) => Kind::Shape,
             Self::Table(_) => Kind::Table,
             Self::Row(_) | Self::NoteRow(_) => Kind::Chain,
+            Self::Sound(i) => supplied::all()[i].kind(),
         }
     }
     fn name(self) -> String {
@@ -254,6 +278,7 @@ impl Thing {
             Self::Modulator(kind) => kind.name().into(),
             Self::Shape(i) => built_in::all()[i].name.into(),
             Self::Table(i) => supply::ALL[i].name.into(),
+            Self::Sound(i) => supplied::all()[i].name.into(),
         }
     }
     /// Lasting, as the user's notes are kept under it.
@@ -273,6 +298,15 @@ impl Thing {
             Self::Modulator(kind) => return format!("{FROM}modulator:{kind:?}"),
             Self::Shape(_) => "curve".into(),
             Self::Table(_) => "wavetable".into(),
+            Self::Sound(i) => match supplied::all()[i].sort {
+                Sort::Instrument(kind) => format!("instrument:{kind:?}"),
+                Sort::Kit => "kit".into(),
+                Sort::Effect(kind) => format!("device:{kind:?}"),
+                Sort::Row => "chain".into(),
+                Sort::Notes => "notes".into(),
+                Sort::Modulator(kind) => format!("modulator:{kind:?}"),
+                Sort::Patch(_) => "patch".into(),
+            },
         };
         format!("{FROM}{of}:{name}")
     }
@@ -342,6 +376,15 @@ impl Thing {
             Self::Patch(_) => told(&self.name()),
             Self::Shape(i) => built_in::all()[i].category,
             Self::Table(i) => supply::ALL[i].family(),
+            Self::Sound(i) => match &supplied::all()[i] {
+                // Settings stand where their device does.
+                s if !s.category.is_empty() => s.category,
+                s => match s.sort {
+                    Sort::Effect(kind) => Self::Module(kind, None).category(),
+                    Sort::Modulator(kind) => Self::Modulator(kind).category(),
+                    _ => "",
+                },
+            },
             Self::Modulator(kind) => {
                 use modulation::Kind as M;
                 match kind {
@@ -381,8 +424,16 @@ impl Thing {
         about.creator = "Factory".into();
         about.comment = match self {
             Self::Modulator(kind) => kind.about().into(),
+            Self::Sound(i) => supplied::all()[i].about.into(),
             _ => String::new(),
         };
+        if let Self::Sound(i) = self {
+            let tags = supplied::all()[i].tags.iter();
+            about.tags = tags.map(|t| (*t).into()).collect();
+        } else if let Some(said) = supplied::older::all().get(&self.id()) {
+            about.comment = said.about.into();
+            about.tags = said.tags.iter().map(|t| (*t).into()).collect();
+        }
         let mut i = Item::new(self.id(), Origin::Factory(self), what, about);
         if let Ok(Content::Shape(d)) = &content {
             i.facts.picture = preset::content::picture(d);

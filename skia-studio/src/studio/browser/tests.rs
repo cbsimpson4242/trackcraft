@@ -16,6 +16,8 @@ use session::{hosted, preset::rack::Which};
 mod clips;
 #[path = "tests/nested.rs"]
 mod nested;
+#[path = "tests/parade.rs"]
+mod parade;
 #[path = "tests/tempo.rs"]
 mod tempo;
 #[path = "tests/whole.rs"]
@@ -160,11 +162,16 @@ fn a_device_is_found_tried_and_put_back_with_keys_alone() -> Result<()> {
     assert_eq!(a.browser.focus, RESULTS);
     assert!(a.browser.count() >= names.len());
     // Each one is in the track as soon as it is chosen.
+    // Chains that have the device somewhere in them are found as well, and they
+    // put others beside it.
     let mut heard = vec![];
-    for _ in 0..3 {
+    while heard.len() < 3 {
         key(&mut a, "Down")?;
         settle(&mut a)?;
         assert!(a.trial_on(), "{}", a.status);
+        if a.browser.item().and_then(|i| i.sort()) == Some(Kind::Chain) {
+            continue;
+        }
         let m = &a.now.session.tracks[0].lane.sound.modules[0];
         assert_eq!((m.id, m.kind), (id, REVERB));
         heard.push(params(&a));
