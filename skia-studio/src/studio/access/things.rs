@@ -859,7 +859,7 @@ impl Studio {
         })
     }
     /// Paragraphs of an article. `short` leaves its lists of settings out.
-    fn words_of(&self, a: &Article, short: bool) -> Vec<String> {
+    pub(super) fn words_of(&self, a: &Article, short: bool) -> Vec<String> {
         let (texts, map) = (&self.desk.help.texts, &self.desk.map);
         let list = commands::registry();
         let mut out = vec![];

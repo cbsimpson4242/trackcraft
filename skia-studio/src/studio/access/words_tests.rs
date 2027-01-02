@@ -49,6 +49,9 @@ fn of_help(a: &Studio, tree: &tree::Tree) -> impl Fn(usize, &str) -> bool {
     for t in help::article::english().topics() {
         told.extend(t.title.clone());
     }
+    // The chosen row of the manual has the text beside it.
+    let manual = a.desk.help.manual.as_ref().and_then(|m| m.reader.article.as_ref());
+    told.extend(manual.map(|m| a.words_of(m, false).join(" ")));
     // The panel of the help, with all that is in it.
     let mut inside = vec![false; tree.nodes.len()];
     let help = format!("{}Help", made::MARK);
