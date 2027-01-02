@@ -45,7 +45,10 @@ fn without(text: &str, name: &str) -> String {
 fn of_help(a: &Studio, tree: &tree::Tree) -> impl Fn(usize, &str) -> bool {
     let program: BTreeSet<String> = commands::registry().list.iter().map(|c| c.about.text().to_string()).collect();
     let kept = a.access.about.borrow();
-    let told: BTreeSet<String> = kept.1.values().filter(|t| !program.contains(*t)).cloned().collect();
+    let mut told: BTreeSet<String> = kept.1.values().filter(|t| !program.contains(*t)).cloned().collect();
+    for t in help::article::english().topics() {
+        told.extend(t.title.clone());
+    }
     // The panel of the help, with all that is in it.
     let mut inside = vec![false; tree.nodes.len()];
     let help = format!("{}Help", made::MARK);
@@ -64,7 +67,13 @@ fn look(a: &mut Studio, what: &str, bad: &mut BTreeMap<String, String>) -> usize
     let mut given = shell_tests::names(a);
     // Languages are called what they call themselves, and what the sound
     // system of the machine says is not said by the program.
-    given.extend(["Deutsch", "Español", "Ogg Vorbis", "24-bit", LONG, GONE].map(String::from));
+    given.extend(["Deutsch", "Español", "Ogg Vorbis", "24-bit", "A set of shortcuts with a long name", LONG, GONE].map(String::from));
+    given.extend([format!("{LONG}.tcs"), format!("{LONG}.tcs.bak")]);
+    // A plug-in of the tests has the name of a word.
+    given.insert("Listen:".into());
+    // Sounds that come with the program keep their names.
+    let word = |i: &session::library::Item| matches!(i.origin, session::library::Origin::Factory(t) if t.is_word());
+    given.extend(session::library::factory::all().iter().filter(|i| !word(i)).map(|i| i.about.name.clone()));
     // The longest first, as one may be a part of another.
     let mut given: Vec<_> = given.into_iter().filter(|n| n.chars().count() > 1).collect();
     given.sort_by_key(|n| std::cmp::Reverse(n.len()));

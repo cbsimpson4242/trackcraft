@@ -347,9 +347,9 @@ impl Studio {
         let secs = |f: f64| say::value(&told!("{number:.3} s", number = f / RATE as f64));
         let map = w.settled(c).ok()?;
         let what = match w.lane {
-            clip::Lane::Warp => "warp",
-            clip::Lane::Gain => "gain",
-            clip::Lane::Pitch => "pitch",
+            clip::Lane::Warp => say("warp"),
+            clip::Lane::Gain => say("gain"),
+            clip::Lane::Pitch => say("pitch"),
         };
         let points = w.points(c, &map);
         let point = w.point.and_then(|k| Some((k, points.get(k)?)));

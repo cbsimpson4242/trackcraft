@@ -312,8 +312,6 @@ fn names_that_differ_by_numbers_share_an_entry() {
         assert_eq!(say("12 Point 3"), "12 Punkt 3");
     });
 }
-/// Values and names that somebody gave come through here all day long. They take
-/// no room away from the words of the program.
 #[test]
 fn a_text_that_tells_of_fields_keeps_them_as_they_are() {
     const FIELDS: &str = "Fields: {project} {marker} {number} {date} {take} {depth} {rate}, \
@@ -324,6 +322,8 @@ fn a_text_that_tells_of_fields_keeps_them_as_they_are() {
     // Once is enough for the text of it.
     assert!(std::ptr::eq(word, holding(Some(german()), || say(FIELDS))));
 }
+/// Values and names that somebody gave come through here all day long. They take
+/// no room away from the words of the program.
 #[test]
 fn whatever_is_looked_up_leaves_room_for_the_names_of_the_program() {
     let t = Tongue::read(FILES[0].1).unwrap();

@@ -202,12 +202,12 @@ fn markers(z: &Zone) -> Vec<Marker> {
         add(Mark::Slice(i as u16), &(i + 2).to_string(), MID, true);
     }
     if !z.bounce {
-        add(Mark::Fade, "Fade", RED, true);
+        add(Mark::Fade, say("Fade"), RED, true);
     }
-    add(Mark::LoopStart, "Loop", HOT, true);
-    add(Mark::LoopEnd, "Loop end", HOT, true);
-    add(Mark::Start, "Start", TEXT, false);
-    add(Mark::End, "End", TEXT, false);
+    add(Mark::LoopStart, say("Loop"), HOT, true);
+    add(Mark::LoopEnd, say("Loop end"), HOT, true);
+    add(Mark::Start, say("Start"), TEXT, false);
+    add(Mark::End, say("End"), TEXT, false);
     out
 }
 /// The part of a sample that is on show with every marker of its zone. `whole`

@@ -133,7 +133,9 @@ pub fn cut(whole: &str, rest: &str) {
 }
 /// Whether a text fits a room at a smaller size. Then it is drawn at that one.
 pub fn smaller_fits(text: &str, size: f32, room: f32, wide: impl Fn(&str, f32) -> f32) -> bool {
-    if !waits() || !sizes(size).any(|s| wide(text, s) <= room) {
+    // English that comes by the way of a file is the same picture as without.
+    let english = crate::lang::now().is_none_or(|t| t.code.starts_with("en"));
+    if english || !waits() || !sizes(size).any(|s| wide(text, s) <= room) {
         return false;
     }
     page(|p| {

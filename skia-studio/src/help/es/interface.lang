@@ -2211,6 +2211,7 @@ plural other:
 # audio.instruments.percussion.burst-clap
 < Burst clap
 > Palmada de ráfagas
+~ En ráfaga
 
 # audio.instruments.percussion.closed-hat
 < Closed hat
@@ -2271,6 +2272,7 @@ plural other:
 # audio.instruments.percussion.alloy-bell
 < Alloy bell
 > Campana de aleación
+~ Campana
 
 # audio.instruments.percussion.air-sweep
 < Air sweep
@@ -2288,6 +2290,7 @@ plural other:
 # audio.instruments.percussion.two-band-clap
 < Two-band clap
 > Palmada de dos bandas
+~ Dos bandas
 
 # audio.instruments.percussion.fm-clap
 < FM clap
@@ -2320,10 +2323,12 @@ plural other:
 # audio.instruments.percussion.rod-closed-hat
 < Rod closed hat
 > Hat de varilla cerrado
+~ Varilla cerrado
 
 # audio.instruments.percussion.rod-open-hat
 < Rod open hat
 > Hat de varilla abierto
+~ Varilla abierto
 
 # audio.instruments.percussion.fm-closed-hat
 < FM closed hat
@@ -4058,6 +4063,7 @@ plural other:
 # audio.modular.kinds.chance
 < Chance
 > Probabilidad
+~ Prob.
 
 # audio.modular.kinds.lets-a-gate-through-with-some-probability
 < Lets a gate through with some probability, else the other way
@@ -7284,6 +7290,7 @@ plural other:
 # audio.modulation.kinds.step-amounts
 < Step amounts
 > Cantidades por paso
+~ Por paso
 
 # audio.modulation.kinds.every-step-moves-each-of-its-settings
 < Every step moves each of its settings by an amount of its own
@@ -7349,6 +7356,7 @@ plural other:
 # audio.modulation.kinds.sample-and-hold
 < Sample and hold
 > Muestreo y retención
+~ Muestrear
 
 # audio.modulation.kinds.takes-a-value-from-another-modulator-and
 < Takes a value from another modulator and keeps it
@@ -7421,6 +7429,7 @@ plural other:
 # audio.modulation.kinds.slice-values
 < Slice values
 > Valores de segmento
+~ Segmento
 
 # audio.modulation.kinds.three-values-that-you-give-each-slice
 < Three values that you give each slice of a sampler zone
@@ -10400,6 +10409,7 @@ plural other:
 # audio.wavetable.supply.added-harmonics
 < Added harmonics
 > Armónicos sumados
+~ Armónicos
 
 # audio.instruments.percussion.heavy.fold
 < Fold
@@ -10408,6 +10418,7 @@ plural other:
 # audio.wavetable.supply.bells-and-metal
 < Bells and metal
 > Campanas y metal
+~ Campanas
 
 # audio.wavetable.supply.noise-bands
 < Noise bands
@@ -14075,6 +14086,7 @@ plural other:
 # session.library.device-to-add
 < Device to add
 > Dispositivo para añadir
+~ Dispositivo
 
 # session.library.plug-in-preset
 < Plug-in preset
@@ -14215,6 +14227,7 @@ plural other:
 # session.library.query.recently-used
 < Recently used
 > Usados hace poco
+~ Recientes
 
 # session.library.query.up-to-79
 < Up to 79
@@ -15791,6 +15804,7 @@ plural other:
 # session.preset.sound-device
 < Sound device
 > Dispositivo de sonido
+~ Dispositivo
 
 # session.preset.drum-kit
 < Drum kit
@@ -16231,6 +16245,7 @@ plural other:
 # session.rig.instrument-chain
 < Instrument chain
 > Cadena de instrumento
+~ Cadena de instr.
 
 # session.rig.instrument-layers
 < Instrument layers
@@ -16629,38 +16644,47 @@ plural other:
 # session.stretch.most-material-keeps-attacks
 < Most material. Keeps attacks
 > Casi todo el material. Conserva los ataques
+~ Casi todo el material
 
 # session.stretch.speed-changes-the-pitch-as-on-tape
 < Speed changes the pitch, as on tape
 > La velocidad cambia el tono, como en la cinta
+~ Cambia el tono, como cinta
 
 # session.stretch.drums-moves-slices-unstretched
 < Drums. Moves slices unstretched
 > Batería. Mueve segmentos sin estirarlos
+~ Batería. Mueve segmentos
 
 # session.stretch.one-voice-as-in-earlier-projects
 < One voice, as in earlier projects
 > Una voz, como en proyectos anteriores
+~ Voz, como antes
 
 # session.stretch.songs-and-chords-slow-to-render
 < Songs and chords. Slow to render
 > Canciones y acordes. Lento de renderizar
+~ Canciones, acordes. Lento
 
 # session.stretch.one-voice-or-line-formants-stay
 < One voice or line. Formants stay
 > Una voz o línea. Los formantes se conservan
+~ Voz. Conserva formantes
 
 # session.stretch.many-clips-at-once-quick-to-render
 < Many clips at once. Quick to render
 > Muchos clips a la vez. Rápido de renderizar
+~ Muchos clips. Rápido
 
 # session.stretch.an-effect-loops-a-short-window
 < An effect. Loops a short window
 > Un efecto. Repite una ventana corta
+~ Repite un trozo corto
 
 # session.stretch.drums-slices-with-tails-and-gates
 < Drums. Slices with tails and gates
 > Batería. Segmentos con colas y puertas
+~ Batería. Con puertas
 
 # session.stretch.live.a-part-came-out-too-short
 < A part came out too short
@@ -16845,6 +16869,7 @@ plural other:
 # session.takes.rounds.last-take
 < Last take
 > Última toma
+~ Última
 
 # session.takes.rounds.best-take
 < Best take
@@ -19591,9 +19616,17 @@ plural other:
 < muted
 > en silencio
 
+# access.things.warp
+< warp
+> warp
+
+# access.things.gain
+< gain
+> ganancia
+
 # access.things.point-of-2
 < {what} point {number} of {of}, {secs}, {with}
-> {what} punto {number} de {of}, {secs}, {with}
+> Punto {number} de {of}, {what}, {secs}, {with}
 
 # access.things.warp-marker-chosen
 < warp marker chosen
@@ -20437,6 +20470,10 @@ plural other:
 >one {n} clip de automatización
 >many {n} de clips de automatización
 >other {n} clips de automatización
+
+# autoclips.ctrl-z-to-undo
+< Ctrl+Z to undo
+> Ctrl+Z para deshacer
 
 # autoclips.made-an-automation-clip-it-sounds-as
 < Made an automation clip. It sounds as before   •   {undo}
@@ -26284,6 +26321,7 @@ plural other:
 # commands.import-and-export-results
 < Import and export results
 > Resultados de importación y exportación
+~ Importar y exportar
 
 # commands.see-what-the-last-import-or-export
 < See what the last import or export kept, changed and left out, or what became of older parts
@@ -26751,6 +26789,7 @@ plural other:
 # commands.move-tab-right
 < Move tab right
 > Mover pestaña a la derecha
+~ Pestaña a la derecha
 
 # commands.move-this-projects-tab-one-place-to-2
 < Move this project's tab one place to the right
@@ -35192,6 +35231,7 @@ plural other:
 # commands.lanes.new-dice-for-random-ranges
 < New dice for random ranges
 > Dados nuevos para rangos aleatorios
+~ Dados nuevos
 
 # commands.lanes.throw-the-selected-points-anew-those-in
 < Throw the selected points anew, those in marked time, or all of the lane
@@ -41626,6 +41666,7 @@ plural other:
 # controls.operators
 < Operators
 > Operadores
+~ Operad.
 
 # controls.chance-repeats-and-conditions-of-selected
 < Chance, repeats and conditions of selected notes
@@ -47223,6 +47264,7 @@ plural other:
 # envelope.add-a-curve-for-any-parameter
 < Add a curve for any parameter
 > Añadir una curva para cualquier parámetro
+~ Añadir curva
 
 # envelope.remove-this-curve
 < Remove this curve
@@ -50198,6 +50240,7 @@ plural other:
 # inspector.equal-clips
 < Equal clips
 > Clips iguales
+~ Iguales
 
 # inspector.beats
 < {b} beats
@@ -52586,6 +52629,7 @@ plural other:
 # launch.or-bars
 < Or bars
 > O compases
+~ Compás
 
 # launch.and-beats
 < And beats
@@ -52627,6 +52671,7 @@ plural other:
 # launch.then-play
 < Then play
 > Después tocar
+~ Después
 
 # launch.overdub
 < Overdub
@@ -57944,6 +57989,7 @@ plural other:
 # mix.inserts
 < Inserts
 > Inserciones
+~ Inserc.
 
 # panels.mod
 < Mod
@@ -61504,6 +61550,7 @@ plural other:
 # settings.next-round
 < Next round
 > Próxima vuelta
+~ Próxima
 
 # settings.small
 < Small
@@ -68702,6 +68749,7 @@ plural other:
 # workspace.carried.raise-or-lower-points
 < Raise or lower points
 > Subir o bajar puntos
+~ Subir puntos
 
 # workspace.carried.by-a-small-step
 < By a small step
@@ -69099,6 +69147,7 @@ plural other:
 # workspace.comment.enter-begins-a-new-line-ctrl-enter
 < Enter begins a new line, Ctrl+Enter keeps the comment
 > Intro empieza una línea nueva, Ctrl+Intro guarda el comentario
+~ Intro: línea nueva, Ctrl+Intro: guardar
 
 # workspace.comment.keep-ctrl-enter
 < Keep  Ctrl+Enter
@@ -69111,34 +69160,42 @@ plural other:
 # workspace.curve.previous-or-next-point
 < Previous or next point
 > Punto anterior o siguiente
+~ Otro punto
 
 # workspace.curve.add-it-to-the-selection
 < Add it to the selection
 > Añadirlo a la selección
+~ Añadir a selección
 
 # workspace.curve.select-all-or-none
 < Select all, or none
 > Seleccionar todos, o ninguno
+~ Todos o ninguno
 
 # workspace.curve.add-a-point-at-the-playhead
 < Add a point at the playhead
 > Añadir un punto en el cabezal
+~ Añadir punto
 
 # workspace.curve.move-by-a-sixteenth
 < Move by a sixteenth
 > Mover una semicorchea
+~ Semicorchea
 
 # workspace.curve.move-by-a-millisecond
 < Move by a millisecond
 > Mover un milisegundo
+~ Mover 1 ms
 
 # workspace.curve.spread-or-gather-values
 < Spread or gather values
 > Separar o juntar valores
+~ Separar valores
 
 # workspace.curve.stretch-or-squeeze-times
 < Stretch or squeeze times
 > Estirar o comprimir tiempos
+~ Estirar tiempos
 
 # workspace.curve.bend-the-line
 < Bend the line
@@ -69147,22 +69204,27 @@ plural other:
 # workspace.curve.wider-or-narrower-random-range
 < Wider or narrower random range
 > Rango aleatorio más ancho o más estrecho
+~ Rango aleatorio
 
 # workspace.curve.copy-cut-paste-at-the-playhead
 < Copy, cut, paste at the playhead
 > Copiar, cortar, pegar en el cabezal
+~ Copiar y pegar
 
 # workspace.curve.previous-or-next-curve
 < Previous or next curve
 > Curva anterior o siguiente
+~ Otra curva
 
 # workspace.curve.track-clip-slot-bus-or-song
 < Track, clip, slot, bus or song
 > Pista, clip, ranura, bus o canción
+~ Pista, clip, bus
 
 # workspace.curve.next-or-previous-control
 < Next or previous control
 > Control siguiente o anterior
+~ Otro control
 
 # workspace.curve.raise-or-lower-the-control
 < Raise or lower the control
@@ -69179,6 +69241,7 @@ plural other:
 # workspace.curve.shift-drag-selects-alt-drag-bends
 < Shift+drag selects, Alt+drag bends
 > Mayús+arrastrar selecciona, Alt+arrastrar dobla
+~ Mayús selecciona, Alt dobla
 
 # workspace.curve.ctrl-alt-drag-sets-a-random-range
 < Ctrl+Alt+drag sets a random range
@@ -70998,6 +71061,7 @@ plural other:
 # workspace.nest.a-chain-lets-any-instrument-play-it
 < A chain lets any instrument play it
 > Con una cadena puede tocarlo cualquier instrumento
+~ Cadena: cualquier instrumento
 
 # workspace.nest.no-layers-yet-so-no-note-is
 < No layers yet, so no note is heard
@@ -72478,6 +72542,7 @@ plural other:
 # workspace.templates.new-projects-start-here
 < New projects start here
 > Los proyectos nuevos empiezan aquí
+~ Proyectos nuevos aquí
 
 # workspace.templates.buses
 <one {n} bus
@@ -72632,6 +72697,7 @@ plural other:
 # session.library.supplied.chains.brighter@tag
 < brighter
 > más brillante
+~ +claro
 
 # session.library.supplied.chains.rumble-out-words-level-hiss-down-a
 < Rumble out, words level, hiss down, a small plate behind
@@ -72656,6 +72722,7 @@ plural other:
 # session.library.supplied.chains.moving@tag
 < moving
 > en movimiento
+~ móvil
 
 # session.library.supplied.chains.thin-level-and-far-to-both-sides
 < Thin, level and far to both sides
@@ -72677,6 +72744,7 @@ plural other:
 # session.library.supplied.chains.quieter@tag
 < quieter
 > más callado
+~ +callado
 
 # session.library.supplied.chains.pauses-without-a-room-sentences-without-jumps
 < Pauses without a room, sentences without jumps
@@ -72685,6 +72753,7 @@ plural other:
 # session.library.supplied.chains.roomy@tag
 < roomy
 > espacioso
+~ amplio
 
 # session.library.supplied.chains.echoes@tag
 < echoes
@@ -72701,6 +72770,7 @@ plural other:
 # session.library.supplied.chains.shifted@tag
 < shifted
 > desplazado
+~ movido
 
 # session.library.supplied.chains.one-a-little-higher-and-one-a
 < One a little higher and one a little late
@@ -72745,6 +72815,7 @@ plural other:
 # session.library.supplied.chains.darker@tag
 < darker
 > más oscuro
+~ +oscuro
 
 # session.library.supplied.chains.twelve-bits-and-a-tired-tape
 < Twelve bits and a tired tape
@@ -72757,6 +72828,7 @@ plural other:
 # session.library.supplied.chains.punchy@tag
 < punchy
 > con pegada
+~ pegada
 
 # session.library.supplied.chains.for-fast-songs-with-too-much-going
 < For fast songs with too much going on
@@ -72773,6 +72845,7 @@ plural other:
 # session.library.supplied.chains.wider@tag
 < wider
 > más ancho
+~ +ancho
 
 # session.library.supplied.chains.no-sharpness-and-a-little-further-to
 < No sharpness, and a little further to both sides
@@ -72930,6 +73003,7 @@ plural other:
 # session.library.supplied.chains.louder@tag
 < louder
 > más fuerte
+~ +fuerte
 
 # session.library.supplied.chains.dense-but-the-strokes-come-through
 < Dense, but the strokes come through
@@ -72958,6 +73032,7 @@ plural other:
 # session.library.supplied.chains.narrower@tag
 < narrower
 > más estrecho
+~ +fino
 
 # session.library.supplied.chains.the-bass-in-the-middle-and-no
 < The bass in the middle and no sharp top
@@ -73119,6 +73194,7 @@ plural other:
 # session.library.supplied.drum.fading@tag
 < fading
 > que se apaga
+~ se va
 
 # session.library.supplied.drum.driven-long-and-made-for-a-large
 < Driven, long and made for a large system
@@ -73152,6 +73228,7 @@ plural other:
 # session.library.supplied.drum.wooden@tag
 < wooden
 > de madera
+~ madera
 
 # session.library.supplied.drum.a-snare-in-a-small-room-with
 < A snare in a small room with a blanket over the drum
@@ -73172,6 +73249,7 @@ plural other:
 # session.library.supplied.drum.mellow@tag
 < mellow
 > templado
+~ cálido
 
 # session.library.supplied.drum.high-tight-and-loud
 < High, tight and loud
@@ -75199,6 +75277,7 @@ plural other:
 # session.library.supplied.modulators.stepped@tag
 < stepped
 > escalonado
+~ a pasos
 
 # session.library.supplied.modulators.on-and-off-with-the-beat
 < On and off with the beat
@@ -76647,6 +76726,7 @@ plural other:
 # session.library.supplied.older.tool@tag
 < tool
 > herramienta
+~ útil
 
 # session.library.supplied.older.listen-to-one-narrow-place-and-move
 < Listen to one narrow place and move it until you find what disturbs
@@ -78270,6 +78350,7 @@ plural other:
 # session.library.supplied.patches.woody@tag
 < woody
 > amaderado
+~ leñoso
 
 # session.library.supplied.patches.a-hammer-of-noise-in-a-tuned
 < A hammer of noise in a tuned comb, with the board behind it
@@ -78302,6 +78383,7 @@ plural other:
 # session.library.supplied.patches.reedy@tag
 < reedy
 > de lengüeta
+~ lengüeta
 
 # session.library.supplied.patches.both-edges-of-a-pulse-walk-and
 < Both edges of a pulse walk, and each has its own pace
@@ -79645,6 +79727,7 @@ plural other:
 # audio.wavetable.supply.resonant@tag
 < resonant
 > con resonancia
+~ resuena
 
 # audio.wavetable.supply.filter@tag
 < filter
@@ -79657,6 +79740,7 @@ plural other:
 # audio.wavetable.supply.motion@tag
 < motion
 > movimiento
+~ vaivén
 
 # audio.wavetable.supply.talk@tag
 < talk

@@ -174,7 +174,7 @@ pub(in crate::studio) fn told(d: &Device, (row, step): (usize, usize)) -> String
         let mut out = told!("Stroke {step}   •   {show}", step = step + 1, show = STROKE[0].show(s.get(0)));
         if s.way != Way::Rest {
             out += &told!(", {velocity}%, speed {speed}%", velocity = s.velocity, speed = s.speed);
-            out += [", all strings", ", upper strings", ", lower strings"][s.get(3) as usize];
+            out += say([", all strings", ", upper strings", ", lower strings"][s.get(3) as usize]);
         }
         return out;
     }

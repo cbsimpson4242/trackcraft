@@ -176,7 +176,8 @@ impl Sound {
     }
     /// Ready to be put into a project.
     pub fn content(&self) -> Result<Content> {
-        let made = match self.sort {
+        // The text of a sound names settings and values in English.
+        let made = crate::lang::plainly(|| match self.sort {
             Sort::Instrument(kind) => tone::content(self, kind),
             Sort::Kit => kit::content(self),
             Sort::Effect(kind) => rows::effect(self, kind),
@@ -185,7 +186,7 @@ impl Sound {
             Sort::Modulator(kind) => rows::mover(self, kind),
             Sort::Patch(Role::Notes) => patch::notes(self),
             Sort::Patch(_) => patch::sound(self),
-        };
+        });
         made.with_context(|| format!("The sound {} cannot be read", self.name))
     }
 }

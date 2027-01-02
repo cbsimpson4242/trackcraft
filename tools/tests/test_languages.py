@@ -201,6 +201,33 @@ class Update(unittest.TestCase):
             found = [t.english for t in rust.found(root)]
             self.assertEqual(found, ['Shown to the user'])
 
+    def test_what_is_said_about_sounds_is_found_and_their_names_are_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            texts = root/rust.SOUNDS
+            texts.mkdir(parents=True)
+            (texts/'basses.txt').write_text('# A remark\n== Basses\nDeep well | dark warm | A low tone. | Bass\n'
+                                            '* Cutoff: 20\n= Saw 1\n', encoding='utf-8')
+            # Headings in here are the names of devices.
+            (texts/'effects.txt').write_text('== Delay\nLong hall | echoes | It comes back. | Delay\n', encoding='utf-8')
+            tables = root/rust.TABLES
+            tables.parent.mkdir(parents=True)
+            tables.write_text('const FAMILIES: [&str; 1] = ["Voices"];\n    1 "Tall vowel" ["bright"]\n',
+                              encoding='utf-8')
+            found = [(t.english, t.place) for t in rust.sounds(root)]
+            self.assertEqual(found, [('Basses', ''), ('dark', 'tag'), ('warm', 'tag'), ('A low tone.', ''),
+                                     ('echoes', 'tag'), ('It comes back.', ''), ('Voices', ''), ('bright', 'tag')])
+
+    def test_no_text_of_the_program_is_passed_off_as_a_name(self):
+        """What is given to `own` is a name, and nobody asks for its words."""
+        names = []
+        for path, all_ in rust.files(ROOT).items():
+            source = (ROOT/path).read_text(encoding='utf-8')
+            for i, t in enumerate(all_):
+                if t.kind == 'str' and rust.around(all_, i)[0] == 'own' and ' ' in rust.value(t.text).strip():
+                    names.append(f'{path}:{source.count(chr(10), 0, t.at) + 1}: {t.text}')
+        self.assertEqual(names, [])
+
 
 if __name__ == '__main__':
     unittest.main()

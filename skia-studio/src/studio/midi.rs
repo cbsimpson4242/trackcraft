@@ -377,7 +377,7 @@ impl Studio {
         let ms = |value: Option<u16>| shown(value.map_or(say("Auto").into(), |v| told!("{v} ms", v)));
         // Instruments of the collection have pages for their settings.
         let patch = inst.and_then(|s| s.patch.as_deref());
-        let own = |old: Tool, label: &'static str, value: &dyn Fn(&Patch) -> String| match patch {
+        let patched = |old: Tool, label: &'static str, value: &dyn Fn(&Patch) -> String| match patch {
             Some(p) => tool("Instrument", label, value(p), false),
             None => old,
         };
@@ -428,17 +428,17 @@ impl Studio {
                 },
                 inst.is_some_and(|s| s.instrument != Instrument::Synth),
             ),
-            own(
+            patched(
                 tool("Instrument", voice, sound, false),
                 "Edit sound",
                 &|_| self.key_text("go.instrument"),
             ),
-            own(
+            patched(
                 tool("Instrument", "Attack", ms(inst.map(|s| s.attack)), false),
                 "Preset",
                 &|p| p.name.chars().take(15).collect(),
             ),
-            own(
+            patched(
                 tool("Instrument", "Release", ms(inst.map(|s| s.release)), false),
                 "Listen",
                 &|_| String::new(),

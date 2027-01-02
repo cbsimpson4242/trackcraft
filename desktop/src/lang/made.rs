@@ -51,7 +51,10 @@ static MISSED: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 pub fn missed(text: &str) {
     let letters = text.chars().filter(|c| c.is_alphabetic()).count();
-    if letters > 1 && !text.contains(MARK) {
+    // Other tests speak other languages at the same time, and a word may be the
+    // same in those.
+    let looks = super::now().is_some_and(|t| std::ptr::eq(t, marked()));
+    if looks && letters > 1 && !text.contains(MARK) {
         MISSED.lock().unwrap().insert(text.into());
     }
 }

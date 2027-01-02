@@ -28,11 +28,13 @@ fn supplied_sounds_are_described_in_every_language_and_keep_their_names() {
     for code in ["de", "es"] {
         let there = holding(Some(tongue(code)), || all.iter().map(|i| tell(i)).collect::<Vec<_>>());
         for ((i, a), b) in all.iter().zip(&plain).zip(&there) {
-            // What is one of the devices, modules and so on is called by a word.
+            // What is one of the devices, voices of a drum and so on is called by
+            // a word, as on its page.
+            let word = matches!(i.origin, session::library::Origin::Factory(t) if t.is_word());
+            assert!(word || a.0 == b.0, "{code}: {} is called {}", a.0, b.0);
             if i.about.comment.is_empty() {
                 continue;
             }
-            assert_eq!(a.0, b.0, "{code}: the name");
             assert!(a.1 != b.1 || a.1 == "Boing", "{code}: {} has no line: {}", a.0, a.1);
             assert!(!b.3.is_empty() && a.2.len() == b.2.len(), "{code}: {}", a.0);
         }

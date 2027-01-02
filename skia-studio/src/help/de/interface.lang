@@ -2211,6 +2211,7 @@ plural other:
 # audio.instruments.percussion.closed-hat
 < Closed hat
 > Geschlossene Hi-Hat
+~ Hi-Hat, zu
 
 # audio.instruments.percussion.open-hat
 < Open hat
@@ -2275,6 +2276,7 @@ plural other:
 # audio.instruments.percussion.struck-tube
 < Struck tube
 > Angeschlagenes Rohr
+~ Rohr
 
 # audio.instruments.percussion.wood-block
 < Wood block
@@ -2299,6 +2301,7 @@ plural other:
 # audio.instruments.percussion.struck-cowbell
 < Struck cowbell
 > Angeschlagene Kuhglocke
+~ Kuhglocke
 
 # audio.instruments.percussion.fm-cowbell
 < FM cowbell
@@ -2315,6 +2318,7 @@ plural other:
 # audio.instruments.percussion.rod-closed-hat
 < Rod closed hat
 > Stab-Hi-Hat, geschlossen
+~ Stab-Hat, zu
 
 # audio.instruments.percussion.rod-open-hat
 < Rod open hat
@@ -2323,6 +2327,7 @@ plural other:
 # audio.instruments.percussion.fm-closed-hat
 < FM closed hat
 > FM-Hi-Hat, geschlossen
+~ FM-Hat, zu
 
 # audio.instruments.percussion.fm-open-hat
 < FM open hat
@@ -5075,6 +5080,7 @@ plural other:
 # audio.modular.kinds.drawn-curve
 < Drawn curve
 > Gezeichnete Kurve
+~ Kurve
 
 # audio.modular.kinds.curve-of-up-to-64-points-read
 < Curve of up to 64 points, read by a phase or the song
@@ -10390,6 +10396,7 @@ plural other:
 # audio.wavetable.supply.added-harmonics
 < Added harmonics
 > Addierte Obertöne
+~ Obertöne
 
 # audio.instruments.percussion.heavy.fold
 < Fold
@@ -10398,6 +10405,7 @@ plural other:
 # audio.wavetable.supply.bells-and-metal
 < Bells and metal
 > Glocken und Metall
+~ Glocken
 
 # audio.wavetable.supply.noise-bands
 < Noise bands
@@ -10524,6 +10532,7 @@ plural other:
 # lang.twice.tool@effect
 < Tool
 > Werkzeug
+~ Tool
 
 # lang.twice.tools@effect
 < Tools
@@ -14060,6 +14069,7 @@ plural other:
 # session.library.device-to-add
 < Device to add
 > Gerät zum Hinzufügen
+~ Gerät
 
 # session.library.plug-in-preset
 < Plug-in preset
@@ -14137,6 +14147,7 @@ plural other:
 # session.library.factory.utility
 < Utility
 > Werkzeug
+~ Tool
 
 # session.library.factory.creative
 < Creative
@@ -14185,6 +14196,7 @@ plural other:
 # session.library.query.tag
 < Tag
 > Schlagwort
+~ Wort
 
 # session.library.query.creator
 < Creator
@@ -14201,6 +14213,7 @@ plural other:
 # session.library.query.recently-used
 < Recently used
 > Zuletzt verwendet
+~ Zuletzt
 
 # session.library.query.up-to-79
 < Up to 79
@@ -14482,6 +14495,7 @@ plural other:
 # session.notefx.fit-to-chord
 < Fit to chord
 > An Akkord anpassen
+~ In den Akkord
 
 # session.notefx.note-map
 < Note map
@@ -16618,30 +16632,37 @@ plural other:
 # session.stretch.most-material-keeps-attacks
 < Most material. Keeps attacks
 > Für das meiste Material. Erhält Attacks
+~ Für das meiste Material
 
 # session.stretch.speed-changes-the-pitch-as-on-tape
 < Speed changes the pitch, as on tape
 > Das Tempo ändert die Tonhöhe, wie beim Band
+~ Tonhöhe folgt dem Tempo
 
 # session.stretch.drums-moves-slices-unstretched
 < Drums. Moves slices unstretched
 > Drums. Verschiebt Slices, ohne sie zu dehnen
+~ Drums. Verschiebt Slices
 
 # session.stretch.one-voice-as-in-earlier-projects
 < One voice, as in earlier projects
 > Eine Stimme, wie in früheren Projekten
+~ Stimme, wie früher
 
 # session.stretch.songs-and-chords-slow-to-render
 < Songs and chords. Slow to render
 > Songs und Akkorde. Braucht lange zum Rendern
+~ Songs und Akkorde. Langsam
 
 # session.stretch.one-voice-or-line-formants-stay
 < One voice or line. Formants stay
 > Eine Stimme oder Linie. Formanten bleiben
+~ Stimme. Formanten bleiben
 
 # session.stretch.many-clips-at-once-quick-to-render
 < Many clips at once. Quick to render
 > Viele Clips auf einmal. Schnell gerendert
+~ Viele Clips. Schnell
 
 # session.stretch.an-effect-loops-a-short-window
 < An effect. Loops a short window
@@ -16650,6 +16671,7 @@ plural other:
 # session.stretch.drums-slices-with-tails-and-gates
 < Drums. Slices with tails and gates
 > Drums. Slices mit Ausklang und Gates
+~ Drums. Mit Gates
 
 # session.stretch.live.a-part-came-out-too-short
 < A part came out too short
@@ -18532,6 +18554,7 @@ plural other:
 # audio.sound.tool
 < Tool
 > Werkzeug
+~ Tool
 
 # access.names.browser
 < Browser
@@ -19573,9 +19596,17 @@ plural other:
 < muted
 > stumm
 
+# access.things.warp
+< warp
+> Warp
+
+# access.things.gain
+< gain
+> Gain
+
 # access.things.point-of-2
 < {what} point {number} of {of}, {secs}, {with}
-> {what} Punkt {number} von {of}, {secs}, {with}
+> Punkt {number} von {of}, {what}, {secs}, {with}
 
 # access.things.warp-marker-chosen
 < warp marker chosen
@@ -20415,6 +20446,10 @@ plural other:
 <other {n} automation clips
 >one {n} Automationsclip
 >other {n} Automationsclips
+
+# autoclips.ctrl-z-to-undo
+< Ctrl+Z to undo
+> Strg+Z macht es rückgängig
 
 # autoclips.made-an-automation-clip-it-sounds-as
 < Made an automation clip. It sounds as before   •   {undo}
@@ -26252,6 +26287,7 @@ plural other:
 # commands.import-and-export-results
 < Import and export results
 > Ergebnisse von Import und Export
+~ Import und Export
 
 # commands.see-what-the-last-import-or-export
 < See what the last import or export kept, changed and left out, or what became of older parts
@@ -35171,6 +35207,7 @@ plural other:
 # commands.lanes.new-dice-for-random-ranges
 < New dice for random ranges
 > Neu würfeln für Zufallsbereiche
+~ Neu würfeln
 
 # commands.lanes.throw-the-selected-points-anew-those-in
 < Throw the selected points anew, those in marked time, or all of the lane
@@ -43365,6 +43402,7 @@ plural other:
 # controls.add-variant
 < Add variant
 > Variante hinzufügen
+~ Neue Variante
 
 # controls.removes-the-last-one-of-a-pad
 < removes the last one of a pad
@@ -47207,6 +47245,7 @@ plural other:
 # envelope.add-a-curve-for-any-parameter
 < Add a curve for any parameter
 > Für einen beliebigen Parameter eine Kurve hinzufügen
+~ Kurve hinzufügen
 
 # envelope.remove-this-curve
 < Remove this curve
@@ -50183,6 +50222,7 @@ plural other:
 # inspector.equal-clips
 < Equal clips
 > Gleiche Clips
+~ Gleiche
 
 # inspector.beats
 < {b} beats
@@ -52571,6 +52611,7 @@ plural other:
 # launch.or-beats
 < Or beats
 > Oder Schläge
+~ Schläge
 
 # launch.of
 < {now} of {takes}
@@ -68643,10 +68684,12 @@ plural other:
 # workspace.carried.raise-or-lower-points
 < Raise or lower points
 > Punkte heben oder senken
+~ Punkte heben
 
 # workspace.carried.by-a-small-step
 < By a small step
 > Um einen kleinen Schritt
+~ Kleiner Schritt
 
 # workspace.carried.move-points-by-the-grid
 < Move points by the grid
@@ -69040,6 +69083,7 @@ plural other:
 # workspace.comment.enter-begins-a-new-line-ctrl-enter
 < Enter begins a new line, Ctrl+Enter keeps the comment
 > Enter beginnt eine neue Zeile, Strg+Enter behält den Kommentar
+~ Enter: neue Zeile, Strg+Enter: fertig
 
 # workspace.comment.keep-ctrl-enter
 < Keep  Ctrl+Enter
@@ -69052,34 +69096,42 @@ plural other:
 # workspace.curve.previous-or-next-point
 < Previous or next point
 > Voriger oder nächster Punkt
+~ Anderer Punkt
 
 # workspace.curve.add-it-to-the-selection
 < Add it to the selection
 > Ihn zur Auswahl hinzufügen
+~ Dazu wählen
 
 # workspace.curve.select-all-or-none
 < Select all, or none
 > Alle wählen, oder keinen
+~ Alle oder keinen
 
 # workspace.curve.add-a-point-at-the-playhead
 < Add a point at the playhead
 > Am Abspielkopf einen Punkt hinzufügen
+~ Punkt am Kopf
 
 # workspace.curve.move-by-a-sixteenth
 < Move by a sixteenth
 > Um ein Sechzehntel bewegen
+~ Ein Sechzehntel
 
 # workspace.curve.move-by-a-millisecond
 < Move by a millisecond
 > Um eine Millisekunde bewegen
+~ 1 ms bewegen
 
 # workspace.curve.spread-or-gather-values
 < Spread or gather values
 > Werte spreizen oder sammeln
+~ Werte spreizen
 
 # workspace.curve.stretch-or-squeeze-times
 < Stretch or squeeze times
 > Zeiten dehnen oder stauchen
+~ Zeiten dehnen
 
 # workspace.curve.bend-the-line
 < Bend the line
@@ -69088,26 +69140,32 @@ plural other:
 # workspace.curve.wider-or-narrower-random-range
 < Wider or narrower random range
 > Weiterer oder engerer Zufallsbereich
+~ Zufallsbereich
 
 # workspace.curve.copy-cut-paste-at-the-playhead
 < Copy, cut, paste at the playhead
 > Am Abspielkopf kopieren, ausschneiden, einfügen
+~ Kopieren, einfügen
 
 # workspace.curve.previous-or-next-curve
 < Previous or next curve
 > Vorige oder nächste Kurve
+~ Andere Kurve
 
 # workspace.curve.track-clip-slot-bus-or-song
 < Track, clip, slot, bus or song
 > Spur, Clip, Slot, Bus oder Song
+~ Spur, Clip, Slot
 
 # workspace.curve.next-or-previous-control
 < Next or previous control
 > Nächster oder voriger Regler
+~ Anderer Regler
 
 # workspace.curve.raise-or-lower-the-control
 < Raise or lower the control
 > Den Regler erhöhen oder senken
+~ Regler ändern
 
 # workspace.curve.scroll-in-time
 < Scroll in time
@@ -69116,6 +69174,7 @@ plural other:
 # workspace.curve.click-adds-a-point-drag-moves-it
 < Click adds a point, drag moves it
 > Klick fügt einen Punkt hinzu, Ziehen bewegt ihn
+~ Klick: neuer Punkt, Ziehen: bewegen
 
 # workspace.curve.shift-drag-selects-alt-drag-bends
 < Shift+drag selects, Alt+drag bends
@@ -69132,6 +69191,7 @@ plural other:
 # workspace.curve.ctrl-or-alt-click-a-knob-anywhere
 < Ctrl or Alt+click a knob anywhere
 > Strg- oder Alt+Klick auf einen beliebigen Regler
+~ Strg- oder Alt+Klick auf Regler
 
 # workspace.curve.show-this-curve
 < Show this curve
@@ -70934,6 +70994,7 @@ plural other:
 # workspace.nest.a-chain-lets-any-instrument-play-it
 < A chain lets any instrument play it
 > Mit einer Kette kann jedes Instrument es spielen
+~ Mit Kette für jedes Instrument
 
 # workspace.nest.no-layers-yet-so-no-note-is
 < No layers yet, so no note is heard
@@ -72558,6 +72619,7 @@ plural other:
 # session.library.supplied.chains.even@tag
 < even
 > gleichmäßig
+~ gleich
 
 # session.library.supplied.chains.brighter@tag
 < brighter
@@ -72595,6 +72657,7 @@ plural other:
 # session.library.supplied.chains.dirty@tag
 < dirty
 > schmutzig
+~ rau
 
 # session.library.supplied.chains.driven@tag
 < driven
@@ -72631,6 +72694,7 @@ plural other:
 # session.library.supplied.chains.shifted@tag
 < shifted
 > verschoben
+~ versetzt
 
 # session.library.supplied.chains.one-a-little-higher-and-one-a
 < One a little higher and one a little late
@@ -72912,6 +72976,7 @@ plural other:
 # session.library.supplied.chains.strange@tag
 < strange
 > fremdartig
+~ fremd
 
 # session.library.supplied.chains.swells-in-front-of-every-stroke
 < Swells in front of every stroke
@@ -72964,6 +73029,7 @@ plural other:
 # session.library.supplied.chains.metallic@tag
 < metallic
 > metallisch
+~ Metall
 
 # session.library.supplied.chains.nothing-leaves-the-way-it-came-in
 < Nothing leaves the way it came in
@@ -73049,6 +73115,7 @@ plural other:
 # session.library.supplied.drum.fading@tag
 < fading
 > verklingend
+~ endend
 
 # session.library.supplied.drum.driven-long-and-made-for-a-large
 < Driven, long and made for a large system
@@ -75060,6 +75127,7 @@ plural other:
 # session.library.supplied.kits.ringing@tag
 < ringing
 > nachklingend
+~ klingend
 
 # session.library.supplied.kits.sixteen-bars-in-one-scale-for-a
 < Sixteen bars in one scale, for a line as much as for a beat
@@ -75420,6 +75488,7 @@ plural other:
 # session.library.supplied.notes.odd@tag
 < odd
 > sonderbar
+~ seltsam
 
 # session.library.supplied.notes.goes-two-up-and-one-back
 < Goes two up and one back
@@ -75436,6 +75505,7 @@ plural other:
 # session.library.supplied.notes.uneven@tag
 < uneven
 > ungleichmäßig
+~ ungleich
 
 # session.library.supplied.notes.wanders-over-three-octaves-and-never-falls
 < Wanders over three octaves and never falls off
@@ -75698,6 +75768,7 @@ plural other:
 # session.library.supplied.notes.floating@tag
 < floating
 > schwebend
+~ schwebt
 
 # session.library.supplied.notes.whole-steps-only-so-that-nothing-ever
 < Whole steps only, so that nothing ever arrives
@@ -76579,6 +76650,7 @@ plural other:
 # session.library.supplied.older.tool@tag
 < tool
 > Werkzeug
+~ Tool
 
 # session.library.supplied.older.listen-to-one-narrow-place-and-move
 < Listen to one narrow place and move it until you find what disturbs
@@ -78222,6 +78294,7 @@ plural other:
 # session.library.supplied.patches.reedy@tag
 < reedy
 > schnarrend
+~ Schnarr
 
 # session.library.supplied.patches.both-edges-of-a-pulse-walk-and
 < Both edges of a pulse walk, and each has its own pace
@@ -78254,6 +78327,7 @@ plural other:
 # session.library.supplied.patches.rhythmic@tag
 < rhythmic
 > rhythmisch
+~ Rhythmus
 
 # session.library.supplied.patches.a-pad-that-takes-four-bars-to
 < A pad that takes four bars to open and begins again with the song

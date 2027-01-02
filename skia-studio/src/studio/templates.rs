@@ -701,7 +701,7 @@ impl Studio {
                     this machine’s ports are not.";
         self.dialog(
             Dialog::new(Purpose::Template, "Save as template", items, "Save")
-                .told(vec![told.into()]),
+                .told(vec![say(told).into()]),
         );
         Ok(())
     }

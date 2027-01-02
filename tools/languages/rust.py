@@ -187,7 +187,7 @@ def around(all_, i):
 
 
 WORDS = re.compile(r'[^\W\d_]{2}')
-KEYS = re.compile(r'((Ctrl|Alt|Shift|Keypad|Space)(\+| (?![a-z]{2})))+.{1,12}|Keypad')
+KEYS = re.compile(r'(?!.* [a-z]{2})((Ctrl|Alt|Shift|Keypad|Space)(\+| (?![a-z]{2})))+.{1,12}|Keypad')
 PLACE = re.compile(r'(\{\{|\}\})|\{([A-Za-z_]\w*)(?::[^}]*)?\}')
 
 

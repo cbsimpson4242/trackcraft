@@ -14604,6 +14604,12 @@ plural other:
 # access.things.muted
 < muted
 
+# access.things.warp
+< warp
+
+# access.things.gain
+< gain
+
 # access.things.point-of-2
 < {what} point {number} of {of}, {secs}, {with}
 
@@ -15232,6 +15238,9 @@ plural other:
 # autoclips.automation-clips-2
 <one {n} automation clip
 <other {n} automation clips
+
+# autoclips.ctrl-z-to-undo
+< Ctrl+Z to undo
 
 # autoclips.made-an-automation-clip-it-sounds-as
 < Made an automation clip. It sounds as before   •   {undo}
