@@ -53,18 +53,44 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
 }
 /// Every track of the song in the colour of its clips, one above the other.
 fn material(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32, wide: f32, at: &dyn Fn(f64) -> f32) {
+    // Where many tracks share one row of pixels, only the last of them is seen.
+    let deep = step(v, h) < d.unit().1 / 2.;
+    let sheet = deep.then(|| Sheet::new(d, at(0.), y, wide, h));
+    rows(d, v, (y, h, wide), at, sheet);
+}
+/// Height of a track.
+fn step(v: &View<'_>, h: f32) -> f32 {
+    let n = v.session.tracks.len().max(1) as f32;
+    ((h - 1. - 2. * EDGE) / n).min(ROW)
+}
+fn rows(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    (y, h, wide): (f32, f32, f32),
+    at: &dyn Fn(f64) -> f32,
+    mut sheet: Option<Sheet>,
+) {
     let n = v.session.tracks.len().max(1) as f32;
     let room = h - 1. - 2. * EDGE;
-    let step = (room / n).min(ROW);
+    let step = step(v, h);
     let top = y + EDGE + (room - step * n) / 2.;
+    let any = v.session.tracks.iter().any(|t| t.lane.solo);
     for (i, t) in v.session.tracks.iter().enumerate() {
-        let c = mix(BASE, hue(v, i), if audible(v, t) { 0.85 } else { 0.4 });
+        let free = t.lane.solo || t.lane.routing.safe || !any;
+        let heard = !t.lane.mute && free;
+        let c = mix(BASE, hue(v, i), if heard { 0.85 } else { 0.4 });
         // Whole pixels, so that all rows are equally clear.
         let row = d.py(top + i as f32 * step);
         let gap = if step >= ROW { d.unit().1 } else { 0. };
         let tall = (d.py(top + (i + 1) as f32 * step) - row - gap).max(d.unit().1);
         let mut run: Option<(f32, f32)> = None;
-        let mut put = |(l, r): (f32, f32)| d.rect(l, row, (r - l - 0.5).max(0.75), tall, 0., c);
+        let mut put = |(l, r): (f32, f32)| {
+            let w = (r - l - 0.5).max(0.75);
+            match &mut sheet {
+                Some(s) => s.fill(d.snapped(l, row, w, tall), c),
+                None => d.rect(l, row, w, tall, 0., c),
+            }
+        };
         for k in t.lane.clips.iter().filter(|c| !c.is_blank()) {
             let (l, r) = (at(k.start as f64), at(k.end() as f64));
             match &mut run {
@@ -81,6 +107,53 @@ fn material(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32, wide: f32, at: &dyn 
         }
         if let Some(b) = run {
             put(b);
+        }
+    }
+    if let Some(s) = sheet {
+        s.draw(d);
+    }
+}
+/// The pixels of the strip before they are drawn. A thousand tracks lie a
+/// hundred deep on its few rows, and drawing them all took longer than the rest
+/// of the window.
+struct Sheet {
+    /// Its first pixel, and how many there are.
+    from: (i32, i32),
+    wide: usize,
+    cells: Vec<Option<u32>>,
+}
+impl Sheet {
+    fn new(d: &Draw<'_>, x: f32, y: f32, w: f32, h: f32) -> Self {
+        let [l, t, r, b] = d.snapped(x, y, w, h);
+        let size = |a: i32, b: i32| (b - a).max(0) as usize;
+        Self {
+            from: (l, t),
+            wide: size(l, r),
+            cells: vec![None; size(l, r) * size(t, b)],
+        }
+    }
+    fn fill(&mut self, [l, t, r, b]: [i32; 4], c: u32) {
+        let place = |x: i32| ((x - self.from.0).max(0) as usize).min(self.wide);
+        let (l, r) = (place(l), place(r));
+        for y in (t - self.from.1).max(0)..b - self.from.1 {
+            let row = y as usize * self.wide;
+            if let Some(cells) = self.cells.get_mut(row + l..row + r) {
+                cells.fill(Some(c));
+            }
+        }
+    }
+    /// Neighbours of one colour go in one piece.
+    fn draw(self, d: &mut Draw<'_>) {
+        let (sx, sy) = (d.sx, d.sy);
+        for (y, row) in self.cells.chunks(self.wide.max(1)).enumerate() {
+            let mut x = 0;
+            for same in row.chunk_by(|a, b| a == b) {
+                if let Some(c) = same[0] {
+                    let (l, t) = (self.from.0 + x, self.from.1 + y as i32);
+                    d.rect(l as f32 / sx, t as f32 / sy, same.len() as f32 / sx, 1. / sy, 0., c);
+                }
+                x += same.len() as i32;
+            }
         }
     }
 }
@@ -125,3 +198,7 @@ fn head(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
         d.rect(at + 5., y + tall - 2., w - 10., 1., 0., HOT);
     }
 }
+
+#[cfg(test)]
+#[path = "overview_tests.rs"]
+mod tests;
