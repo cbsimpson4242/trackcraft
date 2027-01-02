@@ -317,6 +317,8 @@ pub(super) struct Keys {
     /// This began with a key that went down, and not with one that came up.
     struck: bool,
 }
+/// Tells all keys that are down, one after the other.
+pub type Down<'a> = dyn FnMut(&mut dyn FnMut(u8)) + 'a;
 const LOG: usize = 256;
 pub(super) struct NoteLog {
     log: Box<[(u64, Keys)]>,
@@ -376,7 +378,7 @@ impl NoteLog {
     }
     /// The keys that are down, where the log of the rack before did not come
     /// along with them. Without one, `down` tells them.
-    pub fn recall(&mut self, old: Option<&Self>, down: &mut dyn FnMut(&mut dyn FnMut(u8))) {
+    pub fn recall(&mut self, old: Option<&Self>, down: &mut Down) {
         if !std::mem::take(&mut self.straight) {
             return;
         }
