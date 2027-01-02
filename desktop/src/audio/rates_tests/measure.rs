@@ -348,6 +348,9 @@ const EFFECTS: &[(&str, Room)] = &[
     ("Dual echo Blur: Coil", Room { band: 2.5, ..ROOM }),
     // Two filters one behind the other for each band.
     ("Vocoder", Room { poles: 4., band: 2.5, low: 3., ..ROOM }),
+    // Noise is as strong at the top as anywhere, so there the same filters make
+    // it half a decibel louder as a whole. A tenth more or less is chance.
+    ("Vocoder Carrier: Noise", Room { level: 0.8, poles: 4., band: 2.5, low: 3., ..ROOM }),
     ("Twin filt 1 Type: Ladder", Room { poles: 4., ..ROOM }),
     // What goes by chance. A window of other frames catches another moment.
     ("Freeze", Room { band: 2.5, low: 4., ..ROOM }),
