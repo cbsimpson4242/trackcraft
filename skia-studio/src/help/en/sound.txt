@@ -409,7 +409,7 @@ Tags are words such as mix, perform or envelope. <remote.list> finds pages by na
 title: Track MIDI page
 see: page.ports, page.midi, page.recording, page.expression
 Where the notes of this track come from, and where they go. Usually a track hears every keyboard. Here you can tie it to one port or channel.
-“Its part of the keyboard” limits the track to the keys between two notes, and to keys struck between two velocities. That holds for what you hear and for what is recorded alike. <midi.split> sets it for two selected tracks at once, around the key that you played last, and <midi.whole> takes the limits away.
+“Keys it takes” limits the track to the keys between two notes, and to keys struck between two velocities. That holds for what you hear and for what is recorded alike. <midi.split> sets it for two selected tracks at once, around the key that you played last, and arms both. <midi.whole> takes the limits away.
 Under “Send notes to”, the track plays an instrument outside the computer: choose its port and channel, then the program and controllers for its sound. Choose the audio input on which the instrument comes back, and “Record return” prints it to a new track in real time.
 Such an instrument answers a little late. Enter by how much under “Late by”, and its notes are sent earlier by that time.
 To treat its sound with other devices of the track, use a [device.HardwareSynth|hardware instrument] instead.

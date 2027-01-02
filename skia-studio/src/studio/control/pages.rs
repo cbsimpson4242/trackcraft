@@ -55,7 +55,7 @@ pub struct Page {
     pub(super) tag: Option<String>,
 }
 /// What a track leaves to others.
-const PART: &str = "Its part of the keyboard";
+const PART: &str = "Keys it takes";
 /// Mappings listed at once.
 const ROWS: usize = 8;
 
