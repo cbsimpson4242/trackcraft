@@ -276,7 +276,7 @@ fn any_color_can_be_seen_and_written_on() {
         wear(look);
         let mut kept = 0;
         for k in 0..16 * 16 * 16u32 {
-            let rgb = [(8, 16), (4, 8), (0, 0)].iter().fold(0, |c, (from, to)| c | (k >> from & 15) * 17 << to);
+            let rgb = [(8, 16), (4, 8), (0, 0)].iter().fold(0, |c, (from, to)| c | (((k >> from & 15) * 17) << to));
             let c = seen(rgb);
             kept += u32::from(c == rgb);
             assert!(ratio(c, BASE) >= 3., "{look:?} {rgb:06x} {c:06x}");

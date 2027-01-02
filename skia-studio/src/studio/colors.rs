@@ -424,14 +424,14 @@ pub(super) fn register(r: &mut commands::Rows) {
             of => a.color_refusal(of.as_ref()),
         });
     r.section("Color window", Context::Mixing, 0);
-    r.add("mix.next", &["Down", "Tab"], "Next row", "Go to lightness, strength or the fixed colors", T(Key::Row(1))).repeats();
-    r.add("mix.previous", &["Up", "Shift+Tab"], "Previous row", "Go to the row above", T(Key::Row(-1))).repeats();
-    r.add("mix.more", &["Right"], "More of it", "Turn the row up by one, or go to the next fixed color", T(Key::Turn(1))).repeats();
-    r.add("mix.less", &["Left"], "Less of it", "Turn the row down by one, or go to the fixed color before", T(Key::Turn(-1))).repeats();
-    r.add("mix.more-coarse", &["Shift+Right", "Page Up"], "Much more of it", "Turn the row up by ten", T(Key::Turn(COARSE))).repeats();
-    r.add("mix.less-coarse", &["Shift+Left", "Page Down"], "Much less of it", "Turn the row down by ten", T(Key::Turn(-COARSE))).repeats();
-    r.add("mix.keep", &["Enter", "Keypad Enter"], "Keep this color", "Give it this color and close the window", T(Key::Keep));
-    r.add("mix.cancel", &["Esc"], "Keep the color from before", "Close the window and change nothing", T(Key::Cancel));
+    r.add("tint.next", &["Down", "Tab"], "Next row", "Go to lightness, strength or the fixed colors", T(Key::Row(1))).repeats();
+    r.add("tint.previous", &["Up", "Shift+Tab"], "Previous row", "Go to the row above", T(Key::Row(-1))).repeats();
+    r.add("tint.more", &["Right"], "More of it", "Turn the row up by one, or go to the next fixed color", T(Key::Turn(1))).repeats();
+    r.add("tint.less", &["Left"], "Less of it", "Turn the row down by one, or go to the fixed color before", T(Key::Turn(-1))).repeats();
+    r.add("tint.more-coarse", &["Shift+Right", "Page Up"], "Much more of it", "Turn the row up by ten", T(Key::Turn(COARSE))).repeats();
+    r.add("tint.less-coarse", &["Shift+Left", "Page Down"], "Much less of it", "Turn the row down by ten", T(Key::Turn(-COARSE))).repeats();
+    r.add("tint.keep", &["Enter", "Keypad Enter"], "Keep this color", "Give it this color and close the window", T(Key::Keep));
+    r.add("tint.cancel", &["Esc"], "Keep the color from before", "Close the window and change nothing", T(Key::Cancel));
 }
 
 #[cfg(test)]

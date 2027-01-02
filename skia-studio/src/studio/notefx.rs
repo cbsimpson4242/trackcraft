@@ -585,7 +585,6 @@ impl Studio {
                         value == "Plays" && o.cycles > 1,
                     ));
                 }
-                out.push(tool("Goes out on", "Channel", o.channel + 1, o.channel > 0));
                 out
             }
             Page::Groove => {
@@ -1317,7 +1316,6 @@ impl Studio {
             9 => Change::Timing(d),
             10 => Change::Loudness(d),
             11 => return self.action(Action::Tab(Tab::Notes)),
-            20 => Change::Channel(d),
             _ => Change::Turn(i as u8 - 12),
         };
         self.roll_command(Key::Operate(change))

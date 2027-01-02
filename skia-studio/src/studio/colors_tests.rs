@@ -264,7 +264,7 @@ fn readers_hear_the_name_and_set_the_numbers() -> Result<()> {
 #[test]
 fn no_message_opens_the_window() {
     let all = &commands::registry().list;
-    let mine = all.iter().filter(|c| c.id.starts_with("color.") || c.id.starts_with("mix."));
+    let mine = all.iter().filter(|c| c.id.starts_with("color.") || c.id.starts_with("tint."));
     let mut n = 0;
     for c in mine {
         assert!(!control::net::host::allowed(&c.id), "{}", c.id);

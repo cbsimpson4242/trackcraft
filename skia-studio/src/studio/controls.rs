@@ -1132,7 +1132,6 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Repeats", "Notes view", "=", "@go.notes"),
             ("In loops 1-4", "*", "=", "Play or rest in this pass"),
             ("In loops 5-8", "*", "=", "Play or rest in this pass"),
-            ("Goes out on", "Channel", "", "MIDI channel that the selected notes carry to note effects and plug-ins"),
             ("Note effects", "Groove", "=", "Turn the project groove on or off"),
             ("Note effects", "This track", "=", "Let this track follow the groove"),
             ("Note effects", "This clip", "=", "Let this clip follow the groove"),

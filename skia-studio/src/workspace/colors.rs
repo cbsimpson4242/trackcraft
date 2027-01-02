@@ -14,6 +14,16 @@ const CELLS: (usize, usize) = (60, 32);
 fn put(d: &mut Draw<'_>, part: Part, (x, y, w, h): (f32, f32, f32, f32)) {
     d.hit(Action::Mixing(part), x, y, w, h);
 }
+/// What something looks like in this theme that has chosen no colour, by what it
+/// gets in place of one: that of its row or its track, or that of the theme.
+pub(crate) fn unchosen(plain: u32) -> u32 {
+    if [folder_plain(), marker_plain()].contains(&plain) {
+        return plain;
+    }
+    let same = |c: &u32| crate::session::interchange::hue_rgb(*c, 0) == plain;
+    let c = (1..=u32::from(MAX_COLOR + HUES)).find(same);
+    tint(c.unwrap_or(crate::session::colors::own(plain)), 0)
+}
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let now = v.desk.mixing.as_ref().map_or(String::new(), Mixing::says);
     match part {
@@ -63,7 +73,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     entry::cover(d, w, h, 60);
     let (tall, gap) = (room::or(28., 40.), room::or(8., 6.));
     let low: f32 = 40. + 3. * (tall + gap) + 46.;
-    let under = low.max(234.);
+    let under = low.max(242.);
     let ph = under + tall + 12. + 38.;
     let (x, y) = (d.px((w - WIDE) / 2.), d.py(((h - ph) / 2.).max(4.)));
     entry::panel(d, x, y, WIDE, ph);
@@ -132,7 +142,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     }
     // A clip as it will look.
     let shown = match m.choice {
-        0 => m.plain,
+        0 => unchosen(m.plain),
         c => tint(c, 0),
     };
     d.rect(nx, ny + 2., nw, 40., 4., shown);
@@ -186,4 +196,27 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let right = x + WIDE - 16.;
     entry::press(d, v, 0, right - 202., by, 110., "Keep  Enter", false);
     entry::press(d, v, 1, right - 82., by, 82., "Esc", false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::interchange::hue_rgb;
+
+    /// Without a choice the sample has the colour that the song is drawn in.
+    #[test]
+    fn the_sample_is_what_the_theme_shows() {
+        for theme in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            wear(Look { theme, contrast: 0 });
+            for i in 0..HUES as usize {
+                assert_eq!(unchosen(hue_rgb(0, i)), tint(0, i));
+            }
+            let mine = crate::session::colors::own(0x10_2030);
+            for c in (1..=u32::from(MAX_COLOR)).chain([mine]) {
+                assert_eq!(unchosen(hue_rgb(c, 0)), tint(c, 0));
+            }
+            assert_eq!(unchosen(folder_plain()), folder_plain());
+        }
+        wear(Look::default());
+    }
 }

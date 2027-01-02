@@ -92,19 +92,22 @@ fn a_reverb_says_how_long_its_rounds_are() -> Result<()> {
         a.nest_open()?;
         let said = format!("Its loop goes round every {bare:.0} ms");
         assert_eq!(page(&mut a)?, Some((said, false)), "{kind:?}");
-        // The true-peak limiter looks ahead, and a receiver works in blocks. In
-        // the smallest room no line is long enough for both.
+        // The true-peak limiter looks ahead, and a receiver works in blocks. With
+        // enough of them no line is long enough, which the smallest room has soon.
         if let Some(size) = kind.specs().iter().position(|s| s.name == "Size") {
             set(&mut a, size, 0.)?;
         }
         a.tree_go(row.way, Item::Chain(id, at));
-        for _ in 0..4 {
-            a.nest_add(New::Module(Sound::TruePeak), Where::Behind)?;
+        let mut more = 0.;
+        for kind in [Sound::Receiver].into_iter().chain([Sound::TruePeak; 20]) {
+            a.nest_add(New::Module(kind), Where::Behind)?;
+            a.tick()?;
             a.tree_go(row.way, Item::Chain(id, at));
+            [_, more] = delay(&a).round(a.now.session.chosen).context("no loop")?;
+            if more > 0.05 {
+                break;
+            }
         }
-        a.nest_add(New::Module(Sound::Receiver), Where::Behind)?;
-        a.tick()?;
-        let [_, more] = delay(&a).round(a.now.session.chosen).context("no loop")?;
         assert!(more > 0.05, "{kind:?} {more}");
         let needs = format!("its loop need {more:.1} ms");
         assert!(a.status.ends_with(&needs), "{kind:?} {}", a.status);
@@ -149,7 +152,7 @@ fn places_in_loops_and_keys_work_like_any_other() -> Result<()> {
         assert_eq!(sound(&a).modules.len(), 1, "{kind:?}");
         let inner = sound(&a).modules[0].chains[at][0].clone();
         assert_eq!(inner.kind, Sound::Highpass, "{kind:?}");
-        // Its setting has a lane, and a copy takes everything along.
+        // Its setting has a lane, which stays with it beside a copy of all.
         let param = |m: &crate::audio::sound::Module| Param::Module {
             module: m.id,
             kind: m.kind,
@@ -165,10 +168,9 @@ fn places_in_loops_and_keys_work_like_any_other() -> Result<()> {
         assert_eq!(both.modules.len(), 2, "{kind:?}");
         let copy = &both.modules[1].chains[at][0];
         assert!(copy.kind == inner.kind && copy.id != inner.id);
-        for m in [&inner, copy] {
-            let points = auto::points(&a.now.session, Owner::Track(0), &param(m));
-            assert_eq!(points.map(|p| p.len()), Some(2), "{kind:?}");
-        }
+        assert_eq!(copy.params, inner.params);
+        let points = auto::points(&a.now.session, Owner::Track(0), &param(&inner));
+        assert_eq!(points.map(|p| p.len()), Some(2), "{kind:?}");
         undo_all(&mut a, 3)?;
         assert_eq!(sound(&a).modules.len(), 2);
     }

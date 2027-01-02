@@ -452,14 +452,14 @@ title: Any color
 see: panel.inspector, page.project, page.markers, page.launcher
 A track, a folder, a clip, a slot, a scene and a marker can have a fixed color, of which there are 12, or any other. <color.edit> opens a window for whatever has the focus, and so does a click on the colored square of a “Color” row in the inspector. If several tracks or clips are selected, all of them get the color.
 - In the field, drag left and right for the hue and up and down for the lightness. The bar below it is the strength: grey at the left, the full color at the right.
-- With the keys, <mix.next> and <mix.previous> choose a row, and <mix.less> and <mix.more> change it by one. <mix.less-coarse> and <mix.more-coarse> change it by 10.
+- With the keys, <tint.next> and <tint.previous> choose a row, and <tint.less> and <tint.more> change it by one. <tint.less-coarse> and <tint.more-coarse> change it by 10.
 - The hue is a place on a circle from 0 to 359 degrees: red is at 0, green at 120 and blue at 240. Lightness and strength go from 0 to 100 percent.
 - “Automatic” gives the color back: a clip then has that of its track, and a track that of its place.
-<mix.keep> keeps the color as one step that can be undone, and <mix.cancel> closes the window without a change.
+<tint.keep> keeps the color as one step that can be undone, and <tint.cancel> closes the window without a change.
 Every theme shows a color of your own so that it can be told from the ground and read on. A dark one is drawn lighter in a dark theme, and a light one darker in the light theme. The window shows how it will look. The project keeps the color that you chose.
 In the inspector you can also type a color: its name, its number, or six digits after a #.
 ! color.*
-! mix.*
+! tint.*
 
 # page.time
 title: Time page

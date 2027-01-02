@@ -274,7 +274,8 @@ fn a_folder_for_each_of_4096_tracks_is_drawn_quickly() -> Result<()> {
     quick("The same, scrolling", took);
     a.arrange.filter = "folder 77".into();
     quick("The same, searched", frames(&mut a, &fonts, still)?);
-    assert_eq!(a.arrange.rows.len(), 2 * 12);
+    // 77 itself, and 770 to 779.
+    assert_eq!(a.arrange.rows.len(), 2 * 11);
     a.arrange.filter.clear();
     a.show_track(4_000)?;
     a.layout_show(Kind::Mix)?;

@@ -253,7 +253,8 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
     d.right(end, cy, 11., &text, ink);
     d.hit(a, 4., y, w - 10., line_h());
     if swatch {
-        let wide = room::or(24., 40.);
+        // For a finger the edge of the panel lies over a part of it.
+        let wide = room::or(24., 52.);
         d.hit(Action::Inspect(Part::Mix(k)), w - 6. - wide, y, wide, line_h());
     }
 }

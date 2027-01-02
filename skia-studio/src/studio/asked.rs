@@ -181,7 +181,7 @@ const ASKED: &[Line] = &[
     ("filter sidechain, filter key, sidechain filter, key filter, eq sidechain", "go.key-devices nest.add", "device.ChannelKey guide.devices-inside"),
     ("shimmer, reverb gets darker, effect inside reverb, devices in reverb, tail darker", "nest.add", "guide.devices-inside device.ReverbPlus"),
     ("export sampler, save sampler, share samples, sampler file, multisample", "instrument.export", "page.sampler"),
-    ("same note again, repeated note, note before, previous note", "notes.condition-next", "page.operators"),
+    ("same note again, repeated note, note before, previous note, play note before, play previous note", "notes.condition-next", "page.operators"),
     // --------------------------------------------------------------- tracks
     ("mute, silence track, turn off track", "track.mute mixer.mute rest.track", "panel.track-head page.mixer page.rest"),
     ("solo, only one track, hear one", "track.solo track.solo-only track.clear-solos", "panel.track-head page.mixer"),
