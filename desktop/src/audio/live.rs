@@ -121,6 +121,8 @@ mod split_tests;
 mod through_tests;
 #[cfg(test)]
 mod stretch_tests;
+#[cfg(test)]
+mod crowd_tests;
 /// Rates at which the tests here play as well, besides that of files.
 #[cfg(test)]
 const OTHERS: [crate::session::Rate; 2] = [crate::session::Rate::ALL[0], crate::session::Rate::ALL[3]];
