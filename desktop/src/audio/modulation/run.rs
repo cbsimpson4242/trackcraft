@@ -867,6 +867,8 @@ pub struct Tide {
     early: Box<[AtomicU32]>,
     /// So many ticks are as long as one at the rate of files.
     fold: i64,
+    /// Places that go by every tick, as a device glides to what is there.
+    glides: Box<[bool]>,
     pub(super) waves: Waves,
     /// What near followers heard, frame by frame.
     near: Waves,
@@ -889,6 +891,13 @@ impl Tide {
                 .map(|_| AtomicU32::new(0))
                 .collect(),
             fold: plan.rate.fold() as i64,
+            // The sheet of an older sound reads its macros so.
+            glides: (0..width)
+                .map(|slot| {
+                    let to = plan.targets.get(slot).map(|t| t.param.inmost());
+                    slot >= plan.eases() || matches!(to, Some(Param::Macro(_)))
+                })
+                .collect(),
             waves: Waves::new(plan.lanes, frames),
             near: Waves::new(plan.near.len(), frames),
             log: Log::new(plan.tagged),
@@ -923,7 +932,14 @@ impl Tide {
     /// What it goes from and to in a tick. Only the ticks count that there are at
     /// the rate of files as well, and the others lie on the line between them: a
     /// jump that took less time would be a harder and brighter one.
+    ///
+    /// What a device glides to takes its time anyway, and is to be just what was
+    /// worked out on each tick.
     fn around(&self, slot: usize, tick: i64) -> (f32, f32) {
+        if self.glides[slot] {
+            let get = |tick: i64| self.get(self.near(tick), slot);
+            return (get(tick - 1), get(tick));
+        }
         let get = |tick: i64| self.get(self.near(tick * self.fold), slot);
         let (at, n) = (tick.div_euclid(self.fold), tick.rem_euclid(self.fold) as usize);
         let (a, b) = (get(at - 1), get(at));
@@ -2002,13 +2018,15 @@ impl Engine {
         self.cells
             .work(&plan, &plan.order, now, dt, self.since + dt);
         (self.at, self.since) = (frame, 0.);
+        let tick = (frame / TICK) as i64;
+        let all = plan.rate.fold();
+        let place = (tick as usize % all, all);
         for (f, amount) in plan.fine.iter().zip(&mut self.amounts) {
             let more = plan.wires[f.wire as usize].wires.iter();
             let more = more.map(|w| self.cells.gives[*w as usize]).sum();
             let base = self.cells.bases[plan.settings.len() + f.wire as usize];
-            amount.step(base, more, first);
+            amount.step(base, more, first, place);
         }
-        let tick = (frame / TICK) as i64;
         self.write(tick, now);
         if first {
             self.write(tick - 1, now);
