@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Noise that is the same at every rate.
+//! Noise, damping and jumps that are the same at every rate.
 //!
-//! A number for each frame is white noise up to half the rate. At a higher rate
+//! For damping see `Dull`, for jumps `between`, which whatever moves settings
+//! uses between two ticks of the rate of files. As for noise, a number for each
+//! frame is white noise up to half the rate. At a higher rate
 //! than that of files most of it lies above what can be heard, and there it
 //! still takes its part of whatever bends or limits: a drum with a drive is
 //! duller and softer, and a detector sees more treble. So above 48 kHz the

@@ -24,8 +24,10 @@ use crate::{
     },
 };
 
-/// Seconds between two strokes of the same sound, where several are heard.
-const APART: f64 = 4.;
+/// Seconds between two strokes of the same sound, where several are heard. They
+/// do not meet the same moment of a beat or of a tick: a step that falls just on
+/// a tick at one rate falls just behind it at another, as rounding has it.
+const APART: f64 = 4.013;
 /// Silence ahead of a sound, in seconds.
 const AHEAD: f64 = 0.0108;
 
@@ -55,15 +57,84 @@ fn treats(rack: &Whole, x: &[[f32; 2]], rate: Rate, n: u32) -> Vec<[f32; 2]> {
     let mut y = x.to_vec();
     y.resize(x.len() + late, [0.; 2]);
     for (i, block) in y.chunks_mut(256).enumerate() {
-        let at = u64::from(n) * 4 * rate.u64() + (i * 256) as u64;
+        let at = rate.long((f64::from(n) * APART * f64::from(RATE)) as u64) + (i * 256) as u64;
         let flat = block.as_flattened_mut();
         patch.process(flat, &[], at);
         devices.process(flat, at);
     }
     y.split_off(late)
 }
-/// The same as `room` for those of the library.
-const SOUNDS: &[(&str, Room)] = &[];
+/// Sounds of the library that need more room than their parts do, and why. What a
+/// name begins with counts here as well.
+#[rustfmt::skip]
+const SOUNDS: &[(&str, Room)] = &[
+    // A slow oscillator jumps in octaves or decibels. From tick to tick that is
+    // a line in hertz or in volts, and at a higher rate it has a bend halfway.
+    ("Talking eighths", Room { band: 4.5, ..ROOM }),
+    ("Any sixteenths", Room { band: 6., ..ROOM }),
+    ("Loom", Room { band: 2.5, ..ROOM }),
+    // Over within a few ticks, so that next to nothing is left in most bands.
+    ("Radio tick", Room { band: 2.5, ..ROOM }),
+    ("Stapler", Room { band: 3.5, ..ROOM }),
+    ("Tap kick", Room { band: 2.2, ..ROOM }),
+    ("Pocket hats", Room { band: 2.5, ..ROOM }),
+    // Many small strokes through narrow filters in the treble, which stand a
+    // little higher where half the rate is far away.
+    ("Rice", Room { level: 0.8, band: 3., ..ROOM }),
+    ("Hand ring", Room { band: 3., ..ROOM }),
+    ("Sand paper", Room { level: 1., band: 3.5, ..ROOM }),
+    // Its drawbars jump from one tick to the next, and at a higher rate in two
+    // steps that are half as high.
+    ("Organ sequencer", Room { band: 3., low: 5., ..ROOM }),
+    // A drive far into the rails, which are laid on with every frame.
+    ("Overpass", Room { level: 1.5, band: 3., ..ROOM }),
+    // A filter that lets the treble through is steeper below itself where half
+    // the rate is near.
+    ("Sizzle", Room { band: 2.5, ..ROOM }),
+    // Combs that read between two frames lose some treble with every round, and
+    // less of it where the frames are closer.
+    ("Koto for robots", Room { band: 4.5, ..ROOM }),
+    ("Small change", Room { band: 7.5, low: 3.5, ..ROOM }),
+    ("Low string on a board", Room { band: 3.5, low: 3.5, ..ROOM }),
+    ("Struck string, two bridges", Room { band: 3., ..ROOM }),
+    // It is made of 24,000 numbers in a second, which is no whole part of 44,100.
+    ("Typewriter piano", Room { band: 3., ..ROOM }),
+    // A table with more overtones has less that folds back.
+    ("Small voice", Room { band: 5.5, ..ROOM }),
+    // Notches that do not move, and some of them in the treble, where they stand
+    // a little higher.
+    ("Standing notches", Room { band: 9., ..ROOM }),
+    ("Four phasers", Room { band: 3.5, ..ROOM }),
+    // A partial that is moved by an octave lies on one that is there already.
+    // How much is left of the two goes by the phase at the first window, and half
+    // a frame more or less is a good part of a turn there. Without the dry sound
+    // the same device is right to a few hundredths of a decibel.
+    ("Octave below, cleanly", Room { band: 5.5, ..ROOM }),
+    ("Thin octave above", Room { band: 6., ..ROOM }),
+    ("Glass stairwell", Room { band: 4.5, ..ROOM }),
+    ("Third above", Room { low: 7., ..ROOM }),
+    // The last window of a transform, or of what is left at the end: a few
+    // frames more or less of next to nothing.
+    ("Larger singer", Room { moment: 4., ..ROOM }),
+    ("Giant in the cellar", Room { band: 4.5, moment: 7.5, ..ROOM }),
+    ("Mid scoop", Room { moment: 5.5, ..ROOM }),
+    ("Lo-fi loop", Room { moment: 8., ..ROOM }),
+    ("Breath alone", Room { moment: 8.5, ..ROOM }),
+    // One step of the transform is as wide as such a window in the bass, and at
+    // 44.1 kHz the steps lie elsewhere.
+    ("Only three windows", Room { low: 28., ..ROOM }),
+    // The end of what the turned wave leaves, far down.
+    ("Both ways at once", Room { moment: 9., ..ROOM }),
+    ("Sinking echoes", Room { moment: 7.5, ..ROOM }),
+    // A delay and a cloud of them that lie between two frames.
+    ("Ear trick", Room { band: 2., ..ROOM }),
+    ("Falls to pieces", Room { band: 2., ..ROOM }),
+    // Chance says when it repeats, and what.
+    ("Stutter on demand", Room { level: 1., band: 6.5, ..ROOM }),
+];
+/// A strong tone beside the edge of a band, where that is only a few steps of
+/// the transform wide.
+const LOW: f64 = 3.;
 /// As much room as any part of it needs by itself.
 fn parts(s: &Sound, rack: &Whole) -> Room {
     let mut all = vec![room(SOUNDS, s.name)];
@@ -85,7 +156,7 @@ fn parts(s: &Sound, rack: &Whole) -> Room {
             }
         }
     }
-    all.into_iter().fold(ROOM, |a, b| Room {
+    all.into_iter().fold(Room { low: LOW, ..ROOM }, |a, b| Room {
         level: a.level.max(b.level),
         band: a.band.max(b.band),
         moment: a.moment.max(b.moment),
@@ -103,7 +174,7 @@ fn hold(wanted: impl Fn(&Sound) -> bool, play: impl Fn(&Sound, &Whole, Rate, u32
     let all: Vec<&Sound> = supplied::all().iter().filter(fits).collect();
     assert!(!all.is_empty());
     // To see what chance does and what the rate does.
-    let most = std::env::var("STROKES").map_or(24, |n| n.parse().unwrap());
+    let most = std::env::var("STROKES").map_or(96, |n| n.parse().unwrap());
     let found = each(all.len(), |i| {
         let s = all[i];
         let begun = worked();
@@ -118,14 +189,14 @@ fn hold(wanted: impl Fn(&Sound) -> bool, play: impl Fn(&Sound, &Whole, Rate, u32
             let b = pitch(&base, Rate::FILE, Some(*a), 0.45);
             b.is_some_and(|b| (1200. * (b / a).xlog2()).abs() < 3.)
         });
-        let mut noisy: [Option<Seen>; 2] = [None, None];
+        let mut noisy: [Option<Seen>; 3] = [None, None, None];
         let mut lines = vec![];
         let mut wrong = vec![];
         for rate in RATES.map(|i| Rate::ALL[i]) {
             let y = play(s, rack, rate, 0);
             let one = compare(&own, &look(&y, rate), room);
             let (mut far, mut strokes) = (one, 1);
-            for (n, own) in [6, most].into_iter().zip(&mut noisy) {
+            for (n, own) in [6, 24, most].into_iter().zip(&mut noisy) {
                 if far.far(room) {
                     strokes = n;
                     far = compare(own.get_or_insert_with(|| many(Rate::FILE, n)), &many(rate, n), room);
@@ -162,7 +233,7 @@ fn hold(wanted: impl Fn(&Sound) -> bool, play: impl Fn(&Sound, &Whole, Rate, u32
 }
 fn note(s: &Sound, rack: &Whole, rate: Rate, n: u32) -> Vec<[f32; 2]> {
     let key = aim(s.category).unwrap().keys[1];
-    plays(rack, &keys(&[key], HARD, 1.5), 2.5, rate, n)
+    plays(rack, &keys(&[key], HARD, 1.5), 1.9, rate, n)
 }
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
@@ -216,7 +287,7 @@ fn supplied_notes_are_the_same_at_every_rate() {
             if rack.voice.is_none() {
                 // Its click is noise that is another one with every key.
                 let mut organ = instruments::Patch::new(instruments::Kind::Organ);
-                assert!(organ.set("click", 0.) && organ.set("click_off", 0.));
+                assert!(organ.set("percussion.click", 0.) && organ.set("percussion.click_off", 0.));
                 rack.voice = Some(Voice::Collected(Box::new(organ), vec![]));
             }
             plays(&rack, &phrase(), 6., rate, n * 2)
