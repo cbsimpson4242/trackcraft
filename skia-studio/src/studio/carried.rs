@@ -816,9 +816,12 @@ impl Studio {
             Key::Trace(d) => {
                 let shown = self.carried();
                 let now = shown.trace.context(NONE)?.to;
-                let at = shown.list.iter().position(|p| *p == now).unwrap_or(0) as i32;
-                let next = (at + i32::from(d)).rem_euclid(shown.list.len() as i32) as usize;
-                self.carried.to = Some(shown.list[next].clone());
+                let row = |p: &Param| {
+                    let (name, info) = self.carried_name(p, "");
+                    choices::Row::new(name).within(info.map_or(String::new(), |i| i.group))
+                };
+                let next = choices::turn(&shown.list, &now, d.into(), row)?;
+                self.carried.to = Some(next);
                 self.carried.chosen.clear();
                 self.carried_tell();
             }
@@ -901,17 +904,22 @@ impl Studio {
                 let some = |p: &Point| chosen.is_empty() || chosen.contains(&p.at);
                 let now = t.points.iter().find(|p| some(p)).map(|p| shape_name(p.shape));
                 let at = kinds.iter().position(|k| Some(shape_name(*k)) == now).unwrap_or(0);
-                let next = kinds[(at as i32 + i32::from(d)).rem_euclid(4) as usize];
+                let name = |i: usize| shape_name(kinds[i]);
+                let next = kinds[choices::pick(at, d.into(), kinds.len(), name)?];
                 t.points.iter_mut().filter(|p| some(p)).for_each(|p| p.shape = next);
                 self.carried_put(t, format!("Shape: {}", shape_name(next)))?;
             }
             Key::Figure(d) => {
                 let (mut t, _) = self.carried_picked()?;
-                let count = FIGURES.len() as i32;
-                let next = match figure_of(&t) {
-                    Some(k) => (k as i32 + i32::from(d)).rem_euclid(count) as usize,
-                    None => 1,
+                let count = FIGURES.len();
+                let now = figure_of(&t);
+                let step = || {
+                    Ok(match now {
+                        Some(k) => (k as i32 + i32::from(d)).rem_euclid(count as i32) as usize,
+                        None => 1,
+                    })
                 };
+                let next = choices::choose(now, count, |i| FIGURES[i].0, step)?;
                 t.points = figure(next, t.len);
                 self.carried.chosen.clear();
                 self.carried_put(t, format!("Curve: {}", FIGURES[next].0))?;

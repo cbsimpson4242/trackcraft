@@ -214,7 +214,7 @@ impl Back {
                     push(&board.heard, board.told_sent(s), SAID)
                 }
                 Word::Sent(_) => {}
-                Word::Struck(s) => board.log(s),
+                Word::Struck(s) => board.struck_at(s),
                 Word::Fault(e) => return Err(e),
             }
         }

@@ -429,14 +429,17 @@ impl Studio {
     }
     pub(super) fn profile_step(&mut self, d: i32) -> Result<()> {
         let all = self.profiles();
-        let n = all.len() as i32;
+        let n = all.len();
         let at = all.iter().position(|id| *id == self.windows.name);
-        let next = match at {
-            Some(k) => (k as i32 + d.signum()).rem_euclid(n),
-            None if d > 0 => 0,
-            None => n - 1,
+        let step = || {
+            Ok(match at {
+                Some(k) => (k as i32 + d.signum()).rem_euclid(n as i32) as usize,
+                None if d > 0 => 0,
+                None => n - 1,
+            })
         };
-        self.windows_use(&all[next as usize].clone())
+        let next = choices::choose(at, n, |i| title(&all[i]), step)?;
+        self.windows_use(&all[next])
     }
     /// What this arrangement of windows is called after a panel went elsewhere.
     /// One window that became several is not what its profile promises.

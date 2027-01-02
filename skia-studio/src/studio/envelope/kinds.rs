@@ -6,6 +6,7 @@ use crate::session::layers::Holder;
 use auto::Layer;
 
 const PLACED: &str = "Everything is placed by the tempo's own curve, so nothing goes over it";
+const HELD: &str = "The clip has a curve of this kind already";
 const ON_TRACK: &str = "Curves are put together on the track. Choose it with Ctrl+Page Up";
 
 impl Studio {
@@ -15,7 +16,7 @@ impl Studio {
         let owner = self.curve_owner();
         let param = self.curve_param().context("Add a curve first")?;
         if let Owner::Slot(rail, j) = owner {
-            let next = self.now.session.next_sweep_kind((rail, j), &param, d)?;
+            let next = self.sweep_kind_turn((rail, j), &param, d)?;
             self.curve_lane(|s| s.turn_sweep_kind((rail, j), &param, next).map(drop))?;
             self.envelope.param = param.kind(next);
             self.status = match next {
@@ -27,8 +28,14 @@ impl Studio {
             return Ok(());
         }
         let Owner::Clip(i, j) = owner else {
-            let next = self.curve_kind_near(owner, &param, d);
-            let next = next.context("This setting has only one kind of curve")?;
+            let step = || {
+                let next = self.curve_kind_near(owner, &param, d);
+                let next = next.context("This setting has only one kind of curve")?;
+                Ok(next.layer())
+            };
+            let fixed = |k| auto::fixed(&self.now.session, owner, &param.kind(k));
+            let why = |k| fixed(k).map(|w| w.to_string());
+            let next = param.kind(choices::settings::curve(param.layer(), why, step)?);
             let points = auto::points(&self.now.session, owner, &next);
             if points.is_none() {
                 self.curve_lane(|s| auto::store(s, owner, &next, vec![]))?;
@@ -37,7 +44,7 @@ impl Studio {
             return Ok(());
         };
         let at = Holder::Clip(i, j);
-        let next = self.now.session.next_kind(at, &param, d)?;
+        let next = self.clip_kind_turn(at, &param, d)?;
         self.curve_lane(|s| s.turn_kind(at, &param, next).map(drop))?;
         self.envelope.param = param.kind(next);
         self.status = match next {
@@ -47,6 +54,45 @@ impl Studio {
         }
         .into();
         Ok(())
+    }
+    /// Another kind for a curve of an automation clip in a slot.
+    pub(in crate::studio) fn sweep_kind_turn(
+        &self,
+        at: (crate::session::launcher::Rail, usize),
+        param: &Param,
+        d: i32,
+    ) -> Result<Option<Layer>> {
+        let s = &self.now.session;
+        let sweep = s.sweep(at.0, at.1).context("This slot is empty")?;
+        let why = |k| {
+            let p = param.kind(k);
+            let has = sweep.named().any(|x| *x == p);
+            let fixed = || auto::fixed(s, at.0.owner(), &p).map(|w| w.to_string());
+            let unfit = || {
+                let fits = s.can_sweep(at.0.owner(), &p);
+                (!fits).then(|| "A slot cannot hold this curve".to_string())
+            };
+            has.then(|| HELD.to_string()).or_else(fixed).or_else(unfit)
+        };
+        choices::settings::curve(param.layer(), why, || s.next_sweep_kind(at, param, d))
+    }
+    /// The same for a curve of any other clip.
+    pub(in crate::studio) fn clip_kind_turn(
+        &self,
+        at: Holder,
+        param: &Param,
+        d: i32,
+    ) -> Result<Option<Layer>> {
+        let s = &self.now.session;
+        let c = s.held_clip(at).context("Select a clip first")?;
+        let why = |k: Option<Layer>| {
+            let p = param.kind(k);
+            let has = c.curves.iter().any(|x| x.param == p);
+            let over = |l| auto::relative::refusal(s, at.track(), l, param.base());
+            let over = || k.and_then(over).map(|w| w.to_string());
+            has.then(|| HELD.to_string()).or_else(over)
+        };
+        choices::settings::curve(param.layer(), why, || s.next_kind(at, param, d))
     }
     fn curve_kind_near(&self, owner: Owner, param: &Param, d: i32) -> Option<Param> {
         let kinds = crate::session::layers::KINDS;

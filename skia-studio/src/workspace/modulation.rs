@@ -31,7 +31,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     };
     let line = |id: u16| s.sway_lines().into_iter().find(|l| l.id == id);
     match part {
-        Part::Home => format!("Modulators of {}. Click for the next device", s.sway_name()),
+        Part::Home => format!("Modulators of {}. Click for the list of devices", s.sway_name()),
         Part::Chip(id) => format!("Choose {}. Right click turns it on or off", title(id)),
         Part::Handle(id) => format!("Assign {} to knobs on this page", title(id)),
         Part::Scroll(d) if d < 0 => "Earlier modulators".into(),

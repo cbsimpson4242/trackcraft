@@ -584,7 +584,7 @@ fn the_limit_deletes_the_oldest_and_never_what_was_just_handed_over() -> Result<
     // The choices go round, and come to none.
     let mut seen = vec![];
     for _ in 0..7 {
-        a.out_limit(1);
+        a.out_limit(1)?;
         seen.push(a.wishes().limit);
     }
     seen.sort_unstable();

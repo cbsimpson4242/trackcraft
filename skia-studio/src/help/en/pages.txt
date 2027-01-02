@@ -86,7 +86,7 @@ A mix on more than one core asks the system for real-time priority, so that it g
 # page.audio
 title: Audio page
 see: page.audio-device, page.audio-set, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-used, page.audio-missing, page.audio-check, guide.audio-hardware, page.settings
-Everything about the audio device and its connectors, in eight parts. “Page” goes through them: the device, several devices as one, the monitors, the connectors, hardware outside of the computer, what is in use, the routes that are missing, and a check of the system.
+Everything about the audio device and its connectors, in eight parts. “Page” lists them: the device, several devices as one, the monitors, the connectors, hardware outside of the computer, what is in use, the routes that are missing, and a check of the system.
 The settings here belong to the program and not to a project. Names of ports and the settings of the monitors are kept for each device, so that a device has its own again when you come back to it. If the open project asks for a connector that this device does not have, the page opens with the missing routes.
 If the device goes away, for example because its cable is pulled out, playback stops where it was, and a recording keeps what it has so far. The program keeps looking for the device and says when it is back.
 ! go.audio
@@ -478,7 +478,7 @@ see: panel.shortcuts, guide.keyboard, guide.help
 Finds and runs any action by its name. It also finds the controls of every page, tracks, markers and scenes, so it is the shortest way to something whose key or page you do not know.
 Type a few letters. The words may come in any order, and parts of words are enough. The latest choices come first while the field is empty. An action that cannot run now says why and stays in the list.
 <list.accept> runs the marked row, and <list.other> lowers a control instead of raising it. <help.focus> explains the marked row.
-Other lists look and work the same: tracks, markers, recent projects, templates, snapshots, keys and the undo history.
+The [panel.choices|lists of choices] at the controls go by the same keys. Other lists look and work the same: tracks, markers, recent projects, templates, snapshots, keys and the undo history.
 ! help.palette
 <list.pin>, or the small pin at the end of a row, puts a command on the [panel.pins|bar of pinned commands] or takes it off.
 ! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.pin list.close
@@ -527,10 +527,10 @@ The suggested text is marked: typing replaces it, and backspace edits it. A valu
 
 # panel.inspector
 title: Inspector
-see: page.arranger, page.clips, panel.track-head, panel.text
+see: panel.choices, page.arranger, page.clips, panel.track-head, panel.text
 The panel at the left of the arrangement and the mixer. It lists the properties of whatever is selected: notes, clips, a folder or tracks.
 With several things selected, a row says whether they agree. Raising or lowering a value moves all of them and keeps their differences. A value that you type makes them equal.
-Drag a value up or down, right-click to lower it, double-click to type it. Shift makes small steps. The wheel scrolls the list. The panel’s right edge sets its width.
+Drag a value up or down, right-click to lower it, double-click to type it. Shift makes small steps. A click on a row that holds a choice, such as the output, lists [panel.choices|everything that it can be]; for several things at once, what you take goes for all of them. The wheel scrolls the list. The panel’s right edge sets its width.
 With two or more notes, events or clips selected, [panel.histograms|histograms] show how their values are spread.
 ! view.inspector view.inspect view.side-*
 ! inspector.*

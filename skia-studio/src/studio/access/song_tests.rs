@@ -53,11 +53,11 @@ fn by_keys() -> Result<Session> {
     go(&mut s, "'new_instrument_track Enter", Role::Panel, "Devices page");
     s.find("list item", "Instrument 1, 0 clips");
     go(&mut s, "Shift+F4", Role::Spin, "Instrument");
-    for name in ["Drums", "Polysynth"] {
-        s.key("Enter");
-        let t = s.focused();
-        assert_eq!(s.value(&t), name);
-    }
+    // It lists all of them, and a few letters are enough to find one.
+    go(&mut s, "Enter", Role::ListItem, "Synth");
+    go(&mut s, "'polys Enter", Role::Spin, "Instrument");
+    let t = s.focused();
+    assert_eq!(s.value(&t), "Polysynth");
     // A device, and what moves its first setting.
     go(&mut s, "Ctrl+Shift+1", Role::TreeItem, "Polysynth");
     go(&mut s, "Insert 'satur Enter", Role::TreeItem, "Saturator");
@@ -180,11 +180,10 @@ fn by_pointer(other: &Session) -> Result<Session> {
     click(a, command("track.new"))?;
     on_text(a, "Add")?;
     click(a, Tab(Tab::Tools(3)))?;
-    for _ in 0..2 {
-        see(a);
-        let i = a.panel.tools.iter().position(|t| t.label == "Instrument");
-        click(a, Tool(i.context("no instrument")?))?;
-    }
+    see(a);
+    let i = a.panel.tools.iter().position(|t| t.label == "Instrument");
+    click(a, Tool(i.context("no instrument")?))?;
+    on_text(a, "Polysynth")?;
     // A device, and what moves its first setting.
     click(a, Tab(Tab::Devices))?;
     on_part(a, "Nest(Do(Add))")?;

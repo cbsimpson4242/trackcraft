@@ -149,6 +149,145 @@ fn listeners_stay_in_step_with_a_key_that_gets_later() -> Result<()> {
     Ok(())
 }
 
+/// When a plug-in tells what it needs, and in which block another graph takes
+/// over, depends on other threads and processes. So either may be at any place in
+/// a wave: no fade on the way may have a corner that is only small where the sound
+/// happens to be quiet. Here the blocks are counted, so that every run has the same
+/// moments. The same where one of the tracks is played live: what comes from the
+/// rest goes on where it was, however much further ahead that has to be now.
+#[test]
+fn a_plugin_that_gets_later_has_no_corner_at_any_moment() -> Result<()> {
+    const MOMENTS: usize = 16;
+    let _dir = setup();
+    for played in [&[][..], &[0], &[1], &[2]] {
+        let (mut s, bus) = tones()?;
+        let own = put(&mut s, track(2), &studio("late"))?;
+        let shared = put(&mut s, Owner::Bus(bus), &studio("late"))?;
+        let listens = put(&mut s, track(0), &studio("listen"))?;
+        let key = routing::track_key(&mut s, 2)?;
+        s.plugin_mut(listens).unwrap().key = Some(Tap { key, pre: true, first: false });
+        routing::check(&s)?;
+        let (play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        for seat in [own, shared, listens] {
+            let i = live::find(plugin(&s, seat).uid()).context("not running")?;
+            assert!(i.ready(Instant::now() + LONG), "{:?}", i.status());
+            i.hurry(2000);
+        }
+        // The last one is more than the live part has room for until then.
+        let turns = [(own, 3000), (shared, 1000), (own, 0), (shared, 4000), (shared, 0)];
+        let mut all = vec![];
+        for n in 0..MOMENTS {
+            let (seat, frames) = turns[n % turns.len()];
+            // The tones come around after 48000 / 55 frames, so these blocks
+            // are all over the wave.
+            all.extend(hear(&mut out, 1 + n * 5 % 12));
+            let i = live::find(plugin(&s, seat).uid()).context("not running")?;
+            set(&mut s, seat, 0, frames.into());
+            i.follow(plugin(&s, seat));
+            let (told, end) = (all.len() + 12 * 512, Instant::now() + LONG);
+            while i.latency() != frames || all.len() < told {
+                all.extend(hear(&mut out, 1));
+                assert_eq!(i.status(), Status::Running, "{frames}");
+                assert!(Instant::now() < end, "{frames} never came");
+                if i.latency() != frames {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+            s.plugin_mut(seat).unwrap().note(i.has());
+            let from = all.len() - 2;
+            assert!(play.replace_live(&s, false, played)?, "{frames}");
+            out.settle();
+            all.extend(hear(&mut out, 26));
+            let (sharp, at) = bend(&all[from..]);
+            assert!(sharp < 0.001, "{played:?}, {n}: {frames} with a step of {sharp} at {at}");
+        }
+        let (sharp, at) = bend(&all);
+        assert!(sharp < 0.001, "{played:?}: a step of {sharp} at {at}");
+    }
+    Ok(())
+}
+
+/// A busy computer may hold the song up at any moment, and then the plug-in takes
+/// the change in while no block comes. Here the blocks wait for so many
+/// milliseconds, since it goes by them whether the song is over: shorter than that
+/// and longer, with the plug-in in a process of its own and inside of the program.
+#[test]
+fn a_change_while_the_song_is_held_up_has_no_corner() -> Result<()> {
+    let _dir = setup();
+    for apart in [Apart::Own, Apart::Inside] {
+        Rules::set_all(apart)?;
+        let (mut s, bus) = tones()?;
+        let own = put(&mut s, track(0), &studio("late"))?;
+        let shared = put(&mut s, Owner::Bus(bus), &studio("late"))?;
+        let (play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        for seat in [own, shared] {
+            let i = live::find(plugin(&s, seat).uid()).context("not running")?;
+            assert!(i.ready(Instant::now() + LONG), "{:?}", i.status());
+            i.hurry(2000);
+        }
+        let mut all = hear(&mut out, 20);
+        let turns = [(own, 3000), (shared, 2000), (own, 50), (shared, 0)];
+        for (n, away) in [150, 90, 150, 270, 150, 270, 150, 90].into_iter().enumerate() {
+            let (seat, frames) = turns[n % turns.len()];
+            all.extend(hear(&mut out, n * 5 % 12));
+            let i = live::find(plugin(&s, seat).uid()).context("not running")?;
+            set(&mut s, seat, 0, frames.into());
+            i.follow(plugin(&s, seat));
+            let (from, end) = (all.len() - 2, Instant::now() + LONG);
+            while i.latency() != frames {
+                all.extend(hear(&mut out, 1));
+                assert_eq!(i.status(), Status::Running, "{frames}");
+                assert!(Instant::now() < end, "{frames} never came");
+                thread::sleep(Duration::from_millis(away));
+            }
+            s.plugin_mut(seat).unwrap().note(i.has());
+            assert!(play.replace_graph(&s, false)?, "{frames}");
+            out.settle();
+            all.extend(hear(&mut out, 26));
+            let (sharp, at) = bend(&all[from..]);
+            assert!(sharp < 0.001, "{apart:?}, {n}: {away} ms with a step of {sharp} at {at}");
+        }
+    }
+    Ok(())
+}
+
+/// A bus that comes or goes is another list of strips that the rest hands to the
+/// part that is played live, and what was made ahead for the older list is still
+/// on its way then.
+#[test]
+fn a_bus_that_comes_while_a_track_is_played_live_is_not_heard() -> Result<()> {
+    let _dir = setup();
+    for played in [&[0][..], &[1], &[2]] {
+        let (mut s, bus) = tones()?;
+        let late = put(&mut s, Owner::Bus(bus), &studio("late"))?;
+        set(&mut s, late, 0, 3000.);
+        let (play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        let i = live::find(plugin(&s, late).uid()).context("not running")?;
+        assert!(i.ready(Instant::now() + LONG), "{:?}", i.status());
+        i.hurry(2000);
+        let mut all = hear(&mut out, 12);
+        s.plugin_mut(late).unwrap().note(i.has());
+        assert!(play.replace_live(&s, false, played)?);
+        out.settle();
+        all.extend(hear(&mut out, 26));
+        let from = all.len() - 2;
+        let mut more = None;
+        for n in 0..8 {
+            all.extend(hear(&mut out, 1 + n * 5 % 12));
+            match more.take() {
+                Some(bus) => routing::remove_bus(&mut s, bus)?,
+                None => more = Some(s.routing.add("More")?),
+            }
+            assert!(play.replace_live(&s, false, played)?, "{n}");
+            out.settle();
+            all.extend(hear(&mut out, 14));
+        }
+        let (sharp, at) = bend(&all[from..]);
+        assert!(sharp < 0.001, "{played:?}: a step of {sharp} at {at}");
+    }
+    Ok(())
+}
+
 /// However often and whenever a plug-in changes, no block finds it at rest.
 #[test]
 fn blocks_that_come_during_a_change_wait_for_it() -> Result<()> {

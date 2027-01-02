@@ -112,7 +112,7 @@ pub fn line(text: &str) -> String {
 /// shown there with every one of them, and need not be said each time.
 pub fn status(text: &str) -> String {
     line(
-        text.split("   Enter +   Shift+Enter −")
+        text.split("   Enter uses it   Shift+Enter −")
             .next()
             .unwrap_or(text),
     )
@@ -208,9 +208,9 @@ mod tests {
         }
         assert_eq!(line("Saved   •   2 s   •   "), "Saved, 2 s");
         assert_eq!(line("Stop. • Again"), "Stop. Again");
-        assert_eq!(status("Tour •    Enter +   Shift+Enter −"), "Tour");
+        assert_eq!(status("Tour •    Enter uses it   Shift+Enter −"), "Tour");
         assert_eq!(
-            status("Pan • 9 L   Enter +   Shift+Enter −   T types a value"),
+            status("Pan • 9 L   Enter uses it   Shift+Enter −   T types a value"),
             "Pan, 9 L"
         );
         assert_eq!(leading("-12.5 decibels"), Some(-12.5));

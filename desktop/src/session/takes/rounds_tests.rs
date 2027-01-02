@@ -94,14 +94,8 @@ fn the_best_mark_wins_and_the_later_one_among_equals() {
     assert_eq!(Plays::Best.choose(&[]), 0);
 }
 #[test]
-fn the_choices_come_round_and_are_checked_in_files() -> Result<()> {
-    let mut r = Rounds::One;
-    for _ in 0..Rounds::ALL.len() {
-        assert!(r.valid());
-        assert_eq!(r.step(1).step(-1), r);
-        r = r.step(1);
-    }
-    assert_eq!(r, Rounds::One);
+fn the_choices_are_checked_in_files() -> Result<()> {
+    assert!(Rounds::ALL.iter().all(|r| r.valid()));
     for bad in [Rounds::Count(0), Rounds::Count(1), Rounds::Count(65)] {
         assert!(!bad.valid());
         let l = launcher::Launcher {

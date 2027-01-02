@@ -275,16 +275,16 @@ fn hold(rack: &mut Rack, all: Vec<modulation::Modulator>) {
 }
 
 #[cfg(test)]
-mod aims;
+pub(crate) mod aims;
 #[cfg(test)]
 pub(crate) mod kept;
 #[cfg(test)]
 mod manner;
 #[cfg(test)]
-mod measure;
+pub(crate) mod measure;
 #[cfg(test)]
 mod sheet;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
-mod worth;
+pub(crate) mod worth;

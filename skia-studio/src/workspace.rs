@@ -46,6 +46,8 @@ mod curves;
 mod tables;
 #[path = "workspace/device.rs"]
 mod device;
+#[path = "workspace/choices.rs"]
+mod choices;
 #[path = "workspace/dialog.rs"]
 mod dialog;
 #[path = "workspace/entry.rs"]
@@ -239,6 +241,8 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     comment::draw(d, v, w, h);
     d.over();
     palette::draw(d, v, w, h);
+    d.over();
+    choices::draw(d, v, w, h);
     let piano = if v.piano.panel { PIANO } else { 0. };
     d.over();
     notice::draw(d, v, w, h - FOOT - strip - pins - piano);
@@ -2803,7 +2807,6 @@ fn hint(a: Action) -> &'static str {
         Action::Piano(part) => piano::describe(part),
         Action::Touch(part) => fingers::describe(part),
         Action::Tempo(part) => tempo_lane::describe(part),
-        Action::Inspect(part) => inspector::describe(part),
         Action::Hand(part) => hands::describe(part),
         _ => "Use this control",
     }
@@ -2822,6 +2825,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
             None => String::new(),
         },
         Action::Roll(part) => roll::describe(v, part),
+        Action::Inspect(part) => inspector::describe(v, part).into(),
         Action::Grid(part) => launcher::describe(v, part),
         Action::Cell(i) => instrument::describe(v, i),
         Action::Sampler(part) => sampler::describe(v, part),
@@ -2916,7 +2920,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
         let mut text = match a {
             _ if sync_mark::at(a) => sync_mark::describe(v),
             // These are registered actions, which say it better.
-            Action::Command(_) | Action::Tab(_) => String::new(),
+            Action::Command(_) | Action::Step(_) | Action::Tab(_) => String::new(),
             Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),
             Action::Hand(p) if p != crate::studio::tools::Part::Strip => String::new(),
             a => hands::use_of(v, a).map_or_else(|| spoken(v, a), Into::into),

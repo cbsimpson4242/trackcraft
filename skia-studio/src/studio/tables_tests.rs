@@ -865,6 +865,7 @@ fn tools_and_hints_of_what_is_behind_it_wait() -> Result<()> {
     at_place(&mut a, Place::First)?;
     a.tool_pick(Editor::Arrange, Tool::Knife)?;
     click(&mut a, Action::Tool(0))?;
+    go_on(&mut a)?;
     a.desk.help.keyed = true;
     assert!(a.help_focus().is_some());
     a.perform(commands::index("table.edit"))?;

@@ -346,8 +346,7 @@ impl Studio {
             Part::Add(o) => self.strand_choose(o),
             Part::Reads(o) => self.strand_listen(o),
             Part::Mode(o) => {
-                self.strand_step_mode(o, 1);
-                Ok(())
+                self.strand_step_mode(o, 1)
             }
             Part::Back(o) => self.strand_return(o, None),
             Part::Tool(t) => {
@@ -1308,8 +1307,7 @@ impl Studio {
         match part {
             Part::Open(o) | Part::Bar(o) | Part::Add(o) => self.strand_choose(o),
             Part::Mode(o) => {
-                self.strand_step_mode(o, -1);
-                Ok(())
+                self.strand_step_mode(o, -1)
             }
             Part::Do(what) => self.strand_do(what, -1),
             Part::Kind(n) => {

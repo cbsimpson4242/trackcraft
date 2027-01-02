@@ -261,6 +261,7 @@ fn the_legend_names_what_is_there_and_goes_to_the_next_choice() -> Result<()> {
         a.dress(Theme::Dark, 0);
     }
     click(&mut a, press)?;
+    super::shell_tests::go_on(&mut a)?;
     assert_eq!(a.note_look().tint, Tint::Clip);
     Ok(())
 }

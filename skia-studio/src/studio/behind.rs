@@ -45,10 +45,6 @@ impl Kind {
             Self::Spectrum => "Spectrum",
         }
     }
-    fn next(self, d: i32) -> Self {
-        let at = Self::ALL.iter().position(|k| *k == self).unwrap_or(0) as i32;
-        Self::ALL[(at + d).rem_euclid(Self::ALL.len() as i32) as usize]
-    }
 }
 /// A track by its name, since another project has other ones and tracks move.
 /// Of several with the same name it is the one with this number.
@@ -523,7 +519,8 @@ impl Studio {
     }
     /// Nothing, the wave or the spectrum.
     pub(super) fn behind_turn(&mut self, d: i32) -> Result<()> {
-        let kind = self.note_look().behind.kind.next(d);
+        let now = self.note_look().behind.kind;
+        let kind = choices::turn(&Kind::ALL, &now, d, |k| k.name())?;
         self.midi.roll.tools.look.behind.kind = kind;
         // The first time there is something to see at once.
         let here = self.now.session.tracks.get(self.now.track);

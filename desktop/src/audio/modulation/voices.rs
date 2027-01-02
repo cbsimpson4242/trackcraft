@@ -18,6 +18,7 @@ use super::{
 use crate::{
     audio::{
         automation::{Param, Place, Tone, TICK},
+        even,
         instruments::{self, Program, Spot, MAX_VOICES},
     },
     session::{carried::Carry, Lane},
@@ -104,6 +105,11 @@ struct Own {
     /// Amounts of the routes that act on every frame, now and a tick ago, in
     /// the order of the routes.
     amounts: Vec<[f32; 2]>,
+    /// So many looks take as long as one at the rate of files. Only every such
+    /// one counts, and the others lie on the line between two of them, which
+    /// `past` holds for each seat.
+    fold: usize,
+    past: Vec<[f32; 2]>,
 }
 impl Own {
     fn new(plan: &Plan) -> Self {
@@ -112,7 +118,14 @@ impl Own {
             age: 0,
             shifts: vec![0.; plan.targets.len()],
             amounts: vec![[0.; 2]; quick(plan).count()],
+            fold: plan.rate.fold(),
+            past: vec![[0.; 2]; if plan.rate.fold() > 1 { plan.targets.len() } else { 0 }],
         }
+    }
+    /// Every look gives what there is at that moment.
+    fn plain(mut self) -> Self {
+        (self.fold, self.past) = (1, vec![]);
+        self
     }
     fn reset(&mut self) {
         self.cells.begin();
@@ -155,6 +168,15 @@ impl Own {
             if t.seat.is_some() {
                 let all = t.wires.iter().map(|w| self.cells.gives[*w as usize]);
                 *shift = all.sum();
+            }
+        }
+        if self.fold > 1 {
+            let n = (age / TICK) as usize % self.fold;
+            for (shift, past) in self.shifts.iter_mut().zip(&mut self.past) {
+                if n == 0 {
+                    *past = [if age == 0 { *shift } else { past[1] }, *shift];
+                }
+                *shift = even::between(past[0], past[1], n + 1, self.fold);
             }
         }
         for (x, (w, ..)) in self.amounts.iter_mut().zip(quick(plan)) {

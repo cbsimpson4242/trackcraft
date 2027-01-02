@@ -5,7 +5,7 @@
 
 use crate::bail;
 use crate::dsp::{pan_matrix, Effect};
-use crate::glide::Glide;
+use crate::glide::{rounded, Glide};
 use crate::project::{Project, Track, EFFECTS};
 use crate::room::{Kernel, Room};
 use crate::util::Result;
@@ -77,7 +77,7 @@ pub struct Strip {
     gains: Glide<5>,
     /// It was in the mix of the last block.
     sounds: bool,
-    /// Gains at the start and the end of the next block.
+    /// How much of it is there at the start and the end of the next block.
     veil: Option<[f32; 2]>,
     /// The signal behind the inserts, for a host that wants to have it.
     ear: Option<Vec<f32>>,
@@ -112,7 +112,7 @@ impl Strip {
         };
         for signal in [&mut self.stem, &mut self.cue] {
             for (i, f) in signal[..frames * 2].chunks_exact_mut(2).enumerate() {
-                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                let gain = rounded(from + (to - from) * (i + 1) as f32 / frames as f32);
                 f[0] *= gain;
                 f[1] *= gain;
             }
@@ -159,7 +159,7 @@ impl Strip {
         if let Some([from, to]) = strip.veil.filter(|_| !strip.effects.is_empty()) {
             // An echo would say a step again later.
             for (i, f) in input.chunks_exact_mut(strip.channels).enumerate() {
-                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                let gain = rounded(from + (to - from) * (i + 1) as f32 / frames as f32);
                 f.iter_mut().for_each(|x| *x *= gain);
             }
         }
@@ -421,7 +421,8 @@ impl BlockMixer {
         let pairs = new.effects.iter_mut().zip(&mut old.effects);
         pairs.for_each(|(new, old)| new.follow(old));
     }
-    /// Take the next block of a track from one gain to another.
+    /// Take the next block of a track from one share of its sound to another, as
+    /// `rounded` has the way from nothing to all of it.
     pub fn veil(&mut self, track: usize, from: f32, to: f32) {
         if let Some(strip) = self.strips.get_mut(track) {
             strip.veil = Some([from, to]);

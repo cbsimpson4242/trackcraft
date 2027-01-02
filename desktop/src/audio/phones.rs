@@ -22,10 +22,6 @@ impl Beat {
             Self::Both => "Both",
         }
     }
-    pub fn step(self, by: i32) -> Self {
-        let at = Self::ALL.iter().position(|b| *b == self).unwrap_or(0) as i32;
-        Self::ALL[(at + by).rem_euclid(3) as usize]
-    }
 }
 
 /// How a playback is heard.

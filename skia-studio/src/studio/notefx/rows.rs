@@ -524,18 +524,26 @@ impl Studio {
         match i {
             1 if strums(&device) => {
                 let n = PATTERNS.len();
-                let next = match (device.get(strum::PATTERN), device.strum_pattern()) {
-                    (1, Some(now)) => cycle(now, n, d),
-                    _ if d > 0 => 0,
-                    _ => n - 1,
+                let now = match (device.get(strum::PATTERN), device.strum_pattern()) {
+                    (1, now) => now,
+                    _ => None,
                 };
+                let step = || {
+                    Ok(match now {
+                        Some(now) => cycle(now, n, d),
+                        _ if d > 0 => 0,
+                        _ => n - 1,
+                    })
+                };
+                let next = choices::choose(now, n, |i| PATTERNS[i].0, step)?;
                 let status = format!("Pattern   •   {}", PATTERNS[next].0);
                 self.rows_edit(&status, |d| *d = d.clone().strummed(next))?;
                 self.rows_tidy();
                 Ok(())
             }
             1 => {
-                self.midi.fx.rows.row = cycle(r, ROWS, d);
+                let name = |i: usize| (i + 1).to_string();
+                self.midi.fx.rows.row = choices::pick(r, d, ROWS, name)?;
                 self.rows_tidy();
                 Ok(())
             }
@@ -544,14 +552,15 @@ impl Studio {
             5 => self.rows_shift(d),
             18 => {
                 let r = &mut self.midi.fx.rows;
-                r.bars = (r.bars as i32 + d.signum()).clamp(0, BARS.len() as i32 - 1) as usize;
+                let name = |i: usize| BARS[i].to_string();
+                r.bars = choices::pick_to(r.bars, d.signum(), BARS.len(), name)?;
                 Ok(())
             }
             19 => self.rows_write(),
             _ => {
                 let k = self.rows_setting(&device, i).context("Unknown control")?;
                 let spec = &device.kind.specs()[k];
-                let v = spec.turn(device.get(k), d);
+                let v = choices::settings::notes(spec, device.get(k), d)?;
                 let status = format!("{}   •   {}", spec.name, spec.show(v));
                 self.rows_edit(&status, |d| d.values[k] = v)?;
                 self.rows_tidy();
@@ -564,7 +573,7 @@ impl Studio {
         let device = self.rows_device().context("This effect is gone")?;
         let r = &mut self.midi.fx.rows;
         let n = names(&device).len();
-        r.field = cycle(r.field % n, n, d);
+        r.field = choices::pick(r.field % n, d, n, |i| names(&device)[i])?;
         self.status = format!("Steps show   •   {}", field_name(&device, r.field));
         Ok(())
     }

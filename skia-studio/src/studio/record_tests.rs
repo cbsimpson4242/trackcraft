@@ -1888,7 +1888,7 @@ fn rounds_of_a_loop_are_takes_beside_one_curve() -> Result<()> {
     r.arrange.cycle = Some((0, 48_000));
     r.app.looping = true;
     r.app.recorder_set(|s| s.merge = false);
-    r.app.strand_step_mode(Owner::Track(1), 2);
+    r.app.strand_step_mode(Owner::Track(1), 2)?;
     r.toggle_record()?;
     for round in 0..3u64 {
         let at = round * 48_000;

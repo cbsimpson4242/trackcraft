@@ -74,6 +74,7 @@ fn sides_and_the_crossfader_are_set_in_the_mixer() -> Result<()> {
     let mut a = mixing()?;
     let side = |a: &Studio, i: usize| a.now.session.tracks[i].lane.routing.side;
     click(&mut a, Strip(Part::Side(0)))?;
+    go_on(&mut a)?;
     assert_eq!(side(&a, 0), Some(Side::A));
     keys(&mut a, "X")?;
     assert_eq!(side(&a, 0), Some(Side::B));
@@ -123,6 +124,7 @@ fn sides_and_the_crossfader_are_set_in_the_mixer() -> Result<()> {
     assert!(seen.contains(&mixer::Spot::Law));
     assert!(master(&a).is_default());
     click(&mut a, Strip(Part::Law))?;
+    go_on(&mut a)?;
     assert_eq!(master(&a).law, Law::Linear);
     Ok(())
 }
@@ -135,6 +137,7 @@ fn the_inspector_has_cue_side_and_the_master() -> Result<()> {
     assert_eq!(cues(&a)[..3], [true, false, true]);
     focus(&mut a, Field::Side);
     keys(&mut a, "Enter")?;
+    go_on(&mut a)?;
     see(&mut a);
     assert_eq!(row(&a, Field::Side).value, "A");
     let sides = |a: &Studio| {

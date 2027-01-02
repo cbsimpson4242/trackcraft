@@ -569,8 +569,11 @@ impl Studio {
         if now.saturating_sub(first.at) >= crate::touch::gestures::LONG {
             return Ok(());
         }
-        if let Tool(i) = a {
-            return self.adjust(i, 1);
+        if let Tool(_) = a {
+            let hit = Hit { action: a, x: 0., y: 0., w: 0., h: 0. };
+            let hit = self.hits.iter().rev().find(|h| h.action == a).copied().unwrap_or(hit);
+            let hand = choices::Hand::Pointer(hit, hit.x, hit.y);
+            return self.by_hand(hand, |s| s.action(a));
         }
         let last = self.touch.grips.tapped.take();
         let twice = |(at, b)| a == b && first.at.saturating_sub(at) <= crate::touch::gestures::TWICE;

@@ -39,6 +39,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::VecDeque, sync::Arc};
 use trackcraft_native::dsp::{lowpass, Effect};
+use trackcraft_native::glide::rounded;
 
 #[path = "automation/twins.rs"]
 pub mod twins;
@@ -737,6 +738,29 @@ impl Scale {
             Scale::Patch(_) => 0,
             Scale::Notes(s) => s.steps(),
             Scale::Own(r) => r.steps,
+        }
+    }
+    /// Its steps are things with names, and not numbers.
+    #[allow(dead_code)] // Classic has no lists of what a setting can be.
+    pub fn named(&self) -> bool {
+        match self {
+            Scale::Sound(s) => matches!(s.unit, sound::Unit::Choice(_)),
+            Scale::Node(s) => matches!(s.unit, modular::Unit::Choice(_)),
+            Scale::Patch(p) => matches!(p.unit, instruments::Unit::Choice(_)),
+            Scale::Notes(s) => s.named(),
+            Scale::Own(Range { unit, .. }) => match unit {
+                Unit::Named(_) => true,
+                // A plug-in says what its steps are called, or only counts.
+                Unit::Hosted(..) => {
+                    let number = |norm| {
+                        let text = self.show(norm);
+                        let text = text.trim_start_matches(['-', '+', '.', ' ']);
+                        text.is_empty() || text.starts_with(|c: char| c.is_ascii_digit())
+                    };
+                    self.steps() > 0 && !(number(0.) && number(1.))
+                }
+                _ => false,
+            },
         }
     }
     /// The instance and parameter of a plug-in that this is the range of. What
@@ -4306,7 +4330,7 @@ impl Inserts {
         if let Some([from, to]) = self.1.take() {
             let frames = dst.len() / 2;
             for (i, f) in dst.chunks_exact_mut(2).enumerate() {
-                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                let gain = rounded(from + (to - from) * (i + 1) as f32 / frames as f32);
                 f.iter_mut().for_each(|x| *x *= gain);
             }
         }

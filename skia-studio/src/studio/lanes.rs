@@ -1132,10 +1132,12 @@ impl Studio {
             self.status += "   •   The tempo is drawn, not written";
         }
     }
-    pub fn strand_step_mode(&mut self, owner: Owner, d: i32) {
-        let n = envelope::MODES.len() as i32;
-        let next = (self.strand_own_mode(owner) as i32 + d).rem_euclid(n);
-        self.strand_set_mode(owner, next as usize);
+    pub fn strand_step_mode(&mut self, owner: Owner, d: i32) -> Result<()> {
+        let all = envelope::MODES;
+        let now = self.strand_own_mode(owner);
+        let next = choices::pick(now, d, all.len(), |i| all[i])?;
+        self.strand_set_mode(owner, next);
+        Ok(())
     }
     /// Curves in open lanes of tracks that write over everything.
     pub(super) fn strand_rewrites(&self) -> Vec<(Owner, Param)> {
@@ -1437,11 +1439,17 @@ impl Studio {
     }
     /// The next of the three quick heights.
     fn strand_size(&mut self, place: &Place, d: i32) -> Result<()> {
-        self.strand_height(place, |h| {
-            let near = |i: &usize| HEIGHTS[*i].abs_diff(h);
-            let at = (0..HEIGHTS.len()).min_by_key(near).unwrap_or(1) as i32;
-            HEIGHTS[(at + d).rem_euclid(HEIGHTS.len() as i32) as usize]
-        })
+        let shelf = self.now.session.shelf(place.owner);
+        let h = match shelf.at(&place.param) {
+            _ if place.cell => self.layout.strips.lanes,
+            Some(i) => shelf.rows[i].height,
+            None => pace::LANE as u16,
+        };
+        let near = |i: &usize| HEIGHTS[*i].abs_diff(h);
+        let at = (0..HEIGHTS.len()).min_by_key(near).unwrap_or(1);
+        let name = |i: usize| ["Low", "Medium", "High"][i];
+        let to = HEIGHTS[choices::pick(at, d, HEIGHTS.len(), name)?];
+        self.strand_height(place, |_| to)
     }
     fn strand_fold(&mut self, place: &Place) -> Result<()> {
         ensure!(!place.cover, "Only a lane can be folded");

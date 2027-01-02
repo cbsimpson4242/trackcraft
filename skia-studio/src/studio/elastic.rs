@@ -243,12 +243,12 @@ impl Studio {
                 return Ok(());
             }
             15 => Edit::Fit(self.elastic_beats(start, &w)),
-            16 => Edit::Mode(style.mode.step(d)),
+            16 => Edit::Mode(choices::turn(&Mode::ALL, &style.mode, d, |m| m.name())?),
             17 => {
                 use stretch::Setting::{After, Formants, Gaps};
                 let what = stretch::Setting::main(style.mode);
                 let what = what.filter(|s| [After, Formants, Gaps].contains(s));
-                what.context(stretch::NO_OPTION)?.turned(&w, d)
+                what.context(stretch::NO_OPTION)?.turned(&w, d)?
             }
             18 => Edit::Fade((style.fade as i32 + d * 5).clamp(0, 2000) as u16),
             19 => Edit::Sense((style.sense as i32 + d * 5).clamp(0, 100) as u8),

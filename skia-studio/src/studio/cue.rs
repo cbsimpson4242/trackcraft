@@ -63,6 +63,11 @@ pub fn level(gain: f32) -> String {
 pub fn side_name(side: Option<Side>) -> &'static str {
     side.map_or("Neither", Side::name)
 }
+/// Another side: neither, A or B.
+pub(super) fn side_step(now: Option<Side>, d: i32) -> Result<Option<Side>> {
+    let all = [None, Some(Side::A), Some(Side::B)];
+    choices::turn(&all, &now, d, |s| side_name(*s))
+}
 /// Tracks by place and buses by identifier that a key works on.
 type Aim = (Vec<usize>, Vec<u16>);
 
@@ -128,7 +133,7 @@ impl Studio {
         p.click_dress(self.phones.style);
     }
     pub(super) fn beat_step(&mut self, d: i32) -> Result<()> {
-        self.phones.beat = self.phones.beat.step(d);
+        self.phones.beat = choices::turn(&Beat::ALL, &self.phones.beat, d, |b| b.name())?;
         if let Some(p) = &self.play {
             p.click_to(self.phones.beat);
         }
@@ -152,7 +157,7 @@ impl Studio {
     /// Whether late effects are played behind live tracks. It counts from the
     /// next start, and at once while the song stands and nothing is held.
     pub(super) fn late_step(&mut self) -> Result<()> {
-        self.phones.lean ^= true;
+        self.phones.lean = choices::either(self.phones.lean, ["Played", "Left out"])?;
         let what = match self.phones.lean {
             true => "Effects that are late are left out behind tracks that you play",
             false => "Effects that are late are played behind every track",
@@ -166,7 +171,7 @@ impl Studio {
     /// The next outputs that the device has, or the cue along with the mix. It
     /// is the same choice as on the audio page, and heard at once.
     pub(super) fn outputs_step(&mut self, d: i32) -> Result<()> {
-        self.cue_step(d);
+        self.cue_step(d)?;
         self.status = match self.cue_jack() {
             None => "The cue shares the output of the mix. Cue mix sets how much".into(),
             Some(jack) => format!(
@@ -309,7 +314,7 @@ impl Studio {
         let first = first.map(|t| t.lane.routing.side);
         let bus = buses.first().and_then(|id| s.routing.bus(*id));
         let now = first.or(bus.map(|b| b.side));
-        let side = Side::next(now.context("Select a strip first")?, d);
+        let side = side_step(now.context("Select a strip first")?, d)?;
         self.side_set((tracks, buses), side)
     }
     /// Put these on a side of the crossfader, or on neither.
@@ -411,9 +416,9 @@ impl Studio {
         self.desk_set(param, rest)
     }
     pub(super) fn law_step(&mut self, d: i32) -> Result<()> {
-        self.strips_change("Crossfader curve", |s| {
-            s.routing.master.law = s.routing.master.law.step(d);
-        })?;
+        let now = self.now.session.routing.master.law;
+        let law = choices::turn(&Law::ALL, &now, d, |l| l.name())?;
+        self.strips_change("Crossfader curve", |s| s.routing.master.law = law)?;
         let law = self.now.session.routing.master.law;
         self.status = match law {
             Law::Power => "Constant power: as loud in the middle as at the ends",

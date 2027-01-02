@@ -7,9 +7,9 @@ impl Studio {
     /// The next of the rates that there are, and round again.
     pub(in crate::studio) fn project_rate_step(&mut self, d: i32) -> Result<()> {
         let now = self.now.session.chosen;
-        let at = Rate::ALL.iter().position(|r| *r == now).unwrap_or(1) as i32;
-        let next = (at + d).rem_euclid(Rate::ALL.len() as i32);
-        self.project_rate(Rate::ALL[next as usize])
+        let at = Rate::ALL.iter().position(|r| *r == now).unwrap_or(1);
+        let next = choices::pick(at, d, Rate::ALL.len(), |i| Rate::ALL[i].name())?;
+        self.project_rate(Rate::ALL[next])
     }
     /// Lets the engine work at another rate, as one step to undo. A song that
     /// plays goes on from where it is.

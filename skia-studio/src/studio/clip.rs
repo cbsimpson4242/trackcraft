@@ -392,9 +392,10 @@ impl Wave {
             span: self.span.max(CLOSEST),
         }
     }
-    pub(super) fn grid_step(&mut self, d: i32) {
-        self.grid = (self.grid as i32 + d).clamp(0, GRIDS.len() as i32 - 1) as usize;
+    pub(super) fn grid_step(&mut self, d: i32) -> Result<()> {
+        self.grid = choices::pick_to(self.grid, d, GRIDS.len(), |i| GRIDS[i].1)?;
         self.step = None;
+        Ok(())
     }
     /// Go by the grid that all editors share.
     pub(super) fn grid_take(&mut self, beats: f64) {
@@ -2356,8 +2357,12 @@ impl Studio {
             }
             Key::Lane(d) => {
                 let all = [Lane::Warp, Lane::Gain, Lane::Pitch];
-                let i = all.iter().position(|l| *l == self.wave.lane).unwrap_or(0);
-                self.wave.lane = all[(i as i32 + d as i32).rem_euclid(3) as usize];
+                let name = |l: &Lane| match l {
+                    Lane::Warp => "Warp",
+                    Lane::Gain => "Gain",
+                    Lane::Pitch => "Pitch",
+                };
+                self.wave.lane = choices::turn(&all, &self.wave.lane, d.into(), name)?;
                 self.wave.point = None;
                 self.status = match self.wave.lane {
                     Lane::Warp => INTRO,
@@ -2369,7 +2374,7 @@ impl Studio {
                 .into();
             }
             Key::Mode(d) => {
-                let mode = s.w.style().mode.step(d as i32);
+                let mode = choices::turn(&Mode::ALL, &s.w.style().mode, d.into(), |m| m.name())?;
                 let says = format!("{}   •   {}", mode.name(), mode.about());
                 self.wave_warp(Edit::Mode(mode), "Stretching", says)?;
             }
@@ -2378,7 +2383,7 @@ impl Studio {
                 self.wave_warp(edit, "Stretching", says)?;
             }
             Key::Grid(d) => {
-                self.wave.grid_step(i32::from(d));
+                self.wave.grid_step(i32::from(d))?;
                 self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
                 self.status = format!("Grid {}", self.wave.grid_name());
             }

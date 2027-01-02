@@ -91,6 +91,21 @@ fn no_window(p: &Plugin) -> bool {
     }
 }
 
+/// How a plug-in opens where its parameters can be shown here instead.
+fn opens(plain: bool) -> &'static str {
+    match plain {
+        true => "Controls here",
+        false => "Its own window",
+    }
+}
+fn typing(t: Typing) -> &'static str {
+    match t {
+        Typing::Shared => "Shared",
+        Typing::Plugin => "All to the plug-in",
+        Typing::Program => "Transport first",
+    }
+}
+
 impl Studio {
     /// Tells which window of the program somebody works in. Those of plug-ins
     /// stay in front of that one.
@@ -179,13 +194,7 @@ impl Studio {
     pub(super) fn window_tools(&self, p: &Plugin, out: &mut Vec<Tool>) {
         let habits = self.habits();
         let one = habits.of(p);
-        let name = |plain| {
-            if plain {
-                "Controls here"
-            } else {
-                "Its own window"
-            }
-        };
+        let name = opens;
         out.extend([
             tool(
                 "Window",
@@ -211,11 +220,7 @@ impl Studio {
             tool(
                 "Window",
                 "Keys",
-                match one.typing {
-                    Typing::Shared => "Shared",
-                    Typing::Plugin => "All to the plug-in",
-                    Typing::Program => "Transport first",
-                },
+                typing(one.typing),
                 one.typing != Typing::Shared,
             ),
         ]);
@@ -223,18 +228,16 @@ impl Studio {
     pub(super) fn window_tool(&mut self, p: &Plugin, k: usize, d: i32) -> Result<()> {
         let edit: Box<dyn FnOnce(&mut Habits)> = match k {
             0 => {
-                let to = hosting::turned(
-                    &[None, Some(false), Some(true)],
-                    self.habits().of(p).plain,
-                    d,
-                );
+                let now = self.habits().of(p).plain;
+                let to = choices::maybe(&[false, true], &now, d, "As all", |x| opens(*x))?;
                 Box::new(move |h| h.set(p, |x| x.plain = to))
             }
             1 => Box::new(|h| h.plain = !h.plain),
             2 => Box::new(|h| h.above = !h.above),
             _ => {
                 let all = [Typing::Shared, Typing::Plugin, Typing::Program];
-                let to = hosting::turned(&all, self.habits().of(p).typing, d);
+                let now = self.habits().of(p).typing;
+                let to = choices::turn(&all, &now, d, |x| typing(*x))?;
                 Box::new(move |h| h.set(p, |x| x.typing = to))
             }
         };

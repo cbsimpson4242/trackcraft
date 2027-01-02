@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The Remotes page: its controls, the lists it opens and the rows of the
 //! inspector. What they do is in `edit.rs`.
-use super::{super::pages::around, *};
+use super::*;
 use crate::session::control::Strip;
 use crate::studio::{
     controls::Sheet,
@@ -164,7 +164,9 @@ impl Studio {
             }
             _ => match (k.saturating_sub(EDIT), k.saturating_sub(PAGES)) {
                 (0, _) => {
-                    self.control.focus.slot = around(self.control.focus.slot, d, SLOTS);
+                    let name = |i: usize| (i + 1).to_string();
+                    let now = self.control.focus.slot % SLOTS;
+                    self.control.focus.slot = choices::pick(now, d, SLOTS, name)?;
                     Ok(())
                 }
                 (1, _) => self.remote_choose(d),
@@ -204,7 +206,10 @@ impl Studio {
             "There are no pages here yet. Add page makes the first"
         );
         let at = self.control.focus.leaf(level).min(n - 1);
-        self.control.focus.turn(level, around(at, d, n));
+        let all = self.level_pages(self.view_level());
+        let name = |i: usize| format!("{} {}", i + 1, all[i].name);
+        let to = choices::pick(at, d, n, name)?;
+        self.control.focus.turn(level, to);
         self.status = self.view_says();
         Ok(())
     }
@@ -246,10 +251,8 @@ impl Studio {
             !all.is_empty(),
             "No page here has a tag yet. Add one under Tags"
         );
-        let now = self.control.page.tag.as_ref();
-        let at = now.and_then(|t| all.iter().position(|x| x == t));
-        let at = around(at.map_or(0, |i| i + 1), d, all.len() + 1);
-        self.control.page.tag = at.checked_sub(1).map(|i| all[i].clone());
+        let now = &self.control.page.tag;
+        self.control.page.tag = choices::maybe(&all, now, d, "All pages", |t| t.clone())?;
         self.status = match &self.control.page.tag {
             Some(t) => format!("The list of pages shows those with the tag \"{t}\""),
             None => "The list of pages shows all".into(),

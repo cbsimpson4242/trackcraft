@@ -88,7 +88,7 @@ pub(crate) mod wave;
 #[cfg(test)]
 pub use edits::pattern;
 pub use media::{Frames, Reader};
-pub use rate::{Grid, Kept, Rate};
+pub use rate::{Grid, Rate};
 pub use tempo::{Bpm, Section};
 pub use timing::Marker;
 mod studio;

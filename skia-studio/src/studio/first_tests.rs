@@ -35,13 +35,14 @@ fn the_way_to_an_instrument_leads_to_another_one() -> Result<()> {
     let go = commands::index("go.instrument");
     assert_eq!(a.instrument_refusal(), None);
     a.perform(go)?;
-    assert!(a.status.contains("Enter takes the next one"), "{}", a.status);
+    assert!(a.status.contains("Enter lists the others"), "{}", a.status);
     let plays = |a: &Studio| {
         let seq = a.now.session.tracks[0].lane.sequence.as_ref();
         format!("{:?}", seq.unwrap().instrument)
     };
     let before = plays(&a);
     key(&mut a, "Enter")?;
+    go_on(&mut a)?;
     assert_ne!(plays(&a), before);
     assert_eq!(steps(&a), 2);
     // Without a track there is nowhere to go, and it says why.

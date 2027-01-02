@@ -1473,9 +1473,18 @@ impl Studio {
                 all.push(Owner::PROJECT);
                 let buses = &self.now.session.routing.buses;
                 all.extend(buses.iter().map(|b| Owner::Bus(b.id)));
-                let now = self.curve_owner();
-                let now = all.iter().position(|o| *o == now).unwrap_or(0);
-                let next = all[cycle(now, d, all.len())];
+                let name = |o: &Owner| match o {
+                    Owner::Track(_) => choices::Row::new("The selected track"),
+                    Owner::Clip(..) => choices::Row::new("The selected clip"),
+                    Owner::Slot(..) => choices::Row::new("The clip in the launcher"),
+                    Owner::Bus(id) if *o != Owner::PROJECT => {
+                        let b = self.now.session.routing.bus(*id);
+                        let name = b.map_or("", |b| &b.name);
+                        choices::Row::new(name).within("Buses").id(*id)
+                    }
+                    _ => choices::Row::new("The whole project"),
+                };
+                let next = choices::turn(&all, &self.curve_owner(), d, name)?;
                 self.envelope.bus = match next {
                     Owner::Bus(id) => Some(id),
                     _ => None,
@@ -1495,8 +1504,15 @@ impl Studio {
             Control::Lanes => {
                 let lanes = self.curve_lanes();
                 let param = self.curve_param().context("Press A to add a curve")?;
-                let at = lanes.iter().position(|p| *p == param).unwrap_or(0);
-                self.curve_select(lanes[cycle(at, d, lanes.len())].clone());
+                let owner = self.curve_owner();
+                let row = |p: &Param| {
+                    let info = auto::info(&self.now.session, owner, p);
+                    info.map_or(choices::Row::new("No setting"), |i| {
+                        choices::Row::new(i.name).within(i.group)
+                    })
+                };
+                let next = choices::turn(&lanes, &param, d, row)?;
+                self.curve_select(next);
             }
             Control::Add => self.finder_open(),
             Control::Remove => {
@@ -1549,7 +1565,8 @@ impl Studio {
                     Some(Shape::Smooth(..)) => 3,
                     _ => 0,
                 };
-                let next = kinds[cycle(at, d, kinds.len())];
+                let names = ["Straight", "Hold", "Curve", "Smooth"];
+                let next = kinds[choices::pick(at, d, kinds.len(), |i| names[i])?];
                 for p in all.iter_mut().filter(|p| picked(p)) {
                     p.shape = next;
                 }
@@ -1573,7 +1590,8 @@ impl Studio {
             Control::Mode => {
                 self.finish_write();
                 ensure!(!self.on_tempo(), DRAWN);
-                self.envelope.mode = cycle(self.envelope.mode, d, MODES.len());
+                self.envelope.mode =
+                    choices::pick(self.envelope.mode, d, MODES.len(), |i| MODES[i])?;
                 self.status = [
                     "Read and edit",
                     "Touch • move a control on any page during playback, let go to return",

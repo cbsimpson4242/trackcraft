@@ -139,6 +139,7 @@ fn dragging_a_knob_while_assigning_sets_how_far_it_is_moved() -> Result<()> {
     let kind = a.sound_at().1.map(|m| m.kind);
     a.press(120., 210.)?;
     a.release()?;
+    crate::studio::shell_tests::go_on(&mut a)?;
     assert_ne!(a.sound_at().1.map(|m| m.kind), kind);
     a.action(Undo)?;
     a.sway_key(Key::Leave)?;

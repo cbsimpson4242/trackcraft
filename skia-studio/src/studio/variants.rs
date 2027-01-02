@@ -136,9 +136,9 @@ impl Studio {
         };
         self.inst_browse(Target::Join(to))
     }
-    pub(super) fn variants_step(&mut self, d: i32) {
+    pub(super) fn variants_step(&mut self, d: i32) -> Result<()> {
         let s = &mut self.midi.inst.several;
-        *s = cycle(*s % SEVERAL.len(), SEVERAL.len(), d);
+        *s = choices::pick(*s % SEVERAL.len(), d, SEVERAL.len(), |i| SEVERAL[i])?;
         self.status = match *s {
             0 => {
                 "Files that are dropped together go apart: one pad after the other, or a zone each"
@@ -147,6 +147,7 @@ impl Studio {
             _ => "Files that are dropped together on a pad or zone are drawn at random there",
         }
         .into();
+        Ok(())
     }
     /// Samples that were read become variants, in one step.
     pub(super) fn variants_take(&mut self, to: Joins, loaded: Vec<sampler::Heard>) -> Result<()> {
@@ -275,8 +276,7 @@ impl Studio {
     pub(super) fn variants_page(&mut self, k: usize, i: usize, d: i32) -> Result<()> {
         match k {
             0 => {
-                self.variants_step(d);
-                Ok(())
+                self.variants_step(d)
             }
             1 if d < 0 => self.variant_drop(),
             1 => self.variant_browse(),
@@ -349,7 +349,8 @@ impl Studio {
         let (zone, slice, count) = self.slice_now()?;
         match k {
             0 => {
-                self.midi.inst.more.cut.slice = cycle(slice, count, d);
+                let name = |i: usize| (i + 1).to_string();
+                self.midi.inst.more.cut.slice = choices::pick(slice, d, count, name)?;
                 self.slice_said();
             }
             1..=VALUES => {
@@ -364,7 +365,8 @@ impl Studio {
             }
             _ => {
                 let which = &mut self.midi.inst.more.cut.which;
-                *which = cycle(*which % VALUES, VALUES, d);
+                let name = |i: usize| format!("Value {}", i + 1);
+                *which = choices::pick(*which % VALUES, d, VALUES, name)?;
                 self.status = format!("Dragging a slice up and down sets value {}", *which + 1);
             }
         }

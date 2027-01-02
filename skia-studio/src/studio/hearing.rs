@@ -361,8 +361,7 @@ impl Studio {
     pub(super) fn slice_pick(&mut self, zone: usize, i: usize, d: i32) -> Result<()> {
         self.inst_turn(i, "", |p| {
             let z = p.zones.get_mut(zone).context("Select a zone")?;
-            let at = Pick::ALL.iter().position(|w| *w == z.pick).unwrap_or(0);
-            z.pick = Pick::ALL[cycle(at, Pick::ALL.len(), d)];
+            z.pick = choices::turn(&Pick::ALL, &z.pick, d, |p| p.name())?;
             Ok(())
         })?;
         let (z, _) = self.zone_now()?;
@@ -387,7 +386,10 @@ impl Studio {
         let zone = self.inst().context("Control changed")?.zone;
         self.inst_turn(i, "", |p| {
             let now = p.zones.get(zone).context("Select a zone")?.group;
-            let next = cycle(now as usize, GROUPS as usize + 1, d) as u8;
+            let next = choices::pick(now.into(), d, GROUPS as usize + 1, |i| match i {
+                0 => "None".to_string(),
+                n => n.to_string(),
+            })? as u8;
             for i in &meant {
                 p.zones.get_mut(*i).context("Select a zone")?.group = next;
             }
