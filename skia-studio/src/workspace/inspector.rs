@@ -12,11 +12,16 @@ fn line_h() -> f32 {
 const TITLE: f32 = 22.;
 const ABOVE: f32 = 58.;
 
-pub(super) fn describe(part: Part) -> &'static str {
+pub(super) fn describe(v: &View<'_>, part: Part) -> &'static str {
     match part {
-        Part::Row(_) => {
-            "Drag or right-click changes it, double-click types a value. Shift makes small steps"
-        }
+        Part::Row(i) => match v.inspector.rows.get(i) {
+            Some(r) if v.studio.listed(r.field) && r.typed => {
+                "Click lists the choices, right-click goes back one, double-click types a value"
+            }
+            Some(r) if v.studio.listed(r.field) => "Click lists the choices, right-click goes back one",
+            Some(r) if r.switch() => "Click changes it over",
+            _ => "Drag or right-click changes it, double-click types a value. Shift makes small steps",
+        },
         Part::Mix(_) => "Choose any color, by hue, lightness and strength",
         Part::Dial(_, dial) => spread::describe(dial),
         Part::Panel => "Properties of what is selected. The wheel scrolls",

@@ -425,7 +425,10 @@ fn values_are_turned_with_the_pointer_and_buttons_do_what_keys_do() -> Result<()
         let t = now(&a);
         assert!((t.amount - 0.7).abs() < 1e-5 && t.len > 480 && t.points[0].value > 0.55);
         for k in [Key::Clock, Key::Loop, Key::Steady, Key::Figure(1), Key::Shape(1)] {
-            one_step(&mut a, &format!("{k:?}"), |a| click(a, Action::Carried(Part::Do(k))))?;
+            one_step(&mut a, &format!("{k:?}"), |a| {
+                click(a, Action::Carried(Part::Do(k)))?;
+                go_on(a)
+            })?;
             assert!(a.carried_focused());
         }
         let t = now(&a);
@@ -436,6 +439,13 @@ fn values_are_turned_with_the_pointer_and_buttons_do_what_keys_do() -> Result<()
         let p = middle(find(&a, Action::Carried(Part::Do(Key::Figure(1)))));
         a.press(p.0, p.1)?;
         a.release()?;
+        if a.desk.choices.as_ref().is_some_and(|c| c.now.is_none()) {
+            // A drawn one is none of them, and a step goes to the second.
+            a.choices_go(1)?;
+            key(&mut a, "Enter")?;
+        }
+        go_on(&mut a)?;
+        see(&mut a);
         a.secondary(p.0, p.1)?;
         assert_eq!(figure_name(&now(&a)), if was == "Drawn" { "Flat" } else { was });
         one_step(&mut a, "removed", |a| click(a, Action::Carried(Part::Do(Key::Drop))))?;

@@ -135,20 +135,24 @@ impl Dialog {
             _ => 0,
         }
     }
-    fn turn(&mut self, d: i32) {
+    fn turn(&mut self, d: i32) -> Result<()> {
         match self.items.get_mut(self.at).map(|i| &mut i.field) {
             Some(Field::Switch(on)) => *on ^= true,
             Some(Field::Pick { choices, at }) => {
-                *at = (*at as i32 + d).rem_euclid(choices.len().max(1) as i32) as usize;
+                *at = choices::pick(*at, d, choices.len(), |i| choices[i].as_str())?;
             }
-            Some(Field::Text { fresh, .. }) => return *fresh = false,
+            Some(Field::Text { fresh, .. }) => {
+                *fresh = false;
+                return Ok(());
+            }
             None => {
                 let n = self.items.len();
                 self.at = n + (self.at - n + 1) % 2;
-                return;
+                return Ok(());
             }
         }
         self.changed();
+        Ok(())
     }
     /// A warning was about something else.
     fn changed(&mut self) {
@@ -176,8 +180,11 @@ impl Studio {
         }) = f.items.get_mut(f.at)
         else {
             if new == " " && f.at < f.items.len() {
-                f.turn(1);
-                self.dialog_live();
+                let hand = choices::Hand::Keys;
+                let done = self.by_hand(hand, |a| a.by_choice(|a| a.dialog_turn(1)));
+                if let Err(e) = done {
+                    self.status = format!("{e:#}");
+                }
             }
             return;
         };
@@ -193,6 +200,14 @@ impl Studio {
         f.changed();
         self.dialog_live();
     }
+    /// The next choice of the item with the keys, or the other state.
+    fn dialog_turn(&mut self, d: i32) -> Result<()> {
+        if let Some(f) = &mut self.desk.dialog {
+            f.turn(d)?;
+            self.dialog_live();
+        }
+        Ok(())
+    }
     pub(super) fn dialog_step(&mut self, step: Step) -> Result<()> {
         let Some(f) = &mut self.desk.dialog else {
             return Ok(());
@@ -204,7 +219,7 @@ impl Studio {
             }
             Step::First => f.at = 0,
             Step::Last => f.at = count - 2,
-            Step::Across(d) => f.turn(d),
+            Step::Across(d) => f.turn(d)?,
             Step::Erase | Step::Wipe => {
                 if let Some(Item {
                     field: Field::Text { text, fresh, .. },
@@ -241,7 +256,7 @@ impl Studio {
                 let again = std::mem::replace(&mut f.at, n as usize) == f.at;
                 let text = matches!(f.items[f.at].field, Field::Text { .. });
                 if !text || again {
-                    f.turn(d);
+                    return self.by_choice(move |a| a.dialog_turn(d));
                 }
                 self.dialog_live();
                 Ok(())

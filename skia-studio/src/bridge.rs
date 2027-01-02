@@ -39,6 +39,8 @@ pub enum Spot {
 pub enum Action {
     /// Any registered action, by its position in the registry.
     Command(u16),
+    /// The arrow beside a value: the same, but always one step.
+    Step(u16),
     Overlay(Spot),
     Help(help::Part),       // the panel, the manual and the tour
     Grid(launch::Part),     // clip launcher

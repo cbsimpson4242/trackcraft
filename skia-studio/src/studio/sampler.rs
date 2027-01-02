@@ -698,7 +698,7 @@ impl Studio {
                 out.push(tool(
                     "Blend",
                     "Chance",
-                    of(&chance),
+                    of(&|z| chance(z.chance)),
                     is(|z| z.chance.is_some()),
                 ));
                 out.push(tool(
@@ -713,11 +713,7 @@ impl Studio {
                 out.push(tool(
                     "Choke",
                     "Cut off by",
-                    of(&|z| match z.choked_by {
-                        0 => "Its own".into(),
-                        UNCHOKED => "Nothing".into(),
-                        n => n.to_string(),
-                    }),
+                    of(&|z: &Zone| choked(z.choked_by)),
                     is(|z| z.choked_by > 0),
                 ));
                 let own = z.and_then(|z| z.own);
@@ -828,12 +824,12 @@ impl Studio {
                 0 => self.pad_chain(d),
                 1 => self.pad_effects(),
                 2 => {
-                    self.midi.inst.pad = cycle(pad / BANK, PADS / BANK, d) * BANK + pad % BANK;
+                    self.midi.inst.pad = self.pad_turn(pad, BANK, d)?;
                     self.inst_hear();
                     Ok(())
                 }
                 3 => {
-                    self.midi.inst.pad = cycle(pad, PADS, d);
+                    self.midi.inst.pad = self.pad_turn(pad, 1, d)?;
                     self.inst_hear();
                     Ok(())
                 }
@@ -847,7 +843,8 @@ impl Studio {
         match i {
             0 => {
                 ensure!(count > 0, "Add a sample first, or drop files here");
-                self.inst_pick(cycle(zone, count, d));
+                let next = self.zone_turn(zone, d)?;
+                self.inst_pick(next);
                 return Ok(());
             }
             1 => {
@@ -858,7 +855,8 @@ impl Studio {
         }
         match (page, i) {
             (Page::Slices, 2) => {
-                self.midi.inst.more.how = cycle(self.midi.inst.more.how, HOWS.len(), d)
+                let how = &mut self.midi.inst.more.how;
+                *how = choices::pick(*how, d, HOWS.len(), |i| HOWS[i])?;
             }
             (Page::Slices, 3) => {
                 let by = if fine { 1 } else { 5 };
@@ -867,11 +865,11 @@ impl Studio {
             }
             (Page::Slices, 4) => {
                 let s = &mut self.midi.inst.more.step;
-                *s = cycle(*s, STEPS.len(), d);
+                *s = choices::pick(*s, d, STEPS.len(), |i| STEPS[i].0)?;
             }
             (Page::Slices, 5) => {
                 let s = &mut self.midi.inst.more.parts;
-                *s = cycle(*s, PARTS.len(), d);
+                *s = choices::pick(*s, d, PARTS.len(), |i| PARTS[i].to_string())?;
             }
             (Page::Slices, 8) => {
                 let s = &mut self.midi.inst.more.first;
@@ -921,7 +919,8 @@ impl Studio {
             }),
             (Page::Slices, 9) => {
                 let e = &mut self.midi.inst.more;
-                e.trigger = cycle(e.trigger, Trigger::ALL.len(), d);
+                let all = Trigger::ALL;
+                e.trigger = choices::pick(e.trigger, d, all.len(), |i| all[i].name())?;
                 self.slice_triggers(zone)
             }
             (Page::Slices, 10) => self.slice_keys(zone),
@@ -1217,7 +1216,8 @@ impl Studio {
         ensure!(count > 0, "Add a sample first, or drop files here");
         match k {
             Key::Next(d) => {
-                self.inst_pick(cycle(zone, count, d));
+                let next = self.zone_turn(zone, d)?;
+                self.inst_pick(next);
                 return Ok(());
             }
             Key::Hear => {
@@ -1327,8 +1327,7 @@ impl Studio {
             Key::Step(d) => self.wave_goto(moved(cursor, d as i64), all),
             Key::Pick(d) => {
                 let marks = Mark::all(&z);
-                let now = marks.iter().position(|m| *m == mark).unwrap_or(0);
-                let next = marks[cycle(now, marks.len(), d)];
+                let next = choices::turn(&marks, &mark, d, |m| m.name())?;
                 self.midi.inst.more.mark = next;
                 if let Some(at) = next.at(&z) {
                     self.wave_goto(at, all);
@@ -1394,8 +1393,7 @@ impl Studio {
                 self.status = "Marker removed".into();
             }
             Key::Turns => self.inst_turn(18, "", |p| {
-                turn_loop(p.zones.get_mut(zone).context("Select a zone")?, 1);
-                Ok(())
+                turn_loop(p.zones.get_mut(zone).context("Select a zone")?, 1)
             })?,
             Key::Zoom(d) => self.wave_zoom(cursor, d as f64, all),
             Key::Fit => self.midi.inst.more.view = (0, 0),
@@ -1872,7 +1870,7 @@ impl Studio {
         ensure!(!self.midi.inst.loading(), "Wait for the last samples");
         let font = self.midi.inst.more.font.as_mut();
         let (path, all, at) = font.context("Drop an SF2 file here first")?;
-        *at = cycle(*at, all.len(), d);
+        *at = choices::pick(*at, d, all.len(), |i| all[i].name.as_str())?;
         let (path, program) = (path.clone(), *at);
         let track = self.now.track;
         let files = vec![path];
@@ -1988,8 +1986,8 @@ fn columns(media: &Media, (from, len): (u64, u64), n: usize) -> Vec<(f32, f32)> 
         })
         .collect()
 }
-fn chance(z: &Zone) -> String {
-    let Some((a, b)) = z.chance else {
+fn chance(share: Option<(f32, f32)>) -> String {
+    let Some((a, b)) = share else {
         return "Always".into();
     };
     let count = (1. / (b - a)).round();
@@ -2001,7 +1999,7 @@ fn chance(z: &Zone) -> String {
     }
 }
 /// Shares of chance in the order a control steps through them.
-fn next_chance(now: Option<(f32, f32)>, d: i32) -> Option<(f32, f32)> {
+fn next_chance(now: Option<(f32, f32)>, d: i32) -> Result<Option<(f32, f32)>> {
     let mut all = vec![None];
     for count in 2..=8 {
         for i in 0..count {
@@ -2017,24 +2015,34 @@ fn next_chance(now: Option<(f32, f32)>, d: i32) -> Option<(f32, f32)> {
         _ => false,
     };
     let at = all.iter().position(near).unwrap_or(0);
-    all[cycle(at, all.len(), d)]
+    Ok(all[choices::pick(at, d, all.len(), |i| chance(all[i]))?])
 }
 /// Off, one way round, and back and forth.
-pub(super) fn turn_loop(z: &mut Zone, d: i32) {
+pub(super) fn turn_loop(z: &mut Zone, d: i32) -> Result<()> {
     let now = match (z.repeat, z.bounce) {
         (None, _) => 0,
         (Some(_), false) => 1,
         (Some(_), true) => 2,
     };
-    let next = cycle(now, 3, d);
+    let next = choices::pick(now, d, 3, |i| LOOPS[i])?;
     if next == 0 {
         (z.repeat, z.fade, z.bounce) = (None, 0, false);
-        return;
+        return Ok(());
     }
     let len = z.end - z.start;
     z.repeat = z.repeat.or(Some((z.start + len / 2, z.end)));
     z.bounce = next == 2;
+    Ok(())
 }
+/// What ends the notes of a zone.
+fn choked(by: u8) -> String {
+    match by {
+        0 => "Its own".into(),
+        UNCHOKED => "Nothing".into(),
+        n => n.to_string(),
+    }
+}
+const LOOPS: [&str; 3] = ["Off", "Forward", "Back and forth"];
 /// What each control of the page about one zone does, by the numbers that
 /// `zone_tool` and `setup` know. Number 22 came later.
 const SETUP: [usize; 23] = [
@@ -2059,8 +2067,7 @@ fn setup(z: &mut Zone, i: usize, d: i32, fine: bool) -> Result<()> {
     };
     match i {
         4 => {
-            let at = Way::ALL.iter().position(|w| *w == z.way).unwrap_or(0);
-            z.way = Way::ALL[cycle(at, Way::ALL.len(), d)];
+            z.way = choices::turn(&Way::ALL, &z.way, d, |w| w.name())?;
         }
         5 => z.turned = !z.turned,
         6 => {
@@ -2077,9 +2084,12 @@ fn setup(z: &mut Zone, i: usize, d: i32, fine: bool) -> Result<()> {
             let most = z.loud - z.soft;
             z.fades[i - 9] = shifted(z.fades[i - 9], by, 0, most);
         }
-        13 => z.chance = next_chance(z.chance, d),
+        13 => z.chance = next_chance(z.chance, d)?,
         14 => z.choke = shifted(z.choke, d, 0, CHOKES),
-        15 => z.choked_by = cycle(z.choked_by as usize, UNCHOKED as usize + 1, d) as u8,
+        15 => {
+            let now = z.choked_by.into();
+            z.choked_by = choices::pick(now, d, UNCHOKED as usize + 1, |i| choked(i as u8))? as u8;
+        }
         16 => {
             z.own = match z.own {
                 Some(_) => None,

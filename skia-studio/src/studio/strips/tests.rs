@@ -237,6 +237,7 @@ fn a_curve_that_begins_below_a_strip_gets_the_rule_of_new_lanes() -> Result<()> 
     see(&mut a);
     let rule = Action::Arrange(Spot::Strand(Lane::Do(crate::studio::strands::Do::Rule)));
     click(&mut a, rule)?;
+    go_on(&mut a)?;
     let own = a.now.session.shelf(FIRST).rule(&VOLUME);
     assert_eq!(own, Some(Rule::Follows));
     assert!(here(&a).is_some_and(|p| p.cell), "the keys stay below the strip");
@@ -322,6 +323,7 @@ fn lanes_below_the_strips_follow_the_strips() -> Result<()> {
     }];
     see(&mut a);
     click(&mut a, view(View::Row(Of::Send)))?;
+    go_on(&mut a)?;
     see(&mut a);
     let lanes: Vec<Owner> = a
         .arrange
@@ -384,6 +386,7 @@ fn a_strip_says_how_it_stands_to_its_curves() -> Result<()> {
         }
         // The write mode is that of this strip alone.
         click(&mut a, auto(n, Piece::Mode))?;
+        go_on(&mut a)?;
         assert_eq!(a.strand_own_mode(owner), 1);
         keys(&mut a, "W W")?;
         assert_eq!(a.strand_own_mode(owner), 3);
@@ -410,6 +413,7 @@ fn the_lower_panel_has_the_same_in_less_room() -> Result<()> {
     a.mixer_select(0)?;
     see(&mut a);
     click(&mut a, auto(0, Piece::Mode))?;
+    go_on(&mut a)?;
     assert_eq!(a.strand_own_mode(FIRST), 1);
     assert!(!a.hits.iter().any(|h| h.action == auto(0, Piece::Read)));
     // The lanes are there as well, and leave the strips their faders.

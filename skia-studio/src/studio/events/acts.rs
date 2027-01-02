@@ -162,10 +162,10 @@ impl Studio {
     pub(super) fn events_act(&mut self, k: Key, s: &Scene) -> Result<()> {
         match k {
             Key::Panel(d) => {
+                let now = self.events.panel;
+                let next = choices::turn(&Side::ALL, &now, d.into(), |p| p.name())?;
                 self.stretch_leave();
-                let now = Side::ALL.iter().position(|p| *p == self.events.panel);
-                let next = now.unwrap_or(0) as i32 + i32::from(d);
-                self.events.panel = Side::ALL[next.rem_euclid(Side::ALL.len() as i32) as usize];
+                self.events.panel = next;
                 self.status = match self.events.panel {
                     Side::Event => INTRO,
                     Side::Operators => "When the chosen events play, and how often",
@@ -175,14 +175,16 @@ impl Studio {
                 self.carried_turned();
             }
             Key::Pass(d) => {
-                self.events.pass = (i32::from(self.events.pass) + i32::from(d)).rem_euclid(8) as u8;
+                let name = |i: usize| (i + 1).to_string();
+                self.events.pass = choices::pick(self.events.pass.into(), d.into(), 8, name)? as u8;
                 self.events.panel = Side::Operators;
                 self.stretch_leave();
                 self.status = format!("Pass {}   •   Alt+Shift+Z switches it", self.events.pass + 1);
             }
             Key::OnSlices(d) => {
-                let to = i32::from(self.events.slices) + i32::from(d);
-                self.events.slices = to.rem_euclid(SLICES.len() as i32) as u8;
+                let now = self.events.slices.into();
+                let to = choices::pick(now, d.into(), SLICES.len(), |i| SLICES[i])?;
+                self.events.slices = to as u8;
                 self.status = match on_slices(self.events.slices) {
                     (_, o) if o.is_default() => "Slices are plain events".into(),
                     (_, o) if o.repeats > 1 => format!("Slices play {} times each", o.repeats),
@@ -243,8 +245,8 @@ impl Studio {
             Key::Fills(d) => {
                 let all = Play::FILLS;
                 let now = all.iter().position(|f| f.0 == self.now.session.play.fill);
-                let to = now.unwrap_or(0) as i32 + i32::from(d);
-                let to = all[to.rem_euclid(all.len() as i32) as usize];
+                let now = now.unwrap_or(0);
+                let to = all[choices::pick(now, d.into(), all.len(), |i| all[i].1)?];
                 self.arrange_change("Fills", |s| {
                     s.play.fill = to.0;
                     Ok(())

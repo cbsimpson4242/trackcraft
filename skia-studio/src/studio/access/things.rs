@@ -731,6 +731,9 @@ impl Studio {
             }
             focus = Some(Focus::Key(format!("choice {}", a.at)));
         }
+        if let Some(c) = &d.choices {
+            focus = Some(self.tell_choice(s, c));
+        }
         if here && self.ring().is_some() {
             focus = self.tell_ring(s);
         }
@@ -767,6 +770,37 @@ impl Studio {
             s.lone = true;
             self.tell_browser(s);
             s.lone = false;
+        }
+    }
+    /// What a control can be, with what it is and what stands in the way.
+    fn tell_choice(&self, s: &mut Sheet, c: &choices::Choices) -> Focus {
+        let title = match c.title.as_str() {
+            "" => "Choices".into(),
+            t => format!("Choices for {}", say::line(t)),
+        };
+        let own = room("choices", Role::Dialog, title.clone());
+        let at = s.room(s.frame, &own);
+        s.tree.nodes[at].state |= State::MODAL;
+        if c.field() {
+            s.entry(at, "choices search", "Type to narrow", &c.query);
+        }
+        let all = room("choices rows", Role::List, title);
+        s.list(at, &all, c.found.len(), Some(c.at), |k| {
+            let (i, r) = (c.found[k], &c.rows[c.found[k]]);
+            let now = if c.now == Some(i) { "chosen now" } else { "" };
+            let why = r.why.as_deref().unwrap_or_default();
+            let name = say::list([&*say::line(&r.name), &say::line(&r.group), now, why]);
+            let mut row = Row::new(format!("choices {k}"), name, Way::Pick(k));
+            row.about = match why {
+                "" => "Sets the control to this and closes the list".into(),
+                _ => format!("Cannot be taken: {why}"),
+            };
+            row.off = r.why.is_some();
+            row
+        });
+        match c.found.is_empty() {
+            true => Focus::Key("choices search".into()),
+            false => Focus::Key(format!("choices {}", c.at)),
         }
     }
     fn tell_palette(&self, s: &mut Sheet, p: &palette::Palette) -> Option<Focus> {
@@ -1285,6 +1319,17 @@ impl Studio {
     /// A place in a list that lies over the pages, or a field there.
     pub(super) fn tell_place(&self, spot: Spot) -> Option<String> {
         let d = &self.desk;
+        if let Some(c) = &d.choices {
+            return Some(match spot {
+                Spot::Row(n) => match c.lines.get(c.top + usize::from(n))? {
+                    choices::Line::Row(k) | choices::Line::Why(k, _) => format!("choices {k}"),
+                    choices::Line::Head(_) => return None,
+                },
+                Spot::Field => "choices search".into(),
+                Spot::Panel => "choices".into(),
+                _ => return None,
+            });
+        }
         Some(match spot {
             Spot::Row(n) if d.dialog.is_some() && d.palette.is_none() => format!("item {n}"),
             Spot::Row(n) => match (&d.palette, &d.editor) {

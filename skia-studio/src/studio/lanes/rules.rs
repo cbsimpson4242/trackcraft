@@ -16,6 +16,12 @@ const NO_RULE: &str = "The tempo always goes with time";
 /// Some curves, by whom they belong to and what they move.
 type Curves = Vec<(Owner, Param)>;
 
+fn no_rule(owner: Owner) -> &'static str {
+    match owner.host() {
+        Owner::Bus(_) => "No rule",
+        _ => "As project",
+    }
+}
 impl Studio {
     /// The rule for a lane that is about to be opened, if it is a new one.
     pub(in crate::studio) fn lane_new_rule(&self, owner: Owner, param: &Param) -> Option<Rule> {
@@ -44,11 +50,7 @@ impl Studio {
     pub fn strand_rule_name(&self, owner: Owner, param: &Param) -> (&'static str, bool) {
         let own = self.now.session.shelf(owner).rule(param);
         // The switch of the project is about tracks and their clips.
-        let none = match owner.host() {
-            Owner::Bus(_) => "No rule",
-            _ => "As project",
-        };
-        (own.map_or(none, Rule::name), own.is_some())
+        (own.map_or(no_rule(owner), Rule::name), own.is_some())
     }
     fn strand_rule_say(&mut self, place: &Place) {
         let s = &self.now.session;
@@ -84,7 +86,9 @@ impl Studio {
     }
     pub(super) fn strand_rule_step(&mut self, place: &Place, d: i32) -> Result<()> {
         let now = self.now.session.shelf(place.owner).rule(&place.param);
-        self.strand_rule(place, settings::turn(&STEPS, now, d))
+        let none = no_rule(place.owner);
+        let name = |r: &Option<Rule>| r.map_or(none, Rule::name);
+        self.strand_rule(place, choices::turn(&STEPS, &now, d.signum(), name)?)
     }
     /// The same for the lane with the keys.
     pub fn strand_rule_here(&mut self, rule: Option<Rule>) -> Result<()> {

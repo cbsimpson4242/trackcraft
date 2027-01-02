@@ -976,7 +976,7 @@ fn about(knob: Knob, live: &Live) -> &'static str {
         Knob::SceneBars => "How many bars the scene plays before that, Shift for four",
         Knob::Seed => "Another number draws another order of random actions",
         Knob::Name | Knob::SceneName => "Click to type a name",
-        Knob::Color | Knob::SceneColor => "Next or previous color",
+        Knob::Color | Knob::SceneColor => "Another color. Right-click goes back one",
         Knob::Mix => "Choose hue, lightness and strength of the color",
         Knob::SceneAdd => "Insert an empty scene here",
         Knob::SceneCopy => "Duplicate this scene",

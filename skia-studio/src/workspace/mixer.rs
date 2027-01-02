@@ -49,14 +49,14 @@ pub(super) fn describe(part: Part) -> &'static str {
             "Drag for the level, right-click takes it before or after the fader. Alt+click automates"
         }
         Part::More(..) => "Out of sight here. Click shows the next ones",
-        Part::AddSend(_) => "Send this strip to another bus",
+        Part::AddSend(_) => "Choose a bus that this strip, or every selected track, sends to",
         Part::Insert(..) => "Click opens it, drag moves it, right-click switches it",
         Part::Power(..) => "Turn this insert on or off. Shift+click deactivates it",
         Part::Fold(_) => "Fold or unfold this folder, or the layers or pads of this instrument",
         Part::Clip(_) => "Highest peak. Red once it went over 0 dB. Click clears the marks",
         Part::Loud => "Loudness of the mix since playback began. Click begins again",
-        Part::Device(false) => "Audio output device. Click takes the next one",
-        Part::Device(true) => "Audio input device of every track. Click takes the next one",
+        Part::Device(false) => "Audio output device. Click lists the others",
+        Part::Device(true) => "Audio input device of every track. Click lists the others",
         Part::Bar => "Scroll through the strips",
         Part::Stems => "One strip for each stem type, or one for each track again",
         Part::Auto(..) | Part::View(_) | Part::Knob(..) | Part::Page(..) => more_of::describe(part).unwrap_or(""),

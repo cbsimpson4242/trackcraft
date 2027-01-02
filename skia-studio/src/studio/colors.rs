@@ -6,6 +6,22 @@
 use super::{comment::About, *};
 use session::colors::{self, Shade, NAMES};
 
+/// The colour that a control goes to, of so many fixed ones. A hand gets all of
+/// them in a list by their names, and behind them the one of its own that is
+/// there now. `none` says what the first one is where that is not "Automatic".
+pub(super) fn chosen(now: u32, d: i32, most: u8, none: Option<&str>) -> Result<u32> {
+    let fixed = usize::from(most) + 1;
+    let own = colors::rgb(now).is_some();
+    let choice = |i: usize| if i == fixed { now } else { i as u32 };
+    let row = |i: usize| match none {
+        Some(name) if i == 0 => choices::Row::new(name),
+        _ => choices::Row::new(colors::name(choice(i))).hue(choice(i)),
+    };
+    let at = if own { fixed } else { now as usize };
+    let step = || Ok(colors::turn(now, d, most) as usize);
+    Ok(choice(choices::choose(Some(at), fixed + usize::from(own), row, step)?))
+}
+
 /// What gets the colour.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Of {
@@ -314,7 +330,7 @@ impl Studio {
         match change {
             inspector::Change::Set(t) => colors::parse(t, most),
             inspector::Change::Add(_) => anyhow::bail!("Type a color by its name or as #3FAE9F"),
-            inspector::Change::Step(d, _) => Ok(colors::turn(now, *d, most)),
+            inspector::Change::Step(d, _) => chosen(now, *d, most, None),
         }
     }
     /// The window for what a row of the inspector is about.

@@ -368,7 +368,8 @@ impl Studio {
     pub(super) fn export_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
             0 => {
-                let which = self.mastering.settings.which.step(d);
+                let now = self.mastering.settings.which;
+                let which = choices::turn(&Which::ALL, &now, d, |w| w.name())?;
                 self.mastering.settings.which = which;
                 let name = which.name();
                 // It can still be made possible, so it stays chosen.

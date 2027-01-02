@@ -339,6 +339,9 @@ impl Studio {
                 say::line(&first.unwrap_or_default())
             ),
         };
+        if let Some((text, n, first)) = self.choices_found() {
+            return found(text, n, first);
+        }
         if let Some(p) = &d.palette {
             let first = p.rows.first().map(|e| e.name.to_string());
             return found(&p.query, p.rows.len(), first);

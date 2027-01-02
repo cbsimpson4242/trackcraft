@@ -185,6 +185,45 @@ fn whatever_has_a_color_can_have_any() -> Result<()> {
     Ok(())
 }
 
+/// A hand gets the fixed colours by their names, and the one of its own behind
+/// them. Steps go through the fixed ones alone.
+#[test]
+fn a_hand_gets_all_colors_in_a_list() -> Result<()> {
+    let mut a = project()?;
+    let mine = shade(200., 50., 40.);
+    a.pick_tracks(vec![1]);
+    a.now.session.tracks[1].lane.look.color = mine;
+    let of = |a: &Studio| a.now.session.tracks[1].lane.look.color;
+    let ask = |a: &mut Studio| {
+        a.by_hand(choices::Hand::Keys, |a| a.by_choice(|a| a.track_color(1)))
+    };
+    ask(&mut a)?;
+    let c = a.desk.choices.as_ref().context("no list")?;
+    let most = session::folders::MAX_HUE as usize;
+    assert_eq!(c.rows.len(), most + 2);
+    assert_eq!((c.now, of(&a)), (Some(most + 1), mine));
+    for (i, r) in c.rows.iter().enumerate() {
+        let choice = if i > most { mine } else { i as u32 };
+        assert_eq!(r.name, session::colors::name(choice));
+        assert_eq!(r.hue, (i > 0).then_some(choice));
+    }
+    // What is there already changes nothing, and another one is one step.
+    let n = steps(&a);
+    keys(&mut a, "Enter")?;
+    assert_eq!((of(&a), steps(&a)), (mine, n));
+    ask(&mut a)?;
+    a.desk.choices.as_mut().context("no list")?.at = 5;
+    keys(&mut a, "Enter")?;
+    assert_eq!((of(&a), steps(&a)), (5, n + 1));
+    // There is no colour of its own to go back to, and a step needs no list.
+    ask(&mut a)?;
+    assert_eq!(a.desk.choices.as_ref().context("no list")?.rows.len(), most + 1);
+    keys(&mut a, "Esc")?;
+    a.track_color(1)?;
+    assert_eq!((of(&a), a.desk.choices.is_some()), (6, false));
+    Ok(())
+}
+
 /// A row of the inspector says what it is, takes what is typed and steps on to
 /// the fixed ones. It is there for slots, scenes and markers as well.
 #[test]

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! How quickly projects of 1,000 tracks are drawn, scrolled and edited.
 use super::super::{shell_tests::*, *};
-use super::{add_send, Lane};
+use super::super::choices::routes::add_sends;
+use super::{Lane};
 use crate::{
     audio::{
         pace::Watch,
@@ -329,7 +330,7 @@ fn edits_among_a_thousand_tracks_are_quick() -> Result<()> {
     };
     edit(&mut a, "Mute", &mut |a| a.action(Action::Mute(500)))?;
     edit(&mut a, "Another send", &mut |a| {
-        a.arrange_change("Add send", |s| add_send(s, Lane::Track(500)))
+        a.arrange_change("Add send", |s| add_sends(s, &[Lane::Track(500)]).map(drop))
     })?;
     edit(&mut a, "Another track", &mut |a| a.duplicate_tracks())?;
     edit(&mut a, "A folder of a hundred tracks", &mut |a| {

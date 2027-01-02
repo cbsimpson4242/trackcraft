@@ -347,6 +347,7 @@ impl Studio {
         ensure!(!asked, "Answer the question first");
         // The panel lies below these lists, so they have to go.
         (self.desk.palette, self.desk.editor) = (None, None);
+        self.desk.choices = None;
         self.desk.board = None;
         self.desk.mixing = None;
         self.desk.bench = None;
@@ -661,9 +662,11 @@ impl Studio {
         self.help_language();
         let mut all = vec![String::new()];
         all.extend(self.desk.help.languages.iter().cloned());
-        let at = all.iter().position(|l| *l == self.prefs.set.language);
-        let next = (at.unwrap_or(0) as i32 + d).rem_euclid(all.len() as i32) as usize;
-        let next = all.swap_remove(next);
+        let name = |l: &String| match l.as_str() {
+            "" => "English".to_string(),
+            name => name.to_string(),
+        };
+        let next = choices::turn(&all, &self.prefs.set.language, d, name)?;
         self.prefer(|s| s.language = next);
         self.help_language();
         self.status = match self.desk.help.languages.is_empty() {

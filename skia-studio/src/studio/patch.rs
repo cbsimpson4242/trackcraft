@@ -823,31 +823,26 @@ fn change_setting(p: &mut Patch, i: usize, d: i32) -> &'static str {
                 (false, _) => "Legato off",
             };
         }
-        7 => {
-            // All of them, then each one.
-            let all: Vec<u16> = p.closers().map(|n| n.id).collect();
-            let at = p.closer().and_then(|id| all.iter().position(|x| *x == id));
-            let at = at.map_or(0, |i| i + 1) as i32 + d;
-            let at = at.rem_euclid(all.len() as i32 + 1) as usize;
-            p.closes = at.checked_sub(1).map(|i| all[i]);
-            return match (p.closes, all.is_empty()) {
-                (_, true) => "This patch has no envelope to end its notes",
-                (None, _) => "A note ends when all of its envelopes have closed",
-                (Some(_), _) => "A note ends as soon as this envelope has closed",
-            };
-        }
-        _ => {
-            p.oversample = match (p.oversample, d > 0) {
-                (1, true) | (4, false) => 2,
-                (2, true) => 4,
-                (1, false) => 4,
-                (4, true) => 1,
-                _ => 1,
-            };
-            return "Higher rates cost as many times the work and make distortion cleaner";
-        }
+        _ => {}
     }
     ""
+}
+/// What ends a note, and the rate that the patch is worked out at.
+fn choose_setting(p: &mut Patch, i: usize, d: i32, own: session::Rate) -> Result<&'static str> {
+    if i == 7 {
+        // All of them, then each one.
+        let all: Vec<u16> = p.closers().map(|n| n.id).collect();
+        let row = |id: &u16| choices::Row::new(p.node(*id).map_or("", |n| n.title())).id(*id);
+        p.closes = choices::maybe(&all, &p.closer(), d, "The last envelope", row)?;
+        return Ok(match (p.closes, all.is_empty()) {
+            (_, true) => "This patch has no envelope to end its notes",
+            (None, _) => "A note ends when all of its envelopes have closed",
+            (Some(_), _) => "A note ends as soon as this envelope has closed",
+        });
+    }
+    let name = |n: &u8| audio::khz(u32::from(*n) * own.hz());
+    p.oversample = choices::turn(&[1, 2, 4], &p.oversample, d, name)?;
+    Ok("Higher rates cost as many times the work and make distortion cleaner")
 }
 
 pub struct Canvas {
@@ -1716,6 +1711,25 @@ impl Canvas {
         }
         Outcome::Nothing
     }
+    /// What was pressed and not moved.
+    fn clicked(&self) -> Option<Grab> {
+        let d = self.drag.as_ref().filter(|d| !d.moved)?;
+        Some(d.grab.clone())
+    }
+    /// The next of the things that the setting in focus can be, for a click.
+    fn switch(&mut self, p: &Patch) -> Result<Outcome> {
+        let (Some(id), Some(param)) = self.setting_at(p) else {
+            return Ok(Outcome::Nothing);
+        };
+        let mut next = p.clone();
+        let n = next.node_mut(id).context("Missing node")?;
+        let s = &n.kind.info().params[param as usize];
+        if !matches!(s.unit, Unit::Choice(_)) {
+            return Ok(Outcome::Nothing);
+        }
+        n.params[param as usize] = turn(s, n.params[param as usize], 1, true)?;
+        Ok(edit("Setting changed", next))
+    }
     pub fn release(&mut self, p: &Patch, x: f32, y: f32) -> Result<Outcome> {
         let Some(d) = self.drag.take() else {
             return Ok(Outcome::Nothing);
@@ -1733,17 +1747,8 @@ impl Canvas {
                 }
                 done("Nodes moved")
             }
-            Grab::Knob(id, i, _) if !d.moved => {
-                // A click steps through named choices.
-                let mut next = p.clone();
-                let n = next.node_mut(id).context("Missing node")?;
-                let s = &n.kind.info().params[i as usize];
-                if !matches!(s.unit, Unit::Choice(_)) {
-                    return Ok(Outcome::Nothing);
-                }
-                n.params[i as usize] = turn(s, n.params[i as usize], 1, true);
-                edit("Setting changed", next)
-            }
+            // A click on a named choice is `switch`, and on a number nothing.
+            Grab::Knob(..) if !d.moved => Outcome::Nothing,
             Grab::Knob(..) => done("Setting changed"),
             Grab::Steps(_) => done("Steps drawn"),
             Grab::Point(..) => done("Curve changed"),
@@ -1846,7 +1851,7 @@ impl Canvas {
                 };
                 let v = p.node(id).map_or(0., |n| n.params[i as usize]);
                 let to = match s.unit {
-                    Unit::Choice(_) => turn(s, v, -1, true),
+                    Unit::Choice(_) => turn(s, v, -1, true).unwrap_or(v),
                     _ => s.default,
                 };
                 put(&mut next, id, i, to);
@@ -2041,7 +2046,7 @@ impl Canvas {
             Key::Adjust(d, fine) => return self.adjust(p, d, fine),
             Key::Set(k, d) => {
                 self.panel = Some(k);
-                return Ok(self.set(p, k, d));
+                return self.set(p, k, d);
             }
             Key::Reset => {
                 if let (Some(id), Some(param)) = self.setting_at(p) {
@@ -2355,7 +2360,7 @@ impl Canvas {
     fn enter(&mut self, p: &Patch) -> Result<Outcome> {
         if let Some(k) = self.panel {
             if k < SETTINGS.len() {
-                return Ok(self.set(p, k, 1));
+                return self.set(p, k, 1);
             }
             let own = macros(p).nth(k - SETTINGS.len());
             if let Some(n) = own.filter(|n| n.kind == Kind::ToggleIn) {
@@ -2408,7 +2413,7 @@ impl Canvas {
                     &mut next,
                     id,
                     param,
-                    turn(s, n.params[param as usize], 1, true),
+                    turn(s, n.params[param as usize], 1, true)?,
                 );
                 Ok(edit("Setting changed", next))
             }
@@ -2465,7 +2470,7 @@ impl Canvas {
     }
     fn adjust(&mut self, p: &Patch, d: i32, fine: bool) -> Result<Outcome> {
         if let Some(k) = self.panel.filter(|k| *k < SETTINGS.len()) {
-            return Ok(self.set(p, k, d));
+            return self.set(p, k, d);
         }
         let mut next = p.clone();
         if let (Some(id), Some(param)) = self.setting_at(p) {
@@ -2475,7 +2480,7 @@ impl Canvas {
             );
             let n = p.node(id).context("Missing node")?;
             let s = &n.kind.info().params[param as usize];
-            let v = turn(s, n.params[param as usize], d, !fine);
+            let v = turn(s, n.params[param as usize], d, !fine)?;
             if n.kind.drawn() == Some(param.into()) && n.points() + d.max(0) as usize > FEW {
                 // It goes on beyond what the setting can say.
                 let count = n.points().saturating_add_signed(d.signum() as isize);
@@ -2509,15 +2514,18 @@ impl Canvas {
         Ok(self.unless_same("Cable amount changed", p, next))
     }
     /// Turn a setting of the whole patch.
-    pub fn set(&mut self, p: &Patch, k: usize, d: i32) -> Outcome {
+    pub fn set(&mut self, p: &Patch, k: usize, d: i32) -> Result<Outcome> {
         let mut next = p.clone();
-        let say = change_setting(&mut next, k, d);
-        match (*p == next, say) {
+        let say = match k {
+            7 | 8 => choose_setting(&mut next, k, d, self.own)?,
+            _ => change_setting(&mut next, k, d),
+        };
+        Ok(match (*p == next, say) {
             (true, "") => Outcome::Nothing,
             (true, say) => Outcome::Say(say.into()),
             (false, "") => edit("Patch setting changed", next),
             (false, say) => edit(say, next),
-        }
+        })
     }
 
     // ---------------------------------------------------------------- lists
@@ -3449,7 +3457,7 @@ impl Studio {
             },
             Part::Setting(k) => {
                 c.panel = Some(k);
-                Ok(c.set(p, k, 1))
+                c.set(p, k, 1)
             }
             Part::Macro(k) => Ok(c.press_macro(p, k, x, y)),
             Part::Do(k) => c.key(p, k, false),
@@ -3579,6 +3587,15 @@ impl Studio {
             self.let_go();
             return Ok(());
         }
+        if let Some(Grab::Knob(id, i, _)) = self.patch.clicked() {
+            (self.patch.drag, self.patch.work) = (None, None);
+            (self.patch.focus, self.patch.at) = (Some(id), At::Knob(i));
+            let hit = self.hit(at.0, at.1);
+            let hit = hit.unwrap_or(Hit { x: at.0, y: at.1, w: 400., h: 400., action: Action::Patch(Part::Canvas) });
+            return self.by_hand(choices::Hand::Pointer(hit, at.0, at.1), |a| {
+                a.by_choice(|a| a.patch_with(|c, p| c.switch(p)))
+            });
+        }
         let done = self.patch_with(|c, p| c.release(p, at.0, at.1));
         // Whatever failed, nothing may be left half done.
         (self.patch.drag, self.patch.work) = (None, None);
@@ -3597,7 +3614,7 @@ impl Studio {
             Part::Canvas => Ok(c.secondary(p, x, y)),
             Part::Setting(k) => {
                 c.panel = Some(k);
-                Ok(c.set(p, k, -1))
+                c.set(p, k, -1)
             }
             Part::Macro(k) => {
                 c.panel = Some(SETTINGS.len() + k);

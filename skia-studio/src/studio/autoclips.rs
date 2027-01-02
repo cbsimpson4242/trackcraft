@@ -531,7 +531,8 @@ impl Studio {
             }
             Deed::Color(by) => {
                 let old = self.blocks_get(&all[0]).map_or(0, |b| b.color);
-                let to = session::colors::turn(old, by, session::launcher::MAX_COLOR);
+                let most = session::launcher::MAX_COLOR;
+                let to = colors::chosen(old, by, most, Some("As the lane"))?;
                 self.blocks_change(d, false, |s| {
                     s.each_block(&all, true, |b| std::mem::replace(&mut b.color, to) != to)
                 })?;

@@ -44,10 +44,6 @@ pub(super) fn apart(seconds: f64) -> String {
         ms => format!("{ms:+.2} ms"),
     }
 }
-fn step<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
-    let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
-    all[(at + d.signum()).rem_euclid(all.len() as i32) as usize]
-}
 
 impl Studio {
     pub(in crate::studio) fn open_sync(&mut self) -> Result<()> {
@@ -122,9 +118,11 @@ impl Studio {
         .into();
         self.sync_store();
     }
-    pub(in crate::studio) fn leading_step(&mut self, d: i32) {
-        let now = step(&Leading::ALL, self.sync.prefs.leading, d);
+    pub(in crate::studio) fn leading_step(&mut self, d: i32) -> Result<()> {
+        let now = self.sync.prefs.leading;
+        let now = choices::turn(&Leading::ALL, &now, d.signum(), |l| l.name())?;
         self.leading_set(now);
+        Ok(())
     }
     pub(in crate::studio) fn leading_here(&mut self) {
         self.leading_set(Leading::Here);
@@ -143,10 +141,9 @@ impl Studio {
         self.sync_store();
     }
     fn reach_step(&mut self) -> Result<()> {
-        self.sync.prefs.reach = match self.sync.prefs.reach {
-            Reach::Computer => Reach::Network,
-            Reach::Network => Reach::Computer,
-        };
+        let all = [Reach::Computer, Reach::Network];
+        let now = self.sync.prefs.reach;
+        self.sync.prefs.reach = choices::turn(&all, &now, 1, |r| meet::reach_name(*r))?;
         if self.sync.meet.on() {
             self.meet_open()?;
         }
@@ -246,7 +243,7 @@ impl Studio {
             "Take part" => return self.session_toggle(),
             "Reach" => return self.reach_step(),
             "Start together" => self.together_toggle(),
-            "Tempo map" => self.leading_step(d),
+            "Tempo map" => self.leading_step(d)?,
             "MIDI clock and code" => return self.open_sync_midi(),
             "Back to session" => return self.action(Action::Tab(Tab::Tools(0))),
             "Session tempo" => {

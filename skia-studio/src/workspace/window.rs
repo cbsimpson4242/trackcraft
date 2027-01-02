@@ -134,6 +134,8 @@ pub fn frame(
     colors::draw(d, v, w / zoom, h / zoom);
     d.over();
     palette::draw(d, v, w / zoom, h / zoom);
+    d.over();
+    choices::draw(d, v, w / zoom, h / zoom);
     (d.sx, d.sy) = (sx, sy);
     d.canvas.restore();
     for h in &mut d.hits[first..] {

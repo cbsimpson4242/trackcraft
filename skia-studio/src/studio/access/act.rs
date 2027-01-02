@@ -62,9 +62,12 @@ impl Studio {
         self.shown_enter((spot.window, spot.pane));
         let whole = |text: Option<String>| text.context("There is no text here to change");
         let done = match deed {
-            Deed::Act(Act::Press) => self.access_press(&spot),
-            Deed::Act(Act::Up) => self.access_step(&spot, 1),
-            Deed::Act(Act::Down) => self.access_step(&spot, -1),
+            Deed::Act(Act::Press) => {
+                self.by_hand(choices::Hand::Keys, |a| a.access_press(&spot))
+            }
+            // More and less are steps, also where they click the control.
+            Deed::Act(Act::Up) => choices::by_steps(|| self.access_step(&spot, 1)),
+            Deed::Act(Act::Down) => choices::by_steps(|| self.access_step(&spot, -1)),
             Deed::Focus => self.access_go(&spot),
             Deed::Set(v) => self.access_set(&spot, v),
             Deed::Write(new) => self.access_write(&spot, &whole(text)?, &new),
@@ -157,6 +160,7 @@ impl Studio {
                 let p = self.desk.palette.as_mut().context(GONE)?;
                 p.at = (*i).min(p.rows.len().saturating_sub(1));
             }
+            Way::Pick(i) => self.choices_go(*i)?,
             Way::Shortcut(i) => {
                 let e = self.desk.editor.as_mut().context(GONE)?;
                 ensure!(e.typing(), "It waits for a key");
@@ -322,6 +326,7 @@ impl Studio {
             Way::Tool(..) => {
                 let i = self.access_tool(&spot.way)?;
                 self.focus_panel();
+                self.panel.focus = Some(i);
                 self.action(Tool(i))
             }
             Way::Hit(Action::Inspect(inspector::Part::Row(_))) => {
@@ -330,7 +335,7 @@ impl Studio {
                 let r = r.context(GONE)?;
                 match r.typed && !r.switch() {
                     true => self.inspect_type(),
-                    false => self.inspect_adjust(1, false),
+                    false => self.by_choice(|a| a.inspect_adjust(1, false)),
                 }
             }
             // Typed, as nothing is dragged here.
@@ -343,7 +348,7 @@ impl Studio {
                 Ok(())
             }
             Way::Hit(a) => self.access_click(spot, *a, false),
-            Way::Palette(_) => {
+            Way::Palette(_) | Way::Pick(_) => {
                 self.access_go(spot)?;
                 self.overlay_step(Step::Accept)
             }

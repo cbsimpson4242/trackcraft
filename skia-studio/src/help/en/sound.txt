@@ -11,7 +11,7 @@ Leave some room below 0 dB on the master. A track that is too loud is better tur
 - “Stems” at the top of the master strip shows [guide.stems-view|one strip for each stem type] in place of all these, and goes back again.
 - The triangle on the strip of an instrument with [page.mixer-layers|layers or pads] shows a strip for each of them.
 - “Show” on the master strip opens a list of what else this mixer can show, such as [page.mixer-meters|tall meters], [page.mixer-devices|pictures of devices], [page.mixer-remotes|remote controls] or [page.mixer-lanes|automation lanes below the strips]. Each window chooses for itself and keeps its choice. <mixer.show> does the same.
-- <mixer.add-send> sends the strip to a bus. Where several tracks are selected, all of them go to the same one.
+- <mixer.add-send>, or the plus below the sends of a strip, lists the [panel.choices|buses] that the strip can send to, with a new one first. Where several tracks are selected, all of them go to the same one.
 - When a strip has more inserts or sends than there is room for, its last line counts those that are out of sight. Click it to see the next ones, or go through all of them with <mixer.next-part>.
 - The loudness of the mix is measured from the start of playback. It is what listeners notice, more than peaks.
 ! go.mixer
@@ -27,7 +27,7 @@ A lamp beside a fader, a pan or a send says that it has an automation curve. A s
 - A ring: it was moved by hand and stays there, until it is handed back.
 - A pale dot with a line through it: its curve is switched off, or the strip does not follow its curves.
 - A red dot: a hand is writing the curve.
-A key with A, T, L or W stands beside the name, or a line with “Write”, “Read” and “Back” where the strips are high enough. It steps through the write modes of this strip: off, touch, latch and write, as <mixer.auto-mode> does. “Read” or <mixer.auto-read> lets the strip follow its curves or not. After a control was moved by hand, “Back” or <mixer.auto-back> hands it back to its curve.
+A key with A, T, L or W stands beside the name, or a line with “Write”, “Read” and “Back” where the strips are high enough. A click lists the write modes of this strip: off, touch, latch and write. <mixer.auto-mode> steps through them. “Read” or <mixer.auto-read> lets the strip follow its curves or not. After a control was moved by hand, “Back” or <mixer.auto-back> hands it back to its curve.
 ## Lanes below the strips
 <mixer.lanes> shows a lane below every strip, over the time that the arrangement shows, with the play head. All of them are for one setting: choose the faders, pans, mutes or sends in their bar, or find any other setting of the chosen strip with <mixer.lane-find>. A strip that does not have the setting has no lane. For a [guide.stems-view|stem type], the lane of the fader is that of its trim.
 Above each lane are the value now and, if it is not the same, that of the curve. While [panel.slot-automation|automation in a slot] of the launcher moves the setting, the slot stands there, and a dashed line shows where the setting is. Click there, or press <mixer.lane-here>, to give the keys to a lane. From then on it is a [page.lanes|lane like those in the arrangement], with the same tools and keys, and an edit here is the same as there. The arrows for the lane above and below go to the strips beside it. Escape gives the keys back to the strips.
@@ -93,7 +93,7 @@ Controller scripts and network messages find them under the name “layer”, co
 title: Remote controls on strips
 see: page.mixer, page.remotes, page.mixer-meters
 Eight controls of your choice on each strip, the same that a controller with eight knobs has.
-<mixer.knobs> shows them on every strip or hides them. The line at the top names their page. The arrows beside it, or <mixer.knobs-next> and <mixer.knobs-previous>, turn it. Each window chooses for itself whether they are shown. They take the place of [page.mixer-meters|tall meters].
+<mixer.knobs> shows them on every strip or hides them. The line at the top names their page. A click on the name lists all of them. The arrows beside it, or <mixer.knobs-next> and <mixer.knobs-previous>, turn it. Each window chooses for itself whether they are shown. They take the place of [page.mixer-meters|tall meters].
 Drag a control to the left or right, or go to it with <mixer.next-part> and use Up and Down. A right click puts it back to its usual value. The name gives way to the value while the pointer is on it.
 - The strip of the selected track shows the page that the eight knobs of the program are on. Turn it here, on the [page.remotes|page of the remote controls] or at a controller: it is the same page.
 - Every other strip keeps the page that it was on last. When you select its track, the eight knobs go to that page.
@@ -107,7 +107,7 @@ Drag a control to the left or right, or go to it with <mixer.next-part> and use 
 title: Inserts page
 see: page.mixer, page.buses, page.plugins, panel.plugin-approval, page.devices
 Plug-in files, and the small effects of the selected track.
-“Find plugins” lists the plug-in files of this computer, “File” goes through them, and “Trust & run” approves the chosen one and puts it on the channel. The [page.plugins|plug-in pages] and the browser lead here when a file was never approved.
+“Find plugins” lists the plug-in files of this computer, “File” lists them, and “Trust & run” approves the chosen one and puts it on the channel. The [page.plugins|plug-in pages] and the browser lead here when a file was never approved.
 “Filter”, “Drive” and “Delay” add a small effect at the end of the chain. The [page.sound|Sound page] has devices that can do more.
 ! go.inserts
 
@@ -154,7 +154,7 @@ Order matters: a compressor before an equalizer hears other levels than one behi
 title: Sound page
 see: page.device, page.devices, page.modulation, page.buses, page.plugins
 Where devices are added, ordered and set by the numbers. It opens with the sheet Device. “Page” turns to the others: Modules and Library.
-“Add or remove” adds a device behind the chosen one. “Family” and “Type” then choose which it is. “Sound of” switches between the track and the buses. The Library sheet loads finished sounds and keeps your own.
+“Add or remove” adds a device behind the chosen one. “Family” and “Type” then choose which it is. “Sound of” lists the track and the buses. The Library sheet loads finished sounds and keeps your own.
 A split sends the sound through up to four chains side by side: all of it, the middle and the sides, left and right, or bands of frequencies. Devices can stand inside each chain, and up to 16 containers can lie inside each other, or eight with layers.
 “Modulate” on the Modules sheet goes to the [page.modulation|modulator] that moves the chosen setting, and adds an LFO if there is none. A sound in the library keeps the modulators that move it.
 ! go.sound
@@ -174,7 +174,7 @@ title: Plug-in pages
 see: panel.plugin-approval, page.sound, page.inserts, page.automation, page.remotes
 Hosted CLAP and VST3 plug-ins on a track or bus: their parameters, presets, latency and connections, and the way to their own windows.
 Plug-ins run outside of this program, at first each in a process of its own. If one crashes, the song goes on without it, “Health” says why, and “Reload” starts it again with the sound it had. One that does not answer in time is left out until it does, and stopped after about two seconds. <plugin.bring-back> does this for all that have stopped. Under “This plug-in” several can share a process, which saves memory; a crash then takes all of them along. They can share it with all others, with those of the same track, or with those of the same maker.
-“Page” steps through what there is about a plug-in: the plug-in as a whole, its parameters by eights, its connections, its process and window, its ports, its programs, its messages and its side inputs.
+“Page” lists what there is about a plug-in: the plug-in as a whole, its parameters by eights, its connections, its process and window, its ports, its programs, its messages and its side inputs.
 A plug-in can have several side inputs. Each of them has its own name, as the plug-in tells it, and [guide.listening|its own source]. An input of one channel gets both sides of the source together. If the plug-in adds an input later, that is there without a click.
 On Wayland most plug-ins need XWayland for their window. Where that is missing, the button says so, and the parameters here still work.
 Turn a knob in the plug-in’s own window, and “Last touched” finds the same parameter here, so that you can automate or learn it. “Parameter menu” has more for it, such as its [page.lanes|lane] in the arrangement. Lanes and learned controls work for every parameter, also in a container. A plug-in that makes notes can be recorded to a new track.
@@ -207,7 +207,7 @@ A process of its own protects the song from a crash. It does not protect you fro
 title: Instrument pages
 see: page.piano, page.sampler, page.pads, page.modular, page.plugins, page.modulation
 The instrument of the selected track, page by page: its settings, its samples or pads, and its presets.
-“Kind” chooses the instrument and “Preset” a finished sound. “Listen” plays a note. What the settings do is told in the topic of each instrument. A left click raises a setting and a right click lowers it; hold Ctrl for small steps.
+“Kind” chooses the instrument and “Preset” a finished sound. “Listen” plays a note. What the settings do is told in the topic of each instrument. A left click raises a setting and a right click lowers it; hold Ctrl for small steps. A setting that is a choice opens its [panel.choices|list].
 “Stacked voices” starts several voices for each note. “Most voices” says how many notes that leaves room for, as an instrument has 64 voices in all. In a [guide.devices-inside|container] every instrument has a stack and 64 voices of its own.
 While hardware plays the notes, “Most voices” shows “Hardware”. It gets each note once and uses its own voices, so the stack makes no difference then.
 Your own sounds go into numbered slots, together with their samples. Each slot stands for a [guide.presets|preset] in your library, so every project can load it, and the [page.browser|browser] finds it by name.
@@ -360,7 +360,7 @@ A table that you use is copied into the project. It stays as it is when the one 
 title: Row of modulators
 see: page.modulation, panel.assigning, page.device
 The row under every page of a track or device, with the modulators of that device. Each has a small picture of what it does at the moment.
-Click “Add a modulator” at the end of the row, then drag its handle, or press <modulator.assign>, to say what it moves. A right click switches one off. The name at the left goes to the next device that can have modulators.
+Click “Add a modulator” at the end of the row, then drag its handle, or press <modulator.assign>, to say what it moves. A right click switches one off. The name at the left lists the devices that can have modulators.
 ! modulator.assign modulator.add modulator.next modulator.previous modulator.kind-* modulator.home-* modulator.later modulator.earlier modulator.power modulator.output modulator.remove
 
 # panel.assigning
@@ -399,7 +399,7 @@ A [page.stations|script] can have user knobs, which belong to no device. They ar
 title: Remote controls page
 see: page.controllers, page.mappings, page.plugins, page.launcher
 Eight knobs for whatever you work on. Bind them once to eight knobs of a control surface with “Learn knob”, and they follow you from device to device and from page to page.
-There are four sorts of pages, and “Pages of” steps through them. Those of the device come first; those for its kind of device, those of the track, and those of the project follow. The knobs go through them in that order, too: <remote.next-page> goes on from the last page of the device to the first of the track, and then to those of the project, and leaves out whatever has no pages. <remote.next-level> goes straight to the next sort.
+There are four sorts of pages, and “Pages of” lists them. Those of the device come first; those for its kind of device, those of the track, and those of the project follow. The knobs go through them in that order, too: <remote.next-page> goes on from the last page of the device to the first of the track, and then to those of the project, and leaves out whatever has no pages. <remote.next-level> goes straight to the next sort.
 A device shows its own pages if you made some, or else those that you made for its kind, or else those that its maker arranged, or else pages that make themselves from its settings. “Made by” says which of them you see.
 Pages of a track, folder or bus hold any setting there: devices at any depth, volume and pan, sends, and the amounts of modulators. “Track” chooses whose pages you see, and says which round the clip of the [page.launcher|launcher] is in that plays there, or when the next one starts. They are saved with the project and with presets of the track. Pages of the project hold settings of every track. The volume of the master is not among them.
 Pages for a kind of device are kept with your own settings and not in the project. Every device of that kind without pages of its own shows them, in every project. Undo does not reach them.

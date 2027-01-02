@@ -102,11 +102,14 @@ fn clips_are_edited_together_with_mixed_values() -> Result<()> {
     typed(&mut a, Field::Silent, "on")?;
     typed(&mut a, Field::LoopOn, "off")?;
     focus(&mut a, Field::LaunchAt);
-    keys(&mut a, "Enter Enter")?;
+    keys(&mut a, "Enter")?;
+    go_on(&mut a)?;
+    keys(&mut a, "Right")?;
     focus(&mut a, Field::LaunchMode);
     keys(&mut a, "Shift+Enter")?;
     focus(&mut a, Field::ClipColor);
     keys(&mut a, "Enter")?;
+    go_on(&mut a)?;
     for (i, j) in [(1, 0), (1, 1), (2, 0)] {
         let c = c(&a, i, j);
         assert_eq!((c.len, c.silent, c.cue().looped), (48_000, true, false));
@@ -224,6 +227,7 @@ fn tracks_folders_and_devices_have_their_rows() -> Result<()> {
     let bus = a.now.session.routing.add("Parallel")?;
     focus(&mut a, Field::Output);
     keys(&mut a, "Enter")?;
+    go_on(&mut a)?;
     use crate::audio::routing::Output;
     assert_eq!(l(&a, 2).routing.output, Output::Bus(bus));
     // Devices of the track with the focus.
@@ -236,6 +240,7 @@ fn tracks_folders_and_devices_have_their_rows() -> Result<()> {
     focus(&mut a, Field::Device);
     let n = steps(&a);
     keys(&mut a, "Enter")?;
+    go_on(&mut a)?;
     see(&mut a);
     assert_eq!(
         (row(&a, Field::Device).value.as_str(), steps(&a)),
@@ -295,6 +300,7 @@ fn selected_notes_show_and_take_their_values() -> Result<()> {
     }
     focus(&mut a, Field::When);
     keys(&mut a, "Enter")?;
+    go_on(&mut a)?;
     let all = notes(&a);
     assert_eq!(a.midi.roll.count(), all.len());
     for n in &all {

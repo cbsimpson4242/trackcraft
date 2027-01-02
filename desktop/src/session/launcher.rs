@@ -115,11 +115,6 @@ impl Quantum {
             _ => 4,
         }
     }
-    /// The neighbouring choice, round in a circle.
-    pub fn step(self, d: i32) -> Self {
-        let at = Self::ALL.iter().position(|q| *q == self).unwrap_or(5) as i32;
-        Self::ALL[(at + d).rem_euclid(Self::ALL.len() as i32) as usize]
-    }
 }
 
 /// What pressing a slot does.
@@ -1904,12 +1899,9 @@ mod tests {
             c.set_cue(bad);
             assert!(!c.valid_launch());
         }
-        // Steps through every setting come back round.
-        let mut q = Quantum::Off;
-        for _ in 0..Quantum::ALL.len() {
-            q = q.step(1);
-        }
-        assert_eq!((q, q.step(-1)), (Quantum::Off, Quantum::Bars8));
+        // Lists of them go from nothing to the longest.
+        let ends = [Quantum::ALL[0], Quantum::ALL[Quantum::ALL.len() - 1]];
+        assert_eq!(ends, [Quantum::Off, Quantum::Bars8]);
     }
 
     #[test]

@@ -443,7 +443,7 @@ impl Studio {
             return self.open_instrument();
         }
         self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
-        self.status = "This instrument has no pages of its own   •   Enter takes the next one, Shift+Enter the one before".into();
+        self.status = "This instrument has no pages of its own   •   Enter lists the others, Shift+Enter takes the one before".into();
         Ok(())
     }
     pub fn open_instrument(&mut self) -> Result<()> {
@@ -926,7 +926,11 @@ impl Studio {
         let all = Self::inst_kinds(&seq);
         let own = (seq.instrument, seq.patch.as_ref().map(|p| p.kind));
         let now = all.iter().position(|k| *k == own).unwrap_or(0);
-        let (instrument, kind) = all[cycle(now, all.len(), d)];
+        let name = |i: usize| match all[i] {
+            (_, Some(k)) => k.name().to_string(),
+            (i, None) => format!("{i:?}"),
+        };
+        let (instrument, kind) = all[choices::pick(now, d, all.len(), name)?];
         // The older sampler hands its one sample on.
         let old = match (kind, seq.sample) {
             (Some(Kind::Sampler), Some(s)) => {
@@ -980,11 +984,14 @@ impl Studio {
         let patch = patch.context("Choose an instrument from the collection first")?;
         let all = factory(patch.kind);
         let now = all.iter().position(|f| f.name == patch.name);
-        let next = match (now, d > 0) {
-            (Some(i), _) => cycle(i, all.len(), d),
-            (None, true) => 0,
-            (None, false) => all.len() - 1,
+        let step = || {
+            Ok(match (now, d > 0) {
+                (Some(i), _) => cycle(i, all.len(), d),
+                (None, true) => 0,
+                (None, false) => all.len() - 1,
+            })
         };
+        let next = choices::choose(now, all.len(), |i| all[i].name.as_str(), step)?;
         self.inst_load(all[next].clone())
     }
     fn inst_load(&mut self, mut f: Patch) -> Result<()> {
@@ -1035,12 +1042,14 @@ impl Studio {
         let count = Page::all(kind).len();
         match (page, i) {
             (_, 0) => {
-                self.midi.inst.page = cycle(self.midi.inst.page % count, count, d);
+                let all = Page::all(kind);
+                let now = self.midi.inst.page % count;
+                self.midi.inst.page = choices::pick(now, d, count, |i| all[i].name(kind))?;
                 return Ok(());
             }
             (_, 1) => {
-                self.midi.inst.page = 0;
                 self.inst_next(d)?;
+                self.midi.inst.page = 0;
                 // The older instruments have no pages of their own.
                 if self.inst().is_none() {
                     self.midi.inst.close();
@@ -1208,10 +1217,16 @@ impl Studio {
                 own.is_none_or(|o| p.waves[o].is_none()),
                 "It reads a table of the project. The Wavetables page changes it"
             );
-            let next = param.turn(p.at(k), d, fine);
-            if p.kind == Kind::Drum && ["hit.model", "hit.later", "hit.latest"].contains(&&*id) {
+            let drum = ["hit.model", "hit.later", "hit.latest"].contains(&&*id);
+            let drum = p.kind == Kind::Drum && drum;
+            let next = match drum {
+                true => 0.,
+                false => choices::settings::voice(param, p.at(k), d, fine)?,
+            };
+            if drum {
                 // Another drum comes with its knobs where they usually stand.
-                p.dress_alone(cycle(p.alone() - 1, NAMES.len() - 1, d) + 1);
+                let all = &NAMES[1..];
+                p.dress_alone(choices::pick(p.alone() - 1, d, all.len(), |i| all[i])? + 1);
                 said = format!("Sound   •   {}", NAMES[p.alone()]);
                 return Ok(());
             }
@@ -1233,13 +1248,16 @@ impl Studio {
             3..=5 => self.inst_param(i, i - 3, d, fine),
             6 | 7 => {
                 let step = if i == 6 { BANK } else { 1 };
-                self.inst_pick(cycle(pad / step, PADS / step, d) * step + pad % step);
+                let next = self.pad_turn(pad, step, d)?;
+                self.inst_pick(next);
                 Ok(())
             }
             8 => {
                 self.inst_turn(i, "", |p| {
                     let now = sampler::pad_sound(p, pad);
-                    sampler::put_pad_sound(p, pad, cycle(now, sampler::pad_sounds(), d));
+                    let all = sampler::pad_sounds();
+                    let next = choices::pick(now, d, all, sampler::pad_sound_name)?;
+                    sampler::put_pad_sound(p, pad, next);
                     Ok(())
                 })?;
                 let s = self.inst().context("Control changed")?;
@@ -1289,6 +1307,26 @@ impl Studio {
         self.inst_param(i, at, d, fine)
     }
     /// Select a pad or zone and hear it.
+    /// Another pad, or the same pad of another bank.
+    pub(super) fn pad_turn(&self, pad: usize, step: usize, d: i32) -> Result<usize> {
+        let p = self.inst().context("Control changed")?.patch;
+        let name = |i: usize| {
+            if step > 1 {
+                let (low, high) = (i * step, (i + 1) * step - 1);
+                return format!("{} to {}", key_name(p.key_of(low)), key_name(p.key_of(high)));
+            }
+            let sound = p.pad_name(i).unwrap_or_else(|| "empty".into());
+            format!("{}, {sound}", key_name(p.key_of(i)))
+        };
+        let row = |i: usize| choices::Row::new(name(i)).id(i as u64);
+        Ok(choices::pick(pad / step, d, PADS / step, row)? * step + pad % step)
+    }
+    /// Another zone of the samples.
+    pub(super) fn zone_turn(&self, zone: usize, d: i32) -> Result<usize> {
+        let all = &self.inst().context("Control changed")?.patch.zones;
+        let row = |i: usize| choices::Row::new(format!("{} {}", i + 1, all[i].name)).id(i as u64);
+        choices::pick(zone, d, all.len(), row)
+    }
     fn inst_pick(&mut self, i: usize) {
         match self.inst().map(|s| s.page) {
             Some(Page::Pads | Page::Mixer | Page::PadStretch) => {
@@ -1348,7 +1386,8 @@ impl Studio {
         }
         match i {
             6 => {
-                self.inst_pick(cycle(zone, count, d));
+                let next = self.zone_turn(zone, d)?;
+                self.inst_pick(next);
                 return Ok(());
             }
             23 => {
@@ -1393,7 +1432,7 @@ impl Studio {
                     let least = z.repeat.map_or(z.start + 1, |r| r.1);
                     z.end = moved(z.end, least, all);
                 }
-                18 => sampler::turn_loop(z, d),
+                18 => sampler::turn_loop(z, d)?,
                 22 => z.once = !z.once,
                 _ => {
                     let (a, b) = z.repeat.context("Turn the loop on first")?;
@@ -1429,7 +1468,11 @@ impl Studio {
         let turns = usize::from(all.len() > SOUNDS);
         if turns > 0 && i == 4 {
             let first = self.first_sound(all.len()) / SOUNDS;
-            let next = cycle(first, all.len().div_ceil(SOUNDS), d);
+            let name = |i: usize| {
+                let end = all.len().min((i + 1) * SOUNDS);
+                format!("{} to {end}, from {}", i * SOUNDS + 1, all[i * SOUNDS].name)
+            };
+            let next = choices::pick(first, d, all.len().div_ceil(SOUNDS), name)?;
             self.midi.inst.sounds = next;
             self.status = format!("Sounds from {}", next * SOUNDS + 1);
             return Ok(());
@@ -1441,7 +1484,7 @@ impl Studio {
             return self.inst_load(all[from + i].clone());
         }
         match i - count {
-            0 => self.midi.inst.slot = cycle(slot, SLOTS, d),
+            0 => self.midi.inst.slot = choices::pick(slot, d, SLOTS, |i| (i + 1).to_string())?,
             4 if patch.kind == Kind::Sampler => return self.sampler_save(),
             5 if patch.kind == Kind::Sampler => return self.sampler_program(d),
             6 if patch.kind == Kind::Sampler => return self.sampler_export(),

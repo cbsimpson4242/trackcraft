@@ -16,7 +16,7 @@ use crate::{
         elastic::{Edit, Warp, MAX_CENTS, MAX_FORMANT},
         events::{onsets_of, Cross, Knob, Mark, Onset, Op, SENSE},
         level::MAX_GAIN,
-        stretch::{Progress, GLIDE, THROAT},
+        stretch::{Mode, Progress, GLIDE, THROAT},
         takes::Place,
         Clip as Audio,
     },
@@ -1483,9 +1483,7 @@ impl Studio {
             }
             Key::Lane(d) => {
                 let all = self.events_lanes(&s);
-                let now = all.iter().position(|l| *l == self.events.lane);
-                let next = now.unwrap_or(0) as i32 + turn(d);
-                self.events.lane = all[next.rem_euclid(all.len() as i32) as usize];
+                self.events.lane = choices::turn(&all, &self.events.lane, turn(d), |l| l.name())?;
                 (self.events.point, self.events.mark) = (None, None);
                 self.status = match self.events.lane {
                     Lane::Events => "Drags move events and their edges".into(),
@@ -1494,7 +1492,7 @@ impl Studio {
                 };
             }
             Key::Grid(d) => {
-                self.wave.grid_step(turn(d));
+                self.wave.grid_step(turn(d))?;
                 self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
                 self.status = format!("Grid {}", self.wave.grid_name());
             }
@@ -1531,7 +1529,8 @@ impl Studio {
                 .into();
             }
             Key::Shape(d) => {
-                self.events.cross.shape = self.events.cross.shape.step(turn(d));
+                let now = self.events.cross.shape;
+                self.events.cross.shape = choices::settings::fade(now, turn(d))?;
                 self.status = format!("Crossfades: {}", self.events.cross.shape.name());
             }
             Key::Copy => {
@@ -1645,7 +1644,8 @@ impl Studio {
             Key::FadeShape(out) => {
                 let picks = self.events_picked(&s, false)?;
                 let e = &s.events()[picks[0]];
-                let shape = if out { e.level.shape.1 } else { e.level.shape.0 }.step(1);
+                let now = if out { e.level.shape.1 } else { e.level.shape.0 };
+                let shape = choices::settings::fade(now, 1)?;
                 let len = fade_len(e, out);
                 let op = Op::Fade { out, len, shape };
                 let done = format!("Fade: {}", shape.name());
@@ -1655,7 +1655,7 @@ impl Studio {
                 ensure!(!self.carried_desk().learning(), stretch::AHEAD);
                 let picks = self.events_picked(&s, false)?;
                 let w = self.now.session.warp_of(&s.events()[picks[0]])?;
-                let mode = w.style().mode.step(turn(d));
+                let mode = choices::turn(&Mode::ALL, &w.style().mode, turn(d), |m| m.name())?;
                 let op = Op::Warp(vec![Edit::Mode(mode)]);
                 let done = format!("Mode: {}", mode.name());
                 return self.events_run(vec![(picks, op)], "Stretching", done);
@@ -1669,7 +1669,7 @@ impl Studio {
             Key::Color(d) => {
                 let picks = self.events_picked(&s, false)?;
                 let now = s.events()[picks[0]].tag.as_ref().map_or(0, |t| t.color);
-                let to = session::colors::turn(now, turn(d), session::launcher::MAX_COLOR);
+                let to = colors::chosen(now, turn(d), session::launcher::MAX_COLOR, None)?;
                 let step = vec![(picks, Op::Color(to))];
                 return self.events_run(step, "Colouring", "Event colour changed".into());
             }

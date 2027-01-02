@@ -59,7 +59,7 @@ With the keys, <tool.use> sprays a bar from the cursor on, or the marked time.
 title: Grid and snapping
 see: page.tools, page.arranger, page.time
 All editors share one grid for where things land. <edit.snap> turns snapping on and off as a whole. Shift lets go of it for one drag.
-<snap.finer> and <snap.coarser> go through the note values. The coarsest is a grid that follows the zoom: the closer you look, the finer it gets. <snap.division> makes the steps straight, triplets, dotted or quintuplets.
+<snap.finer> and <snap.coarser> go through the note values. The coarsest is a grid that follows the zoom: the closer you look, the finer it gets. <snap.division> makes the steps straight, triplets, dotted or quintuplets, and a click on the value of the grid lists these.
 - With <snap.relative>, things move by whole steps and keep the distance that they had from the grid. Use it for a played part that should stay as loose as it was.
 - With <snap.edges>, the edges of clips and events and the points in lanes catch what comes near.
 - With <snap.marks>, markers and the playhead do the same.
@@ -92,6 +92,7 @@ Select a clip and open the page with <stretch.page>. The mode counts for the who
 - Grain is the way of earlier projects for a single voice.
 - Cycle is an effect. It repeats a short window of the sound, so a long stretch hums or stutters. Tune the window to a note for a tone.
 ## Settings
+Where a setting is one of several things, a click on it lists them. The marks ‹ and › beside its value go one step.
 - Formants stay in place, or move with the pitch and make a voice sound smaller or larger. Formant shift moves them by itself, which changes the character of a voice and leaves the tune alone.
 - Sensitivity says how weak an attack may be and still be kept in place. Raise it if soft drums smear, and lower it if a held sound stutters.
 - Gaps is what Slice does with the time after a piece: silence, or the end of the piece looped.

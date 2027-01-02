@@ -34,6 +34,8 @@ pub(super) enum Way {
     /// A row of the action palette, of the shortcuts, of the contents of the
     /// manual, and of the list of modules in the patch editor.
     Palette(usize),
+    /// A row of the list of what a control can be.
+    Pick(usize),
     Shortcut(usize),
     Chapter(usize),
     Popup(usize),
@@ -675,7 +677,7 @@ impl Studio {
                 format!("take {i} {j} {k}")
             }
             Overlay(spot) => self.tell_place(spot)?,
-            Action::Command(i) => self.stretch_made(i as usize)?,
+            Action::Command(i) | Action::Step(i) => self.stretch_made(i as usize)?,
             Action::Pins(part) => format!("pin {part:?}"),
             Action::Touch(touch::Part::Ring(n)) => format!("ring {n}"),
             Action::Rows(rows::Part::Cell(r, s)) => format!("step {r} {s}"),

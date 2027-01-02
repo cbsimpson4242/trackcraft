@@ -25,6 +25,8 @@ pub mod browser;
 mod census;
 #[path = "studio/clip.rs"]
 pub mod clip;
+#[path = "studio/choices.rs"]
+pub mod choices;
 #[path = "studio/clips.rs"]
 pub mod clips;
 #[path = "studio/commands.rs"]
@@ -962,6 +964,16 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        if self.choices_twice(x, y)? {
+            return Ok(());
+        }
+        let hit = self.hit(x, y);
+        let Some(hit) = hit else { return self.press_on(x, y) };
+        self.by_hand(choices::Hand::Pointer(hit, x, y), |a| {
+            a.by_choice(move |a| a.press_on(x, y))
+        })
+    }
+    fn press_on(&mut self, x: f32, y: f32) -> Result<()> {
         self.tools_used();
         self.touch_loose(true);
         if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(self.edge_hit(h), x, y)) {
@@ -974,7 +986,7 @@ impl Studio {
             if self.midi.roll.mods.ctrl && self.solo_ends() && self.solo_button(hit.action) {
                 return self.solo_adding(|a| a.press(x, y));
             }
-            if let Overlay(_) | Action::Command(_) = hit.action {
+            if let Overlay(_) | Action::Command(_) | Action::Step(_) = hit.action {
                 return self.action(hit.action);
             }
             if let Action::Window(part) = hit.action {
@@ -1471,7 +1483,8 @@ impl Studio {
     }
     pub fn action(&mut self, a: Action) -> Result<()> {
         match a {
-            Action::Command(i) => return self.perform(i as usize),
+            Action::Command(i) => return self.command_by_hand(i as usize),
+            Action::Step(i) => return choices::by_steps(|| self.perform(i as usize)),
             Action::Hand(part) => return self.tool_action(part),
             Overlay(spot) => return self.overlay_press(spot, 1),
             Tab(tab) if tab != Tab::Mixer && self.layout.mixing() => {
@@ -1566,7 +1579,7 @@ impl Studio {
                     self.adjust(i, d)?;
                 }
             }
-            Tool(k) => self.adjust(k, 1)?,
+            Tool(k) => return self.by_choice(move |a| a.adjust(k, 1)),
             Cell(i) => self.inst_cell(i)?,
             New => self.new_session()?,
             Browse => self.browse(home()?)?,

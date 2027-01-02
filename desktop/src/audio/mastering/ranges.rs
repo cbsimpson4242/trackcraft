@@ -35,11 +35,6 @@ impl Which {
             Self::Named => "Named markers",
         }
     }
-    /// The next or previous one.
-    pub fn step(self, d: i32) -> Self {
-        let at = Self::ALL.iter().position(|w| *w == self).unwrap_or(0) as i32;
-        Self::ALL[(at + d).rem_euclid(Self::ALL.len() as i32) as usize]
-    }
     pub fn several(self) -> bool {
         matches!(self, Self::Between | Self::Named)
     }

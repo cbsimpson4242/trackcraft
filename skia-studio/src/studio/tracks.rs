@@ -620,7 +620,7 @@ impl Studio {
                 s.tracks[i].lane.look.color
             }
         };
-        let next = session::colors::turn(now, d, MAX_HUE);
+        let next = colors::chosen(now, d, MAX_HUE, None)?;
         self.set_color(next)
     }
     pub(super) fn set_color(&mut self, color: u32) -> Result<()> {

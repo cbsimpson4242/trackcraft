@@ -281,6 +281,24 @@ pub struct Chip {
     /// Belongs to the project rather than to the focused slot.
     pub global: bool,
 }
+impl Knob {
+    /// It is one of several things, which a list shows.
+    pub(super) fn listed(self) -> bool {
+        use Knob::*;
+        matches!(
+            self,
+            Quantum | Mode | Then | Second | SceneThen | Color | SceneColor | Which | Global
+                | TakeBars | Rounds | Keeps | Mark | Edits | Ending | TrackThen
+        )
+    }
+}
+/// Another moment for the launch of a clip, or that of the project.
+pub(super) fn quantum_step(now: Option<Quantum>, d: i32) -> Result<Option<Quantum>> {
+    // One of an older project that is no longer offered counts as a bar.
+    let known = |q: Quantum| Quantum::ALL.contains(&q);
+    let now = now.map(|q| if known(q) { q } else { Quantum::Bar });
+    choices::maybe(&Quantum::ALL, &now, d, "Default", |q| q.name())
+}
 impl Chip {
     /// Everything that a setting of the project can say, so that its place
     /// does not move while it is changed. Numbers are as wide as zeros.
@@ -1227,16 +1245,17 @@ impl Studio {
     }
     fn grid_color(&mut self, d: i32) -> Result<()> {
         let (i, j) = (self.grid_number(), self.live.slot);
-        let turn = |c: u32| session::colors::turn(c, d, MAX_COLOR);
+        let turn = |c: u32| colors::chosen(c, d, MAX_COLOR, None);
         ensure!(self.live.bus.is_none() || self.cue_on().is_some(), "This slot is empty");
         if self.live.head && self.cue_on().is_none() {
+            let color = turn(self.now.session.scene(j).color)?;
             return self.grid_change("Scene colour changed", |s| {
-                let scene = &mut s.scenes_mut()[j];
-                scene.color = turn(scene.color);
+                s.scenes_mut()[j].color = color;
                 Ok(())
             });
         }
-        self.slot_cue("Clip colour changed", i, j, |c| c.color = turn(c.color))
+        let color = turn(self.cue_on().context("This slot is empty")?.color)?;
+        self.slot_cue("Clip colour changed", i, j, |c| c.color = color)
     }
     pub(super) fn slot_cue(
         &mut self,
@@ -1503,11 +1522,6 @@ impl Studio {
             d
         };
         let step = |x: u64| stepped(x, at.bpm, steps);
-        let turn = |at: Option<usize>, count: usize| -> Option<usize> {
-            // None comes before the first choice.
-            let at = at.map_or(0, |k| k as i32 + 1);
-            usize::try_from((at + d).rem_euclid(count as i32 + 1) - 1).ok()
-        };
         use Knob::{Alone, Curves, Ending, Entry, Length, LoopFor, LoopFrom};
         if self.sweep_here().is_some() || matches!(knob, Ending | Curves | Alone) {
             if let Length | LoopFrom | LoopFor | Entry | Ending | Curves | Alone = knob {
@@ -1528,7 +1542,8 @@ impl Studio {
             Knob::Pattern => self.pattern_choose(Aim::Slot),
             Knob::Equal => self.equal_link(Aim::Slot),
             Knob::Global => {
-                let q = s.launch_quantum().step(d);
+                let q = s.launch_quantum();
+                let q = choices::turn(&Quantum::ALL, &q, d, |q| q.name())?;
                 self.grid_change(&format!("Launches wait for {}", q.name()), |s| {
                     s.set_launch_quantum(q);
                     Ok(())
@@ -1536,9 +1551,11 @@ impl Studio {
             }
             Knob::TakeBars => {
                 const BARS: [u8; 6] = [0, 1, 2, 4, 8, 16];
-                let at = BARS.iter().position(|b| *b == s.launcher.take_bars);
-                let at = (at.unwrap_or(0) as i32 + d).rem_euclid(BARS.len() as i32);
-                let bars = BARS[at as usize];
+                let name = |n: &u8| match n {
+                    0 => "Open end".to_string(),
+                    n => arrange::count(usize::from(*n), "bar"),
+                };
+                let bars = choices::turn(&BARS, &s.launcher.take_bars, d, name)?;
                 self.grid_change("Recording length changed", |s| {
                     s.launcher.take_bars = bars;
                     Ok(())
@@ -1553,11 +1570,10 @@ impl Studio {
             }
             Knob::SceneThen => {
                 let now = s.scene(j).follow;
-                let at = now.and_then(|f| Then::ALL.iter().position(|t| *t == f.then));
-                let next = turn(at, Then::ALL.len()).map(|k| Follow {
-                    then: Then::ALL[k],
-                    bars: now.map_or(4, |f| f.bars),
-                });
+                let then = now.map(|f| f.then);
+                let next = choices::maybe(&Then::ALL, &then, d, "Go on", |t| t.name())?;
+                let bars = now.map_or(4, |f| f.bars);
+                let next = next.map(|then| Follow { then, bars });
                 self.grid_change("Scene next action changed", |s| {
                     s.scenes_mut()[j].follow = next;
                     Ok(())
@@ -1571,7 +1587,8 @@ impl Studio {
                 Ok(())
             }),
             Knob::Rounds => {
-                let rounds = s.launcher.rounds.step(d);
+                let all = session::takes::rounds::Rounds::ALL;
+                let rounds = choices::turn(&all, &s.launcher.rounds, d, |r| r.name())?;
                 self.grid_change(&format!("Recordings go round: {}", rounds.name()), |s| {
                     s.launcher.rounds = rounds;
                     Ok(())
@@ -1580,10 +1597,8 @@ impl Studio {
             Knob::Keeps => {
                 use session::takes::rounds::Plays;
                 ensure!(!s.launcher.rounds.is_one(), ONE_ROUND);
-                let plays = match s.launcher.plays {
-                    Plays::Last => Plays::Best,
-                    Plays::Best => Plays::Last,
-                };
+                let all = [Plays::Last, Plays::Best];
+                let plays = choices::turn(&all, &s.launcher.plays, d, |p| p.name())?;
                 self.grid_change("Another round plays on after a recording", |s| {
                     s.launcher.plays = plays;
                     Ok(())
@@ -1600,9 +1615,10 @@ impl Studio {
             }
             Knob::TrackThen => {
                 ensure!(i < s.tracks.len(), "Choose a slot of a track");
+                let now = s.tracks[i].lane.follow.into();
+                let next = choices::pick(now, d, FOLLOWS.len(), |k| FOLLOWS[k])? as u8;
                 self.grid_change("Next action of the track changed", |s| {
-                    let lane = &mut s.tracks[i].lane;
-                    lane.follow = (lane.follow as i32 + d).rem_euclid(3) as u8;
+                    s.tracks[i].lane.follow = next;
                     Ok(())
                 })
             }
@@ -1665,31 +1681,27 @@ impl Studio {
                 })
             }
             _ => {
-                self.cue_on().context("This slot is empty")?;
-                self.slot_cue("Launch settings changed", own, j, |c| match knob {
-                    Knob::Quantum => {
-                        let at = c.quantum.map(|q| {
-                            let same = |x: &Quantum| *x == q;
-                            Quantum::ALL.iter().position(same).unwrap_or(5)
-                        });
-                        c.quantum = turn(at, Quantum::ALL.len()).map(|k| Quantum::ALL[k]);
-                    }
-                    Knob::Mode => {
-                        let at = Mode::ALL.iter().position(|m| *m == c.mode).unwrap_or(0);
-                        c.mode = Mode::ALL[(at as i32 + d).rem_euclid(3) as usize];
-                    }
-                    Knob::Loop => c.looped = !c.looped,
-                    Knob::Legato => c.legato = !c.legato,
+                let now = self.cue_on().context("This slot is empty")?;
+                let (mut quantum, mut mode) = (now.quantum, now.mode);
+                let (mut then, mut second) = (now.next, now.second);
+                match knob {
+                    Knob::Quantum => quantum = quantum_step(quantum, d)?,
+                    Knob::Mode => mode = choices::turn(&Mode::ALL, &mode, d, |m| format!("{m:?}"))?,
                     Knob::Then => {
-                        let at = c.next.and_then(|n| After::ALL.iter().position(|x| *x == n));
-                        c.then(turn(at, After::ALL.len()).map(|k| After::ALL[k]));
+                        then = choices::maybe(&After::ALL, &then, d, "Go on", |a| a.name())?;
                     }
                     Knob::Second => {
-                        let at = c
-                            .second
-                            .and_then(|n| After::ALL.iter().position(|x| *x == n));
-                        c.second = turn(at, After::ALL.len()).map(|k| After::ALL[k]);
+                        second = choices::maybe(&After::ALL, &second, d, "Go on", |a| a.name())?;
                     }
+                    _ => {}
+                }
+                self.slot_cue("Launch settings changed", own, j, |c| match knob {
+                    Knob::Quantum => c.quantum = quantum,
+                    Knob::Mode => c.mode = mode,
+                    Knob::Loop => c.looped = !c.looped,
+                    Knob::Legato => c.legato = !c.legato,
+                    Knob::Then => c.then(then),
+                    Knob::Second => c.second = second,
                     Knob::Chance => {
                         let by = if coarse { d } else { 5 * d };
                         c.chance = (c.chance as i32 + by).clamp(0, 100) as u8;
@@ -1767,7 +1779,10 @@ impl Studio {
             Part::StopAll => self.halt(None)?,
             Part::BackAll => self.launch(None, None)?,
             Part::AddScene => self.scene_insert(true)?,
-            Part::Chip(k) => self.chip(k, 1, self.midi.roll.mods.shift)?,
+            Part::Chip(k) => {
+                let shift = self.midi.roll.mods.shift;
+                self.by_choice(move |a| a.chip(k, 1, shift))?
+            }
             Part::Turn(d) => self.grid_scroll(d, 0),
             Part::More(n) => (self.live.leaf, self.live.chip) = (n, None),
             Part::Help => self.live.help = false,
@@ -2130,7 +2145,7 @@ impl Studio {
                 match self.live.chip.and_then(|k| chips.get(k)) {
                     Some(c) => {
                         self.status = format!(
-                            "{} • {}   Enter +   Shift+Enter −   Esc back to the grid",
+                            "{} • {}   Enter uses it   Shift+Enter −   Esc back to the grid",
                             c.label, c.value
                         )
                     }
@@ -2138,7 +2153,8 @@ impl Studio {
                 }
             }
             Key::Enter(shift) => match self.live.chip {
-                Some(k) => self.chip(k, if shift { -1 } else { 1 }, false)?,
+                Some(k) if shift => self.chip(k, -1, false)?,
+                Some(k) => self.by_choice(move |a| a.chip(k, 1, false))?,
                 None if folder.is_some() && !shift => self.group_launch(folder, Some(j))?,
                 None if shift || self.live.whole() => self.launch(None, Some(j))?,
                 None => {

@@ -264,8 +264,8 @@ impl Studio {
                 if !all.contains(&name) {
                     all.push(name.clone());
                 }
-                let next = turn(&all.iter().map(|n| n.as_str()).collect::<Vec<_>>(), &name, d);
-                let part = self.set_part(next);
+                let next = turn(&all, &name, d, |n| title(n).to_string())?;
+                let part = self.set_part(&next);
                 self.set_change(|all| {
                     let p = all.get_mut(at).context("The set has no devices yet")?;
                     *p = Part {

@@ -123,10 +123,6 @@ impl Editor {
 fn cycle(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
-fn step<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
-    let i = all.iter().position(|v| *v == now).unwrap_or(0);
-    all[cycle(i, d, all.len())]
-}
 fn title(p: &Patch, i: usize) -> String {
     p.module(i)
         .map_or("None".into(), |m| format!("{} {}", i + 1, m.title()))
@@ -140,6 +136,10 @@ fn library() -> Result<PathBuf> {
 }
 pub(super) fn slot_path(dir: &Path, slot: usize) -> PathBuf {
     dir.join(format!("Sound-{:02}.json", slot + 1))
+}
+/// What a slot of sounds is called in a list.
+pub(super) fn slot_name(i: usize) -> String {
+    format!("Slot {}", i + 1)
 }
 /// A sound without modulators is a file as it always was.
 fn store(dir: &Path, slot: usize, (p, all): &Whole) -> Result<()> {
@@ -485,7 +485,7 @@ impl Studio {
         if self.sound.page % PAGES.len() == DEVICE && i == 15 && d > 0 && plain {
             return self.impulse_browse();
         }
-        if self.sound.page % PAGES.len() == DEVICE && self.outside(&mut p, i, d) {
+        if self.sound.page % PAGES.len() == DEVICE && self.outside(&mut p, i, d)? {
             self.sound_apply(p)?;
             self.wires_noted();
             return Ok(());
@@ -506,7 +506,7 @@ impl Studio {
         let e = &mut self.sound;
         e.page %= PAGES.len();
         if i == 0 {
-            e.page = cycle(e.page, d, PAGES.len());
+            e.page = choices::pick(e.page, d, PAGES.len(), |i| PAGES[i])?;
             return Ok(());
         }
         let long;
@@ -523,19 +523,19 @@ impl Studio {
             }
             2 => {
                 let at = e.focus(&p).module.context("Add a module first")?;
-                e.module = cycle(at, d, p.len());
+                e.module = choices::settings::module(&p, at, d)?;
                 (e.param, e.chain, e.set) = (0, 0, 0);
                 return Ok(());
             }
             3 if e.page == DEVICE => {
-                self.sound_turn(d);
-                return Ok(());
+                return self.sound_turn(d);
             }
             3 => {
                 let f = e.focus(&p);
                 let m = f.module.and_then(|i| p.module(i));
-                let n = m.context("Add a module first")?.params.len();
-                e.param = cycle(f.param, d, n);
+                let m = m.context("Add a module first")?;
+                let specs = m.kind.specs();
+                e.param = choices::pick(f.param, d, m.params.len(), |i| specs[i].name)?;
                 return Ok(());
             }
             _ if e.page == DEVICE => {
@@ -569,13 +569,17 @@ impl Studio {
         }
     }
     /// From the track through all buses and back.
-    fn sound_turn(&mut self, d: i32) {
+    fn sound_turn(&mut self, d: i32) -> Result<()> {
         let buses = &self.now.session.routing.buses;
         let now = match self.sound_place() {
             Place::Track(_) => 0,
             Place::Bus(i) => i + 1,
         };
-        let next = cycle(now, d, buses.len() + 1);
+        let name = |i: usize| match i.checked_sub(1) {
+            None => choices::Row::new("The track"),
+            Some(i) => choices::Row::new(&buses[i].name).within("Buses").id(buses[i].id),
+        };
+        let next = choices::pick(now, d, buses.len() + 1, name)?;
         self.sound.bus = next.checked_sub(1).map(|i| buses[i].id);
         self.status = if buses.is_empty() {
             "Ctrl+F6 adds buses. Their sound can be designed here as well".into()
@@ -584,6 +588,7 @@ impl Studio {
         };
         let e = &mut self.sound;
         (e.module, e.param, e.chain, e.set) = (0, 0, 0, 0);
+        Ok(())
     }
 
     fn sound_slot_used(&self) -> bool {
@@ -763,7 +768,7 @@ impl Studio {
                 (of_today(new), "Factory sound loaded")
             }
             4 => {
-                self.sound.slot = cycle(slot, d, SLOTS);
+                self.sound.slot = choices::pick(slot, d, SLOTS, slot_name)?;
                 return Ok(());
             }
             5 => {
@@ -834,7 +839,7 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
             *m = Module {
                 id,
                 on,
-                ..Module::new(step(&Kind::ALL, m.kind, d))
+                ..Module::new(choices::settings::device(m.kind, d)?)
             };
             // Old parameter numbers mean something else now.
             p.routes.retain(|r| r.module != id);
@@ -849,7 +854,7 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
             (e.param, e.chain) = (0, 0);
             return Ok("Module removed");
         }
-        4 | 5 => *value = spec.step(*value, d, i == 5),
+        4 | 5 => *value = choices::settings::setting(spec, *value, d, i == 5)?,
         6 => *value = spec.default,
         _ => {
             ensure!(m.kind.splits(), "Select a split module");
@@ -859,7 +864,7 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
             );
             match i {
                 8 => {
-                    let next = step(&Routing::ALL, m.routing, d);
+                    let next = choices::turn(&Routing::ALL, &m.routing, d, |r| r.name())?;
                     if next != Routing::Parallel {
                         ensure!(
                             m.chains.iter().skip(2).all(Vec::is_empty),
@@ -886,7 +891,10 @@ fn modules(e: &mut Editor, p: &mut Patch, i: usize, d: i32) -> Result<&'static s
                         m.chains.pop();
                     }
                 }
-                10 => e.chain = cycle(f.chain, d, m.chains.len()),
+                10 => {
+                    let name = |i: usize| (i + 1).to_string();
+                    e.chain = choices::pick(f.chain, d, m.chains.len(), name)?;
+                }
                 _ => {
                     ensure!(d > 0, "Select a nested module to remove it");
                     e.module = p.nest(at, f.chain, Module::new(Kind::Gain))?;

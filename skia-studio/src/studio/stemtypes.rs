@@ -130,7 +130,7 @@ impl Studio {
     }
     /// The next choice for a mark: none, the usual types, and the names that
     /// this project has.
-    pub(super) fn stem_step(&self, s: &Session, now: &Option<Type>, d: i32) -> Option<Type> {
+    pub(super) fn stem_step(&self, s: &Session, now: &Option<Type>, d: i32) -> Result<Option<Type>> {
         let mut all: Vec<Option<Type>> = vec![None];
         all.extend(Type::ALL.map(Some));
         let named = s
@@ -139,9 +139,13 @@ impl Studio {
             .into_iter()
             .filter(|t| matches!(t, Type::Named(_)));
         all.extend(named.map(Some));
-        let at = all.iter().position(|t| t == now).unwrap_or(0) as i32;
-        let next = (at + d).rem_euclid(all.len() as i32);
-        all.swap_remove(next as usize)
+        choices::turn(&all, now, d, |t| {
+            let group = match t {
+                Some(Type::Named(_)) => "Types of this project",
+                _ => "",
+            };
+            choices::Row::new(self.stem_told(t)).within(group)
+        })
     }
 
     // ------------------------------------------------- all of one type

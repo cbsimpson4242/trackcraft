@@ -124,7 +124,14 @@ impl Desk {
     }
     fn click(&mut self, at: (f32, f32), m: Mods) {
         self.c.click = None;
-        self.drag(at, at, m);
+        let out = self.c.press(&self.p, at.0, at.1, m);
+        self.take(out);
+        // As the page does it, which asks with a list first.
+        let out = match self.c.clicked() {
+            Some(_) => self.c.release(&self.p, at.0, at.1).and_then(|_| self.c.switch(&self.p)),
+            None => self.c.release(&self.p, at.0, at.1),
+        };
+        self.take(out.unwrap());
     }
     fn type_in(&mut self, text: &str) {
         self.c.text(text);
