@@ -27,7 +27,7 @@ pub struct Struck {
 const MOST: usize = 1 << 14;
 
 impl Board {
-    pub(super) fn log(&self, x: Struck) {
+    pub(super) fn struck_at(&self, x: Struck) {
         if let Ok(mut all) = self.struck.lock() {
             if all.len() >= MOST {
                 all.pop_front();
