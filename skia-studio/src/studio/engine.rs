@@ -183,7 +183,7 @@ impl Studio {
             tool(sheet, "Cores", e.text(), e.cores > 0),
             Tool {
                 level: r.now.min(1.),
-                ..tool(sheet, "Load", load, r.peak >= 1.)
+                ..tool(sheet, crate::lang::twice::ENGINE_LOAD, load, r.peak >= 1.)
             },
             tool(sheet, "Late blocks", r.late, r.late > 0),
         ]

@@ -308,7 +308,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Program", "Computer keys", "=", "@keys.piano"),
             ("Program", "Piano panel", "=", "@keys.panel"),
             ("Engine", "Cores", "", "Cores that mix. Auto leaves one free, 1 mixes on the audio thread alone"),
-            ("Engine", "Load", "=", "@go.engine"),
+            ("Engine", crate::lang::twice::ENGINE_LOAD, "=", "@go.engine"),
             ("Engine", "Late blocks", "=", "@engine.reset"),
             ("Mix", "Crossfader and cue", "=", "@go.cue"),
             ("Other programs", "Files out", "=", "@go.files-out"),
@@ -439,7 +439,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
         &[
             ("Engine", "Page", "goes back one", "Show the next tracks and buses"),
             ("Engine", "Cores", "", "Cores that mix. Auto leaves one free, 1 mixes on the audio thread alone"),
-            ("Engine", "Load", "=", "Time a block takes, of the time it lasts. Click to forget the peak"),
+            ("Engine", crate::lang::twice::ENGINE_LOAD, "=", "Time a block takes, of the time it lasts. Click to forget the peak"),
             ("Engine", "Late blocks", "=", "Blocks that took longer than they last. Click to start again"),
             ("Engine", "Simple stretch", "=", "How long a plainer sound stood in for stretched clips. Click to start again"),
             ("Engine", "Back to session", "=", "Return to the Session page"),

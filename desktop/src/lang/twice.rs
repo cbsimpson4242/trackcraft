@@ -50,6 +50,7 @@ twice! {
     BALL_BOUNCE: "ball" "Bounce";
     SPLIT_CLIP: "clip" "Split";
     LAUNCH_PAGE: "page" "Launch";
+    ENGINE_LOAD: "engine" "Load";
     IS_OPEN: "state" "Open";
     DISPLAY_SCALE: "display" "Scale";
     THEME_LIGHT: "theme" "Light";

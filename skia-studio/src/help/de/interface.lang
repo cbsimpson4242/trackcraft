@@ -10626,6 +10626,10 @@ plural other:
 < Launch
 > Launcher
 
+# lang.twice.load@engine
+< Load
+> Last
+
 # lang.twice.open@state
 < Open
 > Offen

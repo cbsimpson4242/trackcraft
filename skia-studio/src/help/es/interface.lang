@@ -10605,6 +10605,10 @@ plural other:
 < Launch
 > Lanzador
 
+# lang.twice.load@engine
+< Load
+> Carga
+
 # lang.twice.open@state
 < Open
 > Abierto
@@ -29284,7 +29288,7 @@ plural other:
 # commands.clip-launcher-key-list
 < Clip launcher key list
 > Lista de teclas del lanzador de clips
-~ Teclas
+~ Teclas del lanzador
 
 # commands.open-the-clip-launcher-with-the-list
 < Open the clip launcher with the list of its keys
@@ -29293,7 +29297,7 @@ plural other:
 # commands.patch-canvas-key-list
 < Patch canvas key list
 > Lista de teclas del lienzo del patch
-~ Teclas
+~ Teclas del patch
 
 # commands.open-the-patch-canvas-with-the-list
 < Open the patch canvas with the list of its keys
@@ -29302,7 +29306,7 @@ plural other:
 # commands.automation-key-list
 < Automation key list
 > Lista de teclas de automatización
-~ Teclas
+~ Teclas de autom.
 
 # commands.open-the-automation-page-with-the-list
 < Open the automation page with the list of its keys
