@@ -324,7 +324,8 @@ pub(super) fn renew(s: &mut Session, owner: Owner, out: &mut Report) {
             Some(Ok(ids)) => {
                 rename(s, owner, way, &ids);
                 title_routes(s, owner, way);
-                out.done.push(format!("{what}: modulators of the track"));
+                let whose = if matches!(owner, Owner::Bus(_)) { "bus" } else { "track" };
+                out.done.push(format!("{what}: modulators of the {whose}"));
             }
         }
     }
