@@ -315,6 +315,11 @@ impl Studio {
             }
         }
     }
+    /// The topic of the step that is on show.
+    #[cfg(test)]
+    pub fn tour_at(&self) -> Option<&'static str> {
+        self.desk.help.tour.as_ref().map(Tour::id)
+    }
     /// As if the pause after a step was over.
     #[cfg(test)]
     pub(in crate::studio) fn tour_hurry(&mut self) {

@@ -614,6 +614,50 @@ fn a_first_change(home: &Path, dir: &Path, mut app: Run, mut press: impl FnMut(&
     let long = runs.iter().filter(|r| r.1 > 4_800).map(|r| r.0);
     assert_eq!(long.collect::<Vec<_>>(), [false, true, false, true].map(Some));
 }
+/// The first start: somebody does what the cards of the tour say, asks for
+/// something in words of their own, and has a song with all of it. The tour does
+/// not come by itself again.
+fn a_first_start(home: &Path, start: impl Fn() -> Run, mut press: impl FnMut(&[&str])) {
+    let on = ["ctrl+alt+space"];
+    let mut app = start();
+    let steps: [(&str, &[&str]); 13] = [
+        ("welcome", &on),
+        // There is nothing to play yet.
+        ("transport", &on),
+        ("arranger", &["grave"]),
+        ("track", &["Return"]),
+        ("piano", &["Return"]),
+        ("device", &["Return"]),
+        ("browser", &["e", "c", "h", "o", "Down", "Return"]),
+        ("launcher", &on),
+        ("mixer", &["Up"]),
+        ("recording", &on),
+        ("saving", &["ctrl+s", "f", "i", "r", "s", "t", "Return"]),
+        ("palette", &["ctrl+k", "l", "o", "u", "d", "e", "r", "Return"]),
+        ("help", &["shift+F1", "ctrl+shift+q"]),
+    ];
+    for (step, keys) in steps {
+        app.until(&format!("TOUR tour.{step}"));
+        press(keys);
+    }
+    app.until("TOUR is over");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    drop(app);
+    let s = Session::open(&home.join("Music/TrackCraft/Skia/first.tcs")).unwrap();
+    let [t] = &s.tracks[..] else {
+        panic!("{} tracks", s.tracks.len());
+    };
+    assert_eq!(t.lane.sequence.as_ref().unwrap().notes.len(), 1);
+    assert_eq!(t.lane.sound.len() + t.lane.chain.len(), 2);
+    assert!(t.lane.volume > 1., "{}", t.lane.volume);
+
+    let mut app = start();
+    app.until("STATUS Type to search");
+    press(&["Return"]);
+    app.until("STATUS ");
+    assert!(app.heard.iter().all(|line| !line.starts_with("TOUR")));
+}
 /// A project with a thousand tracks is played, changed while it plays, mixed
 /// and saved. How long each answer took is printed and not judged, since the
 /// machine may have other things to do.
@@ -785,6 +829,7 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             "Right" => 106,
             "Insert" => 110,
             "space" => 57,
+            "F1" => 59,
             "F8" => 66,
             "F10" => 68,
             _ => {
@@ -1086,4 +1131,21 @@ fn a_thousand_tracks_are_played_changed_and_saved_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&crowded(home.path())));
     a_first_crowd(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn the_tour_is_followed_to_its_end_on_x11() {
+    let (Some(x), Some((home, _))) = (Xvfb::open("1500x950x24"), home()) else {
+        return;
+    };
+    let home = home.path();
+    a_first_start(home, || on_x(&x, home, None), |keys| by_x(&x, keys));
+}
+#[test]
+fn the_tour_is_followed_to_its_end_on_wayland() {
+    let (Some(mut w), Some((home, _))) = (Sway::sized(1500, 950), home()) else {
+        return;
+    };
+    let (home, mut hand) = (home.path(), hand(&mut w));
+    let press = |keys: &[&str]| by_hand(&mut hand, keys);
+    a_first_start(home, || on_wayland(&w, home, None), press);
 }

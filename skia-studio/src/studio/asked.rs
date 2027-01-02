@@ -68,6 +68,11 @@ const ASKED: &[Line] = &[
         "keys.piano keys.panel go.ports",
         "panel.piano guide.playing page.keys",
     ),
+    (
+        "split keyboard, two instruments, both instruments, layer instruments",
+        "midi.split midi.heard record.arm",
+        "guide.playing page.track-midi",
+    ),
     ("stuck note, note hanging, hanging, panic, stop notes", "midi.panic transport.stop", "page.ports guide.playing"),
     // -------------------------------------------------------------- sounds
     (
