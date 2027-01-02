@@ -348,3 +348,23 @@ fn two_parts_go_on_from_a_whole_as_another_whole_would() -> Result<()> {
     assert!(cfg!(debug_assertions) || count > 10);
     Ok(())
 }
+
+/// Whoever plays by hand hears it as soon after an edit as before.
+#[test]
+fn an_edit_makes_nothing_later_that_is_played() -> Result<()> {
+    let mut late = 0;
+    for seed in 1..=60 {
+        let s = song(seed)?;
+        let some = [seed as usize % s.tracks.len()];
+        let [rest, live] = Graph::parted(&s, 0, false, &some, &Hold::default())?;
+        let hold = Hold {
+            live: live.held(&s),
+            ..Hold::of(&rest, &live)
+        };
+        let again = Graph::parted(&s, 0, false, &some, &hold)?;
+        assert_eq!(again.map(|g| g.lead()), [rest.lead(), live.lead()], "seed {seed}");
+        late += usize::from(rest.lead() > live.lead());
+    }
+    assert!(late > 10, "{late}");
+    Ok(())
+}

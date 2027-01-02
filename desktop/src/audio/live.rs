@@ -342,6 +342,10 @@ impl Part {
         let buses = buses.iter().filter_map(|id| s.routing.index(*id));
         let held = buses.map(|k| s.tracks.len() + k).chain(tracks.iter().copied());
         let split = Arc::new(Split::new(s, &links, held.chain(played.iter().copied())));
+        // The live part is as late as a bus that it has, and never for one that
+        // only the rest has. Else every edit would make it later.
+        let own = |id: u16| s.routing.index(id).is_some_and(|k| split.has(Side::Live, s.tracks.len() + k));
+        let floor = [hold.buses[0].clone(), hold.buses[1].iter().copied().filter(|b| own(b.0)).collect()];
         Ok([Side::Rest, Side::Live].map(|side| Self {
             split: split.clone(),
             side,
@@ -352,7 +356,7 @@ impl Part {
             heard: split.heard(s),
             late: split.late(s, side),
             links: links.clone(),
-            floor: hold.buses[side as usize].clone(),
+            floor: floor[side as usize].clone(),
         }))
     }
     /// Whether notes come to this track from a hand, here.
