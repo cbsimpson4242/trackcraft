@@ -47,6 +47,23 @@ fn popup_height(h: f32) -> f32 {
 pub fn popup_rows(h: f32) -> usize {
     ((popup_height(h) - HEAD_POPUP - FOOT_POPUP - 4.) / ROW).max(1.) as usize
 }
+/// Share of the width of the window for a column. In the smallest window they are
+/// points: as many as the longest name there that comes with the program needs,
+/// beside the number of its results.
+fn share(f: Facet) -> f32 {
+    match f {
+        Facet::Collection => 106.,
+        Facet::Kind => 118.,
+        Facet::Category => 128.,
+        Facet::Tag => 89.,
+        Facet::Creator => 92.,
+        Facet::Device => 130.,
+        Facet::Key => 90.,
+        Facet::Tempo => 115.,
+        Facet::Rating => 118.,
+        Facet::Source => 98.,
+    }
+}
 /// Values of a column in view in the window.
 pub fn value_rows() -> usize {
     VALUES
@@ -346,7 +363,7 @@ fn values(
         let cy = ry + (line - 1.) / 2.;
         let number = count.to_string();
         d.right(x + room - 4., cy, 9., &number, DIM);
-        let name = fit(d, Facet::ALL[k].word(name), size, room - 16. - d.measure(&number, 9.));
+        let (name, size) = snug(d, Facet::ALL[k].word(name), size, room - 16. - d.measure(&number, 9.));
         let ink = match (on, *count) {
             (true, _) => TEXT,
             (_, 0) => DIM,
@@ -711,9 +728,12 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
     d.hit(Action::Library(Part::Field), left, y + 42., width, 32.);
     // All columns at once.
     let top = y + 84.;
-    let step = width / RESULTS as f32;
+    let whole: f32 = Facet::ALL.into_iter().map(share).sum();
+    let mut from = left;
     for (k, f) in Facet::ALL.iter().enumerate() {
-        let cx = d.px(left + k as f32 * step);
+        let cx = d.px(from);
+        let step = width * share(*f) / whole;
+        from += step;
         let cw = step - 6.;
         let a = Action::Library(Part::Column(k as u8));
         let chosen = b.filter.chosen(*f).len();

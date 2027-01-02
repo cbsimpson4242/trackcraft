@@ -18042,7 +18042,7 @@ plural other:
 
 # access.meters.how-loud-it-is-now-0-decibels
 < How loud it is now. 0 decibels is full scale
-> Wie laut es jetzt ist. 0 Dezibel ist Vollaussteuerung %scale
+> Wie laut es jetzt ist. 0 Dezibel ist Vollaussteuerung
 
 # access.meters.master-level
 < Master level
