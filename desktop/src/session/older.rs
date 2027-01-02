@@ -12,6 +12,7 @@
 //! what that was and why.
 //!
 //! - `sine`: tremolo and auto pan become an LFO of the track.
+//! - `comp`: takes on tracks of their own become the takes of a clip.
 //! - `mix`: numbered groups become buses, ducking becomes the dynamics of a
 //!   channel with a key, and the room of each track a send to a bus, or a
 //!   device of the track where it was ahead of the fader.
@@ -19,6 +20,7 @@ use super::*;
 use crate::audio::automation::{self as auto, Curve, Owner, Param, Point};
 use control::Goal;
 
+mod comp;
 mod mix;
 mod sine;
 
@@ -29,6 +31,9 @@ pub struct Report {
     pub done: Vec<String>,
     /// What plays on as before, each with the reason.
     pub kept: Vec<(String, String)>,
+    /// Tracks that became one, by their places at that moment. The first one of
+    /// each is left.
+    pub merged: Vec<Vec<usize>>,
     /// The sum of several signals is rounded in another order now.
     pub rounded: bool,
 }
@@ -192,12 +197,14 @@ fn shift(s: &mut Session, track: usize, m: &Move) {
 impl Session {
     /// Whether something here is from an older release and has a successor.
     pub fn has_old_parts(&self) -> bool {
-        (0..self.tracks.len()).any(|i| sine::uses(self, i) || mix::uses(self, i))
+        (0..self.tracks.len()).any(|i| uses(self, i))
     }
     /// Turn all old parts into what does the same now. A project without any
     /// stays as it is.
     pub fn bring_up_to_date(&mut self) -> Report {
         let mut out = Report::default();
+        // Tracks are still alike before the others give them parts of their own.
+        comp::renew(self, &mut out);
         (0..self.tracks.len()).for_each(|i| sine::renew(self, i, &mut out));
         mix::renew(self, &mut out);
         out
@@ -210,6 +217,11 @@ impl Session {
             false => Report::default(),
         }
     }
+}
+
+/// Whether a track has any old part.
+fn uses(s: &Session, i: usize) -> bool {
+    comp::uses(s, i) || sine::uses(s, i) || mix::uses(s, i)
 }
 
 /// Everything about the old parts of a track.
@@ -227,11 +239,11 @@ fn print(s: &Session, i: usize) -> impl PartialEq + '_ {
         (l.bus, l.duck, if grouped { (l.group, s.group_gain(l.group)) } else { (0, 1.) }),
         curves,
         routes,
+        comp::chosen(l),
     )
 }
 /// Whether an edit changed an old part of a project, or brought one in.
 fn touched(old: &Session, new: &Session) -> bool {
-    let uses = |s: &Session, i: usize| sine::uses(s, i) || mix::uses(s, i);
     let before: Vec<usize> = (0..old.tracks.len()).filter(|i| uses(old, *i)).collect();
     let now: Vec<usize> = (0..new.tracks.len()).filter(|i| uses(new, *i)).collect();
     if now.is_empty() {
