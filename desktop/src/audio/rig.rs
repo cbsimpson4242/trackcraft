@@ -992,6 +992,17 @@ impl Source {
         }
         self.guests.iter_mut().for_each(|g| g.source.catch_up(now));
     }
+    /// Devices that `new` does not have any more go in the next block. True if
+    /// there is one.
+    pub(super) fn part(&mut self, new: &mut Source) -> bool {
+        let mut any = self.rack.part(&new.rack);
+        for c in self.inner() {
+            if let Some(n) = new.inner().find(|n| n.id == c.id) {
+                any |= c.source.part(&mut n.source);
+            }
+        }
+        any
+    }
     /// Go on from the source that a graph before this one had here.
     pub(super) fn adopt(&mut self, old: &mut Source) {
         self.adopt_at(old, None);
@@ -1044,11 +1055,8 @@ impl Source {
             }
         }
         self.adopt_spouts(old);
-        // Nothing is run up for what goes on, so its inserts do as well.
-        if anew.is_some() || self.handed {
-            let inserts = self.inserts.iter_mut().zip(&mut old.inserts);
-            inserts.for_each(|(new, old)| new.follow(old));
-        }
+        let inserts = self.inserts.iter_mut().zip(&mut old.inserts);
+        inserts.for_each(|(new, old)| new.follow(old));
         let Some(rig) = &mut self.rig else { return };
         for (ear, wait) in &mut rig.keys {
             let mut before = old.rig.iter_mut().flat_map(|r| &mut r.keys);

@@ -476,8 +476,12 @@ impl Graph {
     /// Before another graph takes over, end softly wherever it goes on at
     /// another moment than this one. True if it does anywhere.
     pub(in crate::audio) fn finish(&mut self, new: &mut Self) -> bool {
+        let mut any = false;
+        for (old, new) in self.sources.iter_mut().zip(&mut new.sources) {
+            any |= !old.away && !new.away && old.part(new);
+        }
         let more = new.more(self);
-        match (&mut self.router, &mut new.router) {
+        any | match (&mut self.router, &mut new.router) {
             (Some(old), Some(new)) => old.finish(new, more),
             _ => false,
         }
@@ -521,6 +525,12 @@ impl Graph {
     pub(in crate::audio) fn follow_strips(&mut self, old: &Self) {
         (0..self.mixer.len()).for_each(|i| self.follow_strip(i, old));
     }
+    /// The inserts that the mixer has go on with what they hold.
+    pub(in crate::audio) fn follow_inserts(&mut self, old: &mut Self) {
+        for i in 0..self.sources.len().min(old.sources.len()) {
+            self.mixer.follow_sound(i, &mut old.mixer);
+        }
+    }
     /// Frames of the mix that are under way behind the cursor.
     pub(in crate::audio) fn lead(&self) -> usize {
         self.ahead.lead
@@ -539,6 +549,7 @@ impl Graph {
         self.crane.iter_mut().for_each(|c| c.before());
         let before = self.now;
         let frames = self.step(out)?;
+        self.unveil();
         self.stepped = (self.now - before) as usize;
         let stepped = self.stepped;
         self.crane.iter_mut().for_each(|c| c.after(stepped));

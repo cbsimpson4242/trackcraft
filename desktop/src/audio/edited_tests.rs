@@ -161,3 +161,34 @@ fn another_sound_under_a_clip_comes_without_a_click() -> Result<()> {
     assert!(out != whole && out[256..] == whole[256..]);
     Ok(())
 }
+/// A song that gets longer, or shorter ahead of the playhead, plays on with all
+/// that sounds in it, and it is over where the new one is.
+#[test]
+fn a_song_gets_longer_and_shorter_without_a_start_anew() -> Result<()> {
+    let mut s = song(Rate::FILE)?;
+    s.tracks[1].lane.sound.modules = vec![sound::Module::new(sound::Kind::Reverb)];
+    s.tracks[1].lane.sound.enabled = true;
+    let mut long = s.clone();
+    let mut clip = long.tracks[0].lane.clips[0].clone();
+    clip.start = SONG;
+    long.tracks[0].lane.clips.push(clip);
+    let mut less = long.clone();
+    less.tracks[0].lane.clips[1].len = SONG * 3 / 4;
+    let (mut p, mut out) = Playback::silent(&s, 0, false)?;
+    let mut heard = out.hear(SONG as usize / 2);
+    // What goes on is the same in both until the old song would end.
+    assert!(p.replace_graph(&long, false)?, "longer");
+    heard.extend(out.hear(SONG as usize * 3 / 4));
+    assert_eq!(p.position(), SONG * 5 / 4, "it counts on");
+    // Too late for this one, as it ends here.
+    assert!(!p.replace_graph(&s, false)?, "over already");
+    assert!(p.replace_graph(&less, false)?, "shorter");
+    heard.extend(out.hear(usize::MAX));
+    let whole = tests::render(&less)?;
+    let heard: Vec<f32> = heard.into_iter().flatten().collect();
+    let off = heard.iter().zip(&whole).map(|(a, b)| (a - b).abs());
+    assert!(off.fold(0., f32::max) < 1e-6);
+    assert!(heard.len().abs_diff(whole.len()) <= 2 * BLOCK, "{} {}", heard.len(), whole.len());
+    drop(out);
+    p.stop()
+}
