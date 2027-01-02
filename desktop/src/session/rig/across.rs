@@ -43,6 +43,19 @@ impl Session {
             Owner::Clip(..) | Owner::Slot(..) => bail!("Devices are on tracks and buses"),
         })
     }
+    /// Where the sheet of an older sound moves this device, modulators take its
+    /// place first, as they can go along or be told.
+    pub fn free_of_sheet(&mut self, from: Rack, id: u16) -> Result<()> {
+        let (sound, _) = self.rack_mut(from)?;
+        let mut own = vec![];
+        if let Some(m) = sound.index_of(id).and_then(|i| sound.module(i)) {
+            addresses(m, &mut own);
+        }
+        if sound.routes.iter().any(|r| own.contains(&r.module)) {
+            older::arrived(self, from.0);
+        }
+        Ok(())
+    }
     /// Take a device there. Returns its address and how many routes and curves
     /// could not follow: those of modulators further out, and those that clips
     /// carry. After an error the project is half done, so work on a copy.
@@ -54,6 +67,7 @@ impl Session {
         at: Spot,
     ) -> Result<(u16, usize)> {
         ensure!(from.0 != to.0, "Both places are on the same strip");
+        self.free_of_sheet(from, id)?;
         let (sound, movers) = self.rack_mut(from)?;
         let i = sound.index_of(id).context(GONE)?;
         let m = sound.module(i).context(GONE)?;

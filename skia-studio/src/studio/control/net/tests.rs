@@ -698,6 +698,9 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         assert!(allowed(id), "{id}");
     }
     assert!(allowed("edit.undo") && allowed("track.duplicate") && yes.len() > 60);
+    // The row of devices is worked by whoever sits here, as the list beside it.
+    let row: Vec<_> = all.list.iter().filter(|x| x.id.starts_with("row.")).collect();
+    assert!(row.len() > 20 && row.iter().all(|x| !allowed(&x.id)));
     for id in [
         "cue.late",
         "midi.heard",

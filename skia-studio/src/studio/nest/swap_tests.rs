@@ -34,6 +34,21 @@ fn pending(a: &Studio, kind: Sound) -> Pending {
     p
 }
 
+impl Studio {
+    /// The question, for the tests that draw everything.
+    pub(in crate::studio) fn swap_for_test(&mut self) -> Result<()> {
+        let id = self.now.session.tracks[0].lane.sound.modules[0].id;
+        let p = at(Sound::Gain, id, "Gain");
+        let line = [(0, 0.2), (90_000, 0.8)].map(|p| Point::new(p.0, p.1, Shape::Linear));
+        auto::store(&mut self.now.session, Owner::Track(0), &p, line.into())?;
+        self.tidy();
+        let p = pending(self, Sound::Chorus);
+        self.swap_ready(p)?;
+        ensure!(self.desk.ask.is_some(), "no question: {}", self.status);
+        Ok(())
+    }
+}
+
 #[test]
 fn what_is_lost_is_listed_and_asked_before_a_card_is_replaced() -> Result<()> {
     let mut a = studio()?;
@@ -57,9 +72,9 @@ fn what_is_lost_is_listed_and_asked_before_a_card_is_replaced() -> Result<()> {
     a.swap_ready(p)?;
     let ask = a.desk.ask.as_ref().expect("a question");
     assert_eq!(ask.title, "Replace Drive with Chorus?");
-    let gone = format!("Goes: Automation curve of {only}");
+    let gone = format!("Lost: Automation curve of {only}");
     assert!(ask.lines.contains(&gone), "{:?}", ask.lines);
-    assert!(ask.lines.contains(&"Goes on: Automation curve of Mix".to_string()));
+    assert!(ask.lines.contains(&"Kept: Automation curve of Mix".to_string()));
     draw(&mut a, WIDE, "swap")?;
     press(&mut a, &["Esc"])?;
     assert!(a.now.session.tracks[0].lane == before.tracks[0].lane && a.history().1 == steps);

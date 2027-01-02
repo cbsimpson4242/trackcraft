@@ -23,10 +23,10 @@ use anyhow::{Context, Result};
 
 fn song(kinds: &[Kind]) -> Result<Session> {
     let mut s = Session::demo()?;
+    s.tracks.truncate(1);
     // One that plays notes comes first.
-    let notes = s.tracks.iter().position(|t| t.sequence().is_ok());
-    s.tracks.swap(0, notes.context("no track with notes")?);
-    s.tracks.truncate(2);
+    let notes = vec![(0, 48, 100), (2, 55, 100)];
+    s.tracks.insert(0, crate::session::synth(120, notes, crate::session::Voice::Saw, 0)?);
     let l = &mut s.tracks[0].lane;
     l.chain.clear();
     l.sound = Default::default();
@@ -242,6 +242,30 @@ fn note_effects_and_instruments_are_exchanged_by_the_same_rule() -> Result<()> {
     assert_eq!((out.kept.len(), out.lost.len()), (3, 3), "{out:?}");
     assert_eq!(s.tracks[0].lane.modulation.list.len(), count);
     assert!(auto::points(&s, track, &p(b, shared)).is_some_and(|p| p.len() == 2));
+    sound(&s);
+    Ok(())
+}
+
+/// What the sheet of an older sound moves goes over as a modulator, or is told.
+#[test]
+fn an_older_sheet_becomes_modulators_before_its_device_goes() -> Result<()> {
+    use crate::audio::sound::{Route, Source as Part};
+    let mut s = song(&[Kind::Drive])?;
+    let l = &mut s.tracks[0].lane;
+    let id = l.sound.modules[0].id;
+    let specs = Kind::Drive.specs();
+    let mix = specs.iter().position(|s| s.name == "Mix").unwrap();
+    let lone = specs.iter().position(|s| Kind::Chorus.specs().iter().all(|x| x.name != s.name));
+    for param in [mix, lone.unwrap()] {
+        let param = param as u8;
+        l.sound.routes.push(Route { source: Part::Lfo1, module: id, param, depth: 0.3 });
+    }
+    let out = swap(&mut s, Which::Module(id), &with(Kind::Chorus), true)?;
+    let l = &s.tracks[0].lane;
+    assert!(l.sound.routes.is_empty());
+    let to: Vec<_> = l.modulation.list.iter().flat_map(|m| &m.routes).map(|r| &r.to).collect();
+    assert_eq!(to, [&at(Kind::Chorus, id, "Mix")]);
+    assert_eq!((out.kept, out.lost.len()), (vec!["Modulation of Mix".to_string()], 1));
     sound(&s);
     Ok(())
 }

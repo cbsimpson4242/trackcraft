@@ -145,25 +145,26 @@ impl Studio {
         s.conform()?;
         s.settle_folders();
         s.check_whole()?;
+        crate::audio::routing::check(&s)?;
         if told.lost.is_empty() {
             return self.swap_do(p);
         }
-        let mut lines = vec![format!("Goes: {}", listed(&told.lost))];
+        let mut lines = vec![format!("Lost: {}", listed(&told.lost))];
         if !told.kept.is_empty() {
-            lines.push(format!("Goes on: {}", listed(&told.kept)));
+            lines.push(format!("Kept: {}", listed(&told.kept)));
         }
         if !told.inside.is_empty() {
-            lines.push(format!("Stays inside: {}", listed(&told.inside)));
+            lines.push(format!("Still inside: {}", listed(&told.inside)));
         }
         if !told.values.is_empty() {
-            lines.push(format!("Takes over: {}", listed(&told.values)));
+            lines.push(format!("Same value as before: {}", listed(&told.values)));
         }
         p.at = self.now.id;
         self.ask(Ask {
             matter: Matter::Device,
             title: format!("Replace {old} with {}?", p.name),
             lines,
-            choices: vec!["Replace", "Cancel"],
+            choices: vec!["Replace device", "Cancel"],
             at: 0,
         });
         self.nest.swap = Some(Box::new(p));

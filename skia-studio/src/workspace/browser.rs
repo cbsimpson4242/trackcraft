@@ -708,7 +708,7 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
         (Key::Auto, "Hear", set.hear),
         (Key::Fit, "In tempo", set.fit),
     ];
-    if b.goal.is_some() {
+    if b.goal.as_ref().is_some_and(|g| !g.asks) {
         keys.push((Key::Keep, "Keep mappings", set.keep));
     }
     for (k, label, lit) in keys {

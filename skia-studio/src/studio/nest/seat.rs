@@ -196,7 +196,11 @@ impl Studio {
         seat: Seat,
     ) -> Result<(String, Done)> {
         let label = format!("Add {name}");
-        let put = |s: &mut Session| s.seat_rack(seat, rack);
+        let put = |s: &mut Session| {
+            let done = s.seat_rack(seat, rack)?;
+            crate::audio::routing::check(s)?;
+            Ok(done)
+        };
         let (site, cell, mut done) = self.arrange_change(&label, put)?;
         self.now.track = seat.track;
         let l = self.now.session.tracks.get(seat.track);

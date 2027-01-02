@@ -22,6 +22,7 @@ pub(super) fn about(answer: &str, question: &str) -> String {
         "Recover" => "Opens the copy that was kept",
         "Remove keys" => "Leaves the chosen action without a key",
         "Replace" => "Writes over the file that has this name",
+        "Replace device" => "Puts the new device there. What was listed as lost goes, and one undo brings it back",
         "Reset" => "Gives the chosen action the key back that it came with",
         "Reset all" => "Gives every action the key back that it came with",
         "Save" => "Saves the project first and then goes on",

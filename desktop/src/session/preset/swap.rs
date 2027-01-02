@@ -279,6 +279,9 @@ impl Session {
             // Each gets an address of its own, by which it is found again.
             auto::settle_notes(t.lane.within_mut(site.way.path()).context(GONE)?);
         }
+        if let Which::Module(id) = old {
+            self.free_of_sheet((site.owner, site.way), id)?;
+        }
         let before = self.clone();
         let was = before.rack(site, old)?;
         let lane = |s: &Session| -> Result<Lane> {

@@ -178,6 +178,13 @@ impl Session {
         let Land::Place(place) = to.land else {
             anyhow::bail!("An instrument stays with its notes. Hold Ctrl to take a copy there");
         };
+        for r in rows {
+            if let (Item::Module(id), Place::Module(way, _)) = (r.item, place) {
+                if way != r.way {
+                    self.free_of_sheet((Owner::Track(track), r.way), id)?;
+                }
+            }
+        }
         if to.owner == Owner::Track(track) {
             let t = self.tracks.get_mut(track).context(commands::NO_TRACKS)?;
             let (next, lost) = edits::carry_rows(t, rows, place)?;
@@ -317,7 +324,8 @@ impl Studio {
         s.bear((c.track, &c.rows), to, copy, 1)?;
         s.conform()?;
         s.settle_folders();
-        s.check_whole()
+        s.check_whole()?;
+        crate::audio::routing::check(&s)
     }
     /// What the pointer waits on, to get to a place that is not in view.
     fn carry_rests(&self, c: &Carry) -> Option<Rest> {
@@ -607,7 +615,11 @@ impl Studio {
         };
         let label = format!("{} {name}", if copy { "Copy" } else { "Move" });
         let seed = self.fresh_seed();
-        let edit = |s: &mut Session| s.bear((track, &rows), to, copy, seed);
+        let edit = |s: &mut Session| {
+            let done = s.bear((track, &rows), to, copy, seed)?;
+            crate::audio::routing::check(s)?;
+            Ok(done)
+        };
         let ((way, item), lost) = self.arrange_change(&label, edit)?;
         self.status = format!("{label} {place}   •   Ctrl+Z to undo");
         if lost > 0 {

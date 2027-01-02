@@ -83,6 +83,8 @@ mod turned_tests;
 #[cfg(test)]
 mod unmoved_tests;
 #[cfg(test)]
+pub mod row_tests;
+#[cfg(test)]
 mod shaped_tests;
 #[cfg(test)]
 pub(crate) mod older_tests;

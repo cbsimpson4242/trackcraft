@@ -333,7 +333,10 @@ fn a_card_goes_to_a_strip_of_the_mixer_and_a_ring_is_refused() -> Result<()> {
     add(&mut a, &[Sound::Gain, Sound::CompPlus])?;
     let hall = a.now.session.routing.add("Hall")?;
     a.now.session.routing.buses[0].effects.enabled = true;
-    a.now.session.tracks[0].lane.sound.modules[1].tap =
+    let comp = &mut a.now.session.tracks[0].lane.sound.modules[1];
+    let (i, outside) = comp.kind.key_setting().unwrap();
+    comp.params[i] = outside;
+    comp.tap =
         Some(crate::audio::plugins::Tap { key: Source::Bus(hall), pre: false, first: false });
     a.tidy();
     draw(&mut a, WIDE, "before")?;

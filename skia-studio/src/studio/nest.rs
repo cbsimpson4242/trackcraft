@@ -31,6 +31,9 @@ pub mod panel;
 #[path = "nest/drag_tests.rs"]
 mod drag_tests;
 #[cfg(test)]
+#[path = "nest/play_tests.rs"]
+mod play_tests;
+#[cfg(test)]
 #[path = "nest/row_tests.rs"]
 mod row_tests;
 #[cfg(test)]
