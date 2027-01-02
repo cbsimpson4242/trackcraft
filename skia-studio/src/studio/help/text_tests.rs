@@ -670,6 +670,7 @@ fn drawn() -> String {
         include_str!("../../../../desktop/src/session/library/query.rs"),
         include_str!("../roll/desk.rs"),
         include_str!("../strips.rs"),
+        include_str!("../filing.rs"),
         include_str!("../../workspace/strips/tall.rs"),
         include_str!("../../../../desktop/src/session/notefx.rs"),
     ]

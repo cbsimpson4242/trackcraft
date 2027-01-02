@@ -23,6 +23,9 @@ use crate::audio::mastering::{
 use session::saving::Stamp;
 use std::{collections::BTreeMap, ffi::OsStr, fs, os::unix::ffi::OsStrExt};
 
+/// What is said beside a name that could not stay as it was asked for.
+pub(super) const MENDED: &str = "changed for the disk";
+
 /// Names of files while nobody has chosen others.
 pub(super) const USUAL: &str = "{project} {track} {take}";
 

@@ -89,7 +89,7 @@ fn listed(what: &str, all: Result<Vec<Planned>>, most: usize) -> Vec<(String, bo
                 .take(some)
                 .map(|p| match p.clash {
                     Some(c) => (format!("{}   •   {}", p.file, c.why()), true),
-                    None if p.mended => (format!("{}   •   changed for the disk", p.file), false),
+                    None if p.mended => (format!("{}   •   {}", p.file, filing::MENDED), false),
                     None => (p.file.clone(), false),
                 })
                 .collect();
