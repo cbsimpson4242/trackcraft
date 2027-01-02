@@ -306,7 +306,6 @@ const LINES: &[(&str, Is)] = &[
     ("launcher.again*", Text("“Again” below the slots, after a click on the slot")),
     ("notes.pattern", Text("“Pattern” in the inspector of the clip, or below the slots")),
     ("notes.same", Text("“Equal clips” in the inspector of the clip, or below the slots")),
-    ("launcher.*-block", Text("Click its first slot, where the bracket stands")),
     ("launcher.set.legato", Text("“Starts” below the slots, after a click on the slot")),
     ("launcher.set.all-*", Text("Its row in the settings below the slots, after a click on a scene")),
     ("launcher.second", Text("Click the slot with Alt held")),

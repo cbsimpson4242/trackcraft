@@ -176,7 +176,7 @@ impl Layout {
     /// much room. That is the same for all of them, so that none moves away
     /// under the pointer when a choice brings others along.
     pub fn columns(room: f32, head: bool) -> usize {
-        let (least, most) = if head { (100., 8) } else { (84., 18) };
+        let (least, most) = if head { (100., 8) } else { (92., 18) };
         ((room / least) as usize).clamp(2, most)
     }
     /// Which of so many settings are on show, if `fit` of them have room. With

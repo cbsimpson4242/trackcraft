@@ -535,7 +535,8 @@ impl Studio {
             }
             Held::Slot(part) if lifted && !g.moved => {
                 self.focus_panel();
-                self.grid_do(part)
+                let second = self.midi.roll.mods.alt;
+                self.by_way(second, |a| a.grid_do(part))
             }
             Held::Pointer => match lifted {
                 true => self.touch_end(&c),

@@ -426,6 +426,121 @@ fn automation_comes_in_step_with_the_dice_of_its_round() -> Result<()> {
     Ok(())
 }
 
+/// The track after an edit, as the editor sends it to what plays.
+fn edited(new: &Session, old: &Session, later: bool) -> Result<Command> {
+    let mut bank = performance::Bank::new(0, Some(&old.tracks[0]), &new.tracks[0], new)?;
+    if later {
+        bank.wait();
+    }
+    Ok(Command::Bank(Box::new(bank)))
+}
+#[test]
+fn an_edit_for_the_next_round_leaves_the_clip_in_step_and_in_hand() -> Result<()> {
+    let old = two(|c| (c.start, c.release) = (Some(Start::Step), Some(Release::Stop)))?;
+    let mut new = old.clone();
+    new.edit_slot(0, 0, |c| c.offset += 30_000)?;
+    for how in ["later", "now", "graph"] {
+        let mut rig = Rig::new(&old, 0, false)?;
+        // One beat behind its own beginning, so it starts in the middle.
+        rig.run(2 * BEAT + 100)?;
+        rig.send(Command::Press(0, 0));
+        rig.run(7 * BEAT + 100)?;
+        let round = 8 * BEAT;
+        let heard = match how {
+            "graph" => {
+                let mut graph = Graph::new(&new, 0, false)?;
+                let at = rig.graph.cursor.position();
+                graph.adopt(&mut rig.graph);
+                graph.cursor.seek(at).unwrap();
+                graph.adopt_router(&mut rig.graph);
+                rig.graph = graph;
+                7 * BEAT
+            }
+            _ => {
+                rig.send(edited(&new, &old, how == "later")?);
+                if how == "later" { round } else { 7 * BEAT }
+            }
+        };
+        rig.run(11 * BEAT + 100)?;
+        rig.send(Command::Release(0, 0));
+        rig.run(14 * BEAT)?;
+        for n in 3 * BEAT + BLEND..12 * BEAT {
+            if (heard..heard + 1_500).contains(&n) {
+                continue;
+            }
+            let from = if n < heard { 0 } else { 30_000 };
+            assert_eq!(rig.at(n), mark(from + n % (2 * BEAT)), "{how} frame {n}");
+        }
+        // The hand that held it before the edit lets go of it.
+        assert_eq!(rig.at(12 * BEAT + BLEND), 0., "{how}");
+        assert_eq!(rig.steps().last(), Some(&(None, true, 12 * BEAT)), "{how}");
+    }
+    Ok(())
+}
+
+/// The actions in a block from a launch of the second way and from letting go:
+/// they stay between the empty slots, and their dice go by the seed alone.
+#[test]
+fn every_action_of_a_block_keeps_to_it_and_to_the_seed() -> Result<()> {
+    let block = 2..6;
+    let song = |after: After, seed: u64| -> Result<Session> {
+        let mut slots = vec![slot(BEAT, |_| ()), None];
+        for _ in block.clone() {
+            slots.push(slot(BEAT, |c| {
+                (c.next, c.plays) = (Some(after), 1);
+                c.other.quantum = Some(Quantum::Off);
+                c.other.release = Some(Release::Next);
+            }));
+        }
+        slots.extend([None, slot(BEAT, |_| ())]);
+        let mut s = session(120, 4_000_000, 100_000, slots)?;
+        s.launcher.seed = seed;
+        s.set_launch_quantum(Quantum::Quarter);
+        Ok(s)
+    };
+    let play = |after, seed, threads, late: u64| -> Result<Vec<Option<usize>>> {
+        let mut rig = Rig::new(&song(after, seed)?, 0, false)?;
+        rig.graph.seed(seed);
+        rig.graph.pool = Pool::offline(threads);
+        // What was done before, and when, are no part of the dice.
+        rig.run(late * BEAT + 700)?;
+        rig.send(Command::Other(0, 3));
+        rig.run(late * BEAT + 1_400)?;
+        rig.send(Command::Release(0, 3));
+        rig.run((late + 30) * BEAT)?;
+        Ok(rig.steps().iter().map(|e| e.0).collect())
+    };
+    for (after, want) in [
+        (After::Next, vec![3, 4, 5]),
+        (After::Previous, vec![3, 2]),
+        (After::First, vec![3, 2, 2, 2]),
+        (After::Last, vec![3, 5, 5, 5]),
+        (After::RoundRobin, vec![3, 4, 5, 2, 3, 4]),
+    ] {
+        let got = play(after, 1, 1, 0)?;
+        let got: Vec<usize> = got.iter().map_while(|x| *x).collect();
+        let n = want.len().min(got.len());
+        assert_eq!(got[..n], want[..n], "{after:?}");
+        assert!(got.iter().all(|j| block.contains(j)), "{after:?} {got:?}");
+    }
+    for after in [After::Random, After::Other] {
+        let one = play(after, 7, 1, 0)?;
+        assert!(one.len() > 20, "{after:?} {one:?}");
+        assert!(one.iter().flatten().all(|j| block.contains(j)), "{after:?} {one:?}");
+        for j in block.clone() {
+            assert!(one.contains(&Some(j)), "{after:?} never plays {j}");
+        }
+        for threads in [1, 2, 3, 4, 8] {
+            assert_eq!(play(after, 7, threads, 0)?, one, "{after:?} {threads}");
+        }
+        assert_ne!(play(after, 8, 1, 0)?, one, "{after:?}");
+        if after == After::Other {
+            assert!(one.windows(2).all(|w| w[0] != w[1]), "{one:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Put both ways of every slot of a song to chance.
 fn at_random(s: &mut Session, any: &mut impl FnMut(u64) -> u64) {
     let mut one = |c: &mut Cue| {
@@ -442,6 +557,9 @@ fn at_random(s: &mut Session, any: &mut impl FnMut(u64) -> u64) {
     };
     for t in &mut s.tracks {
         t.lane.slots.iter_mut().flatten().flatten().for_each(|c| c.set_cue(&mut one));
+        for x in t.lane.sweeps.iter_mut().flatten() {
+            x.set_cue(&mut one);
+        }
     }
 }
 #[test]
@@ -504,6 +622,75 @@ fn any_performance_by_hand_prints_what_was_heard_on_every_number_of_threads() ->
         }
         let end = one.heard.len() as u64 - 700;
         notes::assert_prints_within(&s, &one, end, cycle, &what, (BLEND, 2e-5))?;
+    }
+    Ok(())
+}
+
+/// The same for slots of automation, which have all of it as well.
+#[test]
+fn any_automation_by_hand_prints_what_was_heard() -> Result<()> {
+    use session::launcher::Rail;
+    for seed in 0..if cfg!(debug_assertions) { 6 } else { 30u64 } {
+        let mut n = 0;
+        let mut any = |most: u64| {
+            n += 1;
+            session::notefx::hash(seed + 92_000, n) % most
+        };
+        let mut s = swept(Start::Beginning)?;
+        for j in 1..4 {
+            let mut x = s.sweep(Rail::Track(0), 0).context("a clip")?.clone();
+            for p in &mut x.curves[0].points {
+                p.value = 0.2 + any(6) as f32 * 0.1;
+            }
+            x.set_cue(|c| (c.next, c.plays) = (Some(After::Previous), 2));
+            s.put_sweep(Rail::Track(0), j, Some(x))?;
+        }
+        at_random(&mut s, &mut any);
+        if seed % 2 == 1 {
+            slide(&mut s)?;
+        }
+        let mut all = vec![];
+        let mut at = 0;
+        for _ in 0..8 {
+            at += any(70_000);
+            let (j, second) = (any(4) as usize, any(2) == 1);
+            all.push((at, j, Some(second)));
+            all.push((at + any(60_000), j, None));
+        }
+        all.sort_by_key(|x| x.0);
+        let play = |threads: usize| -> Result<Rig> {
+            let mut rig = Rig::new(&s, 0, false)?;
+            rig.graph.pool = Pool::offline(threads);
+            for (at, j, second) in &all {
+                rig.run(*at)?;
+                rig.send(match second {
+                    Some(true) => Command::Other(0, *j),
+                    Some(false) => Command::Press(0, *j),
+                    None => Command::Release(0, *j),
+                });
+            }
+            rig.run(at + 150_000)?;
+            Ok(rig)
+        };
+        let one = play(1)?;
+        assert!(one.events().iter().any(|e| e.slot.is_some()), "seed {seed}");
+        let other = play(3)?;
+        assert!(other.heard == one.heard, "seed {seed}");
+        let end = one.heard.len() as u64 - 700;
+        let mut p = s.clone();
+        let all = other.events();
+        p.capture_laps(&all, end, false)?;
+        let mix: Vec<f32> = render(&p)?.into_iter().step_by(2).collect();
+        // Where a clip gives over to another by less than `automation::STEP`, a
+        // hand steps and a print glides for `SOFT` frames. The gain goes to two
+        // and the signal is one half, so that is what is heard.
+        const STEP: f32 = 1. / 256.;
+        use crate::audio::automation::SOFT;
+        for (n, x) in one.heard[..end as usize].iter().enumerate() {
+            let turns = |e: &Launch| (e.frame..e.frame + SOFT).contains(&(n as u64));
+            let bound = if all.iter().any(turns) { STEP } else { 2e-4 };
+            assert!((x - mix[n]).abs() < bound, "seed {seed} frame {n}: {x} {}", mix[n]);
+        }
     }
     Ok(())
 }

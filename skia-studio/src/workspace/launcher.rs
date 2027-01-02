@@ -861,9 +861,9 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
         let room = w - 13.;
         let label = fit(d, c.label, 9., room);
         d.text(x + 8., y + 10., 9., &label, DIM);
-        let value = fit(d, &c.value, 10., room);
+        let (value, size) = snug(d, &c.value, 10., room);
         let ink = if c.on { HOT } else { TEXT };
-        d.text(x + 8., y + 23., 10., &value, ink);
+        d.text(x + 8., y + 23., size, &value, ink);
         if let Knob::Color | Knob::SceneColor = c.knob {
             let i = v.selected;
             let slot = v.live.slot;
