@@ -1167,7 +1167,7 @@ fn the_window_of_a_drawn_curve_is_a_dialog_with_its_points() {
     }
     // The list of pictures and back.
     back(&mut s.a);
-    super::browser::tests::library_read(&s.a);
+    super::browser::tests::settle(&mut s.a).unwrap();
     let said = s.press("P");
     assert!(said[0].contains(", 1 of "), "{said:?}");
     s.press("P");

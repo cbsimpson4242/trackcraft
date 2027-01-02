@@ -126,8 +126,10 @@ fn pulled(a: &mut Studio, x: f32, y: f32) -> (bool, bool) {
         let _ = a.release();
         return (false, false);
     }
-    // What the press itself has changed in the library comes from a thread.
-    browser::tests::library_read(a);
+    // A star in the browser is written down, and then the list is read and
+    // searched once more, each on a thread of its own. What comes of it has to
+    // be there before the pointer moves, or it looks as if the pointer did it.
+    browser::tests::until(a, "listed", browser::tests::listed).unwrap();
     look(a);
     let before = look(a);
     // Else it moves by itself.
