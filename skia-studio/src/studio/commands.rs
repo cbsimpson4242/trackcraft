@@ -1750,8 +1750,10 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.page-right", &["Shift+Page Down"], "Scenes right", "Move right by as many scenes as are in view", G(Clips::Page(1, 0)));
     r.add("launcher.first", &["Ctrl+Home"], "First scene", "Choose the first scene", G(Clips::Edge(false))).loose(SHIFT);
     r.add("launcher.last", &["Ctrl+End"], "Last scene", "Choose the last scene", G(Clips::Edge(true))).loose(SHIFT);
-    r.add("launcher.next-block", &["Ctrl+Right"], "Next block of clips", "Choose the first clip of the next block, which is a run of full slots without an empty one", G(Clips::Block(1))).loose(SHIFT);
-    r.add("launcher.previous-block", &["Ctrl+Left"], "Previous block of clips", "Choose the first clip of this block, or of the one before", G(Clips::Block(-1))).loose(SHIFT);
+    r.add("launcher.next-block", &["Ctrl+Right"], "Next block of clips", "Choose the first clip of the next block, which is a run of full slots without an empty one", G(Clips::Block(1))).loose(SHIFT)
+        .when(|a| a.block_refusal(1));
+    r.add("launcher.previous-block", &["Ctrl+Left"], "Previous block of clips", "Choose the first clip of this block, or of the one before", G(Clips::Block(-1))).loose(SHIFT)
+        .when(|a| a.block_refusal(-1));
     r.add("launcher.next-setting", &["Tab"], "Next launcher setting", "Go through the settings under the grid. Enter raises, Shift+Enter lowers", G(Clips::Tab(1)));
     r.add("launcher.previous-setting", &["Shift+Tab"], "Previous launcher setting", "Go through the settings under the grid the other way", G(Clips::Tab(-1)));
     r.add("launcher.leave", &["Esc"], "Back to the grid", "Drop a drag, close the key list or leave the settings", G(Clips::Escape)).loose(SHIFT);

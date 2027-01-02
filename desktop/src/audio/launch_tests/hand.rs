@@ -727,3 +727,38 @@ fn both_ways_and_letting_go_take_no_memory_on_the_audio_thread() -> Result<()> {
     }
     Ok(())
 }
+
+/// A clip that plays in step is where it should be. Launched again it plays on,
+/// with the notes that are down, live and in the arrangement alike.
+#[test]
+fn a_clip_in_step_that_is_launched_again_plays_on() -> Result<()> {
+    let mut s = notes::full_stage()?;
+    for t in &mut s.tracks {
+        t.lane.slots.iter_mut().flatten().flatten().for_each(|c| {
+            c.set_cue(|c| (c.start, c.quantum) = (Some(Start::Step), Some(Quantum::Off)))
+        });
+    }
+    let play = |again: &[u64]| -> Result<Rig> {
+        let mut rig = Rig::new(&s, 0, false)?;
+        rig.run(72_000)?;
+        (0..3).for_each(|i| rig.send(Command::Press(i, 2)));
+        for at in again {
+            rig.run(*at)?;
+            (0..3).for_each(|i| rig.send(Command::Press(i, 2)));
+        }
+        rig.run(400_000)?;
+        Ok(rig)
+    };
+    let once = play(&[])?;
+    for again in [vec![120_000], vec![150_001], vec![100_000, 222_222, 300_000]] {
+        let rig = play(&again)?;
+        let what = format!("again at {again:?}");
+        let end = rig.heard.len() as u64 - 700;
+        notes::assert_prints_within(&s, &rig, end, false, &what, (BLEND, 2e-5))?;
+        // The sound of the clip crosses over to itself.
+        let far = rig.heard.iter().zip(&once.heard).map(|(a, b)| (a - b).abs());
+        let far = far.fold(0., f32::max);
+        assert!(far < 2e-5, "{what}: {far}");
+    }
+    Ok(())
+}

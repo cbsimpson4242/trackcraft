@@ -65,21 +65,24 @@ impl Studio {
         };
         (0..count).filter(|k| block(s, row, *k).is_some_and(|b| b.first == *k)).collect()
     }
+    /// The first slot of another block, or why there is none.
+    fn block_there(&self, d: i32) -> std::result::Result<usize, &'static str> {
+        let (all, j) = (self.blocks_here(), self.live.slot);
+        match d > 0 {
+            true => all.iter().find(|k| **k > j).ok_or("There is no block after this one"),
+            false => all.iter().rev().find(|k| **k < j).ok_or("There is no block before this one"),
+        }
+        .copied()
+    }
+    pub(in crate::studio) fn block_refusal(&self, d: i32) -> Option<&'static str> {
+        self.block_there(d).err()
+    }
     /// Go to the first clip of another block. Backwards that is the one that
     /// the focus is in, unless it stands at its beginning.
     pub(in crate::studio) fn block_go(&mut self, d: i32) -> Result<()> {
         self.release()?;
         self.grid_tidy();
-        let (all, j) = (self.blocks_here(), self.live.slot);
-        let to = match d > 0 {
-            true => all.iter().find(|k| **k > j),
-            false => all.iter().rev().find(|k| **k < j),
-        };
-        let none = match d > 0 {
-            true => "There is no block after this one",
-            false => "There is no block before this one",
-        };
-        self.live.slot = *to.context(none)?;
+        self.live.slot = self.block_there(d).map_err(anyhow::Error::msg)?;
         self.live.chip = None;
         self.grid_reveal();
         self.grid_say();

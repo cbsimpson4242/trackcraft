@@ -976,7 +976,8 @@ mod pixel_tests {
                     assert!(small || h.w >= 14. && h.h >= 14., "{part:?}");
                 }
             }
-            for part in [Part::Across, Part::Down, Part::StopAll, Part::Chip(15)] {
+            let last = Part::Chip(app.view().live.chips.len() - 1);
+            for part in [Part::Across, Part::Down, Part::StopAll, last] {
                 find(&app, part);
             }
             let live = &app.view().live;

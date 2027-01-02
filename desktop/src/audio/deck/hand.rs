@@ -124,6 +124,17 @@ impl Deck {
             Start::Step => {
                 let spot = step::spot(&self.road, &c, e.bpm, e.frame);
                 (e.from, e.first, e.bpm) = (spot.from, spot.first, spot.bpm);
+                // Launched again where it is already, it just plays on, with the
+                // notes that are down.
+                if let State::Playing(v) = &self.state {
+                    let motion = Motion::new(&c, e.bpm, self.rate);
+                    let there = reached(&motion, e.turn(), 0).map(|x| x.pos);
+                    let here = v.position(e.frame).map(|x| x.pos);
+                    e.joins = Some(v.slot) == e.slot
+                        && (v.first, v.bpm) == (e.first, e.bpm)
+                        && here.is_some()
+                        && here == there;
+                }
             }
         }
     }

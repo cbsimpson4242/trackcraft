@@ -944,7 +944,7 @@ impl Deck {
         if same(&self.state) {
             return false;
         }
-        let was = (e.turn(), e.frame, e.first, e.under);
+        let was = (e.turn(), e.frame, e.first, e.under, e.joins);
         if e.on.is_none() && !e.back {
             e.under = self.under(e.slot, e.frame);
         }
@@ -975,7 +975,7 @@ impl Deck {
             }
         }
         e.frame = e.frame.max(frame);
-        if was != (e.turn(), e.frame, e.first, e.under) {
+        if was != (e.turn(), e.frame, e.first, e.under, e.joins) {
             if was.1 != e.frame {
                 self.tell(&Launch {
                     void: true,
