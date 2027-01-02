@@ -127,6 +127,8 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
         if n == marked {
             let back = if focus { mix(PANEL, HOT, 0.28) } else { RAISED };
             d.rect(x + 3., ry, w - 6., line - 1., 2., back);
+            // The ground alone would only be another colour.
+            super::corners(d, (x + 3., ry, w - 6., line - 1.), TEXT);
         } else if hot > 0. {
             d.rect(x + 3., ry, w - 6., line - 1., 2., mix(PANEL, ROW_ON, hot));
         }

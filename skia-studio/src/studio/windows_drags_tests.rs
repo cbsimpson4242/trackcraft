@@ -15,6 +15,7 @@ const DRAGS: &[(&str, &[&str])] = &[
     ("Arrange(Block(, ))", &["blocks.earlier", "blocks.later", "blocks.lane-up", "blocks.start-later", "blocks.end-later"]),
     ("Arrange(Field)", &["arrange.more-next", "arrange.more-down", "arrange.range-right"]),
     ("Arrange(Height())", &["track.taller", "track.shorter"]),
+    ("Arrange(Strand(Edge()))", &["lanes.taller", "lanes.lower-lane"]),
     ("Arrange(Strand(Graph()))", &["automation.up", "automation.later", "automation.extend-next", "automation.insert"]),
     ("Arrange(Time)", &["arrange.range-left", "arrange.range-right", "view.zoom-range"]),
     ("Carried(Area)", &["curves.up", "curves.later", "curves.add", "curves.extend-next"]),
