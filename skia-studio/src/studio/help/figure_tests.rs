@@ -443,6 +443,14 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
             ],
         ),
         (
+            "A mark or a name on the screen that counts nothing.",
+            &[
+                ("page.launch-ways", "“All 2: Starts”"),
+                ("page.launch-ways", "begin with a 2"),
+                ("page.launch-ways", "a 2 in a frame"),
+            ],
+        ),
+        (
             "A fact about sound, numbers or MIDI, or the ends of a signal.",
             &[
                 (

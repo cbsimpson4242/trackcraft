@@ -538,13 +538,19 @@ impl Playback {
         }
         session::follow::after(&self.sections, self.lap(), frame, bars.into(), 0)
     }
+    /// Whether the song gets so short that it would be over here, or nearly.
+    pub(super) fn cut_short(&self, s: &Session) -> bool {
+        let made = self.board.gauge().back(self.board.horizon.load(Relaxed));
+        let end = s.end();
+        end < self.end.get() && end < made + session::RATE as u64
+    }
     /// Whether another state of the session can take over without a restart.
     pub fn carries(&self, s: &Session) -> bool {
         !self.done()
-            && self.end == s.end()
+            && self.end.get() == s.end()
             && self.own == s.chosen
             && self.bpm == s.bpm
-            && self.range == s.cycle_range()
+            && (!self.cycle || self.range == s.cycle_range())
             && self.slots.borrow().len() == s.tracks.len()
             && self.sections == s.sections()
     }
@@ -633,7 +639,7 @@ impl Playback {
             at
         } else {
             let done = self.board.gauge().back(self.board.horizon.load(Relaxed));
-            at.min(self.end.max(done))
+            at.min(self.end.get().max(done))
         }
     }
     /// What repeats, when playback runs in a loop.

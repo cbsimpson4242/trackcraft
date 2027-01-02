@@ -436,7 +436,7 @@ Full slots of a row without an empty one between them are a block. The next, pre
 “Chance” says how often the action happens, in percent. If it does not, the one under “Else” does. With 60 percent, for example, a clip goes on in six of ten cases.
 A scene has its own “Then” and counts bars. Scenes without a clip are passed over.
 Random choices are drawn from the number under “Seed”. The same number gives the same order each time, so an export has what you heard.
-! launcher.*-block launcher.set.then launcher.set.after* launcher.set.chance launcher.set.else
+! launcher.next-block launcher.previous-block launcher.set.then launcher.set.after* launcher.set.chance launcher.set.else
 ! launcher.set.scene-then launcher.set.scene-after launcher.set.seed
 
 # panel.comment
