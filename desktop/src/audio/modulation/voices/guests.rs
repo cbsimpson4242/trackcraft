@@ -147,7 +147,8 @@ impl Guests {
                 })
                 .collect();
             (!seats.is_empty()).then(|| Guide {
-                voices: vec![Own::new(&plan); POOL],
+                // A plug-in has its own way from one value to the next.
+                voices: vec![Own::new(&plan).plain(); POOL],
                 sent: vec![0.; POOL * seats.len()],
                 free: (0..POOL as u16).rev().collect(),
                 seats,

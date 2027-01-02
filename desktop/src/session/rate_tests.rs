@@ -28,7 +28,7 @@ const KNOWN: [(&str, usize, &str); 6] = [
 const SOUNDS: [&str; 3] = ["desktop/src/audio", "desktop/src/session/stretch", "desktop/src/session/notefx"];
 /// The code there that names the rate of files all the same, how often, and why
 /// that is right. Whoever adds a line says why its frames are not the engine's.
-const READS: [(&str, usize, &str); 52] = [
+const READS: [(&str, usize, &str); 53] = [
     ("desktop/src/audio.rs", 2, "until the queue is told, and the latency that the editor gets"),
     ("desktop/src/audio/automation.rs", 1, "nothing to turn there"),
     ("desktop/src/audio/automation/cover.rs", 2, "until it is told, and for the editor, which counts as a project does"),
@@ -38,6 +38,7 @@ const READS: [(&str, usize, &str); 52] = [
     ("desktop/src/audio/bounce.rs", 3, "a limit of the song, and whether a print needs frames for the project"),
     ("desktop/src/audio/preview.rs", 1, "the clock tells frames of the project"),
     ("desktop/src/audio/carry.rs", 1, "what one playback tells the next counts as a project does"),
+    ("desktop/src/audio/even.rs", 4, "what is made at another rate is held to what there is at that of files"),
     ("desktop/src/audio/handover.rs", 1, "a length of the device, only told to the editor"),
     ("desktop/src/audio/instruments.rs", 1, "what a copied rush may hold in a file"),
     ("desktop/src/audio/instruments/before_drums.rs", 1, "the drums as they were, for a test"),
