@@ -72,8 +72,7 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
         assert_eq!(value(&mut a, &label), was, "{label}");
     }
     // A first start takes the language of the system.
-    let mut first = Settings::default();
-    first.language = a.prefs.set.language.clone();
+    let first = Settings { language: a.prefs.set.language.clone(), ..Default::default() };
     assert_eq!(a.prefs.set, first);
     a.theme_step(1)?;
     a.prefer(|s| (s.scale, s.autosave, s.bars) = (150, 10, 4));

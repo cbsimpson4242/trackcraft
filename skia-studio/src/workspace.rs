@@ -2318,7 +2318,6 @@ pub const SETTINGS: f32 = 84.;
 /// What they may take from the least height of the arrangement for that. Other
 /// pages that ask for more than the usual height get half of it.
 const LENT: f32 = 45.;
-#[allow(clippy::too_many_arguments)]
 /// The label and the value of a control in shorter words, and the size at which
 /// both have room.
 fn shorter(d: &Draw<'_>, t: &Tool, room: f32) -> Option<(String, String, f32)> {
@@ -2329,6 +2328,7 @@ fn shorter(d: &Draw<'_>, t: &Tool, room: f32) -> Option<(String, String, f32)> {
     let size = SIZES.into_iter().find(|s| !value.is_empty() && wide(*s) <= room)?;
     Some((label, value, size))
 }
+#[allow(clippy::too_many_arguments)]
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
     let a = Action::Tool(i);
     if v.focus == Some(i) {
