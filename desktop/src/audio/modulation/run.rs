@@ -25,6 +25,7 @@ use super::{
 use crate::{
     audio::{
         automation::{self, Line, Owner, Param, Visit, TICK},
+        even,
         instruments::Lane,
         modular::dsp::Table,
         notes::Touch,
@@ -795,6 +796,8 @@ pub struct Tide {
     /// if they ask about anything earlier.
     since: AtomicI64,
     early: Box<[AtomicU32]>,
+    /// So many ticks are as long as one at the rate of files.
+    fold: i64,
     pub(super) waves: Waves,
     pub(super) log: Log,
 }
@@ -813,6 +816,7 @@ impl Tide {
             early: (0..plan.targets.len() + plan.rounds().count())
                 .map(|_| AtomicU32::new(0))
                 .collect(),
+            fold: plan.rate.fold() as i64,
             waves: Waves::new(plan.lanes, frames),
             log: Log::new(plan.tagged),
         }
@@ -843,11 +847,19 @@ impl Tide {
             bend: get(bend),
         }
     }
+    /// What it goes from and to in a tick. Only the ticks count that there are at
+    /// the rate of files as well, and the others lie on the line between them: a
+    /// jump that took less time would be a harder and brighter one.
+    fn around(&self, slot: usize, tick: i64) -> (f32, f32) {
+        let get = |tick: i64| self.get(self.near(tick * self.fold), slot);
+        let (at, n) = (tick.div_euclid(self.fold), tick.rem_euclid(self.fold) as usize);
+        let (a, b) = (get(at - 1), get(at));
+        let all = self.fold as usize;
+        (even::between(a, b, n, all), even::between(a, b, n + 1, all))
+    }
     /// The sum of modulation in a slot at a performance frame.
     pub fn at(&self, slot: usize, frame: i64) -> f32 {
-        let tick = frame.div_euclid(TICK as i64);
-        let b = self.get(self.near(tick), slot);
-        let a = self.get(self.near(tick - 1), slot);
+        let (a, b) = self.around(slot, frame.div_euclid(TICK as i64));
         if a == b {
             return b;
         }
@@ -935,11 +947,8 @@ impl Sway {
     pub fn next(&mut self, frame: i64) -> f32 {
         let tick = frame.div_euclid(TICK as i64);
         if self.near.0 != tick {
-            let get = |t: i64| match self.slot {
-                Some(slot) => self.tide.get(self.tide.near(t), slot),
-                None => 0.,
-            };
-            self.near = (tick, get(tick - 1), get(tick));
+            let (a, b) = self.slot.map_or((0., 0.), |slot| self.tide.around(slot, tick));
+            self.near = (tick, a, b);
         }
         let (_, a, b) = self.near;
         let slow = a + (b - a) * (frame.rem_euclid(TICK as i64) + 1) as f32 / TICK as f32;

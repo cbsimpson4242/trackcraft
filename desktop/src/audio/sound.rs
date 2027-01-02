@@ -11,6 +11,7 @@
 #![allow(clippy::needless_range_loop)] // Channels index several arrays at once.
 use super::{
     automation::{follow, Line as Curve, Param, Visit, TICK as GRID},
+    even,
     modulation::{rush, Ear},
 };
 use crate::audio::exact::Exact;
@@ -1402,10 +1403,10 @@ impl Line {
         self.data[self.at] = flush(x);
         self.at = (self.at + 1) % self.data.len();
     }
-    fn comb(&mut self, x: f32, feedback: f32, damp: f32) -> f32 {
+    fn comb(&mut self, x: f32, feedback: f32, damp: &even::Dull) -> f32 {
         let y = self.data[self.at];
-        self.low = flush(y + (self.low - y) * damp);
-        self.write(x + self.low * feedback);
+        let back = damp.next(&mut self.low, y);
+        self.write(x + back * feedback);
         y
     }
     fn allpass(&mut self, x: f32) -> f32 {
@@ -1420,6 +1421,9 @@ struct Reverb {
     pre: Line,
     combs: [[Line; 8]; 2],
     alls: [[Line; 4]; 2],
+    /// How far the combs are damped, and what does it.
+    damped: (f32, even::Dull),
+    rate: Rate,
 }
 impl Reverb {
     fn new(rate: Rate) -> Self {
@@ -1430,9 +1434,14 @@ impl Reverb {
             pre: Line::new(rate.usize() / 5 + 2),
             combs: [0, 1].map(|ch| combs.map(|n| scale(n, ch))),
             alls: [0, 1].map(|ch| alls.map(|n| scale(n, ch))),
+            damped: (0., even::Dull::kept(0., rate)),
+            rate,
         }
     }
     fn run(&mut self, x: f32, delay: f32, feedback: f32, damp: f32) -> [f32; 2] {
+        if self.damped.0 != damp {
+            self.damped = (damp, even::Dull::kept(damp, self.rate));
+        }
         let n = self.pre.data.len();
         let at = self.pre.at;
         self.pre.write(x);
@@ -1443,7 +1452,7 @@ impl Reverb {
         let mut out = [0.; 2];
         for (ch, y) in out.iter_mut().enumerate() {
             for c in &mut self.combs[ch] {
-                *y += c.comb(x * 0.045, feedback, damp);
+                *y += c.comb(x * 0.045, feedback, &self.damped.1);
             }
             for a in &mut self.alls[ch] {
                 *y = a.allpass(*y);

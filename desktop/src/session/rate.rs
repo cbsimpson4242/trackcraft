@@ -111,6 +111,11 @@ impl Rate {
             _ => 4,
         }
     }
+    /// The rate at which there is no more above what is heard than at that of
+    /// files: this one without its `fold`.
+    pub const fn base(self) -> Self {
+        Self(self.0 / self.fold() as u32)
+    }
     /// What makes a share of this rate one of the rate of files. A limit that is
     /// there so that nothing folds back goes by that share, or a sound would get
     /// brighter with the rate. Lower rates do have less room.

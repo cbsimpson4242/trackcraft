@@ -3,6 +3,7 @@
 //! same bands of a carrier, an oscillator here or the sidechain key. Bands
 //! run side by side, four to a vector register.
 use super::{
+    even::{Dull, Grain},
     kit::{choice, Dice},
     *,
 };
@@ -90,6 +91,7 @@ pub(super) struct Vocoder {
     step: [f32; VOICES],
     voices: usize,
     dice: Dice,
+    grain: Grain,
     /// Treble and bass of the input, to tell hiss from voice.
     parts: [f32; 3],
     last: [f32; 4],
@@ -105,6 +107,7 @@ impl Vocoder {
             step: [0.; VOICES],
             voices: 1,
             dice: Dice::new(31),
+            grain: Grain::NEW,
             parts: [0.; 3],
             last: [f32::NAN; 4],
         }
@@ -164,20 +167,20 @@ impl Device for Vocoder {
             }
         };
         let (attack, release) = (pole(p.rate, q[5]), pole(p.rate, q[6]));
-        let (part, slow, loud) = (p.rate.ease(0.41), p.rate.ease(0.002), p.rate.noise());
+        let (slow, loud, fold) = (p.rate.ease(0.002), p.rate.noise(), p.rate.fold());
+        let part = Dull::new(0.41, p.rate);
         let n = self.bands;
         let scale = 1. / (self.voices as f32).sqrt();
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let x = (f[0] + f[1]) * 0.5;
             // More above four kilohertz than below: hiss, not voice.
-            self.parts[0] += (x - self.parts[0]) * part;
-            let high = x - self.parts[0];
+            let high = x - part.next(&mut self.parts[0], x);
             self.parts[1] += (high * high - self.parts[1]) * slow;
             self.parts[2] += (x * x - self.parts[2]) * slow;
             let hiss = (2.5 * self.parts[1] / (self.parts[2] + 1e-9) - 0.6).clamp(0., 1.);
             let hiss = hiss * p.get(9, i);
 
-            let noise = self.dice.roll() * loud;
+            let noise = self.grain.next(fold, || self.dice.roll()) * loud;
             let mut own = 0.;
             for v in 0..self.voices {
                 let step = self.step[v];

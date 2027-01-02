@@ -18,6 +18,7 @@ use crate::session::{rate::Rate, Bpm, Section};
 use crate::{
     audio::{
         automation::{Line, Param, Visit, TICK},
+        even,
         modulation::follow::Ear,
         notes,
     },
@@ -572,6 +573,10 @@ impl Now {
     /// Samples per frame of the timeline.
     pub fn times(&self) -> f64 {
         (1u32 << self.shift) as f64
+    }
+    /// Noise from sample `from` on. Its numbers go by their place in the song.
+    pub fn noise(&self, from: usize, out: &mut [f32], seed: u64) {
+        even::stretch(self.rate, self.tick(from), out, |k| dsp::random(seed, k));
     }
     /// Samples for each frame at the rate of files.
     pub fn long(&self) -> f64 {

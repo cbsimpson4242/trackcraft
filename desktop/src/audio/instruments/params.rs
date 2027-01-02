@@ -470,6 +470,7 @@ impl<'a> Reader<'a> {
             restart: self.index() == 1,
             fade: self.frames(),
             beats,
+            fold: self.rate.fold(),
         }
     }
     pub fn sway(&mut self) -> Sway {

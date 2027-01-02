@@ -9,7 +9,7 @@
 //! ```
 use super::*;
 use crate::{
-    audio::tests::excerpt,
+    audio::{automation::Param, tests::excerpt},
     session::{
         library::supplied::{
             self,
@@ -27,7 +27,7 @@ use crate::{
 /// Seconds between two strokes of the same sound, where several are heard.
 const APART: f64 = 4.;
 /// Silence ahead of a sound, in seconds.
-const AHEAD: f64 = 0.0097;
+const AHEAD: f64 = 0.0108;
 
 /// What a project gives that has the sound on its only track and runs at a rate:
 /// so many seconds from the first key on. The same keys `n` times later meet
@@ -94,11 +94,19 @@ fn parts(s: &Sound, rack: &Whole) -> Room {
     })
 }
 
+/// Seconds until it is louder than a thousandth of its loudest frame.
+fn begins(y: &[[f32; 2]], rate: Rate) -> f64 {
+    let size = |f: &[f32; 2]| f[0].abs().max(f[1].abs());
+    let least = y.iter().map(size).fold(0., f32::max) / 1000.;
+    y.iter().position(|f| size(f) > least).unwrap_or(0) as f64 / rate.f64()
+}
 fn hold(wanted: impl Fn(&Sound) -> bool, play: impl Fn(&Sound, &Whole, Rate, u32) -> Vec<[f32; 2]> + Sync) {
     let only = std::env::var("ONLY").unwrap_or_default();
     let fits = |s: &&Sound| wanted(s) && only.split('|').any(|o| format!("{} {}", s.category, s.name).contains(o));
     let all: Vec<&Sound> = supplied::all().iter().filter(fits).collect();
     assert!(!all.is_empty());
+    // To see what chance does and what the rate does.
+    let most = std::env::var("STROKES").map_or(24, |n| n.parse().unwrap());
     let found = each(all.len(), |i| {
         let s = all[i];
         let begun = worked();
@@ -120,14 +128,14 @@ fn hold(wanted: impl Fn(&Sound) -> bool, play: impl Fn(&Sound, &Whole, Rate, u32
             let y = play(s, rack, rate, 0);
             let one = compare(&own, &look(&y, rate), room);
             let (mut far, mut strokes) = (one, 1);
-            for (n, own) in [6, 24].into_iter().zip(&mut noisy) {
+            for (n, own) in [6, most].into_iter().zip(&mut noisy) {
                 if far.far(room) {
                     strokes = n;
                     far = compare(own.get_or_insert_with(|| many(Rate::FILE, n)), &many(rate, n), room);
                 }
             }
             let cents = tone.zip(pitch(&y, rate, tone, 0.25)).map(|(a, b)| 1200. * (b / a).xlog2());
-            let begins = [(first(&base), Rate::FILE), (first(&y), rate)].map(|b| b.0.map_or(-1., |n| n as f64 * 1e3 / b.1.f64()));
+            let begins = [begins(&base, Rate::FILE), begins(&y, rate)].map(|x| x * 1e3);
             let bad = far.far(room) || cents.is_some_and(|c| c.abs() > 0.5) || (begins[0] - begins[1]).abs() > 0.05;
             lines.push(format!(
                 "{} {name:44} {:>9} cents {:>7} begins {:.3} {:.3} {far} of {strokes}, one {one}",
@@ -205,7 +213,9 @@ fn supplied_notes_are_the_same_at_every_rate() {
         |_, rack, rate, n| {
             let mut rack = rack.clone();
             if rack.voice.is_none() {
-                let organ = instruments::Patch::new(instruments::Kind::Organ);
+                // Its click is noise that is another one with every key.
+                let mut organ = instruments::Patch::new(instruments::Kind::Organ);
+                assert!(organ.set("click", 0.) && organ.set("click_off", 0.));
                 rack.voice = Some(Voice::Collected(Box::new(organ), vec![]));
             }
             plays(&rack, &phrase(), 6., rate, n * 2)
@@ -217,6 +227,22 @@ fn supplied_notes_are_the_same_at_every_rate() {
 fn supplied_modulators_are_the_same_at_every_rate() {
     hold(
         |s| matches!(s.sort, Sort::Modulator(_)),
-        |_, rack, rate, n| plays(&under(rack).unwrap()[1], &keys(&[60], HARD, 3.), 4., rate, n),
+        |_, rack, rate, n| {
+            // It turns the right side up and down, which goes straight from one
+            // tick to the next. A gain in decibels would bend the way, and so
+            // would the ends of a setting.
+            let [_, mut with] = under(rack).unwrap();
+            let gain = &mut with.sound.modules[0];
+            (gain.params[0], gain.params[1]) = (0., -0.5);
+            let route = &mut with.modulation.list[0].routes[0];
+            route.amount = 0.2;
+            route.to = Param::Module {
+                module: gain.id,
+                kind: gain.kind,
+                param: 1,
+            };
+            let y = plays(&with, &keys(&[60], HARD, 3.), 4., rate, n);
+            y.into_iter().map(|f| [f[1]; 2]).collect()
+        },
     );
 }
