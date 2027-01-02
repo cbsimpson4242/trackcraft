@@ -7,11 +7,14 @@ use super::{
     tests::{compile_with, setup},
     *,
 };
+use std::{cell::RefCell, collections::BTreeMap};
 
 /// Folders to look into, with a list of all that is opened there.
 struct Shop {
     dir: tempfile::TempDir,
     folder: PathBuf,
+    /// How much of each list has been read.
+    read: RefCell<BTreeMap<String, usize>>,
 }
 impl Shop {
     fn new() -> Result<Self> {
@@ -19,7 +22,11 @@ impl Shop {
         let folder = fs::canonicalize(dir.path())?.join("plugins");
         fs::create_dir_all(&folder)?;
         Census::add_folder(&folder)?;
-        Ok(Self { dir, folder })
+        Ok(Self {
+            dir,
+            folder,
+            read: RefCell::default(),
+        })
     }
     fn agreed() -> Result<Self> {
         let new = Self::new()?;
@@ -32,14 +39,18 @@ impl Shop {
     fn stock(&self, name: &str, source: &str, flag: &str) -> PathBuf {
         let path = compile_with(&self.folder, source, name, flag);
         fs::write(self.folder.join(format!("{name}.log")), "").unwrap();
+        self.read.borrow_mut().remove(name);
         path
     }
-    /// What was opened since the last time.
+    /// What was opened since the last time. The list itself is left alone: a
+    /// plugin may write to it at this very moment, and to empty it after it was
+    /// read would take away a line that nobody has seen.
     fn opened(&self, name: &str) -> Vec<String> {
         let path = self.folder.join(format!("{name}.log"));
-        let text = fs::read_to_string(&path).unwrap();
-        fs::write(path, "").unwrap();
-        text.lines().map(String::from).collect()
+        let text = fs::read_to_string(path).unwrap();
+        let mut read = self.read.borrow_mut();
+        let from = read.insert(name.into(), text.len()).unwrap_or(0);
+        text[from..].lines().map(String::from).collect()
     }
 }
 fn done(again: Option<&Path>) -> Result<Census> {
