@@ -52,6 +52,42 @@ pub(crate) fn vast(tracks: usize, buses: usize, sends: usize) -> Result<Session>
     Ok(s)
 }
 
+/// What is made for each track must not look through all tracks again. Each one
+/// asked every clip of the song twice for its end, so that a large song took
+/// the better part of a second before it played, and as long again for each
+/// edit while it did.
+#[test]
+fn a_song_is_ready_to_play_without_asking_all_clips_for_each_track() -> Result<()> {
+    const TRACKS: usize = 1_000;
+    let mut s = vast(TRACKS, 0, 0)?;
+    for t in &mut s.tracks {
+        let c = t.lane.clips[0].clone();
+        let one = |k: u64| {
+            let mut c = c.clone();
+            c.start += k * 3_000;
+            c
+        };
+        t.lane.clips = (0..100).map(one).collect();
+    }
+    let least = |times: usize, f: &mut dyn FnMut() -> Result<()>| -> Result<f64> {
+        let mut all = vec![];
+        for _ in 0..times {
+            let from = pace::worked();
+            f()?;
+            all.push((pace::worked() - from).as_secs_f64());
+        }
+        Ok(all.into_iter().fold(f64::MAX, f64::min))
+    };
+    let look = least(9, &mut || {
+        std::hint::black_box(std::hint::black_box(&s).end());
+        Ok(())
+    })?;
+    let open = least(3, &mut || Graph::new(&s, 0, true).map(drop))?;
+    println!("All clips {:.3} ms, a graph {:.1} ms", look * 1e3, open * 1e3);
+    assert!(open < look * TRACKS as f64, "{open} s, {look} s for each look");
+    Ok(())
+}
+
 /// What a project file says ahead of its audio.
 fn header(file: &Path) -> Result<Value> {
     let bytes = fs::read(file)?;
