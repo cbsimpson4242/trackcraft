@@ -79,6 +79,7 @@ fn tremolo() -> Modulator {
         label: String::new(),
         around: false,
         down: true,
+        eased: false,
     });
     m
 }
