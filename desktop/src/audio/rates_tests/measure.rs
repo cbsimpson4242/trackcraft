@@ -687,12 +687,14 @@ const SQUARE: f64 = 3.2;
 #[cfg_attr(debug_assertions, ignore = "only optimized programs are timed")]
 fn twice_the_rate_takes_about_twice_the_work() {
     let cost = |make: &mut dyn FnMut(Rate) -> f64| {
-        // The best of several, by turns, as other work shares the machine.
+        // The best of several, by turns, as other work shares the machine. What
+        // would fail is measured for some seconds, which outlasts a disturbance
+        // and changes nothing for a device that really takes that much.
         let (mut one, mut two) = (f64::MAX, f64::MAX);
-        for n in 0..20 {
+        for n in 0..200 {
             one = one.min(make(Rate::FILE));
             two = two.min(make(Rate::ALL[3]));
-            if n >= 4 && two < one * 2.2 {
+            if n >= 4 && two < one * 2.2 || n >= 19 && two < one * SQUARE {
                 break;
             }
         }
