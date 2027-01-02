@@ -56,6 +56,8 @@ struct Rig {
     outputs: usize,
     mouth: Option<Mouth>,
     late: (u64, u64),
+    /// Nobody sings ahead of this frame of the performance.
+    rest: i64,
     heard: Vec<f32>,
     _dir: tempfile::TempDir,
 }
@@ -95,6 +97,7 @@ impl Rig {
             outputs: 0,
             mouth: None,
             late: (700, 300),
+            rest: i64::MIN,
             heard: vec![],
             _dir: dir,
         })
@@ -120,10 +123,10 @@ impl Rig {
         }
         // What was played during the last block, as far as it has got.
         if let Some(mouth) = &mut self.mouth {
-            let since = self.since.or(self.air);
-            let frame = |t: i64| match since {
-                Some((began, first)) => sung(t - (began + late.0) as i64 + first),
-                None => 0.,
+            let (since, rest) = (self.since.or(self.air), self.rest);
+            let frame = |t: i64| {
+                let song = |(began, first)| t - (began + late.0) as i64 + first;
+                since.map(song).filter(|n| *n >= rest).map_or(0., sung)
             };
             let from = now as i64 - (N + late.1) as i64;
             let data: Vec<f32> = (from..from + N as i64)

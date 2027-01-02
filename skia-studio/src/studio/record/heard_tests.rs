@@ -222,10 +222,9 @@ fn a_take_of_an_input_sounds_as_it_did_when_it_was_sung() -> Result<()> {
     r.now.session.tracks[0].lane.record.input = Input::Mono(0);
     r.now.session.tracks[0].lane.record.monitor = Monitor::On;
     dress(&mut r)?;
-    // One repeat, or what was sung before the song would never quite go.
-    let echo = &mut r.now.session.routing.buses[1].effects.modules[0];
-    let back = echo.kind.specs().iter().position(|s| s.name == "Feedback");
-    echo.params[back.context("no feedback")?] = 0.;
+    // What is sung before the song would be in the devices of the one and not
+    // of the other, and the compressor remembers it for long.
+    r.rest = BEAT as i64;
     r.late = (LATER - N - ahead(&r.now.session), 0);
     r.arm(&[0])?;
     r.listen_toggle();
@@ -236,7 +235,7 @@ fn a_take_of_an_input_sounds_as_it_did_when_it_was_sung() -> Result<()> {
     for _ in 0..20 {
         r.turn()?;
     }
-    // The input sounded already, so the song began a moment later.
+    // The input was listened to already, so the song began a moment later.
     let next = r.time(r.turns * N);
     let frame = r.play.as_ref().and_then(|p| p.clock().count_at(next));
     let from = r.heard.len() - frame.context("nothing plays")?.round() as usize;
@@ -247,13 +246,7 @@ fn a_take_of_an_input_sounds_as_it_did_when_it_was_sung() -> Result<()> {
     r.arm(&[0])?;
     r.turn()?;
     let back = r.run(UNTIL)?;
-    // The take begins with the song, and what was sung just before that is in
-    // the devices of the one and not of the other. Once that has gone, both
-    // are the same but for the rounding of what it left behind.
-    let by = LATER as usize;
-    let skip = BEAT as usize;
-    let far = live[by + skip..].iter().zip(&back[skip..]);
-    let far = far.fold(0f32, |m, (x, y)| m.max((x - y).abs()));
-    assert!(loud(&back) > 0.05 && far < 1e-5, "{far}");
+    assert!(loud(&live) > 0.05 && loud(&back) > 0.05);
+    assert_eq!(shift(&live, &back), Ok(LATER as usize));
     Ok(())
 }
