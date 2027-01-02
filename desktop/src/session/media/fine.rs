@@ -527,6 +527,10 @@ impl Media {
         let all = [near, near + 1, near.saturating_sub(1)];
         all.into_iter().find(|n| kernel.length(*n) == self.frames)
     }
+    /// Some of it came from another rate, and those frames are kept beside it.
+    pub(in crate::session) fn has_original(&self) -> bool {
+        !self.layout.fine.is_empty()
+    }
     /// Its first frames are those of an original that begins with them.
     pub(in crate::session) fn set_original(&mut self, sheet: Sheet) {
         self.layout.fine = vec![Fine {

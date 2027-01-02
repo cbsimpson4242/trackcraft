@@ -47,6 +47,7 @@ mod lone;
 pub mod motion;
 mod operators;
 mod organ;
+mod origin;
 mod params;
 mod partials;
 mod parts;
@@ -67,6 +68,7 @@ pub use drums::{
 };
 pub use groups::COUNT as GROUP_COUNT;
 pub use motion::Way;
+pub use origin::Origin;
 pub use params::{Group, Layout, Param, Unit};
 pub use parts::{
     draw as parts_picture, shows, unfold, FURTHER,
@@ -273,6 +275,8 @@ pub struct Patch {
     pub drawn: Option<Drawing>,
     /// Pages of remote controls, where they are not the usual ones.
     pub remotes: Book,
+    /// What the file that it came from says about it.
+    pub origin: Option<Origin>,
 }
 /// Only values that differ from their defaults are written, by id.
 #[derive(Serialize, Deserialize)]
@@ -293,6 +297,8 @@ struct Stored {
     drawn: Option<Drawing>,
     #[serde(default, skip_serializing_if = "Book::is_empty")]
     remotes: Book,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
 }
 fn waveless(x: &[Option<Waves>; 2]) -> bool {
     *x == [None, None]
@@ -313,6 +319,7 @@ impl From<Patch> for Stored {
             waves: p.waves,
             drawn: p.drawn,
             remotes: p.remotes,
+            origin: p.origin,
         }
     }
 }
@@ -331,6 +338,7 @@ impl TryFrom<Stored> for Patch {
         }
         (p.name, p.zones, p.pads) = (s.name, s.zones, s.pads);
         (p.remotes, p.waves, p.drawn) = (s.remotes, s.waves, s.drawn);
+        p.origin = s.origin;
         ensure!(p.drawn.is_none() || p.kind.draws(), "This instrument draws no wave");
         p.drawn.as_ref().map_or(Ok(()), |d| d.check())?;
         let tables = p.kind.tables().len();
@@ -342,6 +350,7 @@ impl TryFrom<Stored> for Patch {
         );
         ensure!(
             p.remotes.valid()
+                && p.origin.as_ref().is_none_or(Origin::valid)
                 && p.name.chars().count() <= 80
                 && p.zones.len() <= MAX_ZONES
                 && p.zones.iter().all(Zone::valid)
@@ -364,6 +373,7 @@ impl Patch {
             waves: [None, None],
             drawn: None,
             remotes: Book::default(),
+            origin: None,
         }
     }
     /// Whether it plays its drawn wave as it is set now.

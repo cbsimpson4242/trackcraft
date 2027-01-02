@@ -11,7 +11,7 @@ use super::*;
 use crate::{
     audio::{
         automation::{self as auto, Owner, Param},
-        instruments::{percussion, Own, Way, CHOKES, MUTE, SOLO, UNCHOKED, VALUES},
+        instruments::{percussion, Origin, Own, Way, CHOKES, MUTE, SOLO, UNCHOKED, VALUES},
     },
     session::{
         analysis::{self, Cuts, Pitch, Trigger},
@@ -43,6 +43,8 @@ pub(super) enum Done {
     Samples(Vec<Heard>, usize),
     Sound(Box<Sound>, Vec<Program>),
     Saved(PathBuf),
+    /// A file for other programs, and what stays behind.
+    Shared(PathBuf, Report),
     Pitches(Offer),
     /// A zone as it was and as it should be, and what to say then.
     Zone(Box<(Zone, Zone)>, String),
@@ -120,6 +122,22 @@ fn tune(z: &mut Zone, p: Pitch, whole: bool) {
     if (apart - octaves).abs() <= 0.5 {
         z.cents = ((octaves - apart) * 100.).round() as i16;
     }
+}
+/// A name in a folder that no file has yet.
+fn free_file(dir: &Path, name: &str, ending: &str) -> Result<PathBuf> {
+    let fine = |c: char| c.is_alphanumeric() || " -_#".contains(c);
+    let name: String = name.chars().filter(|c| fine(*c)).take(40).collect();
+    let name = match name.trim() {
+        "" => "Sampler",
+        name => name,
+    };
+    (1..1_000)
+        .map(|n| match n {
+            1 => dir.join(format!("{name}.{ending}")),
+            n => dir.join(format!("{name} {n}.{ending}")),
+        })
+        .find(|p| !p.exists())
+        .context("Too many files of this name")
 }
 /// What a loader does, away from the window.
 pub(super) fn load(paths: &[PathBuf], target: Target, program: usize) -> Result<Done> {
@@ -1809,28 +1827,41 @@ impl Studio {
         let (seq, bank) = self.own_sequence()?;
         let patch = seq.patch.context("Control changed")?;
         ensure!(!patch.zones.is_empty(), "Add a sample first");
-        let fine = |c: char| c.is_alphanumeric() || " -_#".contains(c);
-        let name: String = patch.name.chars().filter(|c| fine(*c)).take(40).collect();
-        let name = match name.trim() {
-            "" => "Sampler".to_string(),
-            name => name.to_string(),
-        };
+        let name = patch.name.clone();
         let track = self.now.track;
         self.midi.inst.job = Some(Job {
             worker: std::thread::spawn(move || {
                 std::fs::create_dir_all(&dir)?;
-                let path = (1..1_000)
-                    .map(|n| match n {
-                        1 => dir.join(format!("{name}.{}", multisample::EXTENSION)),
-                        n => dir.join(format!("{name} {n}.{}", multisample::EXTENSION)),
-                    })
-                    .find(|p| !p.exists())
-                    .context("Too many files of this name")?;
+                let path = free_file(&dir, &name, multisample::EXTENSION)?;
                 multisample::write(&path, &patch, &bank, &Default::default())?;
                 Ok(Done::Saved(path))
             }),
             target: Target::Sound,
             track,
+            way: self.way(),
+        });
+        self.status = "Writing the sampler file…".into();
+        Ok(())
+    }
+    /// Write a sampler for other programs, with these words about it.
+    pub(in crate::studio) fn sampler_write_open(
+        &mut self,
+        dir: PathBuf,
+        patch: Patch,
+        bank: Bank,
+        about: Origin,
+    ) -> Result<()> {
+        ensure!(!self.midi.inst.loading(), "Wait for the last samples");
+        self.midi.inst.job = Some(Job {
+            worker: std::thread::spawn(move || {
+                std::fs::create_dir_all(&dir)?;
+                let path = free_file(&dir, &patch.name, multisample::OPEN)?;
+                let progress = Default::default();
+                let report = multisample::write_open(&path, &patch, &bank, &about, &progress)?;
+                Ok(Done::Shared(path, report))
+            }),
+            target: Target::Sound,
+            track: self.now.track,
             way: self.way(),
         });
         self.status = "Writing the sampler file…".into();

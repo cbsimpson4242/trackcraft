@@ -12,6 +12,9 @@ use session::preset::{
     Site,
 };
 
+#[path = "sampler_file.rs"]
+mod sampler_file;
+
 /// One line of the form.
 pub struct Field {
     pub name: &'static str,
@@ -58,6 +61,8 @@ enum Job {
     Rename(String),
     /// What is searched for now becomes a collection.
     Search,
+    /// A sampler for other programs.
+    Sampler(Box<sampler_file::Parcel>),
 }
 pub struct Form {
     pub title: String,
@@ -264,7 +269,10 @@ impl Studio {
         self.browser_start();
         self.ports_name(&mut content);
         let kind = content.kind();
-        let about = self.about_new(name, kind);
+        let mut about = self.about_new(name, kind);
+        if let Some(origin) = sampler_file::origin(&content) {
+            sampler_file::recall(&mut about, origin);
+        }
         let mut form = Form::new(
             format!("Save as preset   •   {}", kind.name()),
             "Save",
@@ -1016,6 +1024,7 @@ impl Studio {
                     })
                 }));
             }
+            Job::Sampler(_) => self.sampler_export_done(form)?,
             Job::Describe(items) => {
                 let items = items.clone();
                 self.describe_done(form, &items)?;

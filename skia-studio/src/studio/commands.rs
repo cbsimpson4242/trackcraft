@@ -2235,6 +2235,8 @@ fn instrument(r: &mut Rows) {
         .when(focused);
     r.add("instrument.patch", &["Ctrl+Shift+2"], "Turn instrument into a patch", "Put a patch that sounds the same in the place of the parts synth, ready to be wired in other ways", Call(|a| a.unfold_instrument()))
         .when(|a| recording_or_live(a).or_else(|| a.unfold_refusal()));
+    r.add("instrument.export", &[], "Write sampler for other programs", "Write the samples with their keys, velocities and loops into an open multisample file", Call(|a| a.sampler_export()))
+        .when(|a| a.sampler_export_refusal());
 }
 /// Pictures of the sampler. See `sampler.rs`.
 #[rustfmt::skip]

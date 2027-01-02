@@ -21,7 +21,7 @@ struct Mapping {
     samples: Vec<String>,
 }
 /// Letters that every system can have in a file name.
-fn plain_name(name: &str) -> String {
+pub(super) fn plain_name(name: &str) -> String {
     let fine = |c: char| match c.is_alphanumeric() || " -_#.".contains(c) {
         true => c,
         false => '_',

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sounds made of several samples, from and for other programs: SFZ text with
-//! audio files beside it, SF2, and a file of our own that holds the
-//! samples with their mapping.
+//! audio files beside it, SF2, the open archive with a list in XML, and a file
+//! of our own that holds the samples with their mapping.
 //!
 //! Files come from elsewhere. Every size they state is checked against what
 //! is there before anything is made from it, and what cannot be carried over
@@ -20,6 +20,9 @@ use crate::{
 use std::collections::HashMap;
 
 mod bundle;
+mod open;
+#[cfg(test)]
+mod open_tests;
 #[cfg(test)]
 mod round_tests;
 mod sf2;
@@ -28,6 +31,7 @@ mod sfz;
 mod tests;
 
 pub use bundle::{write, EXTENSION};
+pub use open::{misses, write_open, OPEN};
 pub use sf2::{programs, Program};
 
 /// Samples and how the sampler plays them.
@@ -42,6 +46,7 @@ pub enum Format {
     Sfz,
     Sf2,
     Bundle,
+    Open,
 }
 impl Format {
     pub fn of(path: &Path) -> Option<Self> {
@@ -50,6 +55,7 @@ impl Format {
             "sfz" => Some(Self::Sfz),
             "sf2" => Some(Self::Sf2),
             EXTENSION => Some(Self::Bundle),
+            OPEN => Some(Self::Open),
             _ => None,
         }
     }
@@ -61,6 +67,7 @@ pub fn read(path: &Path, program: usize, progress: &Progress) -> Result<Sound> {
         Format::Sfz => sfz::read(path, progress)?,
         Format::Sf2 => sf2::read(path, program, progress)?,
         Format::Bundle => bundle::read(path, progress)?,
+        Format::Open => open::read(path, progress)?,
     };
     out.report.sort();
     let frames: Vec<u64> = out.bank.iter().map(|m| m.frames).collect();

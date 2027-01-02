@@ -289,7 +289,7 @@ pub struct Shown<'a> {
     pub sight: sampler::Sight<'a>,
 }
 
-fn sounds() -> Result<PathBuf> {
+pub(in crate::studio) fn sounds() -> Result<PathBuf> {
     Ok(home()?.join("Music/TrackCraft/Skia/Instruments"))
 }
 /// Settings alone, or a small project when the sound has samples.
@@ -781,6 +781,7 @@ impl Studio {
                     out.push(tool("Sampler file", "Save", count, false));
                     let name = self.program_name();
                     out.push(tool("Sampler file", "Program", name, false));
+                    out.push(tool("Sampler file", "Export", "For others", false));
                 }
             }
             Page::Waves => out.extend(self.waves_tools(s)),
@@ -991,6 +992,8 @@ impl Studio {
         let status = format!("{} loaded", f.name);
         self.patch_edit(&status, |p, _| {
             f.zones = std::mem::take(&mut p.zones);
+            // What is said about the samples stays with them.
+            f.origin = p.origin.take();
             *p = f;
             Ok(())
         })
@@ -1441,6 +1444,7 @@ impl Studio {
             0 => self.midi.inst.slot = cycle(slot, SLOTS, d),
             4 if patch.kind == Kind::Sampler => return self.sampler_save(),
             5 if patch.kind == Kind::Sampler => return self.sampler_program(d),
+            6 if patch.kind == Kind::Sampler => return self.sampler_export(),
             1 if self.slots_on() => {
                 let name = match patch.name.as_str() {
                     "" => patch.kind.name().to_string(),
@@ -1629,6 +1633,12 @@ impl Studio {
             Ok(sampler::Done::Saved(path)) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 self.status = format!("Saved   •   ~/Music/TrackCraft/Skia/Instruments/{name}");
+                return Ok(());
+            }
+            Ok(sampler::Done::Shared(path, report)) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.status = format!("Written   •   {name}");
+                self.exchange_note(name.into_owned(), report, true);
                 return Ok(());
             }
             Ok(sampler::Done::Pitches(offer)) => return self.pitches_heard(offer),

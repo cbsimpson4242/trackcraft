@@ -228,7 +228,9 @@ Each slice has three values of its own, “Value 1” to “Value 3”, which th
 The page “Stretch” stretches a zone as clips are stretched, so it keeps its length on every key or lasts a number of beats, see [sampler-mode.Stretched|Stretched].
 Zones with the same “Shared group” have a level, a tuning and an envelope in common. The knob “Select” of the zone groups chooses which groups play.
 A clip in the arrangement can become a sampler as well: in its audio editor, <audio.sampler> cuts it at its attacks and <audio.sampler-grid> on the grid. Notes that play live are bounced for it in the same step, and stay on their track. The new zones can be cut again here, at the notes of a line for example.
-Files in the SFZ and SF2 formats bring all their zones along. A sampler can have up to 1024 zones.
+Files in the SFZ and SF2 formats bring all their zones along, and so do archives in the open format whose names end in “.multisample”. A sampler can have up to 1024 zones.
+“Export” on the page “Presets”, or <instrument.export>, writes such an archive for other programs. It asks for a name, a category, tags, a maker and a comment first. If the sound came from a file that says these things, they are filled in already, and a preset that you save of it begins with them as well.
+The open format holds samples with their keys, velocities, tuning, level, loops and turns, and a knob that chooses among groups. It knows no filter, envelope or modulation. Whatever of this sampler does not fit is listed once the file is written. To keep all of it, use “Save” beside it, which writes a file that only this program reads.
 ## Zone map
 ! zones.*
 ## Waveform

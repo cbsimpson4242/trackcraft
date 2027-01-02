@@ -1314,3 +1314,89 @@ fn a_slice_and_the_sample_of_a_pad_go_out_as_files() -> Result<()> {
     assert!(got == left);
     Ok(())
 }
+
+#[test]
+fn a_sampler_goes_to_other_programs_with_words_about_it() -> Result<()> {
+    use browser::Key as Form;
+    let dir = tempfile::tempdir()?;
+    file(dir.path(), "Low C2.wav", &tone(36., 9_600))?;
+    file(dir.path(), "High C4.wav", &tone(60., 9_600))?;
+    let out = dir.path().join("out");
+    // Only a sampler with samples can be written.
+    let mut a = studio(Kind::Fm)?;
+    assert!(a.sampler_export_in(out.clone()).is_err());
+    let mut a = studio(Kind::Sampler)?;
+    assert_eq!(a.sampler_export_refusal(), Some("Add a sample first"));
+    open(&mut a, Page::Zones);
+    for name in ["Low C2.wav", "High C4.wav"] {
+        a.offer(&dir.path().join(name))?;
+        finish(&mut a)?;
+    }
+    a.patch_edit("", |p, _| {
+        p.set("filter.cutoff", 700.);
+        p.zones[1].pan = 0.5;
+        Ok(())
+    })?;
+    let (want, steps) = (patch(&a).clone(), a.undo.len());
+    a.sampler_export_in(out.clone())?;
+    let form = a.browser.form.as_ref().context("no form")?;
+    let names: Vec<_> = form.fields.iter().map(|f| f.name).collect();
+    assert_eq!(names, ["Name", "Category", "Tags", "Creator", "Comment"]);
+    assert!(form.note.contains("do not fit"), "{}", form.note);
+    // All of it by keys: each field is typed, and Enter writes the file.
+    for (i, text) in ["Two tones", "Keys", "dark, slow", "Somebody", "A word"]
+        .into_iter()
+        .enumerate()
+    {
+        if i > 0 {
+            crate::studio::shell_tests::key(&mut a, "Tab")?;
+        }
+        a.form_type(text);
+    }
+    crate::studio::shell_tests::key(&mut a, "Enter")?;
+    assert!(a.browser.form.is_none(), "{}", a.status);
+    finish(&mut a)?;
+    let path = out.join("Two tones.multisample");
+    assert!(path.is_file(), "{}", a.status);
+    // Nothing of the project has changed, and what stays behind is listed.
+    assert_eq!((patch(&a), a.undo.len()), (&want, steps));
+    let (title, report) = a.exchange.last.as_ref().context("no list")?;
+    assert_eq!(title, "Two tones.multisample");
+    for what in ["Filter: Cutoff", "Pan of zones"] {
+        assert!(report.0.iter().any(|l| l.1.contains(what)), "{report:?}");
+    }
+    // Back again, in one step, with the same samples on the same keys.
+    let mut b = studio(Kind::Sampler)?;
+    let steps = b.undo.len();
+    b.offer(&path)?;
+    finish(&mut b)?;
+    assert_eq!(b.undo.len(), steps + 1);
+    let got = patch(&b);
+    let keys = |p: &Patch| -> Vec<_> {
+        let all = p.zones.iter();
+        all.map(|z| (z.low, z.high, z.root, z.cents, z.end)).collect()
+    };
+    assert_eq!((keys(got), &*got.name), (keys(&want), "Two tones"));
+    let origin = got.origin.clone().context("no words")?;
+    assert_eq!((&*origin.category, &*origin.maker), ("Keys", "Somebody"));
+    assert_eq!(origin.tags, ["dark", "slow"]);
+    // The next file, and a preset, begin with these words.
+    b.sampler_export_in(out.clone())?;
+    let form = b.browser.form.as_ref().context("no form")?;
+    assert_eq!(
+        ["Name", "Category", "Tags", "Creator", "Comment"].map(|n| form.field(n)),
+        ["Two tones", "Keys", "dark, slow", "Somebody", "A word"]
+    );
+    b.form_key(Form::Close)?;
+    assert!(b.browser.form.is_none() && !out.join("Two tones 2.multisample").exists());
+    // Another finished sound keeps the samples and what is said about them.
+    b.inst_load(audio::instruments::factory(Kind::Sampler)[0].clone())?;
+    assert_eq!((patch(&b).origin.as_ref(), patch(&b).zones.len()), (Some(&origin), 2));
+    Ok(())
+}
+#[test]
+fn no_message_writes_a_sampler() {
+    use crate::studio::control::net::host::allowed;
+    assert!(!allowed("instrument.export"));
+    assert!(commands::registry().find("instrument.export").is_some());
+}
