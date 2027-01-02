@@ -13291,6 +13291,15 @@ plural other:
 # access.grid.tracks-and-scenes
 < Tracks and scenes
 
+# access.hands.overview
+< Overview
+
+# access.hands.what-is-selected
+< What is selected
+
+# commands.arrangement
+< Arrangement
+
 # access.hands.tools-of-the-arrangement
 < Tools of the arrangement
 
@@ -13314,9 +13323,6 @@ plural other:
 
 # access.hands.view-before-the-last-zoom
 < View before the last zoom
-
-# access.hands.overview
-< Overview
 
 # access.hands.keys-to-hold
 < Keys to hold
@@ -13369,11 +13375,13 @@ plural other:
 # access.hands.no-event-curve-yet
 < No event curve yet
 
-# access.hands.event
-< event
+# clips.patterns.events
+<one {n} event
+<other {n} events
 
-# access.hands.note
-< note
+# access.things.notes
+<one {n} note
+<other {n} notes
 
 # access.hands.point-of
 < point {number} of {of}, {at}, {to}
@@ -14187,6 +14195,39 @@ plural other:
 # access.names.automation-lane
 < {group}, {name}, automation lane
 
+# commands.automation-lanes
+< Automation lanes
+
+# access.names.follow-the-automation-curves
+< Follow the automation curves
+
+# access.names.hand-back-to-the-automation-curves
+< Hand back to the automation curves
+
+# access.names.fold-this-lane
+< Fold this lane
+
+# access.names.remove-this-lane
+< Remove this lane
+
+# access.names.switch-this-automation-curve
+< Switch this automation curve
+
+# access.names.open-what-this-belongs-to
+< Open what this belongs to
+
+# access.names.give-this-lane-the-keys
+< Give this lane the keys
+
+# commands.kind-of-curve
+< Kind of curve
+
+# access.names.let-the-control-write-into-this-curve
+< Let the control write into this curve
+
+# autoclips.automation-clips
+< Automation clips
+
 # access.names.when-clips-move
 < When clips move: {rule}
 
@@ -14591,10 +14632,6 @@ plural other:
 # access.things.no-note-selected
 < no note, {what} selected
 
-# access.things.notes
-<one {n} note
-<other {n} notes
-
 # access.things.note-cursor
 < Note cursor
 
@@ -14713,17 +14750,17 @@ plural other:
 # access.things.search-the-browser
 < Search the browser
 
-# access.things.results
-< Results
-
-# access.things.favorite
-< favorite
-
 # access.things.only-with-this
 < Only with this {what}
 
 # access.things.chosen
 < chosen
+
+# access.things.results
+< Results
+
+# access.things.favorite
+< favorite
 
 # access.things.keys-2
 < {about} Keys: {k}
@@ -15188,9 +15225,6 @@ plural other:
 
 # autoclips.kind-of-automation-clips
 < Kind of automation clips
-
-# autoclips.automation-clips
-< Automation clips
 
 # autoclips.there-is-no-automation-clip-in-this
 < There is no automation clip in this lane
@@ -17900,10 +17934,6 @@ plural other:
 # clips.patterns.at
 < at {position}
 
-# clips.patterns.events
-<one {n} event
-<other {n} events
-
 # clips.patterns.one-clip
 < One clip, {spot_text}
 
@@ -19003,14 +19033,8 @@ plural other:
 # commands.patch-canvas
 < Patch canvas
 
-# commands.arrangement
-< Arrangement
-
 # commands.take-lanes
 < Take lanes
-
-# commands.automation-lanes
-< Automation lanes
 
 # commands.histograms
 < Histograms
@@ -23787,9 +23811,6 @@ plural other:
 
 # commands.line-hold-curve-or-s-shape-after
 < Line, hold, curve or S-shape after the selected points
-
-# commands.kind-of-curve
-< Kind of curve
 
 # commands.whether-this-curve-is-the-value-itself
 < Whether this curve is the value itself, moves it up and down, or scales it
@@ -34384,6 +34405,9 @@ plural other:
 # controls.level-of-this-pipe-high-bars-give
 < Level of this pipe. High bars give the brightness
 
+# controls.disconnects
+< disconnects
+
 # controls.setting-of
 < Setting of {first}{more}
 
@@ -39915,6 +39939,9 @@ plural other:
 
 # mastering.holds-only-not
 < \s• {name} holds {only} only, not {khz}
+
+# mastering.or
+< \sor\s
 
 # mastering.is-32-bit-float-only-not-bit
 < \s• {name} is 32-bit float only, not {bits}-bit
@@ -47290,11 +47317,13 @@ plural other:
 # strips.unfold.this-pad-has-no-devices-yet-add
 < This pad has no devices yet. Add a send, or put devices on it first
 
-# strips.unfold.pad
-< pad
+# strips.unfold.pads
+<one {n} pad
+<other {n} pads
 
-# strips.unfold.layer
-< layer
+# strips.unfold.layers
+<one {n} layer
+<other {n} layers
 
 # strips.unfold.folded-into-one-strip
 < {what} folded into one strip
@@ -49231,6 +49260,9 @@ plural other:
 
 # volts.ties.followed
 < Followed
+
+# volts.ties.clock
+< clock
 
 # volts.ties.start-and-stop
 < start and stop

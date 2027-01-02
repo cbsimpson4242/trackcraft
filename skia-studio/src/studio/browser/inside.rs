@@ -95,7 +95,9 @@ impl Inside {
     }
     fn begin(&mut self) {
         let path = self.path.clone();
-        self.look = Some(std::thread::spawn(move || contents(&path)));
+        // How much is in each part is said in the language of who asks.
+        let tongue = lang::now();
+        self.look = Some(std::thread::spawn(move || lang::speaking(tongue, || contents(&path))));
     }
     pub fn reading(&self) -> bool {
         self.look.is_some()

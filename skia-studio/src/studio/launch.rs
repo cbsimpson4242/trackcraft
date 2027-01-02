@@ -1433,7 +1433,7 @@ impl Studio {
             add(Knob::PinClip, "Pin clip", say("Selected").into(), false, false);
         }
         if let Some(t) = s.tracks.get(i).filter(|_| !live.head) {
-            let text = FOLLOWS[t.lane.follow.min(2) as usize].into();
+            let text = say(FOLLOWS[t.lane.follow.min(2) as usize]).into();
             add(Knob::TrackThen, "Track then", text, t.lane.follow > 0, false);
         }
         let empty = free && !live.head;

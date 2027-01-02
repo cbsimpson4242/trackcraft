@@ -252,7 +252,8 @@ impl Control {
         const BACK: [&str; 7] = ["goes ", "moves ", "makes ", "halves ", "bends ", "slips ", "gathers "];
         self.right.is_empty() || BACK.iter().any(|b| self.right.starts_with(b))
     }
-    /// What the right button does, if that is something else.
+    /// What the right button does, if that is something else. It is a part of a
+    /// sentence, and most are more than a word.
     pub fn aside(&self) -> Option<&'static str> {
         (self.lowers() && !self.turns()).then_some(self.right)
     }
@@ -2027,6 +2028,8 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
         _ => false,
     }
 }
+/// What a right button does in one word, which is a part of a sentence.
+const _: [&str; 1] = crate::texts!["disconnects"];
 /// Stands for the names of the devices that have a setting.
 const OF_DEVICES: &str = "\u{1}devices";
 /// Which devices have a setting, in the language of the program. Each one is

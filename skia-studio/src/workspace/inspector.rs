@@ -180,7 +180,13 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             };
             kind += &format!(", {}", lang::count(n, what));
         }
-        let kind = told!("Track {number}, {kind}", number = i + 1, kind);
+        let whole = told!("Track {number}, {kind}", number = i + 1, kind);
+        // The number stands on the track as well, so it is the first to go
+        // where longer words need the room.
+        let kind = match d.measure(own(&whole), 9.) > w - 24. {
+            true => shortened(whole, capital(&kind)),
+            false => whole,
+        };
         (t.lane.name.clone(), kind, hue(v, i), peak(v, i))
     } else {
         d.rect(0., y, w, 3., 0., EDGE);

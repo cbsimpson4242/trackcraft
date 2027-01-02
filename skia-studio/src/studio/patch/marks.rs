@@ -167,7 +167,7 @@ pub fn mark_text(p: &Patch, m: Mark) -> String {
         }),
         Mark::Frame(i) => p.regions.get(i).map_or(String::new(), |f| {
             let title = if f.title.is_empty() {
-                "no title"
+                say("no title")
             } else {
                 &f.title
             };

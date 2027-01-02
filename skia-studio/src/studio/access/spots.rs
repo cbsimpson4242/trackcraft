@@ -152,11 +152,11 @@ impl Studio {
     pub(super) fn grounds(&self, a: Action) -> Option<(Vec<Room>, bool)> {
         use launch::Part as G;
         let page = |name: &'static str| Some((self.group(name), true));
-        let own = |key: &str, name: &'static str| Some((vec![room(key, Role::Panel, name)], true));
+        let panel = |key: &str, name: &'static str| Some((vec![room(key, Role::Panel, name)], true));
         match a {
-            Action::Arrange(arrange::Part::Time | arrange::Part::Flags) => own("ruler", "Ruler"),
-            Inspect(inspector::Part::Panel) => own("side", "Inspector"),
-            Action::Pins(pins::Part::Ground) => own("pins", "Pinned commands"),
+            Action::Arrange(arrange::Part::Time | arrange::Part::Flags) => panel("ruler", "Ruler"),
+            Inspect(inspector::Part::Panel) => panel("side", "Inspector"),
+            Action::Pins(pins::Part::Ground) => panel("pins", "Pinned commands"),
             Grid(G::Area | G::Lanes | G::Across | G::Down) => Some((self.group("Launcher"), false)),
             Strip(mixer::Part::Bar | mixer::Part::View(strips::View::List | strips::View::Edge)) => {
                 Some((vec![room("mixer", Role::Panel, "Mixer")], false))

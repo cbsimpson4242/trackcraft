@@ -373,11 +373,14 @@ fn heat(v: &View<'_>, a: Action) -> f32 {
     }
 }
 #[cfg_attr(test, track_caller)]
-fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
-    if measure(label) <= max {
+fn trim(label: &str, size: f32, max: f32, measure: impl Fn(&str, f32) -> f32) -> String {
+    use crate::paint::fitting;
+    // In another language it gets smaller first, when it is drawn.
+    if measure(label, size) <= max || fitting::smaller_fits(label, size, max, &measure) {
         return label.into();
     }
-    // Another language may have a shorter wording for it.
+    let measure = |s: &str| measure(s, size);
+    // Then there may be a shorter wording for it.
     if let Some(short) = lang::shorter(label).filter(|s| measure(s) <= max) {
         crate::paint::fitting::cut(label, short);
         return short.into();
@@ -396,6 +399,20 @@ fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
     crate::paint::marks::short(label, &short);
     crate::paint::words::short(label, &short);
     short
+}
+/// A text that says less than another one, which a note tells as a whole.
+#[cfg_attr(test, track_caller)]
+fn shortened(whole: String, rest: String) -> String {
+    crate::paint::fitting::cut(&whole, &rest);
+    #[cfg(test)]
+    crate::paint::marks::short(&whole, &rest);
+    crate::paint::words::short(&whole, &rest);
+    rest
+}
+/// With a capital letter in front.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or(String::new(), |c| c.to_uppercase().chain(letters).collect())
 }
 /// The width that each of some things may have at most, so that all of them have
 /// room together.
@@ -428,11 +445,11 @@ fn share(d: &Draw<'_>, label: impl Show, value: &str, sizes: (f32, f32), room: f
 }
 #[cfg_attr(test, track_caller)]
 fn fit(d: &Draw<'_>, label: impl Show, size: f32, max: f32) -> String {
-    trim(&label.said(), max, |s| d.measure(own(s), size))
+    trim(&label.said(), size, max, |s, size| d.measure(own(s), size))
 }
 #[cfg_attr(test, track_caller)]
 fn fit_bold(d: &Draw<'_>, label: impl Show, size: f32, max: f32) -> String {
-    trim(&label.said(), max, |s| d.measure_bold(own(s), size))
+    trim(&label.said(), size, max, |s, size| d.measure_bold(own(s), size))
 }
 /// Sizes for a text that has little room, down to the smallest in use.
 const SIZES: [f32; 5] = [11., 10.5, 10., 9.5, 9.];
@@ -2934,7 +2951,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Curves(part) => curves::describe(v, part),
         Action::Tables(part) => tables::describe(v, part),
         Action::Library(part) => browser::describe(part),
-        a => hint(a).into(),
+        a => say(hint(a)).into(),
     }
 }
 /// Processor load of the engine, up to `right`. Returns what is left. A mark

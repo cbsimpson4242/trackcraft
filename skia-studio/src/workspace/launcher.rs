@@ -943,7 +943,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::More(_) => lang::say("More settings. Tab goes through all of them").into(),
         Part::Turn(_) => lang::say("Scroll through the scenes").into(),
         Part::Across | Part::Down => lang::say("Drag to scroll").into(),
-        Part::Comp(p) => takes::describe(p).into(),
+        Part::Comp(p) => lang::say(takes::describe(p)).into(),
         Part::Lanes => lang::say("The takes of the chosen slot").into(),
         Part::Help => lang::say("Close this list").into(),
         Part::Area => String::new(),

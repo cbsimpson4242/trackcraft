@@ -17809,6 +17809,18 @@ plural other:
 < Tracks and scenes
 > Spuren und Szenen
 
+# access.hands.overview
+< Overview
+> Übersicht
+
+# access.hands.what-is-selected
+< What is selected
+> Auswahl
+
+# commands.arrangement
+< Arrangement
+> Arrangement
+
 # access.hands.tools-of-the-arrangement
 < Tools of the arrangement
 > Werkzeuge des Arrangements
@@ -17840,10 +17852,6 @@ plural other:
 # access.hands.view-before-the-last-zoom
 < View before the last zoom
 > Ansicht vor dem letzten Zoom
-
-# access.hands.overview
-< Overview
-> Übersicht
 
 # access.hands.keys-to-hold
 < Keys to hold
@@ -17914,13 +17922,17 @@ plural other:
 < No event curve yet
 > Noch keine Event-Kurve
 
-# access.hands.event
-< event
-> Event
+# clips.patterns.events
+<one {n} event
+<other {n} events
+>one {n} Event
+>other {n} Events
 
-# access.hands.note
-< note
-> Note
+# access.things.notes
+<one {n} note
+<other {n} notes
+>one {n} Note
+>other {n} Noten
 
 # access.hands.point-of
 < point {number} of {of}, {at}, {to}
@@ -19013,6 +19025,50 @@ plural other:
 < {group}, {name}, automation lane
 > {group}, {name}, Automations-Lane
 
+# commands.automation-lanes
+< Automation lanes
+> Automations-Lanes
+
+# access.names.follow-the-automation-curves
+< Follow the automation curves
+> Den Automationskurven folgen
+
+# access.names.hand-back-to-the-automation-curves
+< Hand back to the automation curves
+> An die Automationskurven zurückgeben
+
+# access.names.fold-this-lane
+< Fold this lane
+> Diese Lane einklappen
+
+# access.names.remove-this-lane
+< Remove this lane
+> Diese Lane entfernen
+
+# access.names.switch-this-automation-curve
+< Switch this automation curve
+> Diese Automationskurve ein- oder ausschalten
+
+# access.names.open-what-this-belongs-to
+< Open what this belongs to
+> Öffnen, wozu das gehört
+
+# access.names.give-this-lane-the-keys
+< Give this lane the keys
+> Dieser Lane die Tasten geben
+
+# commands.kind-of-curve
+< Kind of curve
+> Art der Kurve
+
+# access.names.let-the-control-write-into-this-curve
+< Let the control write into this curve
+> Den Regler in diese Kurve schreiben lassen
+
+# autoclips.automation-clips
+< Automation clips
+> Automationsclips
+
 # access.names.when-clips-move
 < When clips move: {rule}
 > Wenn Clips sich bewegen: {rule}
@@ -19555,12 +19611,6 @@ plural other:
 < no note, {what} selected
 > keine Note, {what} gewählt
 
-# access.things.notes
-<one {n} note
-<other {n} notes
->one {n} Note
->other {n} Noten
-
 # access.things.note-cursor
 < Note cursor
 > Notencursor
@@ -19719,14 +19769,6 @@ plural other:
 < Search the browser
 > Den Browser durchsuchen
 
-# access.things.results
-< Results
-> Ergebnisse
-
-# access.things.favorite
-< favorite
-> Favorit
-
 # access.things.only-with-this
 < Only with this {what}
 > Nur mit diesem {what}
@@ -19734,6 +19776,14 @@ plural other:
 # access.things.chosen
 < chosen
 > gewählt
+
+# access.things.results
+< Results
+> Ergebnisse
+
+# access.things.favorite
+< favorite
+> Favorit
 
 # access.things.keys-2
 < {about} Keys: {k}
@@ -20355,10 +20405,6 @@ plural other:
 # autoclips.kind-of-automation-clips
 < Kind of automation clips
 > Art der Automationsclips
-
-# autoclips.automation-clips
-< Automation clips
-> Automationsclips
 
 # autoclips.there-is-no-automation-clip-in-this
 < There is no automation clip in this lane
@@ -23985,12 +24031,6 @@ plural other:
 < at {position}
 > bei {position}
 
-# clips.patterns.events
-<one {n} event
-<other {n} events
->one {n} Event
->other {n} Events
-
 # clips.patterns.one-clip
 < One clip, {spot_text}
 > Ein Clip, {spot_text}
@@ -25461,17 +25501,9 @@ plural other:
 < Patch canvas
 > Patch-Fläche
 
-# commands.arrangement
-< Arrangement
-> Arrangement
-
 # commands.take-lanes
 < Take lanes
 > Take-Lanes
-
-# commands.automation-lanes
-< Automation lanes
-> Automations-Lanes
 
 # commands.histograms
 < Histograms
@@ -31872,10 +31904,6 @@ plural other:
 # commands.line-hold-curve-or-s-shape-after
 < Line, hold, curve or S-shape after the selected points
 > Linie, Halten, Kurve oder S-Form hinter den gewählten Punkten
-
-# commands.kind-of-curve
-< Kind of curve
-> Art der Kurve
 
 # commands.whether-this-curve-is-the-value-itself
 < Whether this curve is the value itself, moves it up and down, or scales it
@@ -46100,6 +46128,10 @@ plural other:
 < Level of this pipe. High bars give the brightness
 > Pegel dieser Pfeife. Hohe Zugriegel geben die Helligkeit
 
+# controls.disconnects
+< disconnects
+> trennt ihn
+
 # controls.setting-of
 < Setting of {first}{more}
 > Einstellung von {first}{more}
@@ -53509,6 +53541,10 @@ plural other:
 # mastering.holds-only-not
 < \s• {name} holds {only} only, not {khz}
 > \s• {name} fasst nur {only}, nicht {khz}
+
+# mastering.or
+< \sor\s
+> \soder\s
 
 # mastering.is-32-bit-float-only-not-bit
 < \s• {name} is 32-bit float only, not {bits}-bit
@@ -63387,13 +63423,17 @@ plural other:
 < This pad has no devices yet. Add a send, or put devices on it first
 > Dieses Pad hat noch keine Geräte. Zuerst einen Send hinzufügen, oder Geräte daraufsetzen
 
-# strips.unfold.pad
-< pad
-> Pad
+# strips.unfold.pads
+<one {n} pad
+<other {n} pads
+>one {n} Pad
+>other {n} Pads
 
-# strips.unfold.layer
-< layer
-> Layer
+# strips.unfold.layers
+<one {n} layer
+<other {n} layers
+>one {n} Layer
+>other {n} Layer
 
 # strips.unfold.folded-into-one-strip
 < {what} folded into one strip
@@ -65982,6 +66022,10 @@ plural other:
 # volts.ties.followed
 < Followed
 > Wird gefolgt
+
+# volts.ties.clock
+< clock
+> Clock
 
 # volts.ties.start-and-stop
 < start and stop

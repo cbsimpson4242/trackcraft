@@ -88,9 +88,9 @@ impl Studio {
                     continue;
                 }
                 let words = [
-                    (way.clock, "clock"),
-                    (way.transport, "start and stop"),
-                    (way.code, "time code"),
+                    (way.clock, say("clock")),
+                    (way.transport, say("start and stop")),
+                    (way.code, say("time code")),
                 ];
                 let words: Vec<_> = words.iter().filter(|w| w.0).map(|w| w.1).collect();
                 let words = match words.is_empty() {

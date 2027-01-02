@@ -41,12 +41,12 @@ impl Studio {
 
     /// Where a button of a command stands.
     fn command_rooms(&self, id: &str) -> Vec<Room> {
-        let own = |name: &'static str| room(format!("tools {name}"), Role::Panel, name);
+        let panel = |name: &'static str| room(format!("tools {name}"), Role::Panel, name);
         vec![match id.split('.').next().unwrap_or_default() {
             "snap" | "help" | "go" | "project" | "display" => room("bar", Role::Panel, "Transport"),
-            "view" => own("Overview"),
-            "arrange" | "edit" | "range" | "bounce" => own("What is selected"),
-            "track" | "key" => own("Arrangement"),
+            "view" => panel("Overview"),
+            "arrange" | "edit" | "range" | "bounce" => panel("What is selected"),
+            "track" | "key" => panel("Arrangement"),
             _ => self.page_room(),
         }]
     }
@@ -208,7 +208,10 @@ impl Studio {
             None => say("No event curve yet").into(),
             Some(t) => {
                 let name = self.carried_name(&t.to, &t.label).0;
-                let of = say::count(shown.same.len(), if self.events_shown() { "event" } else { "note" });
+                let of = match self.events_shown() {
+                    true => say::count(shown.same.len(), "event"),
+                    false => say::count(shown.same.len(), "note"),
+                };
                 let points: Vec<_> = t.points.iter().enumerate().collect();
                 let mut chosen = points.iter().filter(|p| desk.chosen.contains(&p.1.at));
                 let point = match (chosen.next(), desk.chosen.len()) {

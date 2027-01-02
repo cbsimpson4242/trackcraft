@@ -1421,8 +1421,11 @@ pub fn homes(s: &Session, owner: Owner) -> Vec<(Home, String)> {
 }
 /// The same in a chain of the track's instrument container.
 pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
-    let named = |word: &str, at: usize, name: &str| format!("{word} {} {name}", at + 1);
-    let modules = |word: &str, p: &super::sound::Patch| {
+    // The word, the place and the name, as "Sound 2 Delay".
+    let named = |word: &'static str, at: usize, name: &str| {
+        crate::told!("{word} {number} {name}", word, number = at + 1, name = crate::lang::own(name))
+    };
+    let modules = |word: &'static str, p: &super::sound::Patch| {
         (0..p.len())
             .filter_map(|i| {
                 let m = p.module(i)?;
@@ -1438,7 +1441,7 @@ pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
                 return out;
             };
             let name = b.name.trim();
-            let name = if name.is_empty() { "Bus" } else { name };
+            let name = if name.is_empty() { say("Bus") } else { name };
             out.push((Home::Track, name.into()));
             out.extend(modules("Effect", &b.effects));
         }

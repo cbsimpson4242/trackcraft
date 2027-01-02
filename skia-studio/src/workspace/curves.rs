@@ -393,7 +393,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         right -= 6.;
     }
     let count = curve.points.len();
-    let note = lang::count(count, if limits.steps { "step" } else { "point" });
+    let note = match limits.steps {
+        true => lang::count(count, "step"),
+        false => lang::count(count, "point"),
+    };
     let title = fit_bold(d, &b.title, 13., right - left - 100.);
     d.bold(left, y + 20., 13., &title, TEXT);
     let used = d.measure_bold(&title, 13.);

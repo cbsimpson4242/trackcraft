@@ -135,7 +135,7 @@ fn category(new: New) -> String {
         New::Notes(_) => say("Note effect").into(),
         New::Module(k) => match catalog::family(k) {
             _ if holds(k) => say("Effect container").into(),
-            f => catalog::FAMILIES[f].0.into(),
+            f => say(catalog::FAMILIES[f].0).into(),
         },
     }
 }

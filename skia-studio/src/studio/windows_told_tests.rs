@@ -46,7 +46,7 @@ impl Found {
         Ok(())
     }
 }
-fn pages_in(profile: &str) -> Result<()> {
+pub(super) fn pages_in(profile: &str) -> Result<()> {
     let mut found = Found::default();
     every_place(profile, &mut |a, what| {
         found.look(a, what);
@@ -54,7 +54,7 @@ fn pages_in(profile: &str) -> Result<()> {
     })?;
     found.none()
 }
-fn shown_in(profile: &str) -> Result<()> {
+pub(super) fn shown_in(profile: &str) -> Result<()> {
     let mut found = Found::default();
     every_panel(profile, &mut |a, what| {
         found.look(a, what);
@@ -87,7 +87,7 @@ arrangements! {
 macro_rules! also {
     ($($name:ident $every:ident)*) => { $(
         #[test]
-        fn $name() -> Result<()> {
+        pub(super) fn $name() -> Result<()> {
             let mut found = Found::default();
             $every(&mut |a, what| {
                 found.look(a, what);

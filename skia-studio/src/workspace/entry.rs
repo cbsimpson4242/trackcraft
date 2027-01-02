@@ -43,13 +43,18 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         // A name may be of any length, so lines go on below.
         let lines = a.lines.iter().flat_map(|l| palette::wrap(d, l, 12., pw - 40.));
         let lines: Vec<String> = lines.collect();
-        let ph = 104. + lines.len() as f32 * 18.;
+        // So does a title with a name in it.
+        let title = palette::wrap_bold(d, &a.title, 14., pw - 40.);
+        let more = (title.len().max(1) - 1) as f32 * 20.;
+        let ph = 104. + lines.len() as f32 * 18. + more;
         let (x, y) = (d.px((w - pw) / 2.), d.py((h - ph) / 2.));
         panel(d, x, y, pw, ph);
-        let title = fit_bold(d, &a.title, 14., pw - 40.);
-        d.bold(x + 20., y + 26., 14., &title, TEXT);
+        for (n, line) in title.iter().enumerate() {
+            d.bold(x + 20., y + 26. + n as f32 * 20., 14., line, TEXT);
+        }
+        let top = y + more;
         for (n, line) in lines.iter().enumerate() {
-            d.text(x + 20., y + 52. + n as f32 * 18., 12., line, MID);
+            d.text(x + 20., top + 52. + n as f32 * 18., 12., line, MID);
         }
         let mut at = x + pw - 20. - sum;
         for (n, (c, cw)) in a.choices.iter().zip(widths).enumerate() {
@@ -64,11 +69,15 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
             true => vec![],
             false => palette::wrap(d, &e.note, 11., pw - 32.),
         };
-        let ph = 112. + (notes.len() * 18) as f32;
+        let title = palette::wrap_bold(d, &e.title, 13., pw - 32.);
+        let more = (title.len().max(1) - 1) as f32 * 18.;
+        let ph = 112. + (notes.len() * 18) as f32 + more;
         let (x, y) = (d.px((w - pw) / 2.), d.py(TOP + 40.));
         panel(d, x, y, pw, ph);
-        let title = fit_bold(d, &e.title, 13., pw - 32.);
-        d.bold(x + 16., y + 22., 13., &title, TEXT);
+        for (n, line) in title.iter().enumerate() {
+            d.bold(x + 16., y + 22. + n as f32 * 18., 13., line, TEXT);
+        }
+        let (y, ph) = (y + more, ph - more);
         let (fx, fy, fw) = (x + 14., y + 38., pw - 28.);
         d.bezel(fx, fy, fw, 28., 4., MID, WELL);
         let cy = fy + 14.;

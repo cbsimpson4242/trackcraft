@@ -108,7 +108,7 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
         Part::Open(o) | Part::Add(o) | Part::Reads(o) | Part::Mode(o) | Part::Back(o) => {
             told!("{owner}: {about}", owner = owner(o), about)
         }
-        _ => about.into(),
+        _ => crate::lang::say(about).into(),
     }
 }
 pub(super) fn action(p: Part) -> Action {

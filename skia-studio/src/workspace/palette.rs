@@ -414,6 +414,9 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
 pub(super) fn wrap(d: &Draw<'_>, text: impl Show, size: f32, room: f32) -> Vec<String> {
     broken(&text.show(), room, |t| d.measure(own(t), size))
 }
+pub(super) fn wrap_bold(d: &Draw<'_>, text: impl Show, size: f32, room: f32) -> Vec<String> {
+    broken(&text.show(), room, |t| d.measure_bold(own(t), size))
+}
 fn broken(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     for word in text.split_whitespace() {

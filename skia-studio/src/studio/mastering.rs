@@ -139,7 +139,7 @@ impl Settings {
             text += &told!(
                 " • {name} holds {only} only, not {khz}",
                 name,
-                only = only.join(" or "),
+                only = only.join(say(" or ")),
                 khz = khz(self.rate)
             );
         }

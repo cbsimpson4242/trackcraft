@@ -1873,12 +1873,12 @@ impl Studio {
         } else {
             lead.map_or(Shape::Linear, |p| p.shape)
         };
-        page.shape = match shape {
+        page.shape = say(match shape {
             Shape::Hold => "Hold",
             Shape::Linear => "Linear",
             Shape::Curve(_) => "Curve",
             Shape::Smooth(..) => "S-shape",
-        }
+        })
         .into();
         page.bend = told!("{shape:+.0}%", shape = shape.amount() * 100. + 0.);
         if let Some(p) = &shown {

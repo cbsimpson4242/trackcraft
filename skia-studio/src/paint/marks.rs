@@ -69,7 +69,10 @@ pub fn text(canvas: &Canvas, font: &Font, at: (f32, f32), text: &str, from: From
 }
 #[track_caller]
 pub fn short(whole: &str, rest: &str) {
-    let from = std::panic::Location::caller();
+    short_from(whole, rest, std::panic::Location::caller());
+}
+/// The same for one that waited until it was known how much room there is.
+pub fn short_from(whole: &str, rest: &str, from: From) {
     if !whole.trim().is_empty() {
         put(|| Mark::Short(whole.into(), rest.into(), from));
     }

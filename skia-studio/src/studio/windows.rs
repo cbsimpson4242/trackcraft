@@ -1498,7 +1498,8 @@ impl Studio {
         if bench.as_ref().is_some_and(|b| self.tables_there(b)) {
             out.extend(Inset::Table.name());
         }
-        out
+        // All that read them want them in the language.
+        out.into_iter().map(say).collect()
     }
     /// The panels of a window, for its title and for whoever reads it aloud.
     pub fn window_name(&self, id: u32) -> String {

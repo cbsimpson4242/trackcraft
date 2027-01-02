@@ -155,16 +155,16 @@ fn line(
     let live = r.on && !r.off && !r.rests;
     let ink = if live { TEXT } else { DIM };
     let container = matches!(r.item, Item::Rig | Item::Cell(_)) || r.folded.is_some();
-    let wide = |d: &Draw<'_>, s: &str| match container {
-        true => d.measure_bold(own(s), 11.),
-        false => d.measure(own(s), 11.),
+    let wide = |d: &Draw<'_>, s: &str, size: f32| match container {
+        true => d.measure_bold(own(s), size),
+        false => d.measure(own(s), size),
     };
-    let name = trim(&r.name, end - tx, |s| wide(d, s));
+    let name = trim(&r.name, 11., end - tx, |s, size| wide(d, s, size));
     match container {
         true => d.bold(tx, mid, 11., &name, ink),
         false => d.text(tx, mid, 11., &name, ink),
     }
-    let long = wide(d, &name);
+    let long = wide(d, &name, 11.).min(end - tx);
     let used = tx + long + 10.;
     if r.off {
         rows::struck(d, tx, mid, long);

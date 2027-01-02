@@ -910,7 +910,7 @@ impl Studio {
             let from = all().map(|l| l.midi.input.channel);
             let text = |c: &Option<u8>| c.map_or(say("All").into(), |c| (c + 1).to_string());
             let kinds = tracks.iter().map(|i| self.kinds_name(*i));
-            let kinds = agree(kinds, |k| k.to_string());
+            let kinds = agree(kinds, |k| say(k).to_string());
             row!(T, Field::Kind, "Kind", kinds, false);
             let records = |k| s.tracks[tracks[0]].lane.records(k);
             if records(session::mixed::Kind::Notes) {

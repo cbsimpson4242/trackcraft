@@ -820,7 +820,7 @@ impl Studio {
             _ => names::brief(a),
         };
         let mut about = match own {
-            Some(text) => text.into(),
+            Some(text) => say(text).into(),
             None if !c.about.is_empty() => c.about.clone(),
             None => self.about(&self.help_of(a)),
         };

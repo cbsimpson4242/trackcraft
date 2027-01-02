@@ -315,11 +315,13 @@ impl Studio {
         }
     }
     pub(super) fn page_room(&self) -> Room {
+        // It is the same page in every language.
+        let key = lang::plainly(|| self.page_title());
         let title = self.page_title();
-        if title == "Mixer" {
+        if key == "Mixer" {
             return room("mixer", Role::Panel, title);
         }
-        room(format!("page: {title}"), Role::Panel, title)
+        room(format!("page: {key}"), Role::Panel, title)
     }
     pub(super) fn browser_room(&self) -> Room {
         match self.browser_over() {
@@ -1493,21 +1495,21 @@ impl Studio {
             rooms.push(room(key, Role::Panel, name));
             Some(rooms)
         };
-        let own = |name: &'static str, rooms: Vec<Room>| Card::new(Role::Button, name, rooms);
+        let button = |name: &'static str, rooms: Vec<Room>| Card::new(Role::Button, name, rooms);
         Some(match part {
-            P::Open(o) => own("Automation lanes", of(o)),
-            P::Add(o) => own("Find a setting", of(o)),
-            P::Reads(o) => own("Follow the automation curves", of(o)),
-            P::Mode(o) => own("Write mode", of(o)),
-            P::Back(o) => own("Hand back to the automation curves", of(o)),
-            P::Fold(n) => own("Fold this lane", lane(n)?),
-            P::Shut(n) => own("Remove this lane", lane(n)?),
-            P::Power(n) => own("Switch this automation curve", lane(n)?),
-            P::Device(n) => own("Open what this belongs to", lane(n)?),
-            P::Name(n) => own("Give this lane the keys", lane(n)?),
-            P::Kind(n) => own("Kind of curve", lane(n)?),
-            P::Into(n) => own("Let the control write into this curve", lane(n)?),
-            P::Blocks(n) => own("Automation clips", lane(n)?),
+            P::Open(o) => button("Automation lanes", of(o)),
+            P::Add(o) => button("Find a setting", of(o)),
+            P::Reads(o) => button("Follow the automation curves", of(o)),
+            P::Mode(o) => button("Write mode", of(o)),
+            P::Back(o) => button("Hand back to the automation curves", of(o)),
+            P::Fold(n) => button("Fold this lane", lane(n)?),
+            P::Shut(n) => button("Remove this lane", lane(n)?),
+            P::Power(n) => button("Switch this automation curve", lane(n)?),
+            P::Device(n) => button("Open what this belongs to", lane(n)?),
+            P::Name(n) => button("Give this lane the keys", lane(n)?),
+            P::Kind(n) => button("Kind of curve", lane(n)?),
+            P::Into(n) => button("Let the control write into this curve", lane(n)?),
+            P::Blocks(n) => button("Automation clips", lane(n)?),
             P::Rule(n) => {
                 let p = &l.seen.get(n as usize)?.place;
                 let rule = self.strand_rule_name(p.owner, &p.param).0;
@@ -1515,7 +1517,7 @@ impl Studio {
             }
             P::Tool(t) => {
                 let rooms = vec![room("lane tools", Role::Panel, "Lane tools")];
-                own(t.name(), rooms).on(self.strand_hand_tool() == t)
+                button(t.name(), rooms).on(self.strand_hand_tool() == t)
             }
             P::Do(_) | P::Turn(_) | P::Used | P::Last | P::Every => {
                 Card::new(Role::Button, &said, vec![room("lane tools", Role::Panel, "Lane tools")])

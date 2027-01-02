@@ -208,33 +208,33 @@ impl Studio {
                 for (n, (file, p)) in c.offered().enumerate() {
                     let kind = told!("{format} {kind}", format = file.format(), kind = p.kind.name());
                     let window = if p.editor { "Own window" } else { "No window" };
-                    let about = line(&[&p.maker, window, &place(file)]);
+                    let about = line(&[&p.maker, say(window), &place(file)]);
                     let mut e = entry(n, p.name.clone(), kind, about);
                     let mute = p.kind != Kind::Effect && !notes;
                     e.why = why.or(mute.then_some("This channel plays no notes"));
                     out.push(e);
                 }
-                let mut more = |name: &str, about: &str| {
+                let mut more = |name: &'static str, about: String| {
                     out.push(entry(
                         out.len(),
-                        name.into(),
+                        say(name).into(),
                         say("Plug-ins").into(),
-                        about.into(),
+                        about,
                     ));
                 };
-                more(LOOK, WARNING);
-                more(FOLDERS, "Where they are looked for");
+                more(LOOK, say(WARNING).into());
+                more(FOLDERS, say("Where they are looked for").into());
                 let now = match (c.prefer, c.usable().count() - c.offered().count()) {
                     (Prefer::Both, _) => told!("Show both   •   {doubled} of them", doubled = c.doubled()),
                     (p, n) => told!("{what} where there is a choice   •   {n} left out", what = p.name(), n),
                 };
                 if c.prefer != Prefer::Both || c.doubled() > 0 {
-                    more(FORMATS, &now);
+                    more(FORMATS, now);
                 }
                 match c.troubled().count() {
                     0 => {}
-                    1 => more(TROUBLES, "One, with the reason"),
-                    n => more(TROUBLES, &told!("{n}, with the reasons", n)),
+                    1 => more(TROUBLES, say("One, with the reason").into()),
+                    n => more(TROUBLES, told!("{n}, with the reasons", n)),
                 }
             }
             Scope::PluginTroubles => {
@@ -254,11 +254,11 @@ impl Studio {
                         true => "Its plug-ins leave the list with it, not the disk",
                         false => "It is not there now",
                     };
-                    out.push(entry(n, name, say("Folder").into(), there.into()));
+                    out.push(entry(n, name, say("Folder").into(), say(there).into()));
                 }
                 let new = entry(
                     out.len(),
-                    ADD.into(),
+                    say(ADD).into(),
                     say("Plug-ins").into(),
                     say("The usual places for CLAP and VST3 are always looked at").into(),
                 );

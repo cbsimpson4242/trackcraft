@@ -2,7 +2,10 @@
 //! Everything that can be on show, in other languages: made-up ones that find
 //! what nobody can translate and what has no room, and the ones that come with
 //! the program.
-use super::{sharp, small};
+//!
+//! To try a wording without a new build, put the folder with the languages into
+//! `LANGUAGES`: `LANGUAGES=/path/to/src/help` and one of these tests.
+use super::{sharp, small, told};
 use super::*;
 use crate::lang::{made, holding};
 
@@ -29,7 +32,11 @@ fn every_text_without_a_track_can_be_translated() -> Result<()> {
 
 fn shipped(name: &str) -> &'static lang::Tongue {
     let built = languages::BUILT.iter().find(|b| b.name == name).unwrap();
-    languages::known(built.file).unwrap()
+    let Some(dir) = std::env::var_os("LANGUAGES") else {
+        return languages::known(built.file).unwrap();
+    };
+    let file = PathBuf::from(dir).join(built.code).join("interface.lang");
+    languages::known(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 /// A test for each language and arrangement, so that they run side by side.
 macro_rules! rooms {
@@ -65,6 +72,20 @@ rooms! {
     layouts_with_longer_words_have_sharp_edges made::long(), sharp::every_window_layout_has_sharp_edges_between_whole_scales;
     longer_words_have_sharp_edges made::long(), sharp::whatever_a_window_shows_has_sharp_edges_between_whole_scales;
     words_from_the_right_have_sharp_edges made::backwards(), sharp::every_window_layout_has_sharp_edges_between_whole_scales;
+}
+rooms! {
+    pages_are_told_in_german shipped("Deutsch"), || told::pages_in("");
+    panels_are_told_in_german shipped("Deutsch"), || told::shown_in("");
+    questions_are_told_in_german shipped("Deutsch"), told::every_question_is_told;
+    commands_are_told_in_german shipped("Deutsch"), told::whatever_a_command_opens_is_told;
+    help_is_told_in_german shipped("Deutsch"), told::what_explains_the_program_is_told;
+    pages_are_told_in_spanish shipped("Español"), || told::pages_in("");
+    panels_are_told_in_spanish shipped("Español"), || told::shown_in("");
+    questions_are_told_in_spanish shipped("Español"), told::every_question_is_told;
+    commands_are_told_in_spanish shipped("Español"), told::whatever_a_command_opens_is_told;
+    help_is_told_in_spanish shipped("Español"), told::what_explains_the_program_is_told;
+    values_of_the_browser_have_room_in_german shipped("Deutsch"), small::every_value_of_the_browser_has_room;
+    values_of_the_browser_have_room_in_spanish shipped("Español"), small::every_value_of_the_browser_has_room;
 }
 /// What the other arrangements of windows have.
 macro_rules! arrangements {

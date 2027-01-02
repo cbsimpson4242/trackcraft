@@ -132,6 +132,8 @@ pub fn lower(name: &str) -> String {
         (Some(own), _) => own.into(),
         (None, Some(word)) if t.capitals => word.into(),
         (None, Some(word)) => word.to_lowercase(),
+        // It is in the language already.
+        (None, None) if t.capitals && t.back(name).is_some() => name.into(),
         (None, None) => low,
     }
 }

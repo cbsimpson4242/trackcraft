@@ -275,7 +275,7 @@ impl Studio {
                 true => say("marked"),
                 false => "",
             };
-            let name = say::list([&*e.name, &say::line(&e.about), group(i, n), marked]);
+            let name = say::list([&*e.name, &say::line(&e.about), say(group(i, n)), marked]);
             Row::new(format!("inside {n}"), name, Way::Inside(n))
         });
         s.tree.nodes[all].about = match &i.trouble {
@@ -306,20 +306,20 @@ impl Studio {
                 } => {
                     let caret = text.chars().count();
                     let k = s.caret(at, &key, &i.label, text, caret, *fresh);
-                    s.tree.nodes[k].about = (*hint).into();
+                    s.tree.nodes[k].about = say(hint).into();
                     if n != f.at {
                         s.lead(k, Way::Item(n));
                     }
                 }
                 Field::Switch(on) => {
                     let c = Card::new(Role::Toggle, &i.label, rooms).on(*on);
-                    s.control(key, c, i.about.into(), Way::Item(n), None);
+                    s.control(key, c, say(i.about).into(), Way::Item(n), None);
                 }
                 Field::Pick { choices, at } => {
                     let text = choices.get(*at).map_or("", |c| c);
                     let mut c = Card::new(Role::Spin, &i.label, rooms).value(text);
                     c.steps = true;
-                    s.control(key, c, i.about.into(), Way::Item(n), None);
+                    s.control(key, c, say(i.about).into(), Way::Item(n), None);
                 }
             }
         }

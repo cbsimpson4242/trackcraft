@@ -18,6 +18,8 @@ mod clips;
 mod nested;
 #[path = "tests/parade.rs"]
 mod parade;
+#[path = "tests/words.rs"]
+mod words;
 #[path = "tests/tempo.rs"]
 mod tempo;
 #[path = "tests/whole.rs"]

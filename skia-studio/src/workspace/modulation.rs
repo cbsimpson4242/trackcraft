@@ -43,7 +43,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         },
         Part::Open => say("Settings and routes of this modulator").into(),
         Part::Picture if s.sway_chosen().is_some_and(more::shows) => {
-            more::describe(s.sway_chosen()).into()
+            say(more::describe(s.sway_chosen())).into()
         }
         Part::Picture => match s.sway_chosen().map(|m| m.kind) {
             Some(Kind::Pad) => say("Drag the point. Right click puts it back").into(),

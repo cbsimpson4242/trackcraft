@@ -87,6 +87,14 @@ impl Entry {
         }
     }
 }
+/// A text with its places as they stand in a file.
+fn written(parts: &[Part]) -> String {
+    let one = |p: &Part| match p {
+        Part::Text(t) => t.clone(),
+        Part::Place(name) => format!("{{{name}}}"),
+    };
+    parts.iter().map(one).collect()
+}
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
@@ -369,9 +377,16 @@ impl Tongue {
         }
         match self.words.get(text) {
             Some(Words::Plain(word)) if !self.own.contains(&text.as_ptr()) => word,
+            Some(Words::Parts(parts)) => self.fields(text, parts),
             None => self.numbers(text).unwrap_or_else(|| self.missed(text)),
             _ => text,
         }
+    }
+    /// A text that tells about fields such as {project}, which stay as they are.
+    fn fields(&self, text: &str, parts: &[Part]) -> &'static str {
+        let mut known = self.numbered.lock().unwrap();
+        let new = || Some(leak(written(parts)));
+        known.entry(text.into()).or_insert_with(new).unwrap_or_default()
     }
     /// A name with numbers in it, from the entry that all of its kind share.
     fn numbers(&self, text: &str) -> Option<&'static str> {
@@ -422,6 +437,7 @@ impl Tongue {
     pub(super) fn known(&self, text: &str) -> Option<Cow<'static, str>> {
         match self.words.get(text) {
             Some(Words::Plain(word)) => Some(Cow::Borrowed(word)),
+            Some(Words::Parts(parts)) => Some(Cow::Owned(written(parts))),
             None if text.bytes().any(|b| b.is_ascii_digit()) => self.numbered(text).map(Cow::Owned),
             _ => None,
         }

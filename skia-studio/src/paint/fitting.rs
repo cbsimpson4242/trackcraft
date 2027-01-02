@@ -64,6 +64,8 @@ struct Page {
     clips: Vec<Rect>,
     /// Texts that were cut before they came here, and what they were.
     cut: Vec<(String, String)>,
+    /// Texts that come with the room that they have, in points.
+    rooms: Vec<(String, f32)>,
     cuts: Vec<Cut>,
 }
 thread_local! {
@@ -129,6 +131,23 @@ pub fn cut(whole: &str, rest: &str) {
         p.cut.push((rest.into(), whole.into()));
     });
 }
+/// Whether a text fits a room at a smaller size. Then it is drawn at that one.
+pub fn smaller_fits(text: &str, size: f32, room: f32, wide: impl Fn(&str, f32) -> f32) -> bool {
+    if !waits() || !sizes(size).any(|s| wide(text, s) <= room) {
+        return false;
+    }
+    page(|p| {
+        if p.rooms.len() > 100 {
+            p.rooms.remove(0);
+        }
+        p.rooms.push((text.into(), room));
+    });
+    true
+}
+/// Smaller ones than this that can still be read beside it.
+fn sizes(first: f32) -> impl Iterator<Item = f32> {
+    SIZES.into_iter().filter(move |s| *s < first && *s >= first - 2.)
+}
 fn common(a: &Rect, b: &Rect) -> Option<Rect> {
     let mut c = *a;
     c.intersect(*b).then_some(c)
@@ -145,10 +164,6 @@ impl Waits {
     fn measure(&mut self, d: &Draw<'_>) {
         self.ink = self.matrix.map_rect(d.covers(&self.line)).0;
     }
-    /// Smaller ones than this that can still be read beside it.
-    fn sizes(first: f32) -> impl Iterator<Item = f32> {
-        SIZES.into_iter().filter(move |s| *s < first && *s >= first - 2.)
-    }
     /// Give it no more than so many pixels.
     fn squeeze(&mut self, d: &Draw<'_>, most: f32) {
         if self.smaller(d, most) {
@@ -156,7 +171,7 @@ impl Waits {
         }
         let most = most / self.scale();
         let wide = |l: &Line| d.width(&l.label, l.size, l.bold);
-        self.line.size = Self::sizes(self.line.size).last().unwrap_or(self.line.size);
+        self.line.size = sizes(self.line.size).last().unwrap_or(self.line.size);
         let whole = self.whole.get_or_insert_with(|| self.line.label.clone());
         let mut chars: Vec<char> = whole.trim_end_matches('…').chars().collect();
         while chars.pop().is_some() {
@@ -175,7 +190,7 @@ impl Waits {
             return true;
         }
         let first = self.line.size;
-        let sizes = || Self::sizes(first);
+        let sizes = || sizes(first);
         for size in sizes() {
             self.line.size = size;
             if wide(&self.line) <= most + SLACK {
@@ -302,6 +317,10 @@ pub(super) fn put(d: &Draw<'_>, line: &Line) -> bool {
     page(|p| {
         let was = p.cut.iter().rposition(|c| c.0 == new.line.label);
         new.whole = was.map(|i| p.cut.remove(i).1);
+        let room = p.rooms.iter().rposition(|r| r.0 == new.line.label);
+        if let Some((_, room)) = room.map(|i| p.rooms.remove(i)) {
+            new.smaller(d, room * new.scale());
+        }
         let seen = new.seen();
         // What is out of view, or comes in from outside as it scrolls, stays.
         let s = new.scale();
@@ -394,6 +413,8 @@ fn paint(d: &Draw<'_>, all: Vec<Waits>) {
     for w in all {
         if let Some(whole) = &w.whole {
             super::words::short(whole, &w.line.label);
+            #[cfg(test)]
+            marks::short_from(whole, &w.line.label, w.line.from);
         }
         d.canvas.save();
         d.canvas.reset_matrix();

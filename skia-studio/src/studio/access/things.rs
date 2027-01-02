@@ -504,7 +504,7 @@ impl Studio {
         s.list(page, &all, items.len(), Some(at), |i| {
             let r = &items[i];
             let used = if r.used {
-                "has an automation curve"
+                say("has an automation curve")
             } else {
                 ""
             };
@@ -770,7 +770,7 @@ impl Studio {
         }
     }
     fn tell_palette(&self, s: &mut Sheet, p: &palette::Palette) -> Option<Focus> {
-        let hint = say::line(p.scope.hint());
+        let hint = say::line(say(p.scope.hint()));
         let r = room("palette", Role::Dialog, "Find");
         let at = s.room(s.frame, &r);
         s.tree.nodes[at].state |= State::MODAL;
@@ -831,7 +831,7 @@ impl Studio {
             let mut row = Row::new(format!("shortcut {i}"), name, Way::Shortcut(i));
             row.about = match map.keys(e.rows[i]).is_empty() {
                 true => told!("{about}. {what}", about = c.about, what = whereis::told(e.rows[i])),
-                false => c.about.to_string(),
+                false => c.about.text().into(),
             };
             row
         });
@@ -957,7 +957,7 @@ impl Studio {
                     };
                     let c = &reg.list[*n];
                     let mut r = own(say::list([&*c.name.text(), &keys]));
-                    r.about = c.about.to_string();
+                    r.about = c.about.text().into();
                     r
                 }
             }
@@ -1288,7 +1288,7 @@ impl Studio {
                 k => told!("{about} Keys: {k}", about, k),
             },
             Piece::Control { control, at } => match (control.about(), at) {
-                ("", Some(at)) => commands::registry().list[*at].about.to_string(),
+                ("", Some(at)) => commands::registry().list[*at].about.text().into(),
                 (about, _) => say(about).to_string(),
             },
             _ => String::new(),

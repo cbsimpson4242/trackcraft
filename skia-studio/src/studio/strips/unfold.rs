@@ -409,7 +409,10 @@ impl Studio {
             }
             self.mixer_reveal();
         }
-        let what = arrange::count(n, if pads { "pad" } else { "layer" });
+        let what = match pads {
+            true => arrange::count(n, "pad"),
+            false => arrange::count(n, "layer"),
+        };
         self.status = match open {
             true => said!("{what} folded into one strip", what),
             false => said!("{what} beside each other   •   F folds them again", what),

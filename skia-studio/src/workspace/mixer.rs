@@ -72,7 +72,7 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
     };
     let load = load.map_or(0., |s| v.mixer.level(s.lane).load);
     if load <= 0. {
-        return about.into();
+        return crate::lang::say(about).into();
     }
     told!("{load:.1}% of the time of a block   •   {about}", load = load * 100., about)
 }

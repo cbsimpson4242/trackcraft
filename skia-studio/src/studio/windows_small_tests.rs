@@ -4,7 +4,7 @@
 //! what it is written on.
 use super::{sharp::{made as in_layout, Way, SHOWN}, *};
 use crate::{
-    lang,
+    lang::{self, say},
     paint::marks::{self, Mark},
     studio::{commands::tests::every_page, lists::Scope, shell_tests::names},
     theme::Theme,
@@ -175,6 +175,11 @@ fn short(from: marks::From) -> String {
     let file = from.file().rsplit("src/").next().unwrap_or_default();
     format!("{file}:{}", from.line())
 }
+/// If a name that somebody gave, or a place on the disk, is a part of this.
+fn somebodys(text: &str, given: &BTreeSet<String>) -> bool {
+    let dir = std::env::temp_dir();
+    text.contains(&*dir.to_string_lossy()) || text.starts_with('/') || given.iter().any(|g| !g.is_empty() && text.contains(g.as_str()))
+}
 /// What is wrong with a picture. `s` is the size of a point.
 fn faults(all: &[Mark], s: f32, given: &BTreeSet<String>) -> Vec<Fault> {
     let mut bad = vec![];
@@ -192,12 +197,17 @@ fn faults(all: &[Mark], s: f32, given: &BTreeSet<String>) -> Vec<Fault> {
                 crossing(&live, slack, &mut bad);
                 live.clear();
             }
-            // The words of another language may be cut, as a note says the whole
-            // text. Something has to be left of them.
+            // A language that comes with the program has a smaller size or a
+            // shorter wording for what has little room, and cuts no word of the
+            // program. A made-up one has no such wordings. There something has
+            // to be left, and a note says the whole text.
             Mark::Short(whole, rest, from) => {
-                let least = if lang::now().is_some_and(|l| l.code.starts_with("x-")) { 2 } else { 3 };
-                let cut = lang::now().is_some() && rest.chars().count() > least;
-                if own(whole) && !cut {
+                let (fits, program) = match lang::now() {
+                    None => (false, own(whole)),
+                    Some(l) if l.code.starts_with("x-") => (rest.chars().count() > 2, own(whole)),
+                    Some(_) => (!rest.ends_with('…'), own(whole) || !somebodys(whole, given)),
+                };
+                if program && !fits {
                     say(whole, format!("has no room, “{rest}” is left"), from, Rect::default());
                 }
             }
@@ -611,7 +621,12 @@ pub fn every_question(look: Look) -> Result<()> {
     let long = |matter, title: String, choices: &[&'static str]| Ask {
         matter,
         title,
-        lines: vec!["No room is left on the disk that holds the folder of the projects".into(); 4],
+        lines: vec![
+            say("It is no longer the version this project was read from or saved as.").into(),
+            told!("Overwriting keeps it beside the project as {short}.bak.", short = lang::own(&format!("{name}.tcs"))),
+            say("Esc asks again at the next start.").into(),
+            say("It is no longer the version this project was read from or saved as.").into(),
+        ],
         choices: choices.to_vec(),
         at: 0,
     };
@@ -634,20 +649,24 @@ pub fn every_question(look: Look) -> Result<()> {
         for ask in [
             long(
                 Matter::Overwrite,
-                format!("{name}.tcs was changed by something else"),
+                told!("{short} was changed by something else", short = lang::own(&format!("{name}.tcs"))),
                 &["Overwrite", "Save under another name", "Cancel"],
             ),
             long(
                 Matter::Unsaved,
-                format!("{name} was not saved"),
+                told!("{title} was not saved", title = lang::own(name)),
                 &["Save under another name", "Try again", "Cancel"],
             ),
             long(
                 Matter::Recover,
-                "TrackCraft ended with unsaved work last time".into(),
+                say("TrackCraft ended with unsaved work last time").into(),
                 &["Recover", "Leave in snapshots"],
             ),
-            long(Matter::EmptyTrash, "Delete 1000 templates for good?".into(), &["Delete for good", "Cancel"]),
+            long(
+                Matter::EmptyTrash,
+                told!("Delete {what} for good?", what = arrange::count(1_000, "template")),
+                &["Delete for good", "Cancel"],
+            ),
         ] {
             let mut a = new()?;
             a.ask(ask);
@@ -750,7 +769,7 @@ fn every_article_has_room() -> Result<()> {
 /// The window of the browser shows a few values of each column. All others have
 /// room there as well, in the smallest window.
 #[test]
-fn every_value_of_the_browser_has_room() -> Result<()> {
+pub(super) fn every_value_of_the_browser_has_room() -> Result<()> {
     use crate::studio::browser::{tests::settle, Place, RESULTS};
     let mut found = Found::default();
     let mut a = wide(4)?;

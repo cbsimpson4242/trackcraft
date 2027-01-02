@@ -399,7 +399,7 @@ impl Studio {
     pub fn names_ask(&mut self) -> Result<()> {
         let set = self.shelf.settings.export.clone();
         let ready = ready_of(&set.files);
-        let names = READY.map(|r| r.0.to_string()).to_vec();
+        let names = READY.map(|r| say(r.0).to_string()).to_vec();
         let hint = "Studio and the time, or project, take and part";
         let items = vec![
             Item::pick("Ready-made", names, ready, "Puts a name of this kind into the field below"),
@@ -412,7 +412,7 @@ impl Studio {
             items,
             "Use these",
         )
-        .told(vec![FIELDS.into()]);
+        .told(vec![say(FIELDS).into()]);
         self.names_live(&mut f);
         self.dialog(f);
         Ok(())
