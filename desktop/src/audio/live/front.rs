@@ -133,8 +133,9 @@ const WAITING: usize = 1024;
 pub(super) struct Waits {
     due: u64,
     late: u64,
-    /// Frames of the device from the key to where it is due.
-    block: u64,
+    /// Frames of the device from the key to where it is due. None for one that
+    /// came too late for that.
+    block: Option<u64>,
     key: Key,
 }
 /// Keys on their way to the callback.
@@ -278,7 +279,8 @@ impl Front {
         while !self.ends.door.keys.is_empty() && self.waiting.len() < WAITING {
             let Ok(key) = self.ends.door.keys.pop() else { break };
             let since = at.saturating_duration_since(key.at).as_secs_f64();
-            let wait = (block - since * rate).round().max(0.) as u64;
+            let left = (block - since * rate).round();
+            let wait = left.max(0.) as u64;
             // What a track gets stays in order.
             let before = self.waiting.iter().rfind(|w| w.key.track == key.track);
             let (last, late) = before.map_or((0, 0), |w| (w.due, w.late));
@@ -286,7 +288,7 @@ impl Front {
             self.waiting.push_back(Waits {
                 due,
                 late,
-                block: block as u64,
+                block: (left >= 0. && due == sat + wait).then_some(block as u64),
                 key,
             });
         }
@@ -787,7 +789,7 @@ impl Front {
                     (w.due, w.late) = (w.due + sat - due, w.late + sat - due);
                 });
             }
-            if late == 0 && due >= sat {
+            if let Some(block) = block.filter(|_| late == 0 && due >= sat) {
                 let heard = self.place() + at as i64 - self.graph.lead() as i64;
                 let frame = heard - (block as f64 * self.ratio).round() as i64;
                 let _ = self.ends.words.push(Word::Struck(Struck {

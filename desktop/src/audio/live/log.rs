@@ -7,6 +7,9 @@
 //! finger came down, and played back it has the distance to every other note
 //! that it had while it was played. The callback says where that is, since it is
 //! the one that placed the note. The clock of the window would guess it anew.
+//!
+//! A key that reached the callback too late to be heard in time is not in here.
+//! Nobody played it late, so its own moment says where it belongs.
 use crate::audio::{performance::Board, Playback};
 use std::time::Instant;
 

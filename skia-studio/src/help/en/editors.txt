@@ -388,6 +388,7 @@ title: Recording
 see: page.takes, panel.take-lanes, page.ports, panel.piano, page.transport
 How recordings begin and what becomes of them: count-in and pre-roll, files, quantizing notes, and the takes that a loop leaves.
 Audio from the inputs, notes from keyboards, and the output of other tracks or buses can all be recorded, on several armed tracks at once. With a loop, every round becomes a take, and you choose between them afterwards. Full recordings stay as files in Music/TrackCraft/Takes.
+What you play lies at the place of the song that you heard at that moment, so what was on the beat lies on the beat. How late you hear [guide.playing|what you play] does not matter for that. The take goes through the same devices again and sounds as it did while you played. Devices that draw at random sound different each time, and one that moves by itself, such as a slow sweep, may be at another point of its movement.
 If you played something good while nothing was recording, <record.phrase> makes a clip of the last phrase. If the program ended in the middle of a recording, “Recover takes” brings back what was written until then.
 ! record.arm record.phrase record.punch record.punch-clear record.page record.recover
 ! transport.record
