@@ -37,7 +37,8 @@ pub fn piece(thing: Thing) -> Result<Vec<f32>> {
         Thing::Sound(i) => all()[i].sort == Sort::Patch(Role::Effect),
         _ => rack.modular.nodes.is_empty() && !rack.sound.modules.is_empty(),
     };
-    if !rack.modulation.list.is_empty() && rack.voice.is_none() {
+    // Devices can have modulators with them. This is for one alone.
+    if !rack.modulation.list.is_empty() && rack.voice.is_none() && rack.sound.modules.is_empty() {
         let [_, with] = under(rack)?;
         let notes = [
             keys(&[60], 100, 0.2)[0],

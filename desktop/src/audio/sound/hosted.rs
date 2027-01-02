@@ -757,6 +757,7 @@ impl Rack {
                 }
                 let size = self.trail.len() - 1;
                 self.trail[self.ticks & size] = (self.envelope, self.macros);
+                self.near.iter_mut().for_each(|n| n.mark(at | (GRID - 1), snap));
             }
             desk.moments.push(Moment {
                 at,
@@ -786,6 +787,8 @@ impl Rack {
                 let rate = self.follow[usize::from(peak <= self.envelope)];
                 self.envelope = flush(self.envelope + (peak - self.envelope) * rate);
             }
+            let chunk = &buf[from * 2..(from + frames) * 2];
+            self.near.iter_mut().for_each(|n| n.hear(chunk));
             from += frames;
             at += frames as u64;
         }

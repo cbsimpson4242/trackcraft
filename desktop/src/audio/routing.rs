@@ -1409,6 +1409,7 @@ impl Router {
                 let modules = |p: &Param| matches!(p, Param::Module { .. } | Param::Macro(_));
                 let mut rack = sound::Rack::at(&b.effects, bpm, s.rate)?;
                 rack.bind(automation::take(&mut lines[i], modules));
+                rack.follow_near(modulation.iter().flat_map(|m| m.near()));
                 (
                     Controls {
                         volume: b.gain as f64,

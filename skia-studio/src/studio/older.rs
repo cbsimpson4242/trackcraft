@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 /// The older name, the one of today, and the key that the older one had.
 type Name = (&'static str, &'static str, &'static str);
 #[rustfmt::skip]
-const NAMES: [Name; 71] = [
+const NAMES: [Name; 108] = [
     ("go.launch", "go.launcher", "F5"),
     ("launch.slot.scene", "launcher.next", ""),
     ("launch.slot.scene.lower", "launcher.previous", ""),
@@ -90,6 +90,43 @@ const NAMES: [Name; 71] = [
     ("clip.takes.stretch", "clip.length.stretch", ""),
     ("clip.takes.stretch.lower", "clip.length.stretch.lower", ""),
     ("clip.takes.fit-to-bar", "clip.length.fit-to-bar", ""),
+    ("sound.route.route", "go.modulators", ""),
+    ("sound.route.route.lower", "go.modulators", ""),
+    ("sound.route.source", "go.modulators", ""),
+    ("sound.route.source.lower", "go.modulators", ""),
+    ("sound.route.to-module", "go.modulators", ""),
+    ("sound.route.to-module.lower", "go.modulators", ""),
+    ("sound.route.to-parameter", "go.modulators", ""),
+    ("sound.route.to-parameter.lower", "go.modulators", ""),
+    ("sound.amount.depth", "go.modulators", ""),
+    ("sound.amount.depth.lower", "go.modulators", ""),
+    ("sound.amount.fine-depth", "go.modulators", ""),
+    ("sound.amount.fine-depth.lower", "go.modulators", ""),
+    ("sound.amount.invert", "go.modulators", ""),
+    ("sound.amount.add-or-remove", "sound.value.modulate", ""),
+    ("sound.amount.add-or-remove.lower", "sound.value.modulate.lower", ""),
+    ("sound.lfo.lfo", "go.modulators", ""),
+    ("sound.lfo.shape", "go.modulators", ""),
+    ("sound.lfo.shape.lower", "go.modulators", ""),
+    ("sound.lfo.rate", "go.modulators", ""),
+    ("sound.lfo.rate.lower", "go.modulators", ""),
+    ("sound.lfo.phase", "go.modulators", ""),
+    ("sound.lfo.phase.lower", "go.modulators", ""),
+    ("sound.follower.attack", "go.modulators", ""),
+    ("sound.follower.attack.lower", "go.modulators", ""),
+    ("sound.follower.release", "go.modulators", ""),
+    ("sound.follower.release.lower", "go.modulators", ""),
+    ("sound.follower.gain", "go.modulators", ""),
+    ("sound.follower.gain.lower", "go.modulators", ""),
+    ("sound.random.step", "go.modulators", ""),
+    ("sound.random.step.lower", "go.modulators", ""),
+    ("sound.random.glide", "go.modulators", ""),
+    ("sound.random.glide.lower", "go.modulators", ""),
+    ("sound.random.seed", "go.modulators", ""),
+    ("sound.random.seed.lower", "go.modulators", ""),
+    ("sound.follower.reset-follower", "go.modulators", ""),
+    ("sound.random.reset-random", "go.modulators", ""),
+    ("sound.track.reset-macros", "go.modulators", ""),
 ];
 /// The same for names of pages.
 const PAGES: [(&str, &str); 2] = [("launch", "grid"), ("mix", "mixer")];

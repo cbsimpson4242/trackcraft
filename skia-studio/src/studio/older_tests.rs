@@ -12,7 +12,11 @@ use super::{
     },
     *,
 };
-use crate::{bridge::Tab, session::interchange::Fate};
+use crate::{
+    audio::modulation::{Home, Kind, Modulator},
+    bridge::Tab,
+    session::interchange::Fate,
+};
 
 const GRID: Tab = Tab::Tools(9);
 
@@ -168,8 +172,10 @@ fn controllers_and_scripts_reach_the_commands_of_today() -> Result<()> {
 
 // ---------------------------------------------------------- older projects
 
-const OLD: [&str; 8] =
-    ["groups", "ducked", "rooms", "sines", "desk", "kept", "comps", "comps-kept"];
+const OLD: [&str; 12] = [
+    "groups", "ducked", "rooms", "sines", "desk", "kept", "comps", "comps-kept", "sheets",
+    "sheets-deep", "sheets-desk", "sheets-kept",
+];
 
 /// The editor with an older project open, and the file as it was.
 fn opened(name: &str) -> Result<(Studio, Vec<u8>)> {
@@ -217,7 +223,7 @@ fn bringing_a_project_up_to_date_is_one_step() -> Result<()> {
         let kept = name.ends_with("kept");
         assert_eq!(a.now.session.has_old_parts(), kept, "{name}");
         // One number of takes stood on a single track, which is put right.
-        let some = name != "kept";
+        let some = !["kept", "sheets-kept"].contains(&name);
         assert_eq!(a.undo.len(), usize::from(some), "{name}");
         // What stays says why.
         assert!(!a.status.is_empty() && a.status.contains("stayed") == kept, "{}", a.status);
@@ -260,6 +266,54 @@ fn the_first_edit_of_an_older_part_brings_it_up_to_date() -> Result<()> {
 
 /// A page that shows the curve of an older setting shows that of its successor
 /// afterwards, and what plays has the new buses.
+/// Who wants to know what moves a sound is not told that nothing does.
+#[test]
+fn modulators_beside_a_sheet_turn_it_over() -> Result<()> {
+    let (mut a, bytes) = opened("sheets")?;
+    a.perform(index("go.sound"))?;
+    a.sound.page = 0;
+    see(&mut a);
+    assert!(a.sway_older() && a.sway_chips().is_empty());
+    // To ask for what moves a setting goes to the modulator that it has now, or
+    // adds the first one, and turns the sheet over in the same step.
+    let (mut there, mut added) = (0, 0);
+    let mut new = a.now.session.clone();
+    new.bring_up_to_date();
+    let now = new.tracks[0].lane.modulation.list.len();
+    let modules = a.now.session.tracks[0].lane.sound.len();
+    for (module, param) in (0..modules).flat_map(|m| (0..4).map(move |p| (m, p))) {
+        (a.sound.module, a.sound.param) = (module, param);
+        see(&mut a);
+        let i = a.sound_tools().iter().position(|t| t.label == "Modulate").unwrap();
+        a.adjust(i, 1)?;
+        see(&mut a);
+        assert!(!a.now.session.has_old_parts() && !a.sway_older());
+        assert_eq!(a.undo.len(), 1, "{module} {param}: {}", a.status);
+        match a.now.session.tracks[0].lane.modulation.list.len() {
+            n if n == now => there += 1,
+            n => {
+                assert_eq!(n, now + 1);
+                added += 1;
+            }
+        }
+        a.action(Undo)?;
+        assert!(saved(&a)? == bytes && a.sway_older());
+        a.perform(index("go.sound"))?;
+    }
+    assert!(there > 0 && added > 0, "{there} {added}");
+    // One more beside them brings the others to light, in the same step.
+    let base = a.now.clone();
+    let new = Modulator::new(Kind::Lfo, Home::Track);
+    a.now.session.tracks[0].lane.modulation.add(new)?;
+    a.commit(base);
+    a.rebuild()?;
+    assert!(!a.now.session.has_old_parts() && a.undo.len() == 1);
+    assert!(a.now.session.tracks[0].lane.modulation.list.len() > 1);
+    a.action(Undo)?;
+    assert!(saved(&a)? == bytes);
+    Ok(())
+}
+
 #[test]
 fn an_edit_of_an_older_curve_goes_on_with_its_successor() -> Result<()> {
     use audio::automation::{Owner, Param};

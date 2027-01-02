@@ -11,10 +11,15 @@ use super::{
     *,
 };
 use crate::{
-    audio::{automation::Param, exact::Exact, modular, pace},
-    session::{expression::Lane, rate::Rate, Note, RATE},
+    audio::{
+        automation::{Owner, Param},
+        exact::Exact,
+        modular, pace,
+        tests::until_still,
+    },
+    session::{self, expression::Lane, rate::Rate, Note, Session, RATE},
 };
-use preset::rack::Voice;
+use preset::rack::{Put, Voice};
 use std::f64::consts::TAU;
 
 const HZ: f64 = RATE as f64;
@@ -107,6 +112,9 @@ pub const MOVES_APART: f64 = 0.1;
 /// they worked for each second. It goes on until nothing has sounded for a
 /// second, or for so many seconds.
 pub fn treated(rack: &Rack, sound: &[f32], most: f64) -> Result<(Vec<f32>, f64)> {
+    if !rack.modulation.list.is_empty() {
+        return on_a_track(rack, sound, most);
+    }
     let mut devices = sound::Rack::at(&rack.sound, 120, Rate::FILE)?;
     let mut patch = modular::Engine::new(&rack.modular, 120)?;
     let begun = pace::worked();
@@ -130,6 +138,29 @@ pub fn treated(rack: &Rack, sound: &[f32], most: f64) -> Result<(Vec<f32>, f64)>
     let took = (pace::worked() - begun).as_secs_f64();
     let cost = took / (out.len() as f64 / 2. / HZ);
     out.drain(..late.min(out.len()));
+    Ok((out, cost))
+}
+
+/// The same for devices that have modulators with them, which only the whole
+/// engine plays: they are put on a track that holds the sound.
+fn on_a_track(rack: &Rack, sound: &[f32], most: f64) -> Result<(Vec<f32>, f64)> {
+    let late = rack.sound.latency_at(Rate::FILE) * 2;
+    let long = ((most * HZ) as usize * 2 + late).next_multiple_of(SIZE * 2) - late;
+    let mut track = session::create("Measured".into(), |w| {
+        let rest = std::iter::repeat(&0f32);
+        let mut all = sound.iter().chain(rest).take(long);
+        Ok(all.try_for_each(|x| w.write_sample(*x))?)
+    })?;
+    track.lane.volume = 1.;
+    let mut s = Session {
+        master: 1.,
+        tracks: vec![track],
+        ..Session::default()
+    };
+    s.put_rack(Owner::Track(0), rack, Put::After(None))?;
+    let begun = pace::worked();
+    let out = until_still(&s, sound.len() / 2, long / 2)?;
+    let cost = (pace::worked() - begun).as_secs_f64() / (out.len() as f64 / 2. / HZ);
     Ok((out, cost))
 }
 
@@ -646,6 +677,7 @@ pub fn under(rack: &Rack) -> Result<[Rack; 2]> {
         label: String::new(),
         around: false,
         down: false,
+        eased: false,
     }];
     let mut with = tone.clone();
     hold(&mut with, vec![one]);
