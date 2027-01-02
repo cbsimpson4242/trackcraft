@@ -93,13 +93,14 @@ fn names_of_hits_are_told_apart() -> Result<()> {
                 pad.name = format!("{name} conga");
             }
         }
-        let base = p.key_of(0);
+        let toms = p.key_of(8);
         q.play_with(p);
         a.now.session.tracks = vec![instrument_track("Kit".into(), q, 0, vec![])?];
         a.tidy();
         a.action(Tab(Tab::Notes))?;
-        a.midi.roll.show_octave(base);
+        // An empty clip opens at the first pad, and these lie further up.
         see(&mut a);
+        a.midi.roll.show_octave(toms);
         let (all, short) = words(&mut a);
         for n in want {
             assert!(all.iter().any(|t| t == n) && !short.iter().any(|t| t == n), "{n}: {all:?}");

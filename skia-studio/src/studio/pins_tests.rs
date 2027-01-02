@@ -97,12 +97,10 @@ fn a_button_does_what_its_command_does_where_the_keys_were() -> Result<()> {
     assert!(a.now.session.tracks[a.now.track].lane.mute && steps(&a) == 1);
     click(&mut a, button("track.solo-only"))?;
     assert_eq!(steps(&a), 2);
-    // About the arrangement, which has to have the keys.
+    // About the arrangement, which is in view and gets the keys by that.
     a.arrange.focus = false;
-    assert!(click(&mut a, button("arrange.all")).is_err());
-    a.arrange.focus = true;
     click(&mut a, button("arrange.all"))?;
-    assert_eq!(a.picked().len(), 32);
+    assert_eq!((a.picked().len(), a.arrange.focus), (32, true));
     // By the keys of the bar it is the same.
     a.pick_clips(vec![(0, 0)]);
     a.arrange.focus = true;
