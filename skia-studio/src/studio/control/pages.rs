@@ -56,7 +56,7 @@ pub struct Page {
     pub(super) tag: Option<String>,
 }
 /// What a track leaves to others.
-const PART: &str = "Its part of the keyboard";
+const PART: &str = "Keys it takes";
 /// An instrument outside that is listened to, beside the mix.
 #[allow(dead_code)] // They only have to live as long as it is heard.
 pub struct Return {

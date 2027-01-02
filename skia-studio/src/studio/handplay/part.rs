@@ -4,10 +4,17 @@ use super::*;
 use crate::session::control::Input;
 
 impl Studio {
+    /// Why no track can be told when it is heard.
+    pub(in crate::studio) fn keys_heard_refusal(&self) -> Option<&'static str> {
+        let none = self.now.session.tracks.is_empty();
+        commands::recording_or_live(self).or(none.then_some(commands::NO_TRACKS))
+    }
     /// Hear what is played for the selected tracks always, never, or as they are
     /// armed.
     pub(in crate::studio) fn keys_heard_step(&mut self) -> Result<()> {
-        ensure!(!self.capturing(), commands::TAKING);
+        if let Some(why) = self.keys_heard_refusal() {
+            anyhow::bail!(why);
+        }
         let (tracks, _) = self.chosen();
         let first = tracks.first().context("Select a track first")?;
         let now = self.now.session.tracks[*first].lane.record.monitor;
@@ -29,8 +36,8 @@ impl Studio {
     }
     /// Why the keyboard cannot be split, if it cannot.
     pub(in crate::studio) fn keys_split_refusal(&self) -> Option<&'static str> {
-        if self.capturing() {
-            return Some(commands::TAKING);
+        if let Some(why) = commands::recording_or_live(self) {
+            return Some(why);
         }
         let notes = |i: &usize| {
             let t = self.now.session.tracks.get(*i);
@@ -71,13 +78,22 @@ impl Studio {
         );
         Ok(())
     }
-    /// The selected tracks take every key and every velocity again.
-    pub(in crate::studio) fn whole_keys(&mut self) -> Result<()> {
-        ensure!(!self.capturing(), commands::TAKING);
-        let (tracks, _) = self.chosen();
+    /// Why there are no limits to take away.
+    pub(in crate::studio) fn keys_whole_refusal(&self) -> Option<&'static str> {
+        if let Some(why) = self.keys_heard_refusal() {
+            return Some(why);
+        }
         let s = &self.now.session;
         let part = |i: &usize| s.tracks[*i].lane.midi.input.part();
-        ensure!(tracks.iter().any(part), "These tracks take every key already");
+        let limited = self.chosen().0.iter().any(part);
+        (!limited).then_some("These tracks take every key already")
+    }
+    /// The selected tracks take every key and every velocity again.
+    pub(in crate::studio) fn whole_keys(&mut self) -> Result<()> {
+        if let Some(why) = self.keys_whole_refusal() {
+            anyhow::bail!(why);
+        }
+        let (tracks, _) = self.chosen();
         self.arrange_mark("Whole keyboard", |s| {
             for i in tracks {
                 let input = &mut s.tracks[i].lane.midi.input;

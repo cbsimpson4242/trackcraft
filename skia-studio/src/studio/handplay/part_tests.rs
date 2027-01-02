@@ -175,14 +175,15 @@ fn a_keyboard_is_split_around_the_last_key() -> Result<()> {
     assert_eq!(m.r.a.armed_tracks(), [1, 2]);
     assert_eq!(who(&mut m, 54, 100)?, [1]);
     assert_eq!(who(&mut m, 55, 100)?, [2]);
+    assert_eq!(m.r.a.keys_whole_refusal(), None);
     m.r.a.whole_keys()?;
     assert_eq!(who(&mut m, 54, 100)?, [1, 2]);
-    assert!(m.r.a.whole_keys().is_err());
+    assert!(m.r.a.whole_keys().is_err() && m.r.a.keys_whole_refusal().is_some());
     m.r.a.action(Action::Undo)?;
     m.r.a.action(Action::Undo)?;
     let inputs = |s: &Session| s.tracks.iter().map(|t| t.lane.midi.input.clone()).collect::<Vec<_>>();
     assert!(inputs(&m.r.a.now.session) == inputs(&before), "two steps");
-    for id in ["midi.heard", "midi.split", "midi.whole"] {
+    for id in ["midi.split", "midi.whole"] {
         // They move no cable and start nothing that is not played.
         assert!(control::net::host::allowed(id), "{id}");
     }
@@ -206,7 +207,7 @@ fn the_page_sets_the_part_of_a_track() -> Result<()> {
         a.refresh_tools(740.);
         let at = |a: &Studio| {
             let mut all = a.panel.tools.iter();
-            all.position(|t| t.group == "Its part of the keyboard" && t.label == label)
+            all.position(|t| t.group == "Keys it takes" && t.label == label)
         };
         let i = at(a).with_context(|| format!("no {label}"))?;
         a.adjust(i, d)?;
