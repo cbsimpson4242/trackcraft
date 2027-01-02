@@ -430,7 +430,8 @@ impl Studio {
     }
     /// The next choice of what one file holds.
     pub(in crate::studio) fn master_holds(&mut self, d: i32) -> Result<()> {
-        self.bouncer_set(|s| s.holds = turn(&Holds::EVERY, s.holds, d));
+        let holds = choices::turn(&Holds::EVERY, &self.bouncer().holds, d, |h| h.name())?;
+        self.bouncer_set(|s| s.holds = holds);
         let holds = self.bouncer().holds;
         self.status = match holds {
             Holds::All => "One file from switching it on to switching it off, pauses and all",

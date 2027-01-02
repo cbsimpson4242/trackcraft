@@ -86,6 +86,7 @@ fn the_panel_changes_operators_by_hand() -> Result<()> {
     let (x, y) = cell(&mut a, tab);
     a.press(x, y)?;
     a.release()?;
+    go_on(&mut a)?;
     assert_eq!(a.events.panel, Side::Operators);
     assert_eq!(steps(&a), 0);
     let done = |a: &mut Studio, part: Part, by: f32, what: &str| -> Result<Operators> {
@@ -97,6 +98,7 @@ fn the_panel_changes_operators_by_hand() -> Result<()> {
             a.motion(x, y - by);
         }
         a.release()?;
+        go_on(a)?;
         settle(a)?;
         one_step(a, &before, n, what)?;
         assert_eq!(a.events.picks, [1, 2], "{what}");

@@ -53,10 +53,6 @@ impl Rounds {
             Self::Open => None,
         }
     }
-    pub fn step(self, d: i32) -> Self {
-        let at = Self::ALL.iter().position(|r| *r == self).unwrap_or(0);
-        Self::ALL[(at as i32 + d).rem_euclid(Self::ALL.len() as i32) as usize]
-    }
 }
 /// Which round plays on when the recording is over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

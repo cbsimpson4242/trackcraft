@@ -248,9 +248,13 @@ impl Studio {
         // leaves the session alone; an unchanged patch makes no undo step.
         let note = match k {
             0 => {
-                e.page = cycle(e.page, d, PAGES.len());
                 // Past the last page lies the canvas.
-                self.patch.list = !(e.page == 0 && d > 0);
+                let n = PAGES.len();
+                let step = || Ok(if d > 0 { e.page + 1 } else { cycle(e.page, d, n) });
+                let name = |i: usize| PAGES.get(i).copied().unwrap_or("Canvas");
+                let to = choices::choose(Some(e.page), n + 1, name, step)?;
+                e.page = to % n;
+                self.patch.list = to < n;
                 String::new()
             }
             1 => {
@@ -264,14 +268,16 @@ impl Studio {
             }
             2 => {
                 let at = e.node(&p).context("Add a node first")?;
-                e.select(cycle(at, d, p.nodes.len()));
+                let row = |i: usize| node_row(&p, i);
+                e.select(choices::pick(at, d, p.nodes.len(), row)?);
                 describe(&p, e.node)
             }
             3 => {
                 let at = e.node(&p).context("Add a node first")?;
                 let n = &p.nodes[at];
                 let (i, _) = e.param(n).context("This node has no settings")?;
-                e.param = cycle(i, d, n.params.len());
+                let specs = n.kind.info().params;
+                e.param = choices::pick(i, d, n.params.len(), |i| specs[i].name)?;
                 String::new()
             }
             4..=15 => match e.page {
@@ -347,14 +353,24 @@ fn nodes(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
                 .iter()
                 .position(|k| *k == p.nodes[at].kind)
                 .unwrap_or(0);
-            // Pass over kinds the patch has no room for.
-            let next = others(now, d, Kind::ALL.len()).find_map(|k| {
+            let n = Kind::ALL.len();
+            let as_kind = |k: usize| {
                 let mut q = p.clone();
                 q.retype(at, Kind::ALL[k]);
-                q.valid().then_some(q)
-            });
+                q
+            };
+            // Pass over kinds the patch has no room for.
+            let step = || {
+                let next = others(now, d, n).find(|k| as_kind(*k).valid());
+                next.context("No other type fits here")
+            };
+            let row = |k: usize| {
+                let why = (!as_kind(k).valid()).then_some("The patch has no room for it");
+                choices::Row::new(Kind::ALL[k].name()).refused(why)
+            };
+            let next = as_kind(choices::choose(Some(now), n, row, step)?);
             let lost = p.cables.len();
-            *p = next.context("No other type fits here")?;
+            *p = next;
             e.param = 0;
             if p.cables.len() < lost {
                 return Ok("Type changed. Cables that no longer fit were removed".into());
@@ -397,7 +413,7 @@ fn nodes(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
             let v = n.params[i];
             n.params[i] = match k {
                 6 => s.default,
-                _ => turn(s, v, d, k == 4),
+                _ => turn(s, v, d, k == 4)?,
             };
         }
     }
@@ -405,9 +421,12 @@ fn nodes(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
 }
 
 /// Move a setting by one click. Named choices go around; the rest stop.
-pub(super) fn turn(s: &Spec, v: f32, d: i32, coarse: bool) -> f32 {
+pub(super) fn turn(s: &'static Spec, v: f32, d: i32, coarse: bool) -> Result<f32> {
+    if let Some(to) = choices::settings::node(s, v) {
+        return Ok(to?.round());
+    }
     let d = d as f32;
-    match s.unit {
+    Ok(match s.unit {
         Unit::Choice(names) => cycle(v as usize, d as i32, names.len()) as f32,
         _ if s.whole() => {
             let size = match s.unit {
@@ -418,20 +437,45 @@ pub(super) fn turn(s: &Spec, v: f32, d: i32, coarse: bool) -> f32 {
             (v + d * if coarse { size } else { 1. }).clamp(s.min, s.max)
         }
         _ => s.value(s.norm(v) + d * if coarse { 0.05 } else { 0.005 }),
-    }
+    })
 }
 
-/// Move cable `at` to the first of these that the patch accepts.
-fn rewire(p: &mut Patch, at: usize, options: impl IntoIterator<Item = Cable>) -> Result<()> {
+fn node_row(p: &Patch, i: usize) -> choices::Row {
+    choices::Row::new(format!("{} {}", i + 1, p.nodes[i].title())).id(p.nodes[i].id)
+}
+/// Move cable `at` to another of these. Steps go to the first of `options`
+/// that the patch accepts.
+fn rewire(
+    p: &mut Patch,
+    at: usize,
+    options: &[Cable],
+    row: impl Fn(&Cable) -> choices::Row,
+) -> Result<()> {
     let old = p.cables[at];
-    for c in options {
-        p.cables[at] = c;
-        if p.valid() {
-            return Ok(());
-        }
-    }
-    p.cables[at] = old;
-    anyhow::bail!("Nothing else can be connected here")
+    let fits = |c: &Cable| {
+        let mut q = p.clone();
+        q.cables[at] = *c;
+        q.valid()
+    };
+    let mut all = vec![old];
+    all.extend(options);
+    let order = |c: &Cable| {
+        let place = |id| p.index_of(id).unwrap_or(0);
+        (place(c.from), c.output, place(c.to), c.input)
+    };
+    all.sort_by_key(order);
+    let place = |c: &Cable| all.iter().position(|x| x == c);
+    let step = || {
+        let next = options.iter().find(|c| fits(c)).and_then(place);
+        next.context("Nothing else can be connected here")
+    };
+    let name = |i: usize| {
+        let why = (!fits(&all[i])).then_some("The patch cannot take this cable");
+        row(&all[i]).refused(why)
+    };
+    let to = choices::choose(place(&old), all.len(), name, step)?;
+    p.cables[at] = all[to];
+    Ok(())
 }
 
 fn cables(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
@@ -480,7 +524,15 @@ fn cables(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
     let ins = |i: usize| p.nodes[i].kind.info().ins.len();
     let count = p.nodes.len();
     match k {
-        0 => e.cable = cycle(at, d, p.cables.len()),
+        0 => {
+            let name = |id| p.index_of(id).map_or_else(String::new, |i| title(p, i));
+            let row = |i: usize| {
+                let c = p.cables[i];
+                let text = format!("{} {} to {}", i + 1, name(c.from), name(c.to));
+                choices::Row::new(text).id(i as u64)
+            };
+            e.cable = choices::pick(at, d, p.cables.len(), row)?;
+        }
         1 | 2 => {
             // Whole hundredths, so repeated clicks land back where they began.
             let size = if k == 1 { 25. } else { 1. };
@@ -519,7 +571,23 @@ fn cables(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
                     })
                     .collect(),
             };
-            rewire(p, at, options)?;
+            let q = p.clone();
+            let row = |c: &Cable| {
+                let (id, port, outs) = match k {
+                    4 | 5 => (c.from, c.output, true),
+                    _ => (c.to, c.input, false),
+                };
+                let i = q.index_of(id).unwrap_or(0);
+                let info = q.nodes[i].kind.info();
+                let ports = if outs { info.outs } else { info.ins };
+                let port = (ports.get(usize::from(port)).map_or("", |p| p.name), port);
+                let row = choices::Row::new(port.0).id(u64::from(id) << 8 | u64::from(port.1));
+                match k {
+                    5 | 7 => row,
+                    _ => row.within(format!("{} {}", i + 1, q.nodes[i].title())),
+                }
+            };
+            rewire(p, at, &options, row)?;
         }
         10 => {
             let i = p.add(Node::new(Kind::Amp))?;

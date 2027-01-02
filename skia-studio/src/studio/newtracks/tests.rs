@@ -71,6 +71,7 @@ fn without_a_default_they_are_plain_and_undone_in_one_step() -> Result<()> {
     click(&mut a, Action::Command(commands::index("track.new") as u16))?;
     see(&mut a);
     click(&mut a, Overlay(Spot::Row(0)))?;
+    go_on(&mut a)?;
     keys(&mut a, "Enter")?;
     assert!(a.status.contains("Audio 1"), "{}", a.status);
     Ok(())

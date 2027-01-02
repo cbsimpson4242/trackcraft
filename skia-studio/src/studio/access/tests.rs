@@ -399,7 +399,13 @@ fn the_focus_and_the_values_are_heard_while_keys_are_pressed() {
     s.run("go.settings");
     assert_eq!(s.press("Tab"), ["Look: Theme, spin button, Dark"]);
     assert_eq!(s.press("Tab"), ["Contrast, spin button, Normal"]);
-    assert_eq!(s.press("Enter"), ["Stronger"]);
+    // Enter asks, and the control has the focus again with what was taken.
+    let said = s.press("Enter");
+    assert!(said[0].starts_with("Choices for Contrast"), "{said:?}");
+    let said = s.press("Down");
+    assert!(said[0].starts_with("Stronger, 3 of"), "{said:?}");
+    let said = s.press("Enter");
+    assert_eq!(said, ["Settings page: Look: Contrast, spin button, Stronger"]);
     assert_eq!(s.press("Shift+Enter"), ["Normal"]);
     // A knob with a unit.
     s.run("go.time");
@@ -597,6 +603,53 @@ fn the_palette_is_searched_read_and_used() {
     s.does(&row, "activate");
     assert!(s.a.desk.palette.is_none());
     assert!(s.a.prefs.set.theme != theme);
+}
+
+/// The list of a choice is a dialog with a list in it. It says what is chosen
+/// and what cannot be taken, and the control has the focus again afterwards.
+#[test]
+fn the_list_of_a_choice_is_told_and_used() {
+    use crate::{audio::routing::Output, studio::mixer::Lane};
+    let mut s = stage();
+    let add = |s: &mut Stage, name: &str| s.a.now.session.routing.add(name).unwrap();
+    let (room, echo) = (add(&mut s, "Small room"), add(&mut s, "Long echo"));
+    let at = s.a.now.session.routing.index(echo).unwrap();
+    s.a.now.session.routing.buses[at].output = Output::Bus(room);
+    s.a.rebuild().unwrap();
+    s.a.undo.clear();
+    s.run("go.mixer");
+    let strip = |s: &Stage| {
+        let strips = &s.a.mixer.strips;
+        strips.iter().position(|t| t.lane == Lane::Bus(room)).unwrap()
+    };
+    let at = strip(&s);
+    s.a.mixer_select(at).unwrap();
+    s.press("Tab");
+    while s.a.mixer.spot != crate::studio::mixer::Spot::Output {
+        s.press("Tab");
+    }
+    let control = s.focused();
+    let said = s.press("Enter");
+    assert!(said[0].starts_with("Choices for "), "{said:?}");
+    let list = s.find("list", "Choices for");
+    let rows = s.a.desk.choices.as_ref().unwrap().rows.len();
+    assert_eq!(list.children, rows as i64);
+    let row = s.focused();
+    assert!(row.role == "list item" && row.is("selected"), "{row:?}");
+    assert!(row.name.contains("Master") && row.name.contains("chosen now"), "{}", row.name);
+    let no = s.find("list item", "Long echo");
+    assert!(!no.is("enabled") && no.name.contains("feed back"), "{no:?}");
+    s.does(&no, "activate");
+    assert!(s.a.desk.choices.is_some());
+    assert_eq!(steps(&s.a), 0);
+    s.types("sends");
+    let yes = s.find("list item", "Sends only");
+    s.does(&yes, "activate");
+    assert!(s.a.desk.choices.is_none());
+    let at = s.a.now.session.routing.index(room).unwrap();
+    assert_eq!(s.a.now.session.routing.buses[at].output, Output::Off);
+    assert_eq!(steps(&s.a), 1);
+    assert_eq!(s.focused().name, control.name);
 }
 
 #[test]

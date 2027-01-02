@@ -26,7 +26,10 @@ fn a_lane_leads_to_the_other_kinds_of_its_setting() -> Result<()> {
     let mut a = open()?;
     let n = lane_of(&a, FIRST, &VOLUME) as u16;
     // Undo of a new lane leaves the keys elsewhere, as for any other lane.
-    exact(&mut a, |a| click(a, action(Part::Kind(n))))?;
+    exact(&mut a, |a| {
+        click(a, action(Part::Kind(n)))?;
+        go_on(a)
+    })?;
     a.strand_give(Place::new(FIRST, offset()));
     let rows = |a: &Studio| -> Vec<Param> {
         let shelf = a.now.session.shelf(FIRST);

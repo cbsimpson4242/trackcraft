@@ -77,8 +77,7 @@ pub(super) fn register(r: &mut Rows) {
     r.add("lanes.carry", &["Alt+5"], "Move automation with clips", "Take curves along when clips are moved, copied, split or deleted, or leave them", Call(Studio::strand_carry));
     r.add("lanes.read", &["Alt+6"], "Read automation", "Let this track follow its curves, or leave its controls where they are", Call(|a| host(a, Studio::strand_listen))).when(some_host);
     r.add("lanes.write", &["Alt+7"], "Write mode of this track", "Step through off, touch, latch and write for controls moved while playing", Call(|a| host(a, |a, o| {
-        a.strand_step_mode(o, 1);
-        Ok(())
+        a.strand_step_mode(o, 1)
     }))).when(some_host);
     r.add("lanes.back-track", &["Alt+8"], "Hand this track back to automation", "Settings of this track that were moved by hand follow their curves again", Call(|a| host(a, |a, o| a.strand_return(o, None)))).when(stray_here);
 

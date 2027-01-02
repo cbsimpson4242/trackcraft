@@ -3,7 +3,7 @@
 //! and window with its scale, what works here and what does not, and the
 //! choices about it. What the pointer and the wheel do differently on some
 //! systems is decided here as well.
-use super::{settings::turn, *};
+use super::*;
 use crate::{
     bridge::Tool,
     display::{
@@ -376,7 +376,9 @@ impl Studio {
         let row = k - first.unwrap_or(k);
         match (group, label.as_str()) {
             (CHOICE, "Use") => {
-                self.prefer(|s| s.display = turn(&Wish::ALL, s.display, d));
+                let now = self.prefs.set.display;
+                let next = choices::turn(&Wish::ALL, &now, d.signum(), |w| w.name())?;
+                self.prefer(|s| s.display = next);
                 let next = match self.prefs.set.display {
                     Wish::Auto => "The display system follows the session",
                     Wish::Wayland => "Wayland, or X11 if that fails,",
@@ -407,11 +409,21 @@ impl Studio {
             }
             (MANNERS, "Interface scale") => return self.scale_turn(d),
             (MANNERS, "Pointer on knobs") => {
-                self.prefer(|s| s.pointer = turn(&Pointer::ALL, s.pointer, d))
+                let all = Pointer::ALL;
+                self.prefer(|s| s.pointer = choices::value(&all, s.pointer, d.signum(), |p| p.name()))
             }
-            (MANNERS, "Desktop shortcuts") => self.prefer(|s| s.desktop_keys = !s.desktop_keys),
-            (MANNERS, "Plug-in windows") => self.prefer(|s| s.plugins_above = !s.plugins_above),
+            (MANNERS, "Desktop shortcuts") => {
+                let now = self.prefs.set.desktop_keys;
+                let taken = choices::either(now, ["Left alone", "Taken"])?;
+                self.prefer(|s| s.desktop_keys = taken)
+            }
+            (MANNERS, "Plug-in windows") => {
+                let now = self.prefs.set.plugins_above;
+                let above = choices::either(now, ["Like others", "Above"])?;
+                self.prefer(|s| s.plugins_above = above)
+            }
             (MANNERS, "Fewer displays") => {
+                choices::either(self.prefs.set.windows.fold, ["Keep", "Fold in"])?;
                 self.display_fold();
                 return Ok(());
             }

@@ -1322,7 +1322,7 @@ fn focus(r: &mut Rows) {
     r.section("Tool pages", Context::Global, ALT);
     r.add("focus.next", &["Tab"], "Next control", "Move the focus to the next control on a tool page", Do(Focus(1)));
     r.add("focus.previous", &["Shift+Tab"], "Previous control", "Move the focus to the control before", Do(Focus(-1)));
-    r.add("focus.raise", &["Enter", "Keypad Enter"], "Raise focused control", "Use the control with the focus, like a left click", Do(Activate(1)));
+    r.add("focus.raise", &["Enter", "Keypad Enter"], "Raise focused control", "Use the control with the focus, like a left click. A choice opens its list", Do(Activate(1)));
     r.add("focus.lower", &["Shift+Enter", "Shift+Keypad Enter"], "Lower focused control", "Lower the control with the focus, like a right click", Do(Activate(-1)));
 }
 #[rustfmt::skip]
@@ -1494,7 +1494,7 @@ fn inspector(r: &mut Rows) {
         a.inspect_focus(-1);
         Ok(())
     })).repeats();
-    r.add("inspector.raise", &["Enter", "Keypad Enter", "Right"], "Raise property", "Raise the value, or take the next choice, for everything selected", Call(|a| a.inspect_adjust(1, false)))
+    r.add("inspector.raise", &["Enter", "Keypad Enter", "Right"], "Raise property", "Raise the value, or take the next choice, for everything selected. Enter lists the choices", Call(|a| a.inspect_adjust(1, false)))
         .repeats().when(|a| a.inspect_refusal(false));
     r.add("inspector.lower", &["Shift+Enter", "Shift+Keypad Enter", "Left"], "Lower property", "Lower the value, or go back one choice, for everything selected", Call(|a| a.inspect_adjust(-1, false)))
         .repeats().when(|a| a.inspect_refusal(false));
@@ -1521,7 +1521,7 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.last", &["Ctrl+End"], "Master strip", "Go to the master strip", K(Desk_::Edge(true)));
     r.add("mixer.next-part", &["Tab"], "Next strip control", "Go through fader, pan, output, group, sends and inserts of a strip", K(Desk_::Spot(1)));
     r.add("mixer.previous-part", &["Shift+Tab"], "Previous strip control", "Go through the controls of a strip the other way", K(Desk_::Spot(-1)));
-    r.add("mixer.up", &["Up", "Enter", "Keypad Enter"], "Raise strip control", "Raise the control by a decibel or a step, or take the next choice", K(Desk_::Turn(1)));
+    r.add("mixer.up", &["Up", "Enter", "Keypad Enter"], "Raise strip control", "Raise the control by a decibel or a step, or take the next choice. Enter lists the choices", K(Desk_::Turn(1)));
     r.add("mixer.down", &["Down", "Shift+Enter", "Shift+Keypad Enter"], "Lower strip control", "Lower the control by a decibel or a step, or go back one", K(Desk_::Turn(-1)));
     r.add("mixer.up-fine", &["Shift+Up"], "Raise strip control finely", "Raise the control by a tenth of a step", K(Desk_::Fine(1)));
     r.add("mixer.down-fine", &["Shift+Down"], "Lower strip control finely", "Lower the control by a tenth of a step", K(Desk_::Fine(-1)));
@@ -1543,7 +1543,7 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus, or where the remote controls of the strip are chosen", K(Desk_::Open));
     r.add("mixer.carry-up", &["Alt+Up"], "Move insert up", "Move the insert ahead of the one before it", K(Desk_::Carry(-1)));
     r.add("mixer.carry-down", &["Alt+Down"], "Move insert down", "Move the insert after the next one", K(Desk_::Carry(1)));
-    r.add("mixer.add-send", &["N"], "Add strip send", "Send this strip, or all selected tracks, to the next bus or to a new return", K(Desk_::AddSend));
+    r.add("mixer.add-send", &["N"], "Add strip send", "List the buses that this strip, or all selected tracks, can send to, with a new one first", K(Desk_::AddSend));
     r.add("mixer.remove-send", &["Shift+Delete"], "Remove strip send", "Remove the send with the focus", K(Desk_::RemoveSend));
     r.add("mixer.tap", &["T"], "Send before or after fader", "Take the send with the focus before or after the fader", K(Desk_::Tap));
 }
@@ -1871,7 +1871,7 @@ fn curve(r: &mut Rows) {
     r.add("automation.owner-previous", &["Ctrl+Page Up"], "Curves of the previous owner", "Go through the track, its selected clip and the buses the other way", C(Curves::Owner(-1))).loose(SHIFT_ALT);
     r.add("automation.focus-next", &["Tab"], "Next automation control", "Go through the controls of this page. Enter raises, Shift+Enter lowers", C(Curves::Focus(1)));
     r.add("automation.focus-previous", &["Shift+Tab"], "Previous automation control", "Go through the controls of this page the other way", C(Curves::Focus(-1)));
-    r.add("automation.raise", &["Enter", "Keypad Enter"], "Raise automation control", "Use the control with the focus. Without one this changes the mode", C(Curves::Adjust(1)));
+    r.add("automation.raise", &["Enter", "Keypad Enter"], "Raise automation control", "Use the control with the focus, or list what it can be. Without one this changes the mode", C(Curves::Adjust(1)));
     r.add("automation.lower", &["Shift+Enter", "Shift+Keypad Enter"], "Lower automation control", "Lower the control with the focus. Without one this changes the shape", C(Curves::Adjust(-1)));
     r.add("automation.scroll-left", &["["], "Scroll curve left", "Move the view earlier in the song", C(Curves::Scroll(-1))).loose(SHIFT);
     r.add("automation.scroll-right", &["]"], "Scroll curve right", "Move the view later in the song", C(Curves::Scroll(1))).loose(SHIFT);
@@ -2079,7 +2079,7 @@ fn canvas(r: &mut Rows) {
     r.add("patch.frame", &["Shift+E"], "Frame nodes", "Put a coloured frame around the chosen nodes. It moves them along", P(Nodes::Frame));
     r.add("patch.next-mark", &["M"], "Next text or frame", "Go through the texts and frames of the canvas", P(Nodes::Mark(1)));
     r.add("patch.previous-mark", &["Shift+M"], "Previous text or frame", "Go through the texts and frames the other way", P(Nodes::Mark(-1)));
-    r.add("patch.enter", &["Enter", "Keypad Enter"], "Connect port or step choice", "Start or finish a cable at a port, or take the next choice of a setting", P(Nodes::Enter));
+    r.add("patch.enter", &["Enter", "Keypad Enter"], "Connect port or choose setting", "Start or finish a cable at a port, or list the choices of a setting", P(Nodes::Enter));
     r.add("patch.raise", &["Alt+Up", "Alt+Right"], "Raise setting or cable", "Turn up the setting with the focus, or the amount of a cable", P(Nodes::Adjust(1, false)));
     r.add("patch.lower", &["Alt+Down", "Alt+Left"], "Lower setting or cable", "Turn down the setting with the focus, or the amount of a cable", P(Nodes::Adjust(-1, false)));
     r.add("patch.raise-fine", &["Alt+Shift+Up", "Alt+Shift+Right"], "Raise setting or cable slightly", "The same in small steps", P(Nodes::Adjust(1, true)));
@@ -2375,7 +2375,7 @@ fn fixed(r: &mut Rows) {
     r.add("list.page-down", &["Page Down"], "Page down", "Move down by a page", List(Step::Leaf(1))).repeats();
     r.add("list.first", &["Home"], "First row", "Go to the top of the list", List(Step::First));
     r.add("list.last", &["End"], "Last row", "Go to the end of the list", List(Step::Last));
-    r.add("list.accept", &["Enter", "Keypad Enter"], "Use row", "Run the action, or change its key on the shortcuts page", List(Step::Accept));
+    r.add("list.accept", &["Enter", "Keypad Enter"], "Use row", "Run the action, take the choice, or change a key on the shortcuts page", List(Step::Accept));
     r.add("list.other", &["Shift+Enter", "Shift+Keypad Enter"], "Use row the other way", "Lower a control, or add a second key on the shortcuts page", List(Step::Other));
     r.add("list.erase", &["Backspace", "Shift+Backspace"], "Delete a character of the search", "Delete the last character", List(Step::Erase)).repeats();
     r.add("list.wipe", &["Ctrl+Backspace"], "Clear the search", "Start the search again", List(Step::Wipe));
@@ -2387,7 +2387,7 @@ fn fixed(r: &mut Rows) {
     r.add("list.reset-key", &["Ctrl+Delete"], "Reset keys", "Shortcuts page: give the action its default keys", List(Step::Reset));
     r.add("list.find-key", &["Ctrl+F"], "Find by key", "Shortcuts page: press a key to see what it does", List(Step::FindKey));
     r.add("list.pin", &["Insert"], "Pin row", "Put the command on the bar of pinned commands, or take it off", List(Step::Pin));
-    r.add("list.close", &["Esc"], "Close", "Close the palette or the shortcuts page", List(Step::Close));
+    r.add("list.close", &["Esc"], "Close", "Close the palette, a list of choices or the shortcuts page", List(Step::Close));
 }
 
 /// What the keys of the start page do not reach: it covers the project.
@@ -2411,6 +2411,37 @@ const HELP: [&str; 6] = [
     "help.tour-back",
     "help.tour-leave",
 ];
+/// Commands that stand on a control with the value of a choice.
+const CHOICES: [&str; 8] = [
+    "keys.strike",
+    "snap.division",
+    "stretch.cycle-follow",
+    "stretch.formants",
+    "stretch.gaps",
+    "stretch.tail",
+    "stretch.usual",
+    "view.note-colors",
+];
+/// Whether a command uses a control as a click does, and so asks for the list
+/// of what that can be. Its key is Enter, or one that somebody gave it. Those
+/// beside Enter go one step, as Right does. `None` is a button.
+fn asks(c: &Command, chord: Option<Chord>) -> bool {
+    use sdl2::keyboard::Keycode as K;
+    let enter = |k: &Chord| matches!(k.key, K::RETURN | K::KP_ENTER) && k.mods == 0;
+    if matches!(c.run, Run::Control(_, _, _, d) if d > 0) || c.id == "mixer.add-send" {
+        return true;
+    }
+    if CHOICES.contains(&&*c.id) {
+        return chord.is_none_or(|k| !c.defaults.contains(&k));
+    }
+    c.defaults.iter().any(enter)
+        && chord.is_none_or(|k| enter(&k) || !c.defaults.contains(&k))
+}
+/// Whether such a command is for one choice alone. The others are for the
+/// control that has the keys.
+fn named(c: &Command) -> bool {
+    matches!(c.run, Run::Control(..)) || c.id == "mixer.add-send" || CHOICES.contains(&&*c.id)
+}
 pub(super) const NO_TRACKS: &str = "Record or import a track first";
 /// A curve belongs to something that plays ahead of the master.
 pub(super) const WHOLE_SONG: &str =
@@ -2488,7 +2519,13 @@ pub(super) const QUICK: [&str; 44] = [
 #[derive(Default)]
 pub struct Desk {
     pub map: Keymap,
+    /// The command whose list is asked for, where it is for one choice alone.
+    pub(super) asking: Option<usize>,
     pub palette: Option<palette::Palette>,
+    /// What a control can be, over everything else.
+    pub choices: Option<choices::Choices>,
+    /// Whoever presses something now gets its list.
+    pub(super) hand: Option<choices::Hand>,
     /// A text being typed, or a question, over the workspace.
     pub entry: Option<entry::Entry>,
     pub ask: Option<entry::Ask>,
@@ -2731,6 +2768,7 @@ impl Studio {
     /// Text input belongs to a field while this is true.
     pub fn typing(&self) -> bool {
         match &self.desk.editor {
+            _ if self.desk.choices.is_some() => true,
             _ if self.desk.palette.is_some() => true,
             _ if self.desk.dialog.is_some() => true,
             Some(e) => e.typing(),
@@ -2868,6 +2906,20 @@ impl Studio {
                 _ => a.perform(i),
             });
         }
+        if !repeat && asks(c, Some(chord)) {
+            self.desk.asking = named(c).then_some(i);
+            let done = self.by_hand(choices::Hand::Keys, |a| match c.run {
+                // The list itself stays open until it is known what is taken.
+                Run::List(_) | Run::Text(_) => a.key_run(i, chord, false),
+                _ => a.by_choice(move |a| a.key_run(i, chord, false)),
+            });
+            self.desk.asking = None;
+            return done;
+        }
+        self.key_run(i, chord, repeat)
+    }
+    fn key_run(&mut self, i: usize, chord: Chord, repeat: bool) -> Result<()> {
+        let c = &registry().list[i];
         match c.run {
             Run::Note(k) => self.roll_key(k, repeat),
             Run::Curve(k) => self.curve_key(k, repeat),
@@ -2912,6 +2964,20 @@ impl Studio {
         self.midi.roll.mods.ctrl = held;
         done
     }
+    /// Run it for a button or a row that was chosen by hand. What works a
+    /// control shows the list of it then, and what goes one on still does.
+    pub(super) fn command_by_hand(&mut self, i: usize) -> Result<()> {
+        let c = &registry().list[i];
+        match asks(c, None) {
+            true => {
+                self.desk.asking = named(c).then_some(i);
+                let done = self.by_choice(move |a| a.perform(i));
+                self.desk.asking = None;
+                done
+            }
+            false => choices::by_steps(|| self.perform(i)),
+        }
+    }
     /// Run one action as a single complete gesture.
     pub fn perform(&mut self, i: usize) -> Result<()> {
         let done = self.perform_now(i);
@@ -2940,7 +3006,8 @@ impl Studio {
             Run::Call(f) => f(self),
             Run::Mover(kind) => self.sway_new(kind),
             Run::Control(sheet, group, label, d) => {
-                let k = self.show_control(sheet, group, label)?;
+                // Its pages are turned on the way, which asks for nothing.
+                let k = choices::by_steps(|| self.show_control(sheet, group, label))?;
                 self.adjust(k, d)
             }
             Run::Write(k) => self.comment_key(k),
@@ -3310,7 +3377,7 @@ impl Studio {
         };
         self.panel.focus = Some(k);
         let t = &self.panel.tools[k];
-        self.status = format!("{} • {}   Enter +   Shift+Enter −", t.label, t.value);
+        self.status = format!("{} • {}   Enter uses it   Shift+Enter −", t.label, t.value);
         Ok(k)
     }
     fn toggle_explain(&mut self) -> Result<()> {
@@ -3479,7 +3546,7 @@ pub(super) fn action_of(a: Action) -> Option<usize> {
         _ => false,
     };
     match a {
-        Action::Command(i) => Some(i as usize),
+        Action::Command(i) | Action::Step(i) => Some(i as usize),
         Action::Pins(pins::Part::Button(i)) => Some(i as usize),
         Action::Pins(pins::Part::Add) => registry().find("pins.add"),
         Action::Pins(_) => None,

@@ -372,8 +372,10 @@ fn a_layer_and_a_pad_send_to_a_bus() -> Result<()> {
             .clone()
     };
     press(&mut a, Part::AddSend(2))?;
+    keys(&mut a, "Down Enter")?;
     assert_eq!((sends(&a, 0).len(), steps(&a)), (1, 1));
     press(&mut a, Part::AddSend(3))?;
+    keys(&mut a, "Down Enter")?;
     assert_eq!((sends(&a, 1).len(), steps(&a)), (1, 2));
     let made = &cells(&a.now.session.tracks[0])[1];
     assert_eq!(made.pad, Some(2));

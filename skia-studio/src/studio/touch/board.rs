@@ -3,6 +3,7 @@
 //! own: where it lands on a key says how loud, and from there it bends the note
 //! along the keys and changes its timbre up and down. What is played goes the
 //! same way as the letters and the panel in `studio/piano.rs`, at once.
+use super::super::settings::Turns;
 use super::super::piano::{self, Finger, Keys};
 use super::*;
 use crate::audio::instruments::{Kind as Sound, PADS};
@@ -141,7 +142,13 @@ impl Studio {
     /// Go on by so many banks, around the end.
     pub(in crate::studio) fn pad_bank_step(&mut self, d: i32) -> Result<()> {
         let bank = self.pad_bank().context(NO_KIT)?;
-        let next = (bank as i32 + d).rem_euclid((PADS / BANK) as i32) as usize;
+        let kit = self.board_kit().context(NO_KIT)?;
+        let row = |i: usize| {
+            let (a, b) = (i * BANK, (i * BANK + BANK).min(PADS) - 1);
+            let keys = [a, b].map(|pad| piano::name(kit.key_of(pad)));
+            format!("{} to {}   •   {} to {}", a + 1, b + 1, keys[0], keys[1])
+        };
+        let next = choices::pick(bank, d, PADS / BANK, row)?;
         self.midi.inst.pad = next * BANK + self.midi.inst.pad % BANK;
         let kit = self.board_kit().context(NO_KIT)?;
         let from = next * BANK;
@@ -308,9 +315,9 @@ impl Studio {
         Ok(())
     }
     pub(in crate::studio) fn board_step(&mut self, d: i32) -> Result<()> {
-        let mut shape = self.prefs.set.board;
-        shape.step(d);
-        self.board_shape(shape)
+        let now = self.prefs.set.board;
+        let all = settings::Board::ALL;
+        self.board_shape(choices::turn(all, &now, d.signum(), |b| b.name())?)
     }
     pub(in crate::studio) fn board_slides(&mut self) -> Result<()> {
         self.prefer(|s| s.slides = !s.slides);

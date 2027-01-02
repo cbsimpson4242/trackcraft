@@ -305,7 +305,7 @@ impl Studio {
     }
 
     pub(super) fn ask(&mut self, ask: Ask) {
-        self.desk.palette = None;
+        (self.desk.palette, self.desk.choices) = (None, None);
         self.desk.editor = None;
         self.desk.entry = None;
         self.desk.ask = Some(ask);

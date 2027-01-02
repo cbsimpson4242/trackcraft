@@ -17,7 +17,7 @@ pub fn describe(leaf: Leaf) -> &'static str {
     match leaf {
         Leaf::Back => "Previous page of remote controls. Right-click takes the next one",
         Leaf::On => "Next page of remote controls. Right-click goes back one",
-        Leaf::Name => "Page of the remote controls. Double-click opens the page that sets it up",
+        Leaf::Name => "Page of the remote controls. Click lists the others, double-click opens the page that sets them up",
         Leaf::Rest(_) => "Remote controls that are out of sight here. Click shows the next ones",
     }
 }

@@ -247,8 +247,14 @@ impl Studio {
             // A folder or bus only has its own.
             _ => {
                 ensure!(head.count > 1, ONE);
+                let pages = self.seat_pages(&seat, Level::Strip);
+                let row = |i: usize| {
+                    let name = pages.get(i).map_or("", |p| p.name.as_str());
+                    choices::Row::new(name).id(i as u64)
+                };
+                let to = choices::pick(head.at, d, head.count, row)?;
                 let mut f = seat.focus;
-                f.turn(Level::Strip, control::pages::around(head.at, d, head.count));
+                f.turn(Level::Strip, to);
                 f
             }
         };
@@ -289,13 +295,18 @@ impl Studio {
     }
     pub(in crate::studio) fn knobs_leaf(&mut self, leaf: Leaf, d: i32, twice: bool) -> Result<()> {
         match leaf {
-            Leaf::Back => self.knobs_turn(-d),
-            Leaf::On => self.knobs_turn(d),
+            // The arrows turn it, and only the name asks for the page.
+            Leaf::Back => choices::by_steps(|| self.knobs_turn(-d)),
+            Leaf::On => choices::by_steps(|| self.knobs_turn(d)),
             Leaf::Name if twice => self.knobs_open(),
             Leaf::Name => {
                 self.mixer.spot = Spot::Page;
                 self.knobs_say();
-                Ok(())
+                let more = || self.knobs_head(self.knobs_lane().ok()?).filter(|h| h.count > 1);
+                match choices::listing() && more().is_some() {
+                    true => self.knobs_turn(d),
+                    false => Ok(()),
+                }
             }
             Leaf::Rest(k) => {
                 self.mixer.spot = Spot::Knob(k.into());

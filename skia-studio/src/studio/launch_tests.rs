@@ -1733,6 +1733,7 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
     let mut turn = |label: &str, d: i32| -> Result<String> {
         app.live.chip = Some(at(&app, label));
         keys(&mut app, if d > 0 { "Enter" } else { "Shift+Enter" })?;
+        super::shell_tests::go_on(&mut app)?;
         Ok(app.grid_chips().swap_remove(app.live.chip.unwrap()).value)
     };
     assert_eq!(turn("Then", 1)?, "Next");
@@ -1770,6 +1771,7 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
             let there = place(&app).context("not drawn")?;
             for _ in 0..12 {
                 click(&mut app, Grid(Part::Chip(k)))?;
+                super::shell_tests::go_on(&mut app)?;
                 look(&mut app, size);
                 assert_eq!(place(&app), Some(there), "{label} at {size:?}");
             }
@@ -1817,6 +1819,7 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
     let mut turn = |label: &str| -> Result<String> {
         app.live.chip = Some(at(&app, label));
         keys(&mut app, "Enter")?;
+        super::shell_tests::go_on(&mut app)?;
         Ok(app.grid_chips().swap_remove(app.live.chip.unwrap()).value)
     };
     assert_eq!(turn("Then")?, "Next");

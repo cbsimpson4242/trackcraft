@@ -93,6 +93,7 @@ fn modulators_draw_and_take_input_at_every_size() -> Result<()> {
         // Every kind has a picture and fits.
         for _ in 0..audio::modulation::Kind::ALL.len() {
             click(&mut app, Action::Sway(Part::Kind))?;
+            studio::shell_tests::go_on(&mut app)?;
             frame(&mut app, window, density)?;
             inside(&app);
         }

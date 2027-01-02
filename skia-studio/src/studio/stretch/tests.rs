@@ -60,15 +60,16 @@ fn clip(a: &Studio, i: usize) -> Audio {
 fn style(a: &Studio, i: usize) -> Style {
     a.now.session.warp_of(&clip(a, i)).unwrap().style()
 }
-/// Click what a command is drawn as. Settings have a place for each way.
+/// Click what a command is drawn as. Settings have an arrow for each way.
 fn click(a: &mut Studio, id: &str) -> Result<()> {
     see(a);
     let want = Action::Command(commands::index(id) as u16);
+    let arrow = Action::Step(commands::index(id) as u16);
     let h = *a
         .hits
         .iter()
         .rev()
-        .find(|h| h.action == want)
+        .find(|h| h.action == want || h.action == arrow)
         .context(id.to_string())?;
     a.press(h.x + h.w / 2., h.y + h.h / 2.)?;
     a.release()?;
@@ -280,6 +281,25 @@ fn chosen_events_change_together() -> Result<()> {
     let moved = |e: &&Audio| e.elastic.as_ref().is_some_and(|w| w.formant() == 100);
     assert_eq!(c.events().unwrap().iter().filter(moved).count(), 2);
     assert_eq!(mode_of(&c), Some(Ok(Mode::Voice)));
+    Ok(())
+}
+
+/// The value between the arrows lists what it can be.
+#[test]
+fn a_value_of_the_page_is_chosen_from_its_list() -> Result<()> {
+    let mut a = studio()?;
+    run(&mut a, "stretch.page")?;
+    see(&mut a);
+    let value = Action::Command(commands::index("stretch.usual") as u16);
+    let h = *a.hits.iter().rev().find(|h| h.action == value).unwrap();
+    a.press(h.x + h.w / 2., h.y + h.h / 2.)?;
+    a.release()?;
+    let c = a.desk.choices.as_ref().context("no list")?;
+    assert_eq!(c.rows.len(), Mode::ALL.len());
+    assert_eq!(a.now.session.stretching, None);
+    a.type_text("mix")?;
+    tap(&mut a, "Enter")?;
+    assert_eq!(a.now.session.stretching, Some(Mode::Mix));
     Ok(())
 }
 

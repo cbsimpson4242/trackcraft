@@ -154,7 +154,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 85] = [
+pub const SHOWN: [(&str, Way); 88] = [
     ("row of devices", rowed),
     ("row of devices, layers of an instrument", |a| {
         use crate::studio::nest::edits::{New, Where};
@@ -417,6 +417,21 @@ pub const SHOWN: [(&str, Way); 85] = [
         homely(a, |a, dir| a.inside_open(dir.join("Harbour.tcs")))
     }),
     ("palette", |a| run(a, "help.palette")),
+    ("choices of an output", |a| choosing(a, mixer::Spot::Output)),
+    ("choices of a new send", |a| {
+        choosing(a, mixer::Spot::Volume)?;
+        keys(a, "N")
+    }),
+    ("choices of a setting", |a| {
+        run(a, "go.settings")?;
+        seen(a);
+        let like = |t: &crate::bridge::Tool| t.label == "Follow playhead";
+        let k = a.panel.tools.iter().position(like).context("No such setting")?;
+        a.panel.focus = Some(k);
+        keys(a, "Enter")?;
+        ensure!(a.desk.choices.is_some(), "No list: {}", a.status);
+        Ok(())
+    }),
     ("projects", |a| run(a, "project.recent")),
     ("help", |a| run(a, "help.manual")),
     ("browser", |a| {
@@ -457,6 +472,34 @@ pub const SHOWN: [(&str, Way); 85] = [
         run(a, "curves.help")
     }),
 ];
+/// The mixer with buses that play to each other, and the list of what its first
+/// strip can play to.
+fn choosing(a: &mut Studio, spot: mixer::Spot) -> Result<()> {
+    use crate::audio::routing::Output;
+    mixing(a)?;
+    for n in 0..14 {
+        a.now.session.routing.add(&format!("Return with a long name {n}"))?;
+    }
+    let n = a.now.session.routing.buses.len();
+    let to = a.now.session.routing.buses[n - 1].id;
+    a.now.session.routing.buses[n - 2].output = Output::Bus(to);
+    a.tidy();
+    a.mixer_refresh();
+    // The last but one plays to the last, which cannot play to it.
+    let lane = match spot {
+        mixer::Spot::Output => mixer::Lane::Bus(to),
+        _ => mixer::Lane::Track(0),
+    };
+    let at = a.mixer.strips.iter().position(|s| s.lane == lane).context("No strip")?;
+    a.mixer_select(at)?;
+    a.mixer.spot = spot;
+    seen(a);
+    if spot == mixer::Spot::Output {
+        keys(a, "Enter")?;
+        ensure!(a.desk.choices.is_some(), "No list: {}", a.status);
+    }
+    Ok(())
+}
 /// The page for the stretch mode of a zone or of a pad.
 fn stretched(a: &mut Studio, zone: bool) -> Result<()> {
     use crate::audio::instruments::{pad_place, Kind, Patch, Way, Zone};
@@ -681,7 +724,7 @@ fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> 
             a.window_pane(w, pane);
             let above = [
                 "curve", "pal", "proj", "help", "brow", "comm", "pic", "form", "ring", "wavetable",
-                "expression", "question",
+                "expression", "question", "choices",
             ];
             let lies = if above.iter().any(|n| name.starts_with(n)) { OVER } else { " in " };
             let what = format!("{name}{lies}{profile:?}");

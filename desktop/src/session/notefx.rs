@@ -605,6 +605,11 @@ impl Spec {
             Show::Decibels => format!("{:.1} dB", value as f32 / 10.),
         }
     }
+    /// It is one of a list, and not a number.
+    #[allow(dead_code)] // Classic has no lists of what a setting can be.
+    pub fn named(&self) -> bool {
+        matches!(self.show, Show::Choice(_) | Show::Rate)
+    }
     /// One click up or down. Lists wrap, numbers stop at their ends.
     pub fn turn(&self, value: i16, d: i32) -> i16 {
         let (low, high) = (self.min as i32, self.max as i32);

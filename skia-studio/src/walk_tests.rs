@@ -330,7 +330,7 @@ fn a_first_plugin(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     press(&["b", "r", "e", "a", "k", "Return"]);
     app.until("STATUS Inserted Break");
     // The second page has its one setting.
-    press(&["ctrl+alt+x", "Tab", "Return", "Tab", "Tab", "Tab", "Tab", "Return"]);
+    press(&["ctrl+alt+x", "Tab", "Return", "Down", "Return", "Tab", "Tab", "Tab", "Tab", "Return"]);
     app.until("STATUS Break stopped");
     press(&["shift+Return", "ctrl+alt+shift+w"]);
     app.until("STATUS Loading it again");

@@ -190,7 +190,7 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Clip(_) => "The marks say that the level went over 0 decibels",
             M::Select(_) => "Chooses it, for the pages and the inspector",
             M::Fold(_) => "Hides or shows the strips in it",
-            M::Device(_) => "Takes the next one",
+            M::Device(_) => "Lists the others",
             M::Stems => "Shows one strip for each stem type, or for each track again",
             M::Auto(..) | M::View(_) => return None,
             _ => return None,
@@ -295,6 +295,10 @@ impl Studio {
         let i = commands::action_at(a)?;
         Some(commands::registry().list[i].name.to_string())
     }
+    /// What a control is called, for the list of what it can be.
+    pub(in crate::studio) fn title_of(&self, a: Action) -> Option<String> {
+        self.card(&self.view(), a).map(|c| c.name)
+    }
     pub(super) fn page_title(&self) -> String {
         if self.start_shown() {
             return "Start page".into();
@@ -397,7 +401,7 @@ impl Studio {
         };
         let spoken = || say::name(&crate::workspace::said(v, a));
         Some(match a {
-            Action::Command(i) => {
+            Action::Command(i) | Action::Step(i) => {
                 self.command_card(i as usize)?
             }
             Play => plain("Play").on(self.play.is_some()),

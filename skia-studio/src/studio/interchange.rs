@@ -347,6 +347,27 @@ fn unfold(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     out
 }
 
+fn layout_name(l: Layout) -> &'static str {
+    match l {
+        Layout::Mix => "Mix to stereo",
+        Layout::Split => "Split surround",
+        Layout::Mono => "Split all",
+    }
+}
+fn beat_name(b: Beat) -> &'static str {
+    match b {
+        Beat::Auto => "Automatic",
+        Beat::File => "From the file",
+        Beat::Project => "The project's",
+    }
+}
+fn split_name(s: Split) -> &'static str {
+    match s {
+        Split::Channels => "By channel",
+        Split::Tracks => "As in the file",
+    }
+}
+
 impl Studio {
     // ------------------------------------------------------------- import
 
@@ -1052,11 +1073,7 @@ impl Studio {
             tool(
                 "Import",
                 "More channels",
-                match set.layout {
-                    Layout::Mix => "Mix to stereo",
-                    Layout::Split => "Split surround",
-                    Layout::Mono => "Split all",
-                },
+                layout_name(set.layout),
                 set.layout != Layout::Mix,
             ),
             tool(
@@ -1080,20 +1097,13 @@ impl Studio {
             tool(
                 "MIDI files",
                 "Tempo map",
-                match set.beat {
-                    Beat::Auto => "Automatic",
-                    Beat::File => "From the file",
-                    Beat::Project => "The project's",
-                },
+                beat_name(set.beat),
                 set.beat != Beat::Auto,
             ),
             tool(
                 "MIDI files",
                 "Tracks",
-                match set.split {
-                    Split::Channels => "By channel",
-                    Split::Tracks => "As in the file",
-                },
+                split_name(set.split),
                 false,
             ),
             tool(
@@ -1143,21 +1153,17 @@ impl Studio {
             1 => set.row = !set.row,
             2 => {
                 const ALL: [Layout; 3] = [Layout::Mix, Layout::Split, Layout::Mono];
-                let at = ALL.iter().position(|l| *l == set.layout).unwrap_or(0) as i32;
-                set.layout = ALL[(at + d).rem_euclid(3) as usize];
+                set.layout = choices::turn(&ALL, &set.layout, d, |l| layout_name(*l))?;
             }
             3 => set.follow = !set.follow,
             4 => return self.fit_loop(),
             5 => {
                 const ALL: [Beat; 3] = [Beat::Auto, Beat::File, Beat::Project];
-                let at = ALL.iter().position(|b| *b == set.beat).unwrap_or(0) as i32;
-                set.beat = ALL[(at + d).rem_euclid(3) as usize];
+                set.beat = choices::turn(&ALL, &set.beat, d, |b| beat_name(*b))?;
             }
             6 => {
-                set.split = match set.split {
-                    Split::Channels => Split::Tracks,
-                    Split::Tracks => Split::Channels,
-                }
+                let all = [Split::Channels, Split::Tracks];
+                set.split = choices::turn(&all, &set.split, d, |s| split_name(*s))?;
             }
             7 => set.played = !set.played,
             8 => return self.export_midi(),
