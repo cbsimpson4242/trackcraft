@@ -19,8 +19,9 @@ use crate::studio::{
 
 type Area = (f32, f32, f32, f32);
 const GAP: f32 = 14.;
-/// Cards get no narrower than this for their weight before the row scrolls.
-const LEAST: f32 = 74.;
+/// Cards get no narrower than this for their weight before the row scrolls. An
+/// instrument with a filter, a drive and a delay fits into 1160 points.
+const LEAST: f32 = 72.;
 /// The foot of a card with its controls.
 pub(super) const FOOT: f32 = 22.;
 
