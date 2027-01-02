@@ -537,17 +537,24 @@ thread_local! {
     static LIVE: RefCell<Option<Arc<Bay>>> = const { RefCell::new(None) };
 }
 /// While this lives, the live part of a mix is made on this thread.
-pub(in crate::audio) struct Live(Option<Arc<Bay>>, #[allow(dead_code)] Nearby); // Only dropped.
+pub(in crate::audio) struct Live {
+    before: Option<Arc<Bay>>,
+    /// Ends with this.
+    _near: Nearby,
+}
 impl Live {
     pub fn enter() -> Self {
         let own = LIVE.with_borrow(Clone::clone);
         let near = own.as_ref().and_then(|b| b.near);
-        Self(BAY.replace(own), Nearby::enter(near))
+        Self {
+            before: BAY.replace(own),
+            _near: Nearby::enter(near),
+        }
     }
 }
 impl Drop for Live {
     fn drop(&mut self) {
-        BAY.set(self.0.take());
+        BAY.set(self.before.take());
     }
 }
 /// While this lives, mixes made on this thread are given the hardware.
