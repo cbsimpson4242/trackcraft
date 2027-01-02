@@ -44,7 +44,9 @@ impl Studio {
         let spot = spot.context("There is nothing to be done with this")?;
         // The help and the tour are beside everything.
         let beside = ["help", "tour"].map(|k| self.access_top(&spot, k));
-        ensure!(clear(&tree, i, &beside), BELOW);
+        let keys = self.window_ids()[self.shown_seat().0];
+        let keys = super::tree::mark(&format!("window {keys}"));
+        ensure!(clear(&tree, i, keys, &beside), BELOW);
         ensure!(
             n.state.has(State::ENABLED),
             "{}",
@@ -54,6 +56,8 @@ impl Studio {
             }
         );
         let text = n.text.as_ref().map(|t| t.text.clone());
+        let id = n.id;
+        let goes = deed == Deed::Focus || n.cell.is_some();
         self.release()?;
         self.shown_enter((spot.window, spot.pane));
         let whole = |text: Option<String>| text.context("There is no text here to change");
@@ -81,6 +85,9 @@ impl Studio {
             Deed::Pick(_) => Ok(()),
         };
         self.shown_settle();
+        if done.is_ok() && goes {
+            self.access.near.go(id);
+        }
         done
     }
 
@@ -96,7 +103,7 @@ impl Studio {
     /// The keys go there, and nothing else happens.
     fn access_go(&mut self, spot: &Spot) -> Result<()> {
         const NO: &str = "The keys cannot go there. Activate it instead";
-        if self.front_go(&spot.way)? {
+        if self.front_go(&spot.way)? || self.picture_go(&spot.way)? {
             return Ok(());
         }
         match &spot.way {
@@ -238,6 +245,7 @@ impl Studio {
                     let at = all.iter().position(|c| *c == usize::from(i));
                     self.pins_go(at.context(GONE)?);
                 }
+                Amount(_) | Feedback(_) | Mix(_) => self.plain_go(*a)?,
                 a if self.access_strip(a)? => {}
                 _ => bail!(NO),
             },
@@ -246,7 +254,15 @@ impl Studio {
             | Way::Start(_)
             | Way::Stock(_)
             | Way::Inside(_)
-            | Way::Item(_) => bail!(NO),
+            | Way::Item(_)
+            | Way::Point(..)
+            | Way::Marker(_)
+            | Way::Cable(..)
+            | Way::Zone(..)
+            | Way::Cut(_)
+            | Way::Slice(..)
+            | Way::Band(..)
+            | Way::Wire(_) => bail!(NO),
         }
         Ok(())
     }
@@ -317,6 +333,10 @@ impl Studio {
             Way::Hit(Action::Inspect(inspector::Part::Dial(_, dial))) => {
                 self.access_go(spot)?;
                 self.spread_ask(Some(*dial))
+            }
+            Way::Hit(a) if Self::spot_steps(*a) => {
+                self.status = "Raise or lower this by steps".into();
+                Ok(())
             }
             Way::Hit(a) => self.access_click(spot, *a, false),
             Way::Palette(_) => {
@@ -397,7 +417,19 @@ impl Studio {
             | Way::Text
             | Way::Input(_)
             | Way::Shape(_)
-            | Way::Cycle(_) => self.access_go(spot),
+            | Way::Cycle(_)
+            | Way::Point(..)
+            | Way::Marker(_)
+            | Way::Zone(..)
+            | Way::Cut(_)
+            | Way::Slice(..)
+            | Way::Band(..)
+            | Way::Wire(_) => self.access_go(spot),
+            // To its other end, and there is the way back.
+            Way::Cable(..) => {
+                self.access_go(spot)?;
+                self.patch_key(patch::Key::Follow, false)
+            }
             Way::Mill(face, _) => {
                 self.access_go(spot)?;
                 match face {
@@ -457,6 +489,7 @@ impl Studio {
                     self.focus_panel();
                     self.curve_part(part, d)
                 }
+                a if self.spot_step(a, d)? => Ok(()),
                 a if self.access_strip(a)? => self.mixer_do(mixer::Key::Turn(d)),
                 Master => {
                     let now = 20. * f64::from(self.now.session.master).max(1e-5).xlog10();
@@ -477,6 +510,11 @@ impl Studio {
             }
             Way::Stretch(id) => self.stretch_step(id, d),
             Way::Item(_) => self.front_step(&spot.way, d),
+            Way::Shape(_) => {
+                self.access_go(spot)?;
+                self.curves_key(curves::Key::Up(d, false))
+            }
+            way if self.picture_step(way, d)? => Ok(()),
             _ => bail!("This has no value"),
         }
     }
@@ -575,10 +613,20 @@ impl Studio {
 fn with(spot: &Spot, way: Way) -> Spot {
     Spot { way, ..*spot }
 }
-/// Nothing that wants an answer first lies over this node.
-fn clear(t: &Tree, i: usize, beside: &[Id]) -> bool {
-    let modal = |n: &tree::Node| n.state.has(State::MODAL);
-    let Some(top) = t.nodes.iter().rposition(modal) else {
+/// Nothing that wants an answer first lies over this node: in the window with
+/// the keys, which is `keys`, or in its own.
+fn clear(t: &Tree, i: usize, keys: Id, beside: &[Id]) -> bool {
+    let frame = |mut i: usize| {
+        while i != 0 && t.nodes[i].parent != 0 {
+            i = t.nodes[i].parent;
+        }
+        t.nodes[i].id
+    };
+    let last = |of: Id| {
+        let modal = |i: &usize| t.nodes[*i].state.has(State::MODAL) && frame(*i) == of;
+        (0..t.nodes.len()).rev().find(modal)
+    };
+    let Some(top) = last(keys).or_else(|| last(frame(i))) else {
         return true;
     };
     let mut at = i;

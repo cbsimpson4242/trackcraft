@@ -108,6 +108,35 @@ fn a_thousand_tracks_are_drawn_and_scrolled_quickly() -> Result<()> {
     Ok(())
 }
 
+/// Who listens is told what is in sight, which takes no longer for the tracks
+/// that are not.
+#[test]
+fn a_thousand_tracks_are_told_to_a_screen_reader_quickly() -> Result<()> {
+    let fonts = fonts();
+    let mut a = huge(TRACKS, BUSES, SENDS)?;
+    a.access_listen();
+    let made = |a: &mut Studio, what: &str| -> Result<()> {
+        let (mut all, mut nodes) = (vec![], 0);
+        for i in 0..12 {
+            a.show_track(i * 83)?;
+            frame(a, &fonts)?;
+            let t = Watch::start();
+            nodes = a.access_made();
+            all.push(t.elapsed().as_secs_f64() * 1000.);
+        }
+        all.sort_by(f64::total_cmp);
+        assert!((100..20_000).contains(&nodes), "{what}: {nodes} nodes");
+        quick(&format!("The tree of {what}, {nodes} nodes"), all[all.len() / 2]);
+        Ok(())
+    };
+    a.layout_show(Kind::Arrange)?;
+    made(&mut a, "the arranger")?;
+    a.layout_show(Kind::Mix)?;
+    made(&mut a, "the mixer")?;
+    a.open_routing()?;
+    made(&mut a, "the routing page")
+}
+
 /// The same with each thing that strips can show besides.
 #[test]
 fn a_thousand_strips_with_all_that_they_show_are_drawn_quickly() -> Result<()> {

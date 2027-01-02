@@ -11,20 +11,40 @@ use std::{
     time::Duration,
 };
 
+#[path = "access/answers.rs"]
+mod answers;
 #[path = "access/act.rs"]
 mod act;
+#[path = "access/bands.rs"]
+mod bands;
 #[path = "access/bus.rs"]
 pub mod bus;
+#[path = "access/cuts.rs"]
+mod cuts;
 #[path = "access/front.rs"]
 mod front;
+#[path = "access/grid.rs"]
+mod grid;
 #[path = "access/hands.rs"]
 mod hands;
 #[path = "access/model.rs"]
 mod model;
+#[path = "access/movers.rs"]
+mod movers;
 #[path = "access/names.rs"]
 mod names;
+#[path = "access/meters.rs"]
+mod meters;
+#[path = "access/near.rs"]
+mod near;
 #[path = "access/news.rs"]
 mod news;
+#[path = "access/order.rs"]
+mod order;
+#[path = "access/pictures.rs"]
+mod pictures;
+#[path = "access/spots.rs"]
+mod spots;
 #[path = "access/say.rs"]
 pub(in crate::studio) mod say;
 #[path = "access/serve.rs"]
@@ -39,6 +59,12 @@ mod things;
 pub mod tree;
 #[path = "access/wire.rs"]
 mod wire;
+#[path = "access/wires.rs"]
+mod wires;
+#[path = "access/words.rs"]
+mod words;
+#[path = "access/zones.rs"]
+mod zones;
 
 use bus::{Bus, Standing, Wake};
 use tree::Tree;
@@ -83,6 +109,15 @@ pub struct Access {
     about: RefCell<(u64, Words)>,
     search: RefCell<Vec<things::Search>>,
     shown: model::Shown,
+    /// Somebody listens, and what is written in the windows is kept.
+    reading: bool,
+    near: near::Near,
+    wires: RefCell<wires::Wires>,
+    /// The rows of the launcher, for the tree that is being made.
+    lines: RefCell<Option<Vec<launch::groups::Row>>>,
+    /// How often a tree was made.
+    #[cfg(test)]
+    pub(super) makes: usize,
 }
 
 impl Studio {
@@ -180,6 +215,11 @@ impl Studio {
                 }
             }
         }
+        let live = self.access.bus.as_ref().is_some_and(Bus::live);
+        if std::mem::replace(&mut self.access.reading, live) != live && live {
+            // The next picture is made for those who listen as well.
+            return true;
+        }
         let Some(bus) = &self.access.bus else {
             return false;
         };
@@ -203,6 +243,10 @@ impl Studio {
         if self.access.bus.as_ref().is_some_and(Bus::live) {
             self.access.news.fail(text);
         }
+    }
+    /// Whether what is drawn is told to somebody.
+    pub(super) fn access_reading(&self) -> bool {
+        self.access.reading
     }
     /// Show how things are now, if somebody looks. `active` says that this
     /// program has the keyboard, and `drawn` that there is a new picture.
@@ -248,10 +292,18 @@ impl Studio {
         let now = [
             self.transport().to_string(),
             self.access_found(),
-            say::status(&self.status),
+            self.access_status(),
         ];
+        let (clipped, gaps, works) = (self.clipped(), self.gaps(), self.works());
+        let says = self.prefs.set.says;
         let a = &mut self.access;
-        a.news.look(now, &tree);
+        a.news.says(says);
+        a.news.look(now, &tree, works);
+        a.news.cross(clipped, gaps, begin);
+        #[cfg(test)]
+        {
+            a.makes += 1;
+        }
         // While the song plays, a curve can turn them as well.
         let turned = a.edits != self.undo.len() || self.play.is_none();
         a.edits = self.undo.len();
@@ -268,6 +320,12 @@ impl Studio {
             a.tree = Some(tree);
         }
         a.took = begin.elapsed();
+    }
+    /// The status line as it is said. How far a piece of work has come can be
+    /// asked for, and is not counted aloud.
+    fn access_status(&self) -> String {
+        let share = meters::share(&self.status).filter(|_| self.works());
+        share.map_or_else(|| say::status(&self.status), |s| s.0)
     }
     /// What the search that is on finds, or what the tour says now.
     fn access_found(&self) -> String {
@@ -320,8 +378,11 @@ impl Studio {
 }
 
 #[cfg(test)]
+#[path = "access/holes.rs"]
+pub mod holes;
+#[cfg(test)]
 #[path = "access/reader.rs"]
-mod reader;
+pub(in crate::studio) mod reader;
 #[cfg(test)]
 #[path = "access/tests.rs"]
 mod tests;

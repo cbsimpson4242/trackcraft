@@ -17,6 +17,10 @@ impl Studio {
         let w = self.windows.focus.min(self.windows.list.len() - 1);
         (w, self.windows.list[w].pane)
     }
+    /// The pane of a window that had the keys last.
+    pub(in crate::studio) fn shown_front(&self, w: usize) -> usize {
+        self.windows.list[w].pane
+    }
     pub(in crate::studio) fn shown_at(&self) -> (usize, usize) {
         self.windows.here()
     }
@@ -33,14 +37,34 @@ impl Studio {
     }
     pub(in crate::studio) fn shown_sit(&mut self, (w, p): (usize, usize)) {
         self.sit(w, p);
+        if self.curve_ready() {
+            self.curve_refresh();
+        }
     }
     /// What can be pressed in a pane, whose view is in its place afterwards.
     pub(in crate::studio) fn shown_hits(&mut self, w: usize, p: usize) -> Vec<Hit> {
-        self.pane_hits(w, p)
+        let hits = self.pane_hits(w, p);
+        // The curves of the page are those of the pane that was drawn last.
+        if self.curve_ready() {
+            self.curve_refresh();
+        }
+        hits
     }
     /// What can be pressed around and above the panes.
     pub(in crate::studio) fn shown_over(&self, w: usize) -> Vec<Hit> {
         self.windows.list[w].over.clone()
+    }
+    /// Whether a pane shows a page, below the arrangement or alone.
+    pub(in crate::studio) fn shown_page(&self, w: usize, p: usize) -> bool {
+        let pane = &self.windows.list[w].panes[p];
+        !pane.rect.folded && pane.show != Show::Upper && !self.layout.mixing()
+    }
+    pub(in crate::studio) fn shown_high(&self, w: usize) -> f32 {
+        self.windows.list[w].size.1
+    }
+    /// What is written in a window, as far as it can be seen.
+    pub(in crate::studio) fn shown_words(&self, w: usize) -> Vec<crate::paint::words::Word> {
+        self.windows.list[w].words.words()
     }
     /// The keys go to a pane, as with a click into it.
     pub(in crate::studio) fn shown_enter(&mut self, (w, p): (usize, usize)) {

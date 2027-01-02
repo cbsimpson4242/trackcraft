@@ -259,7 +259,7 @@ A patch needs an “Audio out” to be heard. Without “Audio in” it is an in
 - A patch has room for 256 texts and as many frames. They are kept with the project and with patches that you save.
 ! go.patch
 ## Move and choose
-! patch.left patch.right patch.up patch.down patch.extend-* patch.toggle patch.all patch.next patch.previous patch.next-cable patch.whole patch.escape
+! patch.left patch.right patch.up patch.down patch.extend-* patch.toggle patch.all patch.next patch.previous patch.next-cable patch.follow-cable patch.whole patch.escape
 ## Build and change
 ! patch.add patch.insert patch.swap patch.follow-key patch.enter patch.raise patch.lower patch.raise-fine patch.lower-fine patch.reset patch.automate
 ! patch.unplug patch.power patch.name patch.record patch.nudge-* patch.push-* patch.delete patch.copy patch.cut patch.paste patch.duplicate
