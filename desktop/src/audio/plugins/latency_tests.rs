@@ -276,6 +276,37 @@ fn a_change_between_two_late_blocks_does_not_click() {
     assert_eq!(before.last(), Some(&0.5));
 }
 
+/// A wave that is on its way goes on for a moment, so there is no corner either,
+/// wherever in the wave the break comes and however short the blocks are.
+#[test]
+fn a_wave_between_two_late_blocks_has_no_corner() {
+    for (size, place) in [(256, 0.), (256, 1.6), (64, 0.8), (16, 3.1)] {
+        let room = room::Room::default();
+        room.editing.store(true, SeqCst);
+        let mut all = vec![];
+        let mut at = 0;
+        let mut blocks = |count: usize| {
+            for _ in 0..count {
+                let wave = |i: usize| 0.2 * ((at + i) as f32 * 0.03 + place).sin();
+                let mut pcm: Vec<f32> = (0..2 * size).map(|i| wave(i / 2)).collect();
+                room.veil.draw([&mut pcm, &mut []], size, Rate::FILE);
+                all.extend(pcm.iter().step_by(2).copied());
+                at += size;
+            }
+        };
+        blocks(512 / size);
+        for _ in 0..2 {
+            thread::sleep(Duration::from_millis(300));
+            drop(room.change());
+            room.reopen(300);
+            blocks(2048 / size);
+        }
+        let (sharp, at) = bend(&all);
+        assert!(sharp < 0.0015, "{size} frames: a corner of {sharp} at {at}");
+        assert_eq!(all.len(), 512 + 2 * 2048);
+    }
+}
+
 /// Drum hits in a clip that goes around every bar, which come up to `early`
 /// milliseconds before their beat, and a tone beside them.
 fn early(early: i16) -> Result<Session> {

@@ -308,6 +308,22 @@ pub(super) struct Turn {
     flows: Option<Flows>,
 }
 impl Turn {
+    /// See `Reader::same`.
+    pub fn same(&self, other: &Self, from: u64, to: u64) -> bool {
+        // As far as the conversion reaches around them.
+        let reach = self.kernel.context() as u64 * 2 + 2;
+        let end = self.plain.frames.max(other.plain.frames);
+        let from = self.rate.back(from).saturating_sub(reach);
+        let to = (self.rate.back(to) + reach).min(end);
+        fn cut(t: &Turn, r: (u64, u64)) -> impl Iterator<Item = (u64, u64, i64, u64)> + '_ {
+            let inside = t.fine.iter().filter_map(move |(f, _)| f.moved(r, r.0));
+            inside.map(|f| (f.at, f.len, f.shift, f.sheet.file.id))
+        }
+        let range = (from, to);
+        self.rate == other.rate
+            && cut(self, range).eq(cut(other, range))
+            && self.plain.same(&other.plain, from, to)
+    }
     /// One that waits for what is not written yet.
     pub fn copy(&self) -> Self {
         Self {

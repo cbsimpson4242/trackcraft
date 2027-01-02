@@ -350,6 +350,8 @@ pub struct Reader {
     file: Arc<File>,
     /// Never used twice, except by its copies.
     id: u64,
+    /// The file itself, whoever opened it: its device and number there.
+    which: Option<(u64, u64)>,
     /// Byte position of frame zero.
     data: u64,
     frames: u64,
@@ -367,7 +369,10 @@ pub struct Reader {
 impl Reader {
     /// A file as it is.
     pub(super) fn plain(found: wave::Opened) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        let which = found.file.metadata().ok().map(|m| (m.dev(), m.ino()));
         Self {
+            which,
             file: Arc::new(found.file),
             id: crate::audio::pages::number(),
             data: found.data,
@@ -397,6 +402,32 @@ impl Reader {
             false => Some(Box::new(Live::new(all, haste.clone())?)),
         };
         Ok(())
+    }
+    /// Whether another one gives the same audio between two frames.
+    pub fn same(&self, other: &Self, mut from: u64, to: u64) -> bool {
+        if let (Some(a), Some(b)) = (&self.turn, &other.turn) {
+            return a.same(b, from, to);
+        }
+        let end = self.frames.min(other.frames);
+        if self.turn.is_some() != other.turn.is_some() || self.which != other.which || to > end {
+            return false;
+        }
+        // The file, where a frame lies in it, and where that stops.
+        let place = |r: &Self, at: u64| {
+            let i = r.pieces.partition_point(|p| p.at <= at);
+            i.checked_sub(1).map_or((0, at, r.frames), |i| {
+                let p = &r.pieces[i];
+                (p.file.as_ref().map_or(0, |f| f.id), p.from + at - p.at, p.at + p.len)
+            })
+        };
+        while from < to {
+            let (a, b) = (place(self, from), place(other, from));
+            if (a.0, a.1) != (b.0, b.1) || a.2.min(b.2) <= from {
+                return false;
+            }
+            from = a.2.min(b.2);
+        }
+        self.which.is_some()
     }
     /// Whether it may have to make some of what it reads.
     pub fn waits(&self) -> bool {
@@ -534,6 +565,7 @@ impl Reader {
     /// One that waits for what is not written yet.
     pub fn copy(&self) -> Self {
         Self {
+            which: self.which,
             file: self.file.clone(),
             id: self.id,
             data: self.data,

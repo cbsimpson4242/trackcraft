@@ -32,7 +32,7 @@ const READS: [(&str, usize, &str); 52] = [
     ("desktop/src/audio.rs", 2, "until the queue is told, and the latency that the editor gets"),
     ("desktop/src/audio/automation.rs", 1, "nothing to turn there"),
     ("desktop/src/audio/automation/cover.rs", 2, "until it is told, and for the editor, which counts as a project does"),
-    ("desktop/src/audio/performance.rs", 8, "what the editor asks and is told counts as a project does"),
+    ("desktop/src/audio/performance.rs", 9, "what the editor asks and is told counts as a project does"),
     ("desktop/src/audio/takes/mix/joined.rs", 2, "runs at several rates, and the half of a take for the project"),
     ("desktop/src/audio/audition.rs", 1, "keys played live belong to the device"),
     ("desktop/src/audio/bounce.rs", 3, "a limit of the song, and whether a print needs frames for the project"),
