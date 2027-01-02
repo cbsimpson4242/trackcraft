@@ -323,7 +323,7 @@ fn the_panel_tells_about_whatever_is_under_the_pointer() -> Result<()> {
         ("a clip", |_| Ok(()), Clip(0, 0), "page.clips"),
         ("a track", |_| Ok(()), Volume(0), "panel.track-head"),
         ("a tab", |_| Ok(()), Tab(Page::Mixer), "page.mixer"),
-        ("a page key", |_| Ok(()), Tab(Page::Tools(5)), "page.mix"),
+        ("a page key", |_| Ok(()), Tab(Page::Tools(5)), "page.inserts"),
         (
             "a knob of an insert",
             |a| a.action(Tab(Page::Devices)),

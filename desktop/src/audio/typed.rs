@@ -233,7 +233,8 @@ fn bent<'a>(m: &'a Module, moves: &dyn Fn(&Param) -> bool) -> Option<&'a Module>
         };
         m.params[at].round() as usize == choice || moves(&own)
     });
-    if warm || !linear(m.kind) {
+    // A loop with devices in it ends at a limiter.
+    if warm || m.held() || !linear(m.kind) {
         return Some(m);
     }
     m.chains.iter().flatten().find_map(|m| bent(m, moves))
@@ -603,4 +604,4 @@ fn channel(graph: &Graph, i: usize, part: &Range<usize>, out: &mut [f32]) -> Res
 mod joint_tests;
 #[cfg(test)]
 #[path = "typed/tests.rs"]
-mod tests;
+pub(super) mod tests;

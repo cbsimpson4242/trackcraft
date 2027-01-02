@@ -134,6 +134,12 @@ impl Export<'_> {
                  have them elsewhere",
                 name));
         }
+        if list.iter().any(|e| e.elastic.as_ref().is_some_and(|w| !w.curves().is_empty())) {
+            self.report.rough(told!(
+                "Settings of the stretching that move over events on {name:?} are kept for \
+                 TrackCraft. Export audio to have them elsewhere",
+                name));
+        }
         if reel.acting() {
             self.report.rough(told!(
                 "Chance, repeats and conditions of events on {name:?} are kept for TrackCraft. \

@@ -27,6 +27,8 @@ pub(super) struct Listening {
     pub beat: Beat,
     /// Solo buttons put a track on the cue and leave the mix alone.
     pub solo: bool,
+    /// Effects that are late are left out behind whatever is played live.
+    pub lean: bool,
     /// How the metronome sounds, and which bar the page is about.
     pub style: Style,
     pub bar: metronome::Bar,
@@ -39,6 +41,7 @@ impl Listening {
         next.beat = self.beat;
         next.style = self.style;
         next.solo = self.solo;
+        next.lean = self.lean;
         next.path = self.path.take();
     }
 }
@@ -87,6 +90,8 @@ impl Studio {
         let style = style.and_then(|s| serde_json::from_value::<Style>(s).ok());
         self.phones.style = style.unwrap_or_default().sane();
         self.phones.solo = value.get("solo").and_then(|v| v.as_bool()).unwrap_or(false);
+        let late = value.get("late effects").and_then(|v| v.as_bool());
+        self.phones.lean = late == Some(false);
         self.phones.path = Some(path);
         if old.is_some() {
             self.cue_adopt(old);
@@ -104,6 +109,9 @@ impl Studio {
                 "metronome": self.phones.beat,
                 "solo": self.phones.solo,
             });
+            if self.phones.lean {
+                data["late effects"] = json!(false);
+            }
             if self.phones.style != Style::default() {
                 data["click"] = json!(self.phones.style);
             }
@@ -139,6 +147,20 @@ impl Studio {
             false => "Solo buttons silence the other strips again",
         }
         .into();
+        self.listening_store()
+    }
+    /// Whether late effects are played behind live tracks. It counts from the
+    /// next start, and at once while the song stands and nothing is held.
+    pub(super) fn late_step(&mut self) -> Result<()> {
+        self.phones.lean ^= true;
+        let what = match self.phones.lean {
+            true => "Effects that are late are left out behind tracks that you play",
+            false => "Effects that are late are played behind every track",
+        };
+        self.status = match self.play.is_some() {
+            true => said!("{what}   •   From the next start on", what),
+            false => what.into(),
+        };
         self.listening_store()
     }
     /// The next outputs that the device has, or the cue along with the mix. It
@@ -465,6 +487,11 @@ impl Studio {
                 self.phones.beat != Beat::Main,
             ),
             listens("Solo cues", say(on(self.phones.solo)).into(), self.phones.solo),
+            listens(
+                "Late effects",
+                say(if self.phones.lean { "Left out" } else { "Played" }).into(),
+                self.phones.lean,
+            ),
             listens("Back to session", self.key_text("go.session"), false),
         ];
         all.extend(self.click_rows());
@@ -494,6 +521,7 @@ impl Studio {
             8 => self.outputs_step(d),
             9 => self.beat_step(d),
             10 => self.solo_cues(),
+            11 => self.late_step(),
             metronome::FIRST.. => self.click_tool(i - metronome::FIRST, d),
             _ => self.action(Tab(Tab::Tools(0))),
         }

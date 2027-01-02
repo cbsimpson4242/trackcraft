@@ -38,6 +38,8 @@ pub mod controls;
 pub mod cue;
 #[path = "studio/curves.rs"]
 pub mod curves;
+#[path = "studio/tables.rs"]
+pub mod tables;
 #[path = "studio/dice.rs"]
 pub mod dice;
 #[path = "studio/display_page.rs"]
@@ -94,6 +96,8 @@ mod joint_tests;
 mod names;
 #[path = "studio/languages.rs"]
 pub mod languages;
+#[path = "studio/older.rs"]
+mod older;
 #[path = "studio/launch.rs"]
 pub mod launch;
 #[cfg(test)]
@@ -115,6 +119,11 @@ pub mod carried;
 mod mastering;
 #[path = "studio/metronome.rs"]
 mod metronome;
+#[path = "studio/handplay.rs"]
+mod handplay;
+#[cfg(test)]
+#[path = "studio/handplay_tests.rs"]
+mod handplay_tests;
 #[path = "studio/midi.rs"]
 mod midi;
 #[path = "studio/mix.rs"]
@@ -137,8 +146,14 @@ pub mod templates;
 #[path = "studio/ears_tests.rs"]
 mod ears_tests;
 #[cfg(test)]
+#[path = "studio/first_tests.rs"]
+mod first_tests;
+#[cfg(test)]
 #[path = "studio/note_tools_tests.rs"]
 mod note_tools_tests;
+#[cfg(test)]
+#[path = "studio/used_notes_tests.rs"]
+mod used_notes_tests;
 #[path = "studio/notelook.rs"]
 pub mod notelook;
 #[cfg(test)]
@@ -333,6 +348,7 @@ pub struct Studio {
     keep: saving::Keeping,
     prefs: settings::Prefs,
     playing: piano::Piano,
+    handplay: handplay::HandPlay,
     phones: cue::Listening,
     out: outgoing::Out,
     manners: manners::Manners,
@@ -350,6 +366,8 @@ pub struct Studio {
     saying: Option<String>,
     /// Why the last edit was taken back, for whoever builds the mix next.
     refused: Option<String>,
+    /// What the last edit did besides what was asked for.
+    slowed: Option<String>,
     /// The window waits for open projects to be saved or let go.
     closing: bool,
     /// This tab closes once it is saved.
@@ -474,6 +492,7 @@ impl Studio {
             keep: Default::default(),
             prefs: Default::default(),
             playing: Default::default(),
+            handplay: Default::default(),
             phones: Default::default(),
             out: Default::default(),
             manners: Default::default(),
@@ -489,6 +508,7 @@ impl Studio {
             mixer: Default::default(),
             saying: None,
             refused: None,
+            slowed: None,
             closing: false,
             leaving: false,
             done: false,
@@ -503,7 +523,7 @@ impl Studio {
             timeline: Default::default(),
             tempo: Default::default(),
             sync: Default::default(),
-            sound: Default::default(),
+            sound: sound::Editor::first(),
             hosted: Default::default(),
             viewer: Default::default(),
             browser: Default::default(),
@@ -573,6 +593,7 @@ impl Studio {
             piano: &self.playing,
             settings: &self.prefs.set,
             tabs: self.tabs(),
+            converted: self.converted(),
             devices: [false, true].map(|input| Some(self.device_title(input).text())),
             sheet: self.sheet(),
             live: &self.live,
@@ -652,6 +673,15 @@ impl Studio {
             || self.peaks.iter().any(|v| *v > 0.001)
     }
     pub fn tick(&mut self) -> Result<()> {
+        let shown = |a: &Self| (a.now.id, a.now.track, a.now.clip, a.cursor, a.tab);
+        let (before, said) = (shown(self), self.status.clone());
+        let done = self.look_after();
+        if done.is_err() || before != shown(self) || said != self.status {
+            self.stirs();
+        }
+        done
+    }
+    fn look_after(&mut self) -> Result<()> {
         session::expression::restock();
         self.panel_tick()?;
         self.snap_tick();
@@ -673,7 +703,7 @@ impl Studio {
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
         self.meter_time = Instant::now();
         for (i, m) in self.peaks.iter_mut().enumerate() {
-            *m = (*m * decay).max(self.play.as_ref().map_or(0., |p| p.track_peak(i)))
+            *m = (*m * decay).max(self.handplay.sounding(&self.play).map_or(0., |p| p.track_peak(i)))
         }
         self.master_peak *= decay;
         if let Some(p) = &self.play {
@@ -694,6 +724,8 @@ impl Studio {
                 self.status = say("Stopped").into();
             }
             self.follow_playhead();
+        } else if let Some(p) = self.sounding() {
+            self.master_peak = self.master_peak.max(p.meter().0);
         }
         self.left_on();
         self.mixer_tick(decay);
@@ -715,6 +747,10 @@ impl Studio {
         self.piano_tick();
         self.windows_tick();
         self.help_tick();
+        // Behind whatever the command said that did it.
+        if let Some(text) = self.slowed.take() {
+            self.status = text.into();
+        }
         self.midi_tick()
     }
     fn pause(&mut self) -> Result<()> {
@@ -724,12 +760,22 @@ impl Studio {
         self.dub_end();
         if let Some(mut p) = self.play.take() {
             let clock = p.clock();
-            let result = p.stop();
-            self.cursor = p.position();
+            let kept = self.hand_stops(&p);
+            let (at, performed, looped) = (p.position(), p.performed(), p.lap().is_some());
+            let result = if kept { p.rest() } else { p.stop() };
             self.live.listen(&p);
-            let mix = self.master_close(p.performed(), &clock);
-            let take = self.take_stop(p.performed(), &clock);
-            self.finish_launch(p.performed(), p.lap().is_some())?;
+            let (at, performed) = match kept {
+                true => (at, performed),
+                false => (p.position(), p.performed()),
+            };
+            self.cursor = at;
+            match kept && result.is_ok() {
+                true => self.hand_keep(p),
+                false => drop(p),
+            }
+            let mix = self.master_close(performed, &clock);
+            let take = self.take_stop(performed, &clock);
+            self.finish_launch(performed, looped)?;
             take?;
             mix?;
             result?;
@@ -740,7 +786,6 @@ impl Studio {
         self.start_with(None)
     }
     fn start_with(&mut self, opening: audio::performance::Opening) -> Result<()> {
-        self.midi.idle_cue = None;
         self.midi.roll.follow = true;
         self.now.session.cycle = self.arrange.cycle.or(self.wave_cycle());
         if self.cursor >= self.now.session.end() {
@@ -778,11 +823,15 @@ impl Studio {
         if self.sway_sync() {
             return Ok(());
         }
+        self.hand_stale();
         self.patch_sync()?;
         // Plug-ins get their settings in any case.
         let hosted = self.hosted_follow();
         let whole = self.arrange.lanes_of.alone.is_none();
-        if whole && (hosted || self.live_sync()? || self.sound_sync()) {
+        // At another rate everything is made anew.
+        let base = self.live.base.as_ref();
+        let paced = base.is_none_or(|b| b.chosen == self.now.session.chosen);
+        if whole && paced && (hosted || self.live_sync()? || self.sound_sync()) {
             return Ok(());
         }
         if let Some(p) = &self.play {
@@ -806,16 +855,16 @@ impl Studio {
         Ok(())
     }
     fn update_mix(&self) {
-        if let Some(p) = &self.play {
+        if let Some(p) = self.sounding() {
             // A take that is heard alone stays where it is.
             let alone = self.lanes_heard().ok().flatten();
             p.update(alone.as_ref().unwrap_or(&self.now.session))
         }
     }
     fn tidy(&mut self) {
+        self.cursor = self.cursor.min(self.song());
         let s = &self.now.session;
         self.peaks.resize(s.tracks.len(), 0.);
-        self.cursor = self.cursor.min(s.end());
         self.start = self.start.min(s.end().saturating_sub(self.span));
         self.grid_tidy();
         self.lanes_tidy();
@@ -832,6 +881,7 @@ impl Studio {
             self.tidy();
             return;
         }
+        self.slowed = nest::loops::slowed(&base.session, &self.now.session);
         let base = self.trial_base(base);
         self.strand_left();
         if !self.absorb(&base) {
@@ -858,7 +908,9 @@ impl Studio {
         if let Err(e) = s.use_phrases_everywhere().and_then(|()| s.tidy_phrases()) {
             self.status = said!("{e:#}", e);
         }
+        self.renew_changed(&base.session);
         self.arrange_follow(&base.session);
+        let base = self.first_base(base);
         self.undo.push(base, label);
         self.redo.clear();
         self.serial += 1;
@@ -900,7 +952,7 @@ impl Studio {
             return self.cursor;
         };
         self.grid(self.start as f64 + ((x - h.x) / h.w).clamp(0., 1.) as f64 * self.span as f64)
-            .min(self.now.session.end())
+            .min(self.song())
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
@@ -949,6 +1001,9 @@ impl Studio {
             }
             if let Action::Curves(part) = hit.action {
                 return self.curves_press(part, x, y);
+            }
+            if let Action::Tables(part) = hit.action {
+                return self.tables_press(part, x, y);
             }
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
@@ -1158,6 +1213,7 @@ impl Studio {
             || self.browser_motion(x, y)
             || self.comment_motion(x, y)
             || self.curves_motion(x, y)
+            || self.tables_motion(x, y)
             || self.piano_motion(x, y)
             || self.sway_motion(x, y)
             || self.carried_motion(x, y)
@@ -1288,6 +1344,7 @@ impl Studio {
         self.browser_release()?;
         self.comment_release();
         self.curves_release()?;
+        self.tables_release()?;
         self.piano_release();
         self.tab_release();
         self.pins_release();
@@ -1385,7 +1442,7 @@ impl Studio {
     pub fn open_routing(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(5)))?;
         self.routes = true;
-        self.status = say("Buses and sends   •   Page changes section   •   F6 closes routing").into();
+        self.status = say("Buses and sends   •   Page changes section   •   F6 goes to the mixer").into();
         Ok(())
     }
     /// What a key that works everywhere does on the page now on show. Tests use

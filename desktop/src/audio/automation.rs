@@ -31,7 +31,7 @@ use crate::audio::exact::Exact;
 #[cfg(test)]
 use crate::session::RATE;
 use crate::session::{
-    launcher::{Lap, Motion, Rail},
+    launcher::{road::Gauge, Lap, Motion, Rail},
     notefx::{self, Dial as NoteDial, Moving, What as Moves},
     tempo, Clip, Fx, Instrument, Lane, Rate, Section, Session, MAX_FRAMES,
 };
@@ -1609,11 +1609,20 @@ fn built(patch: &sound::Patch, param: &Param) -> Option<&'static str> {
 
 /// Every parameter of a track or bus in signal order.
 pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
+    gather(s, owner, false)
+}
+/// The same with what only older projects have, wherever it could be. Files for
+/// other programs count all of it, and what was stored with one comes to tracks
+/// that have none. The edit that brings it turns it over.
+pub fn every(s: &Session, owner: Owner) -> Vec<Param> {
+    gather(s, owner, true)
+}
+fn gather(s: &Session, owner: Owner, all: bool) -> Vec<Param> {
     if let Owner::Slot(rail, _) = owner {
-        return list(s, rail.owner());
+        return gather(s, rail.owner(), all);
     }
     if let Owner::Clip(..) = owner {
-        let mut out = list(s, owner.host());
+        let mut out = gather(s, owner.host(), all);
         out.retain(|p| !p.strip());
         return out;
     }
@@ -1660,10 +1669,10 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
                 return out;
             };
-            listed(l, &mut out);
+            listed(l, &mut out, all);
         }
     }
-    fn listed(l: &Lane, out: &mut Vec<Param>) {
+    fn listed(l: &Lane, out: &mut Vec<Param>, all: bool) {
         {
             out.extend([
                 Param::Gain,
@@ -1671,10 +1680,20 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                 Param::Volume,
                 Param::Balance,
                 Param::Mute,
-                Param::Room,
             ]);
+            // Those of older projects are there while something uses them.
+            let used = |p: &Param| match p {
+                Param::Room => l.send != 0.,
+                Param::Tremolo => l.depth != 0.,
+                _ => l.pan_depth != 0.,
+            };
+            let old = [Param::Room, Param::Tremolo, Param::AutoPan];
+            let lies = |p: &Param| all || used(p) || params(l).into_iter().any(|q| q.base() == p);
+            let old = old.into_iter().filter(lies);
+            let (room, motion): (Vec<_>, Vec<_>) = old.partition(|p| *p == Param::Room);
+            out.extend(room);
             sends(out, &l.routing.sends);
-            out.extend([Param::Tremolo, Param::AutoPan]);
+            out.extend(motion);
             // With a container in its place, the track's own one is silent.
             let plays = l.rigged().is_none();
             if plays {
@@ -1682,10 +1701,17 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             }
             if let Some(p) = patch(l).filter(|_| plays) {
                 // Pads without a sound come once they have one.
+                let mut known = (usize::MAX, false);
                 let used = |i: &usize| {
-                    let pad = instruments::pad_at(p.kind, *i);
-                    pad.is_none_or(|(pad, _)| p.pad_name(pad).is_some())
-                        && patch_name(p, *i).is_some()
+                    if let Some((pad, _)) = instruments::pad_at(p.kind, *i) {
+                        if known.0 != pad {
+                            known = (pad, p.pad_name(pad).is_some());
+                        }
+                        if !known.1 {
+                            return false;
+                        }
+                    }
+                    patch_name(p, *i).is_some()
                 };
                 let layout = p.kind.layout();
                 out.extend((0..layout.len()).filter(used).map(|i| Param::Patch {
@@ -1703,7 +1729,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
                     let edges = 0..rig::EDGES.len() as u8;
                     out.extend(edges.map(|edge| Param::Edge { cell: c.id, edge }));
                     let mut own = vec![];
-                    listed(&c.lane, &mut own);
+                    listed(&c.lane, &mut own, all);
                     own.extend(modulation::list(&c.lane.modulation));
                     own.retain(rig::reaches);
                     out.extend(own.into_iter().map(|p| Param::Within {
@@ -2875,13 +2901,14 @@ pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written
     let tracks = (0..s.tracks.len()).map(Owner::Track);
     let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
     let owners: Vec<_> = tracks.chain(buses).chain([Owner::PROJECT]).collect();
+    let gauge = Gauge::new(s.chosen, Some(lap));
     let part = |points: &[Point], (from, to): (u64, u64), shift: u64| {
         let mut out = points.to_vec();
         cut(&mut out, from);
         cut(&mut out, to - 1);
         out.retain(|p| (from..to).contains(&p.at));
         out.iter_mut().for_each(|p| p.at += shift);
-        dice::on_pass(&mut out, Pass::time(shift));
+        dice::on_pass(&mut out, gauge.passed(shift));
         out
     };
     for owner in owners {
@@ -2956,6 +2983,15 @@ pub struct Data {
     seed: Option<u32>,
 }
 impl Data {
+    /// The same for an engine that runs at `rate`, from a project's.
+    pub fn at_rate(mut self, rate: Rate) -> Self {
+        if rate != Rate::FILE {
+            let own = self.own.iter_mut().flatten();
+            self.points.iter_mut().chain(own).for_each(|p| p.at = rate.long(p.at));
+            self.clips = self.clips.map(|c| Box::new(c.at_rate(rate)));
+        }
+        self
+    }
     /// For a curve that is switched off, below what clips of the launcher do.
     pub fn off(s: &Session, owner: Owner, param: &Param) -> Self {
         Self {
@@ -3229,8 +3265,18 @@ impl Line {
     /// frame. The sum stays within the range.
     fn swayed(&self, v: f32, frame: i64) -> f32 {
         match &self.sway {
-            Some(sway) => sway.round(self.within_range(v, sway.at(frame)), frame),
+            Some(sway) => {
+                let v = self.within_range(v, sway.at(frame));
+                sway.round(self.lowered(v, sway.left(frame)), frame)
+            }
             None => v,
+        }
+    }
+    /// A level that waves have turned down. Its range begins at silence.
+    fn lowered(&self, v: f32, left: f32) -> f32 {
+        match left == 1. {
+            true => v,
+            false => (v * left).clamp(0., if self.data.plain { 2. } else { 1. }),
         }
     }
     fn within_range(&self, v: f32, add: f32) -> f32 {
@@ -3370,7 +3416,7 @@ impl Line {
             run,
             over,
             off: -(shift as i64),
-            pass: Pass::time(shift),
+            pass: Pass::heard(shift, self.rate),
         };
         let What::Clip {
             clip,
@@ -3410,7 +3456,7 @@ impl Line {
             run,
             over: false,
             off: at as i64 - first as i64,
-            pass: Pass::time(*began).and(Pass::turn(round.cycle as u64)),
+            pass: Pass::heard(*began, self.rate).and(Pass::turn(round.cycle as u64)),
         }
     }
     fn read(&self, s: &Stretch) -> &[Point] {
@@ -3470,7 +3516,7 @@ impl Line {
     #[inline]
     fn at_lap(&self, at: i64) -> Throw {
         match self.data.seed {
-            Some(_) => self.throw(Pass::time(self.ahead(at))),
+            Some(_) => self.throw(Pass::heard(self.ahead(at), self.rate)),
             None => Throw::default(),
         }
     }
@@ -3605,7 +3651,7 @@ impl Line {
             return 0.;
         }
         let read = |frame, shift| {
-            let t = self.throw(Pass::time(shift));
+            let t = self.throw(Pass::heard(shift, self.rate));
             dice::value_on(&self.data.points, frame, t).unwrap_or(self.rest)
         };
         let step = read((at - 1).saturating_sub(old), old) - read(at - self.shift, self.shift);
@@ -3728,6 +3774,7 @@ impl Line {
                 let add = sway.next(now);
                 let sway = self.sway.as_ref();
                 let v = self.within_range(v, add);
+                let v = self.lowered(v, sway.map_or(1., |s| s.left(now)));
                 sway.map_or(v, |s| s.round(v, now))
             }
             None => v,
@@ -3928,7 +3975,7 @@ pub fn ring(s: &Session, track: usize) -> Result<Option<u64>> {
     }
     let t = &s.tracks[track];
     let seq = t.sequence()?;
-    Ok(Some(match seq.program(&t.bank, s.rate)? {
+    Ok(Some(match seq.program(&t.bank, s.rate, &s.sections())? {
         Some(p) => {
             let spots = dials(s, track, lines(s, Owner::Track(track)));
             p.longest(&spots.iter().map(|d| d.1).collect::<Vec<_>>())
@@ -4245,6 +4292,12 @@ impl Inserts {
             }
         });
         Some(Self(list.collect()))
+    }
+    /// What others still hold sounds on in these.
+    pub fn follow(&mut self, old: &mut Self) {
+        for (new, old) in self.0.iter_mut().zip(&mut old.0) {
+            new.effect.follow(&mut old.effect);
+        }
     }
     pub fn visit(&mut self, f: Visit) {
         for i in &mut self.0 {

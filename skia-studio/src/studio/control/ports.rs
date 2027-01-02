@@ -5,10 +5,16 @@
 //! A thread looks for ports that come and go. Every open input has a thread
 //! that notes when each message came, and every open output one that writes, so
 //! a slow device holds up neither the screen nor the sound.
-use super::*;
-use crate::session::{
-    mpe::{Resolver, Zones},
-    Beat, LiveMidi, MidiInput,
+use super::{
+    direct::{Direct, Wall},
+    *,
+};
+use crate::{
+    audio::Board,
+    session::{
+        mpe::{Resolver, Zones},
+        Beat, LiveMidi, MidiInput,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -302,6 +308,8 @@ struct Open {
     input: Option<MidiInput>,
     out: Option<Out>,
     resolver: Resolver,
+    /// The way of its notes past the windows.
+    direct: Direct,
     /// Why it could not be opened, and when to try again.
     trouble: Option<(String, Instant)>,
 }
@@ -312,6 +320,8 @@ pub struct Heard {
     /// Position among the open ports, for `Ports::id_of`.
     pub slot: usize,
     pub message: LiveMidi,
+    /// Tracks play it already.
+    pub struck: bool,
 }
 /// What happened to a port.
 #[derive(Clone, Debug, PartialEq)]
@@ -468,6 +478,7 @@ impl Ports {
         let open = self.open.iter_mut().flatten().find(|o| o.id == id);
         if let Some(o) = open {
             o.resolver = Resolver::new(zones);
+            o.direct.zones(zones);
         }
     }
 
@@ -532,6 +543,7 @@ impl Ports {
                         input: None,
                         out: None,
                         resolver: Resolver::new(setup.zones),
+                        direct: Direct::new(&p.id, i, setup.zones),
                         trouble: None,
                     });
                     i
@@ -550,7 +562,8 @@ impl Ports {
             let opened = (|| -> Result<()> {
                 if !have.0 {
                     let port = self.backend.input(&p)?;
-                    o.input = Some(MidiInput::start(port)?);
+                    let direct = o.direct.clone();
+                    o.input = Some(MidiInput::heard(port, move |at, m| direct.hear(at, m))?);
                 }
                 if !have.1 {
                     o.out = Some(Out::start(self.backend.output(&p)?)?);
@@ -588,7 +601,12 @@ impl Ports {
                 input
                     .drain()
                     .into_iter()
-                    .map(|(at, message)| Heard { at, slot, message }),
+                    .map(|(at, message, struck)| Heard {
+                        at,
+                        slot,
+                        message,
+                        struck,
+                    }),
             );
         }
         all.sort_by_key(|h| h.at);
@@ -630,6 +648,12 @@ impl Ports {
             self.setups.entry(o.id.clone()).or_default().zones = zones;
         }
     }
+    /// What goes past the windows from now on.
+    pub fn direct(&mut self, slot: usize, board: &Board, wall: Wall, open: bool) {
+        if let Some(Some(o)) = self.open.get(slot) {
+            o.direct.set(board, wall, open, &o.resolver);
+        }
+    }
     pub fn slot_of(&self, id: &str) -> Option<usize> {
         let same = |o: &Option<Open>| o.as_ref().is_some_and(|o| o.id == id);
         self.open.iter().position(same)
@@ -658,6 +682,7 @@ impl Ports {
             input: Some(input),
             out: None,
             resolver: Resolver::new(Zones::default()),
+            direct: Direct::new("Test", 0, Zones::default()),
             trouble: None,
         }));
     }

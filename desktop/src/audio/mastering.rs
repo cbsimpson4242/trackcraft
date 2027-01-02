@@ -132,7 +132,8 @@ pub(super) fn converter(own: Rate, rate: u32) -> Result<Option<Arc<rate::Kernel>
         .then(|| rate::Kernel::new(own.hz(), rate))
         .transpose()
 }
-/// The requested frames and the converter they pass through, if any.
+/// The requested frames of the engine and the converter they pass through, if
+/// any.
 pub(super) struct Plan {
     own: Rate,
     from: u64,
@@ -143,7 +144,7 @@ impl Plan {
     pub fn new(s: &Session, opts: &Options) -> Result<Self> {
         opts.spec.check()?;
         let rate = opts.spec.rate;
-        let kernel = converter(s.rate, rate)?;
+        let kernel = converter(s.chosen, rate)?;
         Self::with(s, opts, kernel)
     }
     /// The same with a converter that others use as well.
@@ -162,9 +163,10 @@ impl Plan {
             true => super::hosted::longest(&s.awake(), false),
             false => 0,
         };
-        let to = to + (s.rate.u64() * opts.tail as u64).max(rings);
-        ensure!(to <= s.rate.most(), "Render exceeds the session length limit");
-        let own = s.rate;
+        let own = s.chosen;
+        let (from, to) = (own.long(from), own.long(to));
+        let to = to + (own.u64() * opts.tail as u64).max(own.long(rings));
+        ensure!(to <= own.most(), "Render exceeds the session length limit");
         Ok(Self {
             own,
             from,
@@ -172,14 +174,14 @@ impl Plan {
             kernel,
         })
     }
-    /// The song frames that a file is made from: the first, and the one behind.
+    /// The frames that a file is made from: the first, and the one behind.
     fn first(&self) -> u64 {
         self.from - self.context().min(self.from)
     }
     fn last(&self) -> u64 {
         (self.to + self.context()).min(self.own.most())
     }
-    /// Song frames either side of the range that shape its converted edges.
+    /// Frames either side of the range that shape its converted edges.
     fn context(&self) -> u64 {
         self.kernel.as_ref().map_or(0, |k| k.context() as u64)
     }
@@ -193,13 +195,14 @@ impl Plan {
             pcm: vec![],
         }
     }
-    /// Run the song and offer the frames of the range, with their context.
+    /// Run the song of the project and offer the frames of the range, with their context.
     pub fn play(
         &self,
         s: &Session,
         progress: &Progress,
         mut each: impl FnMut(&Graph, &[Frame; BLOCK], Range<usize>) -> Result<()>,
     ) -> Result<()> {
+        let s = &*s.at_own();
         let (first, end) = (self.first(), self.last());
         let crane = io::bay::offline(s)?;
         let bay = io::bay::Stage::enter(crane.as_ref().map(|c| c.bay.clone()));

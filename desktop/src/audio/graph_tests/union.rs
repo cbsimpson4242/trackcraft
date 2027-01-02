@@ -27,7 +27,8 @@ fn drums(model: usize) -> instruments::Patch {
 pub(super) fn sampled(way: usize) -> Result<session::Track> {
     use instruments::{Kind as I, Patch, Way, Zone};
     let mut p = Patch::new(I::Sampler);
-    p.zones = Way::ALL
+    // The last way of all is added by `marks`.
+    p.zones = Way::ALL[..5]
         .iter()
         .enumerate()
         .map(|(i, w)| {
@@ -38,7 +39,7 @@ pub(super) fn sampled(way: usize) -> Result<session::Track> {
             z
         })
         .collect();
-    p.zones.rotate_left(way % Way::ALL.len());
+    p.zones.rotate_left(way % 5);
     let tone = |i: usize| (i as f32 * 0.031).xsin() * 0.4 * (1. - (i % 12_000) as f32 / 12_000.);
     let bank = vec![session::bank::keep(
         &(0..48_000).map(tone).collect::<Vec<_>>(),
@@ -61,7 +62,7 @@ pub(super) fn hit(i: u32, key: u8) -> session::Note {
 
 /// One of the songs. Together they have everything.
 pub(crate) fn whole(n: usize) -> Result<Session> {
-    let mut s = newer(700 + n as u64)?;
+    let (mut s, plain) = new(700 + n as u64)?;
     let d = &mut Dice::new(9_000 + n as u64);
     for t in &mut s.tracks {
         t.lane.solo = false;
@@ -173,10 +174,6 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         pre: true,
         first: false,
     });
-    // A group that nobody has touched is written as the 1 that it stands for.
-    let groups = s.tracks.iter().map(|t| usize::from(t.lane.group)).max();
-    let groups = groups.unwrap_or(0).max(s.extra_groups.len());
-    s.extra_groups.resize(groups, 1.);
     // Curves and modulators on all of it, with values of patches among them.
     let keys = [guide];
     for k in 0..=MORE {
@@ -215,7 +212,8 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         }
         if let Some(p) = l.sequence.as_mut().and_then(|q| q.patch.as_mut()) {
             if p.kind == instruments::Kind::Drums {
-                (0..instruments::PADS)
+                // The others came later, see `marks::pads`.
+                (0..instruments::KNOWN)
                     .filter(|_| d.one(9))
                     .for_each(|i| p.rest_pad(i, true));
             }
@@ -235,9 +233,11 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     marks::lilts(&mut Dice::new(16_000 + n as u64), &mut s)?;
     marks::ranges(&mut Dice::new(15_000 + n as u64), &mut s)?;
     marks::keys(&mut Dice::new(17_000 + n as u64), &mut s)?;
+    marks::stretched_zone(n, &mut s.tracks[first]);
     if n > 0 {
         winds(d, &mut s)?;
     }
+    marks::last(700 + n as u64, plain, &mut s)?;
     Ok(s)
 }
 /// Ramps and jumps of the tempo, and other meters on the way.
@@ -276,7 +276,7 @@ pub(super) fn mover(
 ) -> Result<()> {
     let outs = m.kind.outputs().len();
     let id = modulation::all_mut(s, owner).context("no place")?.add(m)?;
-    let mut all = automation::list(s, owner);
+    let mut all = marks::list(s, owner);
     all.retain(|p| modulation::refusal(s, owner, p).is_none());
     // One of the notes, one of the hosted plug-ins, and two of all.
     use automation::Param as P;
@@ -289,7 +289,10 @@ pub(super) fn mover(
             continue;
         }
         let by = (d.real() - 0.5) * 0.5;
-        let _ = modulation::assign(s, owner, id, (n % outs) as u8, &d.pick(list), by);
+        let to = d.pick(list);
+        if !session::older::is_old(&to) {
+            let _ = modulation::assign(s, owner, id, (n % outs) as u8, &to, by);
+        }
     }
     Ok(())
 }
@@ -425,7 +428,7 @@ fn at_one_latency(s: &Session) -> Session {
     for t in &mut s.tracks {
         let l = &mut t.lane;
         let late = l.sound.modules.iter().filter(|m| {
-            let own = m.hosted.as_ref().map_or(0, |p| p.latency());
+            let own = m.hosted.as_ref().map_or(0, |p| p.latency(Rate::FILE));
             own > 0
         });
         let late: Vec<u16> = late.map(|m| m.id).collect();
@@ -486,7 +489,7 @@ pub(in crate::audio) fn heard_live(s: &Session, n: usize) -> Result<()> {
             .position(|(a, b)| a.to_bits() != b.to_bits())
     };
     assert_eq!(apart(&one, &eight), None, "song {n}");
-    let mut g = Graph::new(s, 0, false)?;
+    let mut g = Graph::new(&s.at_own(), 0, false)?;
     let (mut mix, mut buf) = (vec![], [[0.; 2]; BLOCK]);
     while mix.len() < one.len() {
         let k = g.block(&mut buf)?;

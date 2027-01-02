@@ -10,7 +10,7 @@ use crate::{
 };
 use std::{cell::RefCell, process::Command};
 
-const PROGRAM: &str = "TRACKCRAFT_TEST_PROGRAM";
+pub const PROGRAM: &str = "TRACKCRAFT_TEST_PROGRAM";
 const LEN: u64 = 480_000;
 
 fn ramp(i: u64) -> [f32; 2] {
@@ -67,12 +67,21 @@ fn program(dir: &Path) -> Command {
     }
     command
 }
+/// Where plug-ins that are approved are noted down, below the home.
+pub const APPROVED: &str = ".config/trackcraft";
 /// Not a test by itself.
 #[test]
 fn the_program_itself() {
     if std::env::var_os(PROGRAM).is_some() {
         println!();
-        crate::run().unwrap();
+        let path = std::env::args_os().nth(1).map(PathBuf::from);
+        // Started with nothing, as from a menu.
+        let path = path.filter(|p| p != Path::new("--exact"));
+        // What is approved stands in the home of this run.
+        if let Some(home) = std::env::var_os("HOME") {
+            crate::audio::plugins::use_config_everywhere(Path::new(&home).join(APPROVED));
+        }
+        crate::run(path).unwrap();
     }
 }
 
@@ -80,7 +89,9 @@ fn the_program_itself() {
 struct Said {
     status: String,
     clip: Option<(i32, i32)>,
+    event: Option<(i32, i32)>,
     steps: usize,
+    half: u64,
 }
 thread_local!(static SAID: RefCell<Said> = RefCell::default());
 
@@ -99,30 +110,43 @@ pub fn tell(app: &Studio, screens: &Screens) {
             said.steps = steps;
             println!("STEPS {steps}");
         }
+        if said.half != app.half() {
+            said.half = app.half();
+            println!("HALF {}", said.half);
+        }
         let clip = app
             .hits
             .iter()
             .find(|h| matches!(h.action, Action::Clip(0, 0)));
-        let Some(h) = clip else { return };
         let id = app.window_focus();
         let unit = screens.point(id);
-        // Below its name, and away from its edges.
-        let (x, y) = ((h.x + 60.) * unit, (h.y + h.h * 0.6) * unit);
         let (left, top) = match screens.wayland() {
             true => (0, 0),
             false => screens.window_of(id).unwrap().position(),
         };
-        let at = (left + x as i32, top + y as i32);
-        if said.clip != Some(at) {
-            said.clip = Some(at);
-            println!("CLIP {} {}", at.0, at.1);
+        let place = |x: f32, y: f32| (left + (x * unit) as i32, top + (y * unit) as i32);
+        // Below its name, and away from its edges.
+        let clip = clip.map(|h| place(h.x + 60., h.y + h.h * 0.6));
+        let event = app.second_event().map(|(x, y)| place(x, y));
+        for (name, at, old) in [
+            ("CLIP", clip, &mut said.clip),
+            ("EVENT", event, &mut said.event),
+        ] {
+            if let Some((x, y)) = at.filter(|at| *old != Some(*at)) {
+                *old = at;
+                println!("{name} {x} {y}");
+            }
         }
     });
 }
 fn clip(app: &mut Run) -> (i32, i32) {
+    spot(app, "CLIP ")
+}
+/// Where the program said last that something is.
+pub fn spot(app: &mut Run, name: &str) -> (i32, i32) {
     let all = app.all();
-    let last = all.iter().rev().find_map(|l| l.strip_prefix("CLIP "));
-    let (x, y) = last.expect("a clip on show").split_once(' ').unwrap();
+    let last = all.iter().rev().find_map(|l| l.strip_prefix(name));
+    let (x, y) = last.expect("its place").split_once(' ').unwrap();
     (x.parse().unwrap(), y.parse().unwrap())
 }
 /// Nothing moves any more.

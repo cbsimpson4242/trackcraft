@@ -315,7 +315,10 @@ impl Studio {
         self.playing.mute = false;
         if self.playing.on {
             let track = self.now.session.tracks.get(self.now.track);
-            let plays = track.is_some_and(|t| t.lane.sequence.is_some() && !t.lane.mute_keys());
+            let plays = track.is_some_and(|t| {
+                let has = t.takes_notes() || t.lane.rigged().is_some_and(|r| r.plays());
+                has && !t.lane.mute_keys()
+            });
             self.status = match plays {
                 true => say("Letters play notes   •   Z X octave, C V velocity, Esc ends").into(),
                 false => say("Letters play a plain tone, as this track has no instrument").into(),
@@ -447,11 +450,14 @@ impl Studio {
     /// Have an output ready for the notes.
     pub(super) fn piano_ready(&mut self) {
         // Tests must not open a sound card.
-        let shut = cfg!(test) || self.playing.mute;
-        if shut || self.play.is_some() || self.midi.idle_cue.is_some() {
+        #[cfg(test)]
+        if self.silent_test() {
             return;
         }
-        match audio::audition::Cue::through(&self.rig(), self.now.session.rate) {
+        if self.playing.mute || self.hand_answers() || self.cue().is_some() {
+            return;
+        }
+        match audio::audition::Cue::through(&self.rig(), self.now.session.chosen) {
             Ok(cue) => self.midi.idle_cue = Some(cue),
             Err(e) => {
                 self.playing.mute = true;
@@ -461,7 +467,7 @@ impl Studio {
     }
     /// The monitor belongs to notes played here while there are any.
     pub(super) fn piano_tick(&mut self) {
-        if (self.playing.on || self.playing.panel) && self.midi.idle_cue.is_some() {
+        if (self.playing.on || self.playing.panel) && self.cue().is_some() {
             // An output that is in use is not closed for being idle.
             self.midi.listened();
         }
@@ -549,4 +555,4 @@ pub fn shape(set: &settings::Settings, x: f32, y: f32, w: f32, h: f32) -> Keys {
 
 #[cfg(test)]
 #[path = "piano_tests.rs"]
-mod tests;
+pub(super) mod tests;

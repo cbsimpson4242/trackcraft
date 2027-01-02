@@ -11,6 +11,8 @@ use browser::tests::{begin, settle};
 
 #[path = "tests/joint.rs"]
 mod joint;
+#[path = "tests/parts.rs"]
+mod parts;
 #[path = "tests/tools.rs"]
 mod tools_there;
 

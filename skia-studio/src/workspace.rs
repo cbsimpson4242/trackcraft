@@ -43,6 +43,8 @@ mod controllers;
 mod curve;
 #[path = "workspace/curves.rs"]
 mod curves;
+#[path = "workspace/tables.rs"]
+mod tables;
 #[path = "workspace/device.rs"]
 mod device;
 #[path = "workspace/dialog.rs"]
@@ -221,6 +223,7 @@ fn layers(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     footer(d, v, w, h - FOOT);
     d.over();
     curves::draw(d, v, w, h - strip);
+    tables::draw(d, v, w, h - strip);
     d.over();
     browser::over(d, v, w, h - v.studio.touch_floor());
     browser::carried(d, v);
@@ -545,12 +548,15 @@ pub fn hit_name(t: &Track, key: u8) -> Option<String> {
     }
 }
 /// The instrument from the collection that this track plays.
-fn collected(t: &Track) -> Option<&str> {
+fn collected(t: &Track) -> Option<String> {
     if let Some(r) = t.lane.rigged() {
-        return Some(r.title().text());
+        return Some(r.title().into());
+    }
+    if let Some(p) = t.lane.instrument() {
+        return Some(p.name());
     }
     let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
-    Some(patch.kind.name())
+    Some(patch.kind.name().into())
 }
 /// What plays this lane's notes. None for a plain audio lane.
 fn instrument(t: &Track) -> Option<Instrument> {
@@ -1243,12 +1249,20 @@ impl Axis {
     }
 }
 
-/// First steps for an empty session, over the lanes.
-fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
-    let (w, h) = (392., 164.);
-    let (x, y) = (cx - w / 2., cy - h / 2.);
+/// First steps for an empty session, over the lanes. Under a tall panel its
+/// lines move closer together, and then the title goes.
+fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, (top, bottom): (f32, f32)) {
+    let room = (bottom - top - 4.).min(164.);
+    let titled = room >= 102.;
+    let head = if titled { (room * 0.27).round() } else { 2. };
+    let line = ((room - head) / 3.).floor().min(36.);
+    let tall = (line - 4.).min(32.);
+    let (w, h) = (392., head + line * 3. + if room < 164. { 2. } else { 12. });
+    let (x, y) = (cx - w / 2., d.py((top + bottom - h) / 2.));
     d.bezel(x, y, w, h, 6., EDGE, PANEL);
-    d.bold(x + 18., y + 24., 14., "Add your first track", TEXT);
+    if titled {
+        d.bold(x + 18., y + head * 0.55, 14., "Add your first track", TEXT);
+    }
     let midi = Action::Tab(Tab::Tools(MIDI));
     let notes = match key_of(v, Action::Tab(Tab::Notes)) {
         k if k.is_empty() => say("Open MIDI tools, then Notes").into(),
@@ -1271,18 +1285,20 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
     .enumerate()
     {
         let keys = key_of(v, a);
-        let ry = y + 44. + n as f32 * 36.;
+        let ry = y + head + n as f32 * line;
+        let mid = ry + tall / 2.;
         if let Some(a) = action {
             let hot = heat(v, a);
-            d.rect(x + 10., ry, w - 20., 32., 4., mix(RAISED, FAINT, hot * 0.6));
-            icon(d, Action::Next, x + w - 24., ry + 16., MID);
-            d.hit(a, x + 10., ry, w - 20., 32.);
+            d.rect(x + 10., ry, w - 20., tall, 4., mix(RAISED, FAINT, hot * 0.6));
+            icon(d, Action::Next, x + w - 24., mid, MID);
+            d.hit(a, x + 10., ry, w - 20., tall);
         }
-        d.bezel(x + 18., ry + 6., 52., 20., 3., FAINT, WELL);
+        let cap = (tall - 2.).min(20.);
+        d.bezel(x + 18., mid - cap / 2., 52., cap, 3., FAINT, WELL);
         let keys = fit(d, &keys, 11., 48.);
-        d.center(x + 44., ry + 16., 11., &keys, TEXT);
+        d.center(x + 44., mid, 11., &keys, TEXT);
         let (label, size) = snug(d, &label, 12., w - 84. - if action.is_some() { 36. } else { 18. });
-        d.text(x + 84., ry + 16., size, &label, TEXT);
+        d.text(x + 84., mid, size, &label, TEXT);
     }
 }
 
@@ -1803,13 +1819,15 @@ fn clip(
             own.to_string()
         };
         let size = if bar >= 14. { 11. } else { 10. };
+        let played = collected(t).unwrap_or_default();
+        let hosted = t.lane.rigged().is_some() || t.lane.instrument().is_some();
         let tag = match score.map(|s| s.kind) {
             Some(_) if t.lane.mute_keys() => "Notes",
-            Some(_) if t.lane.rigged().is_some() => collected(t).unwrap_or(""),
+            Some(_) if hosted => &played,
             Some(Instrument::Drums) => "Drums",
             Some(Instrument::Sampler) => "Sampler",
             Some(Instrument::Synth) => "Synth",
-            Some(Instrument::Patch) => collected(t).unwrap_or(""),
+            Some(Instrument::Patch) => &played,
             None => "",
         };
         // A low bar has no room below the tail of a letter.
@@ -1983,7 +2001,13 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 116.) {
         let mut label = t.lane.name.clone();
         if let Some(range) = device::range(v, w).filter(|_| v.tab == Tab::Devices) {
-            label = told!("{range}, {label}", range, label);
+            // The name gives way, and then the word that the tab says as well.
+            let room = (w - end - 76.).min(320.);
+            let [range, short] = range;
+            let whole = told!("{range}, {label}", range, label);
+            let all = [whole, range, short];
+            let fits = |l: &&String| d.measure(l, 11.) <= room;
+            label = all.iter().find(fits).unwrap_or(&all[2]).clone();
         }
         let name = fit(d, &label, 11., (w - end - 76.).min(320.));
         let x = w - 42. - d.measure(&name, 11.);
@@ -2332,17 +2356,17 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.measure(&t.label, size) + if used > 0. { used + gap } else { 0. }
     };
     let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
-    // "On" says nothing by itself, and the colour of a switch says as much.
-    let switch = lang::now().is_some() && [say("On"), say("Off")].contains(&&*t.value);
+    let least = SIZES[SIZES.len() - 1];
+    // A choice in words is shown whole or not at all.
+    let choice = t.value.starts_with(char::is_alphabetic) && d.measure(&t.value, least) <= inner;
     // Two lines need more height where letters have signs above them.
     let signs = lang::now().is_some() && !(t.label.said().is_ascii() && t.value.is_ascii());
-    let least = if signs { 22. } else { 20. };
+    let low = if signs { 22. } else { 20. };
     if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
         d.text(left, cy, size, &t.label, TEXT);
         d.right(left + inner, cy, size, &t.value, ink);
-    } else if !key && h >= least {
+    } else if !key && h >= low {
         // One below the other, and a long one in two lines where they fit.
-        let least = SIZES[SIZES.len() - 1];
         let mut lines = vec![];
         let label = t.label.said();
         for (text, ink) in [(&*label, TEXT), (&*t.value, ink)] {
@@ -2367,24 +2391,26 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.text(left, cy, size, &label, TEXT);
         d.right(left + inner, cy, size, &value, ink);
     } else if !key
-        && !switch
-        && t.value.starts_with(char::is_alphabetic)
-        && d.measure(&t.value, SIZES[SIZES.len() - 1]) <= inner
+        && choice
+        && (t.value.contains(' ') || d.measure(&t.label, least) > inner + 6.)
     {
-        // Too low for both. A choice in words says by itself what it is of.
+        // Too low for both. A choice in some words says by itself what it is of.
+        // One word, such as On or Open, could be anybody's.
         let (value, size) = snug(d, &t.value, 11., inner);
         d.text(left, cy, size, &value, ink);
     } else {
-        // Where a label and its value are both too long, they share the room. A
-        // label that fits alone and leaves no room for more stays whole.
-        let (alone, size) = snug(d, &t.label, 11., inner);
+        // A name that needs it goes closer to the edge. In another language a
+        // label and a value that are both too long share the room.
+        let near = d.measure(&t.label, least) > inner;
+        let (alone, size) = snug(d, &t.label, 11., inner + if near { 6. } else { 0. });
         let cut = *alone != *t.label.said();
-        let some = inner - d.measure(own(&alone), size) - gap > 24.;
-        let part = if key || !cut && !some { inner } else { share(d, &t.label, &t.value, (9., 9.), inner, gap) };
-        let (label, size) = snug(d, &t.label, 11., part);
+        let (label, size) = match lang::now().is_some() && !key && !choice && cut {
+            true => snug(d, &t.label, 11., share(d, &t.label, &t.value, (9., 9.), inner, gap)),
+            false => (alone, size),
+        };
         d.text(left, cy, size, &label, TEXT);
         let spare = inner - d.measure(&label, size) - gap;
-        if !key && spare > 24. {
+        if !key && !choice && spare > 24. {
             let value = fit(d, &t.value, size, spare);
             d.right(left + inner, cy, size, &value, ink);
         }
@@ -2824,6 +2850,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),
         Action::Overlay(_) => String::new(),
         Action::Curves(part) => curves::describe(v, part),
+        Action::Tables(part) => tables::describe(v, part),
         Action::Library(part) => browser::describe(part),
         a => hint(a).into(),
     }
@@ -2878,7 +2905,14 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     // What fader moves do, while they are written.
     let (state, color) = match v.auto.mode {
         _ if v.piano.on => (say("Letters play notes, Esc ends").to_string(), HOT),
-        0 => (say("48 kHz stereo").to_string(), DIM),
+        0 => {
+            let own = v.session.chosen.hz();
+            let own = crate::audio::khz(own);
+            match v.converted {
+                None => (told!("{own} stereo", own), DIM),
+                Some(rate) => (told!("{own}, device {rate}", own, rate = crate::audio::khz(rate)), DIM),
+            }
+        }
         n => {
             let what = if v.auto.writing { "writing" } else { "armed" };
             (told!("{with} {what}", with = curve::MODES[n], what), HOT)

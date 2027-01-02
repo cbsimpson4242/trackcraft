@@ -38,6 +38,34 @@ use std::{
 
 /// How long the mix waits for a block that is late.
 const PATIENCE: u32 = if cfg!(test) { 1000 } else { 20 };
+/// However late the callback of the device is, a plugin gets so long in it.
+const LEAST: Duration = Duration::from_millis(1);
+thread_local! {
+    /// When this thread has to be done, if it is the callback.
+    static DUE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+/// While this lives, no plugin is waited for after that moment. The mix far
+/// ahead has more time than the callback, where all that is played has to be
+/// done before the device is out of sound.
+pub(in crate::audio) struct Due(Option<Instant>);
+impl Due {
+    pub fn by(at: Instant) -> Self {
+        Self(DUE.replace(Some(at)))
+    }
+    fn within(patience: u32) -> Duration {
+        let all = Duration::from_millis(patience.into());
+        // Most tests let a loaded machine take its time.
+        match DUE.get().filter(|_| !cfg!(test) || patience != PATIENCE) {
+            Some(at) => all.min(at.saturating_duration_since(Instant::now()).max(LEAST)),
+            None => all,
+        }
+    }
+}
+impl Drop for Due {
+    fn drop(&mut self) {
+        DUE.set(self.0);
+    }
+}
 /// After so long without an answer a plugin is ended.
 pub const HANG: Duration = Duration::from_secs(2);
 /// How long playback waits at its start for plugins that are still loading.
@@ -78,7 +106,7 @@ pub enum Job {
     CloseEditor,
     Presets,
     Preset(presets::Preset),
-    Arrange(Wanted),
+    Arrange(Wanted, bool),
     /// What it is and has, now that this may be something else.
     Describe,
     /// What it offers besides, and something for it to know or to do.
@@ -202,6 +230,9 @@ pub struct Instance {
     /// the real-time priority that the plugin's thread had after the last one.
     #[cfg(test)]
     pub held: (AtomicU64, AtomicU32),
+    /// How often it was prepared for another rate.
+    #[cfg(test)]
+    pub turns: AtomicU32,
 }
 
 /// Instances that something still holds on to.
@@ -274,11 +305,21 @@ pub(super) struct Lease {
     /// The first one of this playback.
     pub fresh: bool,
 }
+impl Lease {
+    /// Whether another one has the same instance.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.of, &other.of)
+    }
+}
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut tenant = locked(&self.of.tenant);
         tenant.1 = tenant.1.saturating_sub(1);
     }
+}
+/// The mix that is being prepared plays.
+pub(super) fn on_stage() -> bool {
+    TENANT.get() != 0
 }
 /// None if the mix that is being prepared does not play.
 pub(super) fn lease(plugin: &Plugin, wanted: Wanted) -> Option<Lease> {
@@ -292,7 +333,7 @@ pub(super) fn lease(plugin: &Plugin, wanted: Wanted) -> Option<Lease> {
         let mine: Vec<_> = all
             .iter()
             .filter_map(Weak::upgrade)
-            .filter(|i| i.is(plugin))
+            .filter(|i| i.is_for(plugin, wanted.rate))
             .collect();
         drop(all);
         let has = |i: &Arc<Instance>, same: bool| {
@@ -333,16 +374,25 @@ pub fn prepare<'a>(plugins: impl Iterator<Item = (&'a Plugin, Wanted)>) -> Vec<A
     let tenant = TENANT.get();
     // One that another playback still has is of no use to this one, which starts
     // its own then. That is what has to be waited for.
-    let known = |p: &Plugin| {
+    let known = |p: &Plugin, rate| {
         let all: Vec<_> = locked(&ALL).iter().filter_map(Weak::upgrade).collect();
         last(all.into_iter().filter(|i| {
             let now = locked(&i.tenant);
-            i.is(p) && (tenant == 0 || now.0 == tenant || now.1 == 0)
+            i.is_for(p, rate) && (tenant == 0 || now.0 == tenant || now.1 == 0)
         }))
     };
     let all: Vec<_> = plugins
         .filter(|(p, _)| p.uid() != 0)
-        .map(|(p, wanted)| known(p).unwrap_or_else(|| Instance::start(p, wanted)))
+        .map(|(p, wanted)| match known(p, wanted.rate) {
+            Some(i) => {
+                // It is prepared for another rate now, and not by the mix.
+                if tenant != 0 && i.rate() != wanted.rate {
+                    i.want(wanted);
+                }
+                i
+            }
+            None => Instance::start(p, wanted),
+        })
         .collect();
     let end = Instant::now() + WAIT;
     for i in &all {
@@ -382,7 +432,7 @@ impl Lease {
         let Some(a) = audio.as_mut() else {
             return false;
         };
-        let patience = Duration::from_millis(i.patience.load(Relaxed).into());
+        let patience = Due::within(i.patience.load(Relaxed));
         #[cfg(test)]
         let began = Instant::now();
         let done = a.block(message, outs, pcm, to, patience);
@@ -550,13 +600,15 @@ impl Instance {
             editing: AtomicBool::new(false),
             retired: AtomicBool::new(false),
             patience: AtomicU32::new(PATIENCE),
-            latency: AtomicU32::new(plugin.has.latency),
-            tail: AtomicU32::new(plugin.has.tail),
+            latency: AtomicU32::new(plugin.latency(wanted.rate)),
+            tail: AtomicU32::new(plugin.tail(wanted.rate)),
             load: AtomicU32::new(0),
             misses: AtomicU64::new(0),
             progress: AtomicU64::new(0),
             #[cfg(test)]
             held: Default::default(),
+            #[cfg(test)]
+            turns: Default::default(),
         });
         locked(&ALL).push(Arc::downgrade(&new));
         let (weak, plugin) = (Arc::downgrade(&new), plugin.clone());
@@ -577,6 +629,14 @@ impl Instance {
             new.fail(told!("Cannot start a thread for the plugin: {e}", e));
         }
         new
+    }
+    /// The same for a mix at some rate. One that stopped at another rate, which
+    /// it may not have been made for, gets a new start.
+    fn is_for(&self, p: &Plugin, rate: Rate) -> bool {
+        if self.is(p) && self.rate() != rate && matches!(self.status(), Status::Failed(_)) {
+            self.retired.store(true, Relaxed);
+        }
+        self.is(p)
     }
     fn is(&self, p: &Plugin) -> bool {
         !self.retired.load(Relaxed)
@@ -620,6 +680,14 @@ impl Instance {
     pub fn load(&self) -> f32 {
         f32::from_bits(self.load.load(Relaxed))
     }
+    /// Changes its status only if it is this one.
+    fn pass(&self, from: &Status, to: Status) {
+        let mut now = locked(&self.status);
+        if *now == *from {
+            *now = to;
+            self.changed.notify_all();
+        }
+    }
     fn set_status(&self, to: Status) {
         *locked(&self.status) = to;
         self.changed.notify_all();
@@ -635,6 +703,17 @@ impl Instance {
         drop(now);
         self.editing.store(false, Relaxed);
         locked(&self.words).push(Word::Failed(why));
+    }
+    /// Waits until it is known why it has failed.
+    fn failing(&self, end: Instant) {
+        let mut now = locked(&self.status);
+        while !matches!(*now, Status::Failed(_)) {
+            let Some(left) = end.checked_duration_since(Instant::now()) else {
+                return;
+            };
+            let woken = self.changed.wait_timeout(now, left);
+            now = woken.unwrap_or_else(|e| e.into_inner()).0;
+        }
     }
     /// Everything it has said since the last time.
     pub fn listen(&self) -> Vec<Word> {
@@ -776,9 +855,20 @@ impl Instance {
             self.set(id, value);
         }
     }
+    /// The rate that it runs at, or will in a moment.
+    pub fn rate(&self) -> Rate {
+        locked(&self.wanted).rate
+    }
     fn want(&self, wanted: Wanted) {
-        if std::mem::replace(&mut *locked(&self.wanted), wanted) != wanted {
-            self.order(Job::Arrange(wanted));
+        let old = std::mem::replace(&mut *locked(&self.wanted), wanted);
+        if old != wanted {
+            let again = old.rate != wanted.rate;
+            if again {
+                #[cfg(test)]
+                self.turns.fetch_add(1, Relaxed);
+                self.pass(&Status::Running, Status::Loading);
+            }
+            self.order(Job::Arrange(wanted, again));
         }
     }
     /// A value in the plugin's own words, once it has been asked for them.
@@ -828,7 +918,11 @@ impl Drop for Instance {
         if let Some((process, who)) = locked(&self.home).as_ref().filter(|h| h.0.is_shared()) {
             process.leave(*who);
         }
-        if let Some(audio) = audio.take() {
+        if let Some(mut audio) = audio.take() {
+            // One that stopped by itself, and was told of, unloads nothing.
+            if let (Way::Line(link), Status::Failed(_)) = (&mut audio.way, self.status()) {
+                link.failed |= link.process.wait(Duration::ZERO).is_some();
+            }
             let close = move || drop(audio);
             // Tests notice a child that ends in the wrong way.
             if cfg!(test) {
@@ -936,7 +1030,10 @@ fn open(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted) -> Result<Talk> {
         owed: None,
     });
     i.say(Word::Opened(has));
-    i.set_status(Status::Running);
+    // Another rate that was asked for since then comes first.
+    if i.rate() == wanted.rate {
+        i.set_status(Status::Running);
+    }
     Ok(Talk { socket, replies })
 }
 /// Reads the second connection for as long as there is one.
@@ -1017,7 +1114,13 @@ fn hear(to: &Weak<Instance>, mut socket: UnixStream, replies: &mpsc::Sender<(u8,
     let Some(i) = to.upgrade() else { return };
     let home = locked(&i.home).clone();
     let Some((process, who)) = home else { return };
-    i.fail(process.explain(who, Duration::from_millis(500)));
+    let why = process.explain(who, Duration::from_millis(500));
+    let code = process.wait(Duration::ZERO).and_then(|s| s.code());
+    if code == Some(super::stage::GAVE_UP) {
+        // The reason is on its way to the mix, and says more than this.
+        i.failing(Instant::now() + Duration::from_millis(500));
+    }
+    i.fail(why);
 }
 
 impl Instance {
@@ -1135,9 +1238,22 @@ impl Instance {
                 locked(&self.texts).clear();
                 self.say(Word::News(News::Dirty));
             }
-            Job::Arrange(wanted) => {
-                self.ask(talk, helper::ARRANGE, &serde_json::to_vec(&wanted)?)?;
-                self.look(talk)?;
+            Job::Arrange(wanted, again) => {
+                let asked = self.ask(talk, helper::ARRANGE, &serde_json::to_vec(&wanted)?);
+                if !again {
+                    asked?;
+                    return self.look(talk);
+                }
+                // As many frames as before are another latency at another rate,
+                // and it says nothing by itself of a number that stays.
+                let done = asked.and_then(|_| self.work(talk, Job::Describe));
+                match done {
+                    Err(e) => self.fail(format!("{e:#}")),
+                    Ok(()) if self.rate() == wanted.rate => {
+                        self.pass(&Status::Loading, Status::Running);
+                    }
+                    Ok(()) => {}
+                }
             }
             Job::Describe => {
                 let has = self.ask(talk, helper::DESCRIBE, &[])?;

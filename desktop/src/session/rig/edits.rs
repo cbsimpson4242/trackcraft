@@ -50,7 +50,7 @@ fn unlead(outer: &mut Vec<Curve>, id: u16, inner: Vec<Curve>) {
 
 impl Lane {
     /// Every list of curves on this track: its own, and those of clips.
-    fn curve_lists(&mut self) -> impl Iterator<Item = &mut Vec<Curve>> {
+    pub(in crate::session) fn curve_lists(&mut self) -> impl Iterator<Item = &mut Vec<Curve>> {
         let slots = self.slots.iter_mut().flatten().flatten();
         let clips = self.clips.iter_mut().chain(slots).map(|c| &mut c.curves);
         let sweeps = launcher::sweeps::lists(&mut self.sweeps);
@@ -524,7 +524,7 @@ impl Track {
         let c = r.cells.remove(i);
         let r = t.lane.within_mut(to.path()).and_then(|l| l.rig.as_mut());
         let r = r.context("There is no container here")?;
-        ensure!(r.cells.len() < *r.kind.room().end(), FULL);
+        ensure!(r.cells.len() < *r.kind.room().end(), r.kind.full());
         ensure!(
             r.kind != Kind::Pads && c.pad.is_none(),
             "Pads have places of their own"

@@ -391,7 +391,7 @@ fn hue_of(what: What) -> u32 {
         What::Device => MID,
         What::Preset(K::Instrument | K::Patch) => TEAL,
         What::Preset(K::Kit | K::Drum | K::Pattern) => ORANGE,
-        What::Preset(K::Notes | K::Modulator | K::Curve | K::Shape) => VIOLET,
+        What::Preset(K::Notes | K::Modulator | K::Curve | K::Shape | K::Table) => VIOLET,
         What::Preset(K::Track | K::Clip) => PINK,
         What::Preset(_) => BLUE,
         What::Sample | What::Midi => GREEN,

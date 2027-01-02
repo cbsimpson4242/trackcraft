@@ -51,10 +51,12 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
 }
 /// The keys of a button, for its label.
 fn letter(v: &View<'_>, k: Do) -> String {
-    let list = commands::registry().list.iter();
-    let i = list
-        .clone()
-        .position(|c| matches!(c.run, commands::Run::Board(x) if x == k));
+    let mut list = commands::registry().list.iter();
+    let i = list.position(|c| matches!(c.run, commands::Run::Board(x) if x == k));
+    letter_of(v, i)
+}
+/// The key of a command, if it is a single letter.
+pub(super) fn letter_of(v: &View<'_>, i: Option<usize>) -> String {
     let key = i.and_then(|i| v.desk.map.keys(i).first());
     let key = key.map_or(String::new(), |c| c.to_string());
     if key.chars().count() == 1 {
@@ -64,18 +66,35 @@ fn letter(v: &View<'_>, k: Do) -> String {
     }
 }
 fn press(d: &mut Draw<'_>, v: &View<'_>, k: Do, (x, y): (f32, f32), label: impl Show, lit: bool) -> f32 {
-    let label = &label.said();
-    let a = Action::Curves(Part::Do(k));
-    let key = letter(v, k);
-    let lead = match key.is_empty() {
+    button(d, v, Action::Curves(Part::Do(k)), &letter(v, k), (x, y), label, lit)
+}
+fn lead(d: &Draw<'_>, key: &str) -> f32 {
+    match key.is_empty() {
         true => 0.,
-        false => d.measure(&key, 9.) + 6.,
-    };
-    let w = (lead + d.measure(label, 11.) + 18.).ceil();
+        false => d.measure(own(key), 9.) + 6.,
+    }
+}
+/// How wide such a button is.
+pub(super) fn wide(d: &Draw<'_>, key: &str, label: impl Show) -> f32 {
+    (lead(d, key) + d.measure(label, 11.) + 18.).ceil()
+}
+/// A button with its key before the label. Returns where the next one begins,
+/// seen from its own place.
+pub(super) fn button(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    a: Action,
+    key: &str,
+    (x, y): (f32, f32),
+    label: impl Show,
+    lit: bool,
+) -> f32 {
+    let label = &label.said();
+    let (lead, w) = (lead(d, key), wide(d, key, label));
     super::key(d, x, y, w, 22., lit, LIT, heat(v, a));
     let ink = if lit { HOT } else { TEXT };
     if lead > 0. {
-        d.text(x + 9., y + 11., 9., &key, if lit { HOT } else { DIM });
+        d.text(x + 9., y + 11., 9., own(key), if lit { HOT } else { DIM });
     }
     d.text(x + 9. + lead, y + 11., 11., label, ink);
     d.hit(a, x, y, w, 23.);
@@ -109,11 +128,21 @@ fn parts(n: usize) -> String {
 /// The button on a page that has a curve, which ends at `right`. Returns where
 /// it begins.
 pub(super) fn opener(d: &mut Draw<'_>, v: &View<'_>, right: f32, y: f32) -> f32 {
-    let label = "Edit curve";
+    open_by(d, v, "shape.edit", "Edit curve", right, y)
+}
+/// The same for another window, by its command.
+pub(super) fn open_by(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    id: &str,
+    label: &'static str,
+    right: f32,
+    y: f32,
+) -> f32 {
     let w = (d.measure(label, 10.) + 16.).ceil();
     let (x, a) = (
         d.px(right - w),
-        Action::Command(commands::index("shape.edit") as u16),
+        Action::Command(commands::index(id) as u16),
     );
     super::key(d, x, y, w, 18., false, LIT, heat(v, a));
     d.center(x + w / 2., y + 9., 10., label, TEXT);
@@ -359,13 +388,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let wide = inner - side - 12.;
     let mut right = x + pw - 14.;
     for (k, label) in [(Do::Close, "Close  Esc"), (Do::Save, "Save")] {
-        let key = letter(v, k);
-        let lead = if key.is_empty() {
-            0.
-        } else {
-            d.measure(&key, 9.) + 6.
-        };
-        right -= (lead + d.measure(label, 11.) + 18.).ceil();
+        right -= self::wide(d, &letter(v, k), label);
         press(d, v, k, (right, y + 9.), label, false);
         right -= 6.;
     }

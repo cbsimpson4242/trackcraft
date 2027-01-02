@@ -1007,6 +1007,8 @@ fn an_open_editor_ends_with_its_connection() -> Result<()> {
         host.show("Gain")?;
         host.link()
             .write(&[helper::RUN, 0, 0, 0, 0], BLOCK_TIMEOUT)?;
+        // It stays open by itself. Nothing is to come, so there is nothing to
+        // wait for.
         thread::sleep(Duration::from_millis(200));
         assert!(host.link().process.status().is_none());
         // Checks for an orderly exit, which includes the editor's teardown.

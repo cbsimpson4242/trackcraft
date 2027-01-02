@@ -18,10 +18,12 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 #[path = "control/external.rs"]
 pub mod external;
+#[path = "control/direct.rs"]
+pub mod direct;
 #[path = "control/mapping.rs"]
 pub mod mapping;
-#[path = "control/mcu.rs"]
-pub mod mcu;
+#[path = "control/motors.rs"]
+pub mod motors;
 #[cfg(test)]
 #[path = "control/more_tests.rs"]
 mod more_tests;
@@ -65,6 +67,8 @@ pub mod station_pages;
 mod station_tests;
 #[path = "control/stations.rs"]
 pub mod stations;
+#[path = "control/stir.rs"]
+pub mod stir;
 #[path = "control/surface.rs"]
 pub mod surface;
 #[path = "control/words.rs"]
@@ -158,6 +162,8 @@ pub struct Control {
     pub stations: stations::Stations,
     pub net: net::host::Net,
     pub click: bool,
+    /// When something came from outside that is to be drawn.
+    stir: stir::Stir,
     /// What the threads for clock and instruments were told last.
     pub(super) clocked: Vec<String>,
     routed: Vec<((usize, Seat), session::control::Output, u64, u32)>,
@@ -198,6 +204,7 @@ impl Default for Control {
             stations: Default::default(),
             net: Default::default(),
             click: false,
+            stir: Default::default(),
             clocked: vec![],
             routed: vec![],
             posted: vec![],
@@ -264,7 +271,10 @@ impl Studio {
         self.control_profiles();
         if let Some(path) = self.control_file() {
             match control_read(&path) {
-                Ok(Some(s)) => {
+                Ok(Some(mut s)) => {
+                    for name in s.ports.values_mut().filter_map(|s| s.profile.as_mut()) {
+                        *name = profile::today(name).into();
+                    }
                     self.control.ports.setups = s.ports;
                     self.control.global = s.mappings;
                 }
@@ -401,7 +411,7 @@ impl Studio {
         let ports = &self.control.ports;
         let fresh =
             |id: &String| !ports.setups.contains_key(id) && ports.known.iter().any(|p| p.id == *id);
-        let rate = self.now.session.rate;
+        let rate = self.now.session.chosen;
         let named = self.now.session.tracks.iter();
         let named = named.enumerate().flat_map(|(i, t)| instruments(i, t, rate));
         let own = self.senders().into_iter().filter_map(|s| s.port);
@@ -478,12 +488,7 @@ impl Studio {
     /// Let every key go, everywhere.
     pub fn panic(&mut self) -> Result<()> {
         self.control.external.panic();
-        if let Some(p) = &self.play {
-            p.cue.silence();
-        }
-        if let Some(c) = &self.midi.idle_cue {
-            c.silence();
-        }
+        self.midi_hush();
         self.piano_quiet();
         self.status = say("All notes off").into();
         Ok(())
@@ -493,11 +498,17 @@ impl Studio {
 
     /// Everything that has come in, and what is left of it for the notes: the
     /// moment, the message on a channel of its own port, and the port.
-    pub(super) fn control_messages(&mut self) -> Vec<(Instant, LiveMidi, usize)> {
+    /// What has come to be played: when, from where, and whether tracks play it
+    /// already.
+    pub(super) fn control_messages(&mut self) -> Vec<(Instant, LiveMidi, usize, bool)> {
         if let Err(e) = self.control_connect() {
             self.status = said!("{e:#}", e);
         }
         let heard = self.control.ports.drain();
+        if !heard.is_empty() {
+            self.stirs();
+        }
+        let own = |(at, m)| (at, m, piano::SLOT, false);
         let mut notes = vec![];
         self.stations_system();
         for h in heard {
@@ -511,17 +522,20 @@ impl Studio {
             if !learning {
                 self.sway_midi(h.message, &id, h.at.elapsed());
             }
-            let used = (roles.surface || learning) && self.control_message(&h, &id);
+            // A knob that its script gives away is learned as what it is there.
+            let free = learning && scripted && self.station_frees(&h, &id);
+            let used =
+                (roles.surface || learning) && !free && self.control_message(&h, &id);
             // A mapping goes before a script, and a script before the notes.
             let used = used || (scripted && self.station_message(&h, &id));
             let played = self.stations_notes().into_iter();
-            notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
+            notes.extend(played.map(own));
             if used || !(roles.notes || self.control.stations.plays(&id)) {
                 continue;
             }
             self.control
                 .ports
-                .notes(&h, |m| notes.push((h.at, m, h.slot)));
+                .notes(&h, |m| notes.push((h.at, m, h.slot, h.struck)));
         }
         self.guests_hear();
         if self.control.lost.is_some() {
@@ -535,8 +549,9 @@ impl Studio {
         self.control.notice.pass(Instant::now());
         self.surfaces_show();
         let played = self.stations_notes().into_iter().chain(far);
-        notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
-        notes.extend(self.playing.drain());
+        notes.extend(played.map(own));
+        let keys = self.playing.drain();
+        notes.extend(keys.map(|(at, m, slot)| (at, m, slot, false)));
         notes
     }
     /// Exclusive messages of the ports that play notes. Those of surfaces are
@@ -670,6 +685,9 @@ impl Studio {
     /// Where a parameter is, whatever moves it: a setting that waits to be
     /// rendered, its curve while that plays, or the control itself.
     pub(super) fn param_now(&self, owner: Owner, param: &Param) -> Option<f32> {
+        if let Some(m) = self.now.session.successor(owner, param) {
+            return Some(m.back(self.param_now(owner, &m.to)?));
+        }
         if let Some(v) = self.midi.pending(owner, param) {
             return Some(v);
         }

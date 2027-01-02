@@ -103,6 +103,8 @@ enum Places {
     None,
     /// Pads from this key on. Without an end every key is one.
     Pads(u8, Option<u8>),
+    /// A kit with a pad for every note.
+    Kit(u8),
     /// Lowest and highest key, softest and loudest note, and the number.
     Cells(Vec<([u8; 4], u16)>),
 }
@@ -126,7 +128,7 @@ impl Places {
             return Self::None;
         };
         if let Some(p) = s.patch.as_deref().filter(|_| s.percussive()) {
-            return Self::Pads(p.base(), Some(crate::audio::instruments::PADS as u8));
+            return Self::Kit(p.base());
         }
         if s.percussive() {
             return Self::Pads(0, None);
@@ -161,6 +163,7 @@ impl Places {
     fn find(&self, n: &Note) -> Option<u16> {
         match self {
             Self::None => None,
+            Self::Kit(base) => Some(crate::audio::instruments::key_pad(*base, n.key) as u16),
             Self::Pads(base, count) => {
                 let i = n.key.checked_sub(*base)?;
                 count.is_none_or(|c| i < c).then_some(i.into())

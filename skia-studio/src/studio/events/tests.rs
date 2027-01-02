@@ -3,11 +3,13 @@
 //! the editor and in the arrangement, and drawn in every theme and scale.
 use super::super::shell_tests::*;
 use super::{Part, *};
-use crate::session::{clips::Looping, level::Fade, stretch::Mode, Session};
+use crate::session::{clips::Looping, level::Fade, stretch::{Curved, Mode}, Session};
 use std::time::Duration;
 
 #[path = "acts_tests.rs"]
 mod acts_tests;
+#[path = "curves_tests.rs"]
+mod curves_tests;
 
 const BEAT: u64 = 24_000;
 
@@ -41,6 +43,18 @@ fn studio() -> Result<Studio> {
     settle(&mut a)?;
     assert!(a.events_shown() && list(&a).len() == 8);
     Ok(a)
+}
+impl Studio {
+    /// The middle of the second event in the editor, for walks through the whole
+    /// program.
+    pub(crate) fn second_event(&self) -> Option<(f32, f32)> {
+        let shown = self.hits.iter().any(|h| h.action == Action::Event(Part::Area));
+        let stage = self.events_stage().filter(|_| shown)?;
+        let c = self.now.session.tracks.get(self.now.track)?.lane.clips.get(self.now.clip)?;
+        let e = c.events()?.get(1)?;
+        let mid = e.start as f64 + e.len as f64 / 2.;
+        Some((stage.x(mid), stage.area.y + stage.area.h * 0.4))
+    }
 }
 /// Let work in the background finish, and draw.
 fn settle(a: &mut Studio) -> Result<()> {
@@ -240,7 +254,7 @@ fn whole(a: &mut Studio) -> Result<()> {
     Ok(())
 }
 fn lane(a: &mut Studio, lane: Lane) -> Result<()> {
-    for _ in 0..Lane::ALL.len() {
+    for _ in 0..a.events_lanes(&a.events_scene()?).len() {
         if a.events.lane == lane {
             break;
         }
@@ -376,6 +390,65 @@ fn a_held_key_is_one_step_and_escape_takes_it_back() -> Result<()> {
         settle(&mut a)?;
         assert_eq!(a.events.picks, [3], "{k}");
     }
+    Ok(())
+}
+
+/// A hand moves by less than it takes for a drag at first. What it holds stays
+/// in it: a move, a trim, a gain, a fade and a stretch.
+#[test]
+fn a_drag_that_begins_slowly_is_one_all_the_same() -> Result<()> {
+    let mut a = studio()?;
+    let beat = BEAT as f64;
+    let (edge, mid) = (3. * beat - 300., 2.5 * beat);
+    let pulls: [(&str, f64, f32, (f32, f32)); 5] = [
+        ("", mid, 60., (70., 0.)),
+        ("", edge, 60., (-50., 0.)),
+        ("", mid, 2., (0., -24.)),
+        ("", 2. * beat + 300., 4., (40., 0.)),
+        ("Ctrl", edge, 60., (-50., 0.)),
+    ];
+    for (mods, at, y, by) in pulls {
+        let mut left = vec![];
+        for slow in [false, true] {
+            pick(&mut a, &[2]);
+            let (x, y) = spot(&a, at, y);
+            hold(&mut a, mods);
+            a.press(x, y)?;
+            if slow {
+                let (dx, dy) = (by.0.signum(), by.1.signum());
+                a.motion(x + dx * f32::from(by.0 != 0.), y + dy * f32::from(by.1 != 0.));
+            }
+            a.motion(x + by.0, y + by.1);
+            a.release()?;
+            hold(&mut a, "");
+            settle(&mut a)?;
+            assert_eq!(steps(&a), 1, "{mods} {by:?} {slow}: {}", a.status);
+            left.push(list(&a));
+            a.action(Undo)?;
+            settle(&mut a)?;
+        }
+        assert!(left[0] == left[1], "{mods} {by:?}");
+    }
+    Ok(())
+}
+
+/// Once a clip is cut up, all of its pieces are chosen, and there is no empty
+/// place left to click on.
+#[test]
+fn a_plain_click_keeps_one_of_several_events() -> Result<()> {
+    let mut a = studio()?;
+    pick(&mut a, &[1, 2, 3, 4]);
+    let (x, y) = spot(&a, 2.5 * BEAT as f64, 60.);
+    a.press(x, y)?;
+    a.release()?;
+    settle(&mut a)?;
+    assert_eq!(a.events.picks, [2]);
+    assert_eq!(steps(&a), 0);
+    // A drag takes all of them along.
+    pick(&mut a, &[1, 2, 3, 4]);
+    pull(&mut a, (x, y), (x + 70., y))?;
+    assert_eq!(a.events.picks.len(), 4);
+    assert_eq!(steps(&a), 1);
     Ok(())
 }
 
@@ -830,6 +903,8 @@ fn gallery(a: &mut Studio, visit: &mut dyn FnMut(&mut Studio, &str)) -> Result<(
     run(a, &[1], Op::Warp(vec![Edit::Mode(Mode::Stretch), Edit::Pitch(700)]))?;
     let from = e[1].offset - session::events::LEAD.min(e[1].offset);
     run(a, &[1], Op::Warp(vec![Edit::Glide(zigzag(from)), Edit::Throat(zigzag(from))]))?;
+    let held = Edit::Curve(Curved::Formants, zigzag(from));
+    run(a, &[1], Op::Warp(vec![held, Edit::Curve(Curved::Sense, zigzag(from))]))?;
     run(a, &[3], Op::Mute(Some(true)))?;
     run(a, &[4], Op::SetGain(0.5))?;
     run(a, &[4], Op::Name("A long name for one of these events".into()))?;
@@ -837,9 +912,9 @@ fn gallery(a: &mut Studio, visit: &mut dyn FnMut(&mut Studio, &str)) -> Result<(
     run(a, &[4, 5], Op::Cross(Cross { len: 6_000, shape: Fade::Power }))?;
     run(a, &[0], Op::Fade { out: true, len: 9_000, shape: Fade::Smooth })?;
     settle(a)?;
-    for l in Lane::ALL {
+    a.events.picks = vec![1];
+    for l in a.events_lanes(&a.events_scene()?) {
         a.events.lane = l;
-        a.events.picks = vec![1];
         a.events.point = l.curved().then_some(1);
         settle(a)?;
         visit(a, l.name());
@@ -988,8 +1063,14 @@ fn thousands_of_events_are_drawn_and_edited_as_quickly_as_clips() -> Result<()> 
                 a.span = span;
                 a.wave.whole = span == all;
                 a.wave.span = span as f64;
+                // Until nothing is worked out beside the program any more.
+                let end = Instant::now() + Duration::from_secs(60);
                 frame(&mut a)?;
-                std::thread::sleep(Duration::from_millis(300));
+                while a.animating() {
+                    assert!(Instant::now() < end, "{tab:?} never rests");
+                    std::thread::sleep(Duration::from_millis(5));
+                    frame(&mut a)?;
+                }
                 frame(&mut a)?;
                 times.push(timed(21, || frame(&mut a))?);
             }

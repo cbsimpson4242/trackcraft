@@ -520,6 +520,7 @@ impl Clip {
         self.offset = to(self.offset);
         (self.fade_in, self.fade_out) = (pair(self.fade_in), pair(self.fade_out));
         self.brace = pair(self.brace);
+        self.tail = self.tail.map(to);
         self.level.envelope.iter_mut().for_each(|p| p.0 = to(p.0));
         self.level.envelope.dedup_by_key(|p| p.0);
         for c in &mut self.curves {
@@ -979,6 +980,8 @@ impl Track {
         let have = tape.frames()?.saturating_sub(first).min(len - lead);
         let at = self.media.frames;
         let mut out = Build::new(&self.media, at);
+        out.settle(tape, skip)?;
+        let at = out.frames();
         if lead > 0 {
             out.reserve(lead)?.rest()?;
         }
@@ -1675,7 +1678,10 @@ impl Track {
                 // It is part of the comp that came along.
                 at - old.at + there.offset
             } else {
-                self.append_audio(t.len, |k, out| reader.read(at + k, out))?
+                let new = self.append_audio(t.len, |k, out| reader.read(at + k, out))?;
+                let to = Arc::get_mut(&mut self.media).context("This audio is in use")?;
+                to.bring(&from.media, (at, at + t.len), new);
+                new
             });
         }
         let mut clip = c.clone().unprinted();

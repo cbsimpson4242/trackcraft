@@ -28,7 +28,7 @@ Type to search. Every word has to be in the name, the folder, the title, the aut
 - The projects that were open lately, wherever they are, and every project in your project folders and the folders in them. Links to other folders are not followed.
 - The folders are a setting: “Project folders” on the [page.settings|settings page] and <start.add-folder> here add one; a right click on the setting, or <focus.lower>, takes the last one away. Without a choice of yours it is the folder of the program inside your music folder.
 - They are read in the background, so you can go on meanwhile. What was found is remembered, and only files that changed are read again.
-- Date and length, the first tempo, the number of tracks and the comment come from the file itself. “From” in front of a tempo means that it changes on the way. A file that cannot be opened says why.
+- Date and length, the first tempo, the number of tracks and the comment come from the file itself. “From” in front of a tempo means that it changes on the way. A [page.project|sample rate] other than 48 kHz stands before the comment. A file that cannot be opened says why.
 ## Keep the list tidy
 <start.pin> keeps a project at the top, and <start.sort> sorts the others by date or by name. <start.remove> takes one off the list, and never deletes a file; <start.restore> brings back all that were taken off. <start.folder> shows the folder that a project is in.
 ## When a project was moved
@@ -77,7 +77,9 @@ title: Engine page
 see: page.session, page.mixer
 How hard the processor works, and which tracks and buses that goes to. The load is the time that a block of sound takes, measured against the time that it lasts. Above 100 percent there are gaps in the sound.
 Click a track to select it, or a bus to open its page. To bring the load down, choose a larger buffer on the Session page, mix on more cores, switch devices off that you do not hear, or [page.bounce|bounce] a finished track to audio. What you do not need now can be [page.rest|deactivated].
+“Simple stretch” tells for how long a plainer sound stood in for stretched clips, all clips added up. Clips are stretched while they play until their sound is written, which happens beside the song and heals this by itself. Where the processor cannot keep up with that, there is no gap: the clip goes on with short pieces of its recording, at the right moment and the right pitch.
 A single long chain of devices cannot be shared between cores, so one heavy track sets a limit of its own.
+What you [guide.playing|play yourself] is worked out beside the mix, in the time of one block of the device. The load is that of the two which is nearer to its limit, and it counts while the song stands as well.
 A mix on more than one core asks the system for real-time priority, so that it goes ahead of everything ordinary. Plug-ins that run outside of this program get it as well, one step below the mix, for as long as they answer in time. Where the system does not allow this, all of it works without. When you change “Cores” the status line says which it is, once something has played.
 ! engine.*
 
@@ -120,10 +122,10 @@ title: System check
 see: page.audio, page.audio-device, page.engine, guide.audio-hardware, page.sync
 Looks at what the computer has for sound without gaps, and says in plain words what to do where something is missing. Nothing is changed from here: every line only reads, and what it advises you do yourself in the settings of the system.
 A line that is marked is worth a look. Click it, or press <focus.raise>, to read all of it in the line at the bottom. “Look again” reads everything anew and names what is marked.
-- “Real-time priority” is the right to go ahead of everything else that the computer does. Most systems give it to the members of a group for audio. The page tells whether the threads that mix and the processes of plug-ins got it, which is only known after something has played.
+- “Real-time priority” is the right to go ahead of everything else that the computer does. Most systems give it to the members of a group for audio. The page tells whether the threads that mix and the processes of plug-ins got it, which is only known after something has played. “Live playing” is about the thread that serves the device. As long as nobody plays, it only copies what is ready. What you play yourself it works out on its own, with the track and the buses behind it, see [guide.playing|what you hear when you play], so it has to go first as well.
 - “Limits of the user” are what the system allows you to have: memory that is kept from the disk, open files, and processes. Every plug-in needs some.
 - “Processor and timer” says whether the processor slows down to save power, and how exactly the system can wake a thread.
-- “The device as asked” compares the rate and the block of the [page.audio-device|device] with what you chose, and names other programs that have a sound card open.
+- “The device as asked” compares the rate and the block of the [page.audio-device|device] with what you chose, and names other programs that have a sound card open. “Project rate” says whether the device runs at the rate of the [page.project|project] or everything that it plays and records is converted.
 - “MIDI ports” lists the ports that are used for something and could not be opened.
 ## The silent test
 “Silent test” sends a tone through the device for five seconds, at no level at all, and counts the times that it ran dry. Stop playback first. If there are gaps, choose a larger buffer, then look at the lines that are marked. No gap in a silent test does not promise one for a large song: look at “Dropouts” and at the [page.engine|load] while it plays.
@@ -187,6 +189,7 @@ title: Export page
 see: guide.stem-types, guide.export-files, page.bounce, page.exchange, page.session, page.audio-hardware
 Writes the song to an audio file, or measures its loudness without writing one. <file.export> uses the same settings without opening the page.
 Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth, then the range: the whole song, the time of the selected clip, or from one place of the playhead to another. “Effect tail” keeps some seconds after the end, so that echoes and reverb can fade.
+The sample rate is that of the [page.project|project] until you choose another one. A file at the rate of the project has just the frames that you hear; at any other it is converted.
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
 “Parts”, “File names” and “Tags” decide [guide.export-files|what becomes a file, what it is called and what it says about itself].
 - Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
@@ -248,10 +251,19 @@ As in templates, nothing about this machine is kept: an input is connected again
 title: Project page
 see: page.tabs, page.templates, page.session, page.settings
 Notes about the piece, its files on disk, templates, and the ways back to an earlier state.
-“Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away. Plug-ins themselves cannot be collected; the page names those that the project needs.
+“Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away; the project stays in its own. Plug-ins themselves cannot be collected; the page names those that the project needs.
 A template is a project to start new ones from, with its tracks, devices and routing; the [page.templates|templates page] shows them all. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
 Undo reaches back up to 1000 steps, and the history lists them with their names.
+## The sample rate
+“Sample rate” is the rate at which the whole project is worked out: every instrument, effect and mix. A new project has 48 kHz. There are six rates, from 44,100 to 192,000 samples in a second. Double the rate is about double the work for the processor.
+Set it at any time. Nothing in the project moves, because clips, notes and points keep their places. The sound stays the same but for what depends on the rate itself, such as the highest frequencies and what distortion folds back into them. With the rate of the device on Auto the [page.audio-device|device] follows the project if it can; otherwise what it plays is converted, and the footer names both rates.
+- A take, a bounce and a file that you import while the project has the rate keep their own frames. Audio from before is converted when it is played. When you change the rate, the footer says on how many tracks that is so. Import a file again to get its own frames. Nothing else has to be made anew; a bounce keeps the frames that it was made with.
+- A template gives its rate to the projects that begin with it. Whatever you bring in from a project at another rate takes on that of this one, and lies at the same moments.
+- An [page.export|export] has the rate of the project and is not converted, unless you choose another one there.
+- Settings that count in samples, such as the delay of hardware, mean those of 48 kHz in every project, so they last as long as before.
+- Older versions of the program refuse a project at another rate than 48 kHz, and leave it as it is.
 ! project.page project.collect project.templates project.versions project.snapshot
+! project.rate-up project.rate-down
 ! edit.undo edit.redo edit.history
 
 # page.settings
@@ -299,7 +311,7 @@ DAWproject is an open format that keeps tracks, clips, notes, levels and automat
 - What a device [guide.listening|listens to] is in a DAWproject file as well, but only TrackCraft reads it. If another program has written the file again, tracks and buses are no longer known as sources; inputs still are.
 - Imports run in the background. A file that cannot be read says why, and the others go on.
 - Loops that carry their length in beats can follow the tempo of the song at once.
-- “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove.
+- “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove. What note plug-ins do to them, or modulators to the effects, is only known while they play and is never in the file. <plugin.record> notes down what the plug-ins play.
 - One import or export runs at a time. Undo takes an import back in one step.
 ! file.exchange file.export-dawproject file.export-folder file.export-midi file.export-clips file.export-parts file.results file.cancel-exchange
 
@@ -330,6 +342,7 @@ Listen to a track before the others hear it, and fade between two groups of trac
 “Outputs” chooses the main speakers, the second speakers or the headphones, and is the same choice as “Preview on” on the [page.audio-monitors|monitors page]. The level, “Dim” and “Mono” of that place count for the cue as well. Without a choice of its own it is heard along with the mix.
 “Mix” is for a place that plays both: at 0 you hear the mix alone there, at 100 the cue alone, and at 50 both. “Metronome” puts the beats on the mix, on the cue or on both.
 With “Solo cues” on, the solo buttons put a strip on the cue and leave the mix as it is.
+“Late effects” is about what you play live, see [guide.playing|what you hear when you play]: with “Left out”, effects with a latency are missing behind those tracks, so that a key is heard sooner. Recordings, exports and everything else have them. <cue.late> does the same.
 The cue never gets into an export, a stem, a bounce or a recording of the master.
 ## The crossfader
 Give each track or bus side A, side B or neither with <track.side>. “Position” then fades from one side to the other. What is on neither side is always heard. “Curve” chooses constant power, linear, or a sharp cut that keeps both sides at full level over most of the way.
@@ -358,8 +371,8 @@ Each row is something that can go out. Drag it, click it to copy the files, or r
 - “Preset” is the device that the last page was about, or all devices of the track. “Browser item” is the chosen file of the browser as it is.
 - “Made lately” lists what exports and bounces have made since the program began.
 ## How files are made
-“Audio” decides what an audio clip becomes. “As recorded” is the part of the recording that the clip shows, sample for sample. “Printed” has its fades, gain and stretch; joined tracks and the loop range always have them. The devices of the track are in neither; [page.bounce|bounce] the clip for that. All audio in a project has 48,000 samples in a second and 32 bits, also when its file had others, and so do these files.
-“Notes” decides whether a note clip is a MIDI file as it is written, or as the note effects play it. The file holds the tempo and the key.
+“Audio” decides what an audio clip becomes. “As recorded” is the part of the recording that the clip shows, sample for sample. “Printed” has its fades, gain and stretch; joined tracks and the loop range always have them. The devices of the track are in neither; [page.bounce|bounce] the clip for that. All audio in a project has 48,000 samples in a second and 32 bits, also when its file had others, and so do these files. In a project at another [page.project|sample rate] they have that one.
+“Notes” decides whether a note clip is a MIDI file as it is written, or as the note effects play it, though without note plug-ins. The file holds the tempo and the key.
 “Names” takes the same fields as an [page.export|export]. {marker} is the name of the clip, if it has one of its own.
 Files are written while you drag, and long ones show how far they are. If you let go earlier, the other program waits for them. “Cancel” stops the writing.
 ## The folder
@@ -375,9 +388,9 @@ Turns what is played live into audio: clips, a marked time, whole tracks, folder
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
 - “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. With clips selected, only those are turned into audio, [guide.mixed-tracks|beside all others], and the devices stay on for the rest: what was taken behind them comes in behind them. “Old clip” removes what they were made of, or keeps it there, switched off. In the launcher the old clip goes to the next free slot below. Folders and buses have no clips of their own and go to a new track.
 - “To files” writes audio files and leaves the project as it is.
-- “Join selected” makes one clip out of several. Notes stay notes.
-- “Split into stems” takes a recording apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
-“Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. In place, a tail that goes on past the end of the song makes the song longer. If a modulator follows the whole song, as [modulator.Song|Song] can, it would then move otherwise, so the program refuses and says so: choose no tail there.
+- “Join selected” makes one clip out of several. Notes stay notes, unless there is audio among them: then [guide.mixed-tracks|all of it becomes audio].
+- “Split into stems” takes a recording, or what the notes of a clip play, apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
+“Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. A tail that goes on past the end of the song makes the song longer. A modulator that follows the whole song, as [modulator.Song|Song] can, still moves as before: for it, the song ends where it ended, and the tail does not count. The program says so after the bounce. If you move, cut or stretch the new clip, its tail stays a tail. Without a tail, and as files, nothing of this matters.
 With “Folder sends” on, a folder or bus is taken together with the reverbs and echoes that it sends to.
 ## Hardware and outputs
 What goes through a [device.HardwareFx|hardware effect] or a [device.HardwareSynth|hardware instrument] cannot be bounced faster than it plays. The program asks whether to play the song once from start to end, and bounces after that. If the song has just been played for an export, the bounce takes what was heard then. A slot of the launcher has no place in the song, so it cannot be bounced through hardware.
@@ -415,7 +428,7 @@ A [device.Receiver|receiver] hears nothing from a deactivated track, and neither
 
 # page.follow
 title: What follows a clip or scene
-see: page.launcher, page.launch, page.markers, page.time
+see: page.launcher, page.markers, page.time
 A launched clip, or a scene, can go on to another by itself. The settings are in the panel below the grid of the [page.launcher|launcher], for the slot or the scene that has the focus.
 “Then” chooses what comes next, such as the next clip, a random one, or the arrangement. For clips this stays within neighbouring slots: a gap in the row ends the group.
 “After” counts how often the clip plays before that. “Or bars” and “Or beats” set a time in its place, which follows the meter of the song where it falls.
@@ -454,7 +467,8 @@ A point on the curve holds a tempo. From one point to the next the tempo jumps o
 The tempo goes from 20 to 666.
 ## What moves along
 Notes, automation and markers keep their beats. So do audio clips that follow the tempo, which are stretched again. Other audio keeps its speed; only its start stays on its beat.
-While “Clock in” is on, the tempo comes from outside and cannot be changed here. In a shared [page.sync|session] a song with one tempo takes over that of the others, and a change here is one for all.
+While the song plays, the new tempo is heard at once. Clips that you have launched go on where they are, with the rounds that they have played. While a performance is printed or recorded the tempo stays.
+While the program follows a clock from outside, the tempo comes from there and cannot be changed here. In a shared [page.sync|session] a song with one tempo takes over that of the others, and a change here is one for all.
 ! tempo.*
 ! meter.*
 

@@ -280,7 +280,12 @@ pub(super) fn mixer(d: &mut Draw<'_>, v: &View<'_>, area: Area, accent: u32) {
     let all = v.studio.strips();
     if all.is_empty() {
         let (cx, cy) = (x + w / 2., y + h / 2.);
-        d.center(cx, cy - 8., 12., "No layers yet", MID);
+        // Notes have no way past a container of note effects.
+        let text = match v.tab {
+            Tab::Tools(MIDI) => "No layers yet, so no note is heard",
+            _ => "No layers yet",
+        };
+        d.center(cx, cy - 8., 12., text, MID);
         return d.center(cx, cy + 9., 10., "Alt+Shift+Insert adds one", DIM);
     }
     // As many as fit, around the chosen one.

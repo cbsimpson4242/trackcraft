@@ -377,13 +377,13 @@ impl Studio {
         self.knobs_tick(knobs.as_deref());
         self.inner_tick(&inner, fall);
         self.pool_tick(&looks);
-        if let Some(p) = &self.play {
+        if let Some(p) = self.handplay.sounding(&self.play) {
             p.levels().ears.want(&ears);
             if !ears.is_empty() {
                 p.levels().ears.listen();
             }
         }
-        let told = |at: At| self.play.as_ref().and_then(|p| p.levels().ears.told(at));
+        let told = |at: At| self.handplay.sounding(&self.play).and_then(|p| p.levels().ears.told(at));
         for at in ears {
             let told = told(at);
             let level = match at {

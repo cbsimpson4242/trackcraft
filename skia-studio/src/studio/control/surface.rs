@@ -4,7 +4,7 @@
 //! window of tracks, its part of the clip grid, and what it was told last.
 use super::{
     mapping::{Grip, Move, Value},
-    mcu::{self, Ask, Button, Face, Mode, Ring},
+    motors::{self, Ask, Button, Face, Mode, Ring},
     ports::{Heard, Out},
     profile::{Deed, Light, Pad, Profile, Protocol, Strip, WINDOW},
     *,
@@ -12,10 +12,10 @@ use super::{
 use crate::session::control::{Goal, Signal, Source};
 use launch::Now;
 
-/// State of a surface that speaks the Mackie protocol.
+/// State of a surface with motor faders.
 #[derive(Default)]
-struct Mackie {
-    surface: mcu::Surface,
+struct Motors {
+    surface: motors::Surface,
     mode: Mode,
     /// Which send the knobs are on.
     send: u8,
@@ -24,7 +24,7 @@ struct Mackie {
     seconds: bool,
     zoom: bool,
     /// Strips whose level is shown while a finger is on their fader.
-    touched: [bool; mcu::STRIPS + 1],
+    touched: [bool; motors::STRIPS + 1],
     /// Whose page the knobs are on, and since when. It stands in the lower
     /// line for a moment, whoever turned the page.
     page: Option<(String, Instant)>,
@@ -45,12 +45,16 @@ pub struct Unit {
     sent: HashMap<(u8, usize), Vec<u8>>,
     /// Pads that are down, with their clips.
     down: Vec<(Signal, usize, usize)>,
-    mackie: Option<Box<Mackie>>,
+    motors: Option<Box<Motors>>,
 }
 impl Unit {
+    /// Nothing that comes from it is a note for a track.
+    pub(super) fn plays_nothing(&self) -> bool {
+        self.motors.is_some()
+    }
     /// It asks with exclusive messages of its own.
     pub fn answers(&self) -> bool {
-        self.mackie.is_some()
+        self.motors.is_some()
     }
 }
 impl Unit {
@@ -64,7 +68,7 @@ impl Unit {
         if let Some(out) = &out {
             profile.hello.iter().for_each(|m| out.later(m.clone()));
         }
-        let mackie = (profile.protocol == Protocol::Mackie).then(Box::default);
+        let motors = (profile.protocol == Protocol::Motors).then(Box::default);
         Self {
             port,
             out,
@@ -74,14 +78,14 @@ impl Unit {
             grips: HashMap::new(),
             sent: HashMap::new(),
             down: vec![],
-            mackie,
+            motors,
             profile,
         }
     }
     /// Put the lights out and say goodbye.
     pub fn leave(&mut self) {
         let Some(out) = &self.out else { return };
-        if let Some(m) = &mut self.mackie {
+        if let Some(m) = &mut self.motors {
             m.surface.dark().into_iter().for_each(|b| out.later(b));
         }
         for (i, c) in self.profile.controls.iter().enumerate() {
@@ -137,7 +141,7 @@ impl Studio {
             }
         }
     }
-    fn unit(&mut self, port: &str) -> Option<usize> {
+    pub(super) fn unit(&self, port: &str) -> Option<usize> {
         self.control.units.iter().position(|u| u.port == port)
     }
     /// A message for the profile of its port. True if it belongs to that.
@@ -151,8 +155,8 @@ impl Studio {
         let Some(u) = self.unit(port) else {
             return false;
         };
-        if self.control.units[u].mackie.is_some() {
-            self.mackie_message(u, h, ago);
+        if self.control.units[u].motors.is_some() {
+            self.motors_message(u, h, ago);
             return true;
         }
         let profile = self.control.units[u].profile.clone();
@@ -418,7 +422,7 @@ impl Studio {
     pub(super) fn surfaces_show(&mut self) {
         let remotes = |u: &Unit| {
             let mut all = u.profile.controls.iter();
-            u.mackie.is_some()
+            u.motors.is_some()
                 || all.any(|c| matches!(c.deed, Deed::Remote(_)) && c.light.is_some())
         };
         if self.control.units.iter().any(remotes) {
@@ -430,8 +434,8 @@ impl Studio {
     fn surfaces_tell(&mut self) {
         for u in 0..self.control.units.len() {
             self.window_follow(u);
-            let messages = if self.control.units[u].mackie.is_some() {
-                self.mackie_show(u)
+            let messages = if self.control.units[u].motors.is_some() {
+                self.motors_show(u)
             } else {
                 self.lights(u)
             };
@@ -566,23 +570,23 @@ impl Studio {
             .collect()
     }
 
-    // -------------------------------------------------------------- Mackie
+    // -------------------------------------------------------------- Motors
 
-    fn mackie(&mut self, u: usize) -> &mut Mackie {
-        let m = &mut self.control.units[u].mackie;
+    fn motors(&mut self, u: usize) -> &mut Motors {
+        let m = &mut self.control.units[u].motors;
         m.get_or_insert_with(Box::default)
     }
-    fn mackie_message(&mut self, u: usize, h: &Heard, ago: Duration) {
-        let Some(ask) = self.mackie(u).surface.hear(h.message) else {
+    fn motors_message(&mut self, u: usize, h: &Heard, ago: Duration) {
+        let Some(ask) = self.motors(u).surface.hear(h.message) else {
             return;
         };
-        let done = self.mackie_ask(u, ask, ago);
+        let done = self.motors_ask(u, ask, ago);
         self.surface_error(done);
     }
     /// What a knob is on, and what a fader is on when they change places.
-    fn mackie_knob(&self, u: usize, i: u8) -> Option<(Aim, f32, u32)> {
+    fn motors_knob(&self, u: usize, i: u8) -> Option<(Aim, f32, u32)> {
         let unit = &self.control.units[u];
-        let m = unit.mackie.as_ref()?;
+        let m = unit.motors.as_ref()?;
         let deed = match m.mode {
             Mode::Pan => Deed::Track(Strip::Pan, i),
             Mode::Send => Deed::Track(Strip::Send(m.send), i),
@@ -590,35 +594,35 @@ impl Studio {
         };
         self.strip_goal(&deed, unit.bank)
     }
-    fn mackie_volume(&self, u: usize, i: u8) -> Option<(Aim, f32, u32)> {
+    fn motors_volume(&self, u: usize, i: u8) -> Option<(Aim, f32, u32)> {
         let bank = self.control.units[u].bank;
         self.strip_goal(&Deed::Track(Strip::Volume, i), bank)
     }
-    fn mackie_ask(&mut self, u: usize, ask: Ask, ago: Duration) -> Result<()> {
-        let flip = self.mackie(u).flip;
+    fn motors_ask(&mut self, u: usize, ask: Ask, ago: Duration) -> Result<()> {
+        let flip = self.motors(u).flip;
         match ask {
             Ask::Touch(i, down) => {
-                self.mackie(u).touched[i as usize] = down;
+                self.motors(u).touched[i as usize] = down;
                 Ok(())
             }
             Ask::Fader(..) if self.drag.is_some() => Ok(()),
             Ask::Fader(8, x) => {
                 // The master goes to the same place on the scale.
-                let v = mcu::volume(x) * 2. / 1.5;
+                let v = motors::volume(x) * 2. / 1.5;
                 self.control_set(Aim::Master, v.min(1.), ago);
                 Ok(())
             }
             Ask::Fader(i, x) => {
                 let goal = if flip {
-                    self.mackie_knob(u, i)
+                    self.motors_knob(u, i)
                 } else {
-                    self.mackie_volume(u, i)
+                    self.motors_volume(u, i)
                 };
                 let Some((aim, ..)) = goal else {
                     return Ok(());
                 };
                 let v = if aim_is_volume(&aim) {
-                    mcu::volume(x)
+                    motors::volume(x)
                 } else {
                     x
                 };
@@ -628,9 +632,9 @@ impl Studio {
             Ask::Turn(..) if self.drag.is_some() => Ok(()),
             Ask::Turn(i, n) => {
                 let goal = if flip {
-                    self.mackie_volume(u, i)
+                    self.motors_volume(u, i)
                 } else {
-                    self.mackie_knob(u, i)
+                    self.motors_knob(u, i)
                 };
                 let Some((aim, now, steps)) = goal else {
                     return Ok(());
@@ -647,11 +651,11 @@ impl Studio {
                 self.jog(n);
                 Ok(())
             }
-            Ask::Press(b) => self.mackie_press(u, b, ago),
+            Ask::Press(b) => self.motors_press(u, b, ago),
         }
     }
-    fn mackie_press(&mut self, u: usize, b: Button, ago: Duration) -> Result<()> {
-        let device = self.mackie(u).mode == Mode::Device;
+    fn motors_press(&mut self, u: usize, b: Button, ago: Duration) -> Result<()> {
+        let device = self.motors(u).mode == Mode::Device;
         let track = |strip, i| Deed::Track(strip, i);
         match b {
             Button::Arm(i) => self.button(u, &track(Strip::Arm, i)),
@@ -660,10 +664,10 @@ impl Studio {
             Button::Select(i) => self.button(u, &track(Strip::Select, i)),
             Button::Knob(i) => {
                 // Back to where it rests: the middle, or nothing.
-                let Some((aim, _, steps)) = self.mackie_knob(u, i) else {
+                let Some((aim, _, steps)) = self.motors_knob(u, i) else {
                     return Ok(());
                 };
-                let rest = match (&aim, self.mackie(u).mode) {
+                let rest = match (&aim, self.motors(u).mode) {
                     (_, Mode::Pan) => 0.5,
                     (_, Mode::Send) => 0.,
                     (Aim::Param(owner, param), Mode::Device) if steps == 1 => {
@@ -676,14 +680,14 @@ impl Studio {
                 Ok(())
             }
             Button::Mode(mode) => {
-                let m = self.mackie(u);
+                let m = self.motors(u);
                 let again = m.mode == mode;
                 m.mode = mode;
                 match mode {
                     Mode::Send if again => {
                         let most = self.now.session.tracks.iter();
                         let most = most.map(|t| t.lane.routing.sends.len()).max();
-                        let m = self.mackie(u);
+                        let m = self.motors(u);
                         m.send = (m.send + 1) % most.unwrap_or(1).clamp(1, audio::routing::MAX_SENDS) as u8;
                     }
                     Mode::Device if again => return self.remote_device(1),
@@ -698,11 +702,11 @@ impl Studio {
                 Ok(())
             }
             Button::Flip => {
-                self.mackie(u).flip ^= true;
+                self.motors(u).flip ^= true;
                 Ok(())
             }
             Button::Time => {
-                self.mackie(u).seconds ^= true;
+                self.motors(u).seconds ^= true;
                 Ok(())
             }
             Button::Function(i) => self.button(u, &Deed::Scene(i)),
@@ -727,7 +731,7 @@ impl Studio {
             Button::Play => self.action(Play),
             Button::Record => self.action(Record),
             Button::Zoom => {
-                self.mackie(u).zoom ^= true;
+                self.motors(u).zoom ^= true;
                 Ok(())
             }
             Button::Up | Button::Down => {
@@ -740,7 +744,7 @@ impl Studio {
             }
             Button::Left | Button::Right => {
                 let left = b == Button::Left;
-                let zoom = self.mackie(u).zoom;
+                let zoom = self.motors(u).zoom;
                 self.action(match (zoom, left) {
                     (true, true) => ZoomOut,
                     (true, false) => ZoomIn,
@@ -750,59 +754,59 @@ impl Studio {
             }
         }
     }
-    fn mackie_show(&mut self, u: usize) -> Vec<Vec<u8>> {
+    fn motors_show(&mut self, u: usize) -> Vec<Vec<u8>> {
         let mut out = vec![];
         if let Some(slot) = self.control.ports.slot_of(&self.control.units[u].port) {
             for m in self.control.ports.system(slot) {
-                out.extend(mcu::Surface::answer(&m));
+                out.extend(motors::Surface::answer(&m));
             }
         }
-        let face = self.mackie_face(u);
-        out.extend(self.mackie(u).surface.show(&face));
+        let face = self.motors_face(u);
+        out.extend(self.motors(u).surface.show(&face));
         out
     }
     /// The name of the page that the knobs are on, while it is news.
-    fn mackie_page(&mut self, u: usize) -> Option<String> {
-        if self.mackie(u).mode != Mode::Device {
-            self.mackie(u).page = None;
+    fn motors_page(&mut self, u: usize) -> Option<String> {
+        if self.motors(u).mode != Mode::Device {
+            self.motors(u).page = None;
             return None;
         }
         let name = self.remote_page().map(|p| p.0.name).unwrap_or_default();
         let name = told!("{level_title}: {name}", level_title = self.level_title(self.remote_level()), name);
-        let page = &mut self.mackie(u).page;
+        let page = &mut self.motors(u).page;
         if page.as_ref().is_none_or(|p| p.0 != name) {
             *page = Some((name, Instant::now()));
         }
         let (name, since) = page.as_ref()?;
         (since.elapsed() < NAMED).then(|| name.clone())
     }
-    fn mackie_face(&mut self, u: usize) -> Face {
-        let named = self.mackie_page(u);
+    fn motors_face(&mut self, u: usize) -> Face {
+        let named = self.motors_page(u);
         let unit = &self.control.units[u];
-        let m = unit.mackie.as_ref().expect("a Mackie unit");
+        let m = unit.motors.as_ref().expect("a unit with motors");
         let mut face = Face {
-            master: mcu::position(self.now.session.master / 2.),
+            master: motors::position(self.now.session.master / 2.),
             beats: !m.seconds,
             any_solo: self.now.session.tracks.iter().any(|t| t.lane.solo),
             ..Face::default()
         };
         for (i, s) in face.strips.iter_mut().enumerate() {
-            let knob = self.mackie_knob(u, i as u8);
-            let volume = self.mackie_volume(u, i as u8);
+            let knob = self.motors_knob(u, i as u8);
+            let volume = self.motors_volume(u, i as u8);
             let (up, round) = if m.flip {
                 (&knob, &volume)
             } else {
                 (&volume, &knob)
             };
             s.fader = match up {
-                Some((aim, v, _)) if aim_is_volume(aim) => mcu::position(*v),
+                Some((aim, v, _)) if aim_is_volume(aim) => motors::position(*v),
                 Some((_, v, _)) => *v,
                 None => 0.,
             };
             s.ring = match round {
                 None => Ring::Off,
                 Some((Aim::Param(_, Param::Balance), v, _)) => Ring::Middle(*v),
-                Some((aim, v, _)) if aim_is_volume(aim) => Ring::Fill(mcu::position(*v)),
+                Some((aim, v, _)) if aim_is_volume(aim) => Ring::Fill(motors::position(*v)),
                 Some((_, v, 1..)) => Ring::Dot(*v),
                 Some((_, v, _)) => Ring::Fill(*v),
             };

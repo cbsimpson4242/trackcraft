@@ -44,7 +44,7 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Law => "Curve of the crossfader. Right-click goes back one",
         Part::Arm(_) => "Let empty launcher slots of this track record",
         Part::Output(_) => "Where this strip goes. Right-click goes back one",
-        Part::Group(_) => "Numbered group of this track. Right-click goes back one",
+        Part::Group(_) => "Group of an older project. Click takes the track out of it",
         Part::Send(..) => {
             "Drag for the level, right-click takes it before or after the fader. Alt+click automates"
         }
@@ -135,6 +135,8 @@ struct Plan {
     sends: usize,
     /// Output and group rows have room.
     routes: bool,
+    /// A line for groups of older projects.
+    groups: bool,
     /// So has a line about automation.
     autos: bool,
     /// Lines of a picture below the name of a device.
@@ -146,7 +148,7 @@ impl Plan {
     fn new(v: &View<'_>, y: f32, h: f32, strips: &[&Strip]) -> Self {
         let (w, tall) = (strip_w(v), tall_in(v, h));
         if tall {
-            let (inserts, sends, routes, autos) = (0, 0, false, false);
+            let (inserts, sends, routes, groups, autos) = (0, 0, false, false, false);
             return Self {
                 y,
                 h,
@@ -155,6 +157,7 @@ impl Plan {
                 inserts,
                 sends,
                 routes,
+                groups,
                 autos,
                 picture: 0,
                 knobs: 0,
@@ -163,9 +166,12 @@ impl Plan {
         // Name, pan, peak and keys, which every strip has.
         let fixed = 26. + pan_h() + 20. + key_h() + 9.;
         let mut room = h - fixed - 104.;
-        let routes = room >= 2. * line_h();
+        let groups = strips.iter().any(|s| !s.group.is_empty());
+        let lines = if groups { 2. } else { 1. };
+        let routes = room >= lines * line_h();
+        let groups = groups && routes;
         if routes {
-            room -= 2. * line_h() + 4.;
+            room -= lines * line_h() + 4.;
         }
         let autos = routes && room >= line_h();
         if autos {
@@ -207,6 +213,7 @@ impl Plan {
             inserts,
             sends,
             routes,
+            groups,
             autos,
             picture,
             knobs,
@@ -689,17 +696,15 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             d.hit(a, kx, at - 1., 18., line_h());
         }
         at += line_h();
-        if track.is_some() {
-            let label = if s.group.is_empty() {
-                say("No group")
-            } else {
-                &s.group
-            };
-            let ink = if s.group.is_empty() { DIM } else { MID };
-            let a = part(Part::Group(id));
-            line(d, v, a, (ix, at, iw), label, None, focus(Spot::Group), ink);
+        // Older projects may have tracks in a group with a number.
+        if p.groups {
+            if !s.group.is_empty() {
+                let a = part(Part::Group(id));
+                line(d, v, a, (ix, at, iw), &s.group, None, focus(Spot::Group), MID);
+            }
+            at += line_h();
         }
-        at += line_h() + 1.;
+        at += 1.;
     }
     if let (true, Some(owner)) = (p.autos, owner) {
         more_of::autos(d, v, n, owner, (ix, at, iw, line_h() - 2.));

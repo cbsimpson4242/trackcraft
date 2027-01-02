@@ -11,7 +11,7 @@
 //! that follow its sound stand still here, and note plug-ins are left out.
 use super::{
     automation::{self, Owner, Param},
-    modulation, notes, session, Source,
+    live, modulation, notes, session, Source,
 };
 use anyhow::Result;
 use session::{notefx::Post, Session};
@@ -104,6 +104,7 @@ impl Source {
                 !now
             });
         }
+        self.follow_hand(&span);
         let mut nothing = [0f32; super::BLOCK * 2];
         let nothing = &mut nothing[..(span.end - span.start) as usize * 2];
         let Some(notes) = &mut self.notes else {
@@ -116,6 +117,29 @@ impl Source {
             told.for_each(|t| notes.give(Some(g.post.place), t));
         }
         Ok(())
+    }
+    /// What a hand does besides notes, once those are told.
+    fn follow_hand(&mut self, span: &std::ops::Range<i64>) {
+        if self.moved.is_empty() {
+            return;
+        }
+        let end = span.end as u64 + self.deck.shift;
+        let (start, notes) = (span.start as u64 + self.deck.shift, &mut self.notes);
+        let (instrument, heard, synth) = (self.instrument, &mut self.heard, &mut self.synth);
+        self.moved.retain(|m| {
+            let now = m.frame < end;
+            if let Some(notes) = notes.as_mut().filter(|_| now) {
+                notes.move_hand(m);
+                if let live::hands::Move::Control(cc, value) = m.what {
+                    let at = m.frame.saturating_sub(start) as u16;
+                    if instrument {
+                        heard.hand(at, [0xb0 | m.channel & 15, cc, value]);
+                    }
+                    synth.control(at, m.channel, cc, value);
+                }
+            }
+            !now
+        });
     }
     /// Every copy of a track in here, in guests of guests as well.
     pub(super) fn copies(&mut self, track: usize, f: &mut dyn FnMut(&mut Source)) {

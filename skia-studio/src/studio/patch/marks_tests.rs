@@ -398,16 +398,19 @@ fn families_narrow_the_list_of_modules() {
     // A name is searched within the family.
     d.type_in("scope");
     assert_eq!(d.c.popup.as_ref().unwrap().rows.len(), 2);
-    // By pointer: the seventh line of the column.
-    let a = d.c.popup.as_ref().unwrap().area;
+    // By pointer: the seventh line of the column, from its top.
+    let at = d.c.popup.as_ref().unwrap().area.x + 30.;
+    d.c.popup_wheel(at, 9.);
+    let p = d.c.popup.as_ref().unwrap();
+    let (a, head) = (p.area, p.head());
     assert!(!d
         .c
-        .popup_press(a.x + 30., a.y + Popup::HEAD + Popup::LINE * 0.5));
+        .popup_press(a.x + 30., a.y + head + Popup::LINE * 0.5));
     assert_eq!(d.c.popup.as_ref().unwrap().family, None);
     d.c.popup.as_mut().unwrap().text.clear();
     assert!(!d
         .c
-        .popup_press(a.x + 30., a.y + Popup::HEAD + Popup::LINE * 7.5));
+        .popup_press(a.x + 30., a.y + head + Popup::LINE * 7.5));
     assert_eq!(sides(&d), ["Filters"]);
 }
 
@@ -583,4 +586,146 @@ fn modules_with_a_scale_follow_the_project() {
     assert_eq!(d.c.refusal(&d.p, Key::Adjust(1, false)), None);
     d.c.focus_on(&d.p, 2, At::Body);
     assert!(d.fails(Key::Tonal).contains("Scale"));
+}
+
+/// A text or frame is copied, cut and duplicated by itself as well. A frame
+/// takes along what lies in it.
+#[test]
+fn texts_and_frames_are_copied_by_themselves() {
+    let mut d = row();
+    let count = |d: &Desk| (d.p.nodes.len(), d.p.remarks.len(), d.p.regions.len());
+    d.key(Key::Write);
+    d.type_in("Warm");
+    d.key(Key::Accept(false));
+    d.key(Key::Duplicate);
+    assert_eq!((count(&d), d.c.mark), ((3, 2, 0), Some(Mark::Text(1))));
+    d.keys(&[Key::Cut, Key::Paste, Key::Paste]);
+    assert_eq!((count(&d), d.c.mark), ((3, 3, 0), Some(Mark::Text(2))));
+    assert!(d.p.remarks.iter().all(|r| r.text == "Warm"));
+    // A frame around two modules, with a text in it.
+    d.p.remarks.truncate(1);
+    d.p.remarks[0].at = [200, 200];
+    d.c.focus_on(&d.p, 0, At::Body);
+    d.keys(&[Key::Extend(1, 0), Key::Frame]);
+    let f = d.p.regions[0].clone();
+    d.p.remarks[0].at = [f.at[0] + 1, f.at[1] + 4];
+    d.key(Key::Copy);
+    assert!(d.said.contains("2 modules copied"), "{}", d.said);
+    // Far enough away to hold nothing of the first.
+    d.c.pasted = 300;
+    d.key(Key::Paste);
+    assert_eq!((count(&d), d.p.cables.len()), ((5, 2, 2), 3));
+    let by = [0, 1].map(|k| d.p.regions[1].at[k] - f.at[k]);
+    let moved = [0, 1].map(|k| d.p.remarks[1].at[k] - d.p.remarks[0].at[k]);
+    assert_eq!(by, moved);
+    d.c.mark_on(Mark::Frame(1));
+    d.key(Key::Cut);
+    assert_eq!((count(&d), d.c.mark), ((3, 1, 1), None));
+    // Each of these was one step.
+    assert_eq!(d.past.last().unwrap().0, "Cut");
+    // What is only written switches no patch on.
+    let mut d = Desk::new(Patch::default());
+    d.key(Key::Write);
+    d.type_in("Plan");
+    d.key(Key::Accept(false));
+    d.key(Key::Duplicate);
+    assert!(!d.p.enabled && d.p.remarks.len() == 2);
+}
+/// Texts among the chosen modules go along with them, and with all modules
+/// goes all that is written.
+#[test]
+fn what_is_written_goes_along_with_a_selection() {
+    let mut d = row();
+    let text = |x: i16, y: i16| Remark {
+        at: [x, y],
+        text: format!("At {x}"),
+        large: false,
+    };
+    d.p.remarks = vec![text(40, 12), text(100, 12), text(0, 90)];
+    d.c.chosen = vec![0, 1];
+    d.keys(&[Key::Copy, Key::Paste]);
+    let said = |d: &Desk| d.p.remarks.iter().map(|r| r.text.clone()).collect::<Vec<_>>();
+    assert_eq!(said(&d), ["At 40", "At 100", "At 0", "At 40"]);
+    let mut d = row();
+    d.p.remarks = vec![text(40, 12), text(100, 12), text(0, 90)];
+    d.p.regions.push(Region {
+        at: [0, 200],
+        size: [20, 20],
+        ..Region::default()
+    });
+    d.keys(&[Key::All, Key::Cut]);
+    assert!(d.p.nodes.is_empty() && d.p.remarks.is_empty() && d.p.regions.is_empty());
+    d.key(Key::Paste);
+    assert_eq!((d.p.nodes.len(), d.p.remarks.len(), d.p.regions.len()), (3, 3, 1));
+    // What has no room is refused, and nothing of it comes.
+    let mut d = row();
+    d.p.remarks = vec![text(40, 12); 200];
+    d.key(Key::All);
+    assert!(d.fails(Key::Duplicate).contains("up to 256 texts"));
+    assert_eq!((d.p.nodes.len(), d.p.remarks.len()), (3, 200));
+}
+/// They are kept with the project and with a patch in the library, change
+/// nothing that is heard, and are one step each to undo.
+#[test]
+fn texts_and_frames_are_kept_and_never_heard() -> Result<()> {
+    let mut a = stage()?;
+    let dir = tempfile::tempdir()?;
+    a.patch.library = Some(dir.path().join("library"));
+    a.patch_key(Key::Load, false)?;
+    a.type_text("bell")?;
+    a.patch_key(Key::Accept(false), false)?;
+    let plain = a.now.session.clone();
+    let (before, steps) = (patch(&a).clone(), a.undo.len());
+    type_in(&mut a, Key::Write, "Turn this")?;
+    a.patch.mark = None;
+    let id = patch(&a).nodes[0].id;
+    a.patch.focus_on(&before, id, At::Body);
+    a.patch_key(Key::Frame, false)?;
+    a.patch_key(Key::Rename, false)?;
+    a.type_text("Strike")?;
+    a.patch_key(Key::Accept(false), false)?;
+    assert_eq!(a.undo.len(), steps + 3);
+    let written = patch(&a).clone();
+    assert_eq!((written.remarks.len(), written.regions.len()), (1, 1));
+    assert_eq!(written.regions[0].title, "Strike");
+    assert!(written.sounds_like(&before));
+    let heard = |s: &Session| -> Result<Vec<u8>> {
+        let out = tempfile::tempdir()?;
+        let path = out.path().join("mix.wav");
+        crate::audio::export(s, &path)?;
+        Ok(std::fs::read(path)?)
+    };
+    assert!(heard(&a.now.session)? == heard(&plain)?);
+    // The project and the library give it back as it was.
+    let path = dir.path().join("written.tcs");
+    a.now.session.save(&path, false)?;
+    let open = Session::open(&path)?;
+    let t = a.now.track;
+    assert_eq!(open.tracks[t].lane.modular, written);
+    type_in(&mut a, Key::Save, "Struck")?;
+    a.patch.pointer = None;
+    a.patch_key(Key::All, false)?;
+    a.patch_key(Key::Delete, false)?;
+    a.patch_key(Key::Load, false)?;
+    a.type_text("struck")?;
+    a.patch_key(Key::Accept(false), false)?;
+    let again = patch(&a);
+    assert_eq!(again.nodes.len(), written.nodes.len());
+    assert!(again.remarks.contains(&written.remarks[0]));
+    assert!(again.regions.contains(&written.regions[0]));
+    while a.undo.len() > steps {
+        a.action(Undo)?;
+    }
+    assert_eq!(patch(&a), &before);
+    Ok(())
+}
+/// A patch with words that a build does not know is refused by it, and one
+/// without texts holds none of them.
+#[test]
+fn a_patch_without_texts_says_nothing_of_them() -> Result<()> {
+    let text = serde_json::to_string(&row().p)?;
+    assert!(!text.contains("remarks") && !text.contains("regions"));
+    let odd = text.replacen('{', "{\"scribbles\":[],", 1);
+    assert!(serde_json::from_str::<Patch>(&odd).is_err());
+    Ok(())
 }

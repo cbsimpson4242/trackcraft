@@ -620,6 +620,27 @@ fn a_long_list_tells_its_length_and_the_rows_around_the_chosen_one() {
 }
 
 #[test]
+fn the_questions_about_a_shortcut_are_told() {
+    let mut s = stage();
+    s.run("help.shortcuts");
+    s.types("Duplicate track");
+    let said = s.press("Enter").join(" ");
+    assert!(
+        said.contains("Press the new keys for Duplicate track"),
+        "{said}"
+    );
+    let said = s.press("F10").join(" ");
+    for part in ["F10 already runs ", "Swap keys"] {
+        assert!(said.contains(part), "{said}");
+    }
+    let asks = s
+        .all()
+        .into_iter()
+        .find(|t| t.name.starts_with("F10 already runs "));
+    assert!(asks.unwrap().about.contains("gives Alt+D to the other"));
+}
+
+#[test]
 fn the_browser_tells_its_results_and_uses_one() {
     let mut s = stage();
     let said = s.run("file.library");
@@ -814,6 +835,39 @@ fn the_patch_canvas_tells_modules_and_knobs() {
     s.settle();
     assert!((s.number(&knob)[3] - up).abs() < 1e-3 * up.abs().max(1.));
     assert_eq!(steps(&s.a), n + 3);
+}
+
+/// Texts and frames of the canvas are a list beside the modules, each in full.
+#[test]
+fn the_patch_canvas_tells_what_is_written_on_it() {
+    let mut s = stage();
+    s.run("go.patch");
+    s.press("A");
+    s.types("saw");
+    s.press("Enter");
+    s.run("patch.frame");
+    s.run("patch.name");
+    s.types("Source");
+    s.press("Enter");
+    s.run("patch.text");
+    s.types("Open the filter slowly, and only in the second half of the song");
+    s.press("Enter");
+    let all = s.find("list", "Texts and frames");
+    assert_eq!(all.children, 2);
+    let said = s.run("patch.next-mark");
+    assert_eq!(said, ["Frame: Source, 1 module, Saw, 2 of 2"]);
+    let said = s.run("patch.next-mark");
+    let text = "Text: Open the filter slowly, and only in the second half of the song";
+    assert_eq!(said, [format!("{text}, 1 of 2")]);
+    // A reader goes there by itself, and opens it.
+    let frame = s.find("list item", "Frame: Source");
+    s.does(&frame, "activate");
+    let c = &s.a.patch;
+    assert!(c.mark == Some(patch::Mark::Frame(0)) && c.popup.is_some());
+    s.press("Esc");
+    // Back at a module the list of modules has the focus.
+    let said = s.press("Right");
+    assert!(said[0].starts_with("Saw, "), "{said:?}");
 }
 
 #[test]
@@ -1122,6 +1176,52 @@ fn the_window_of_a_drawn_curve_is_a_dialog_with_its_points() {
         .unwrap();
     s.act(b, "activate");
     assert!(!s.a.drawing());
+}
+#[test]
+fn the_window_of_a_wavetable_is_a_dialog_with_its_cycles_and_harmonics() {
+    let mut a = song();
+    a.action(Tab(Tab::Tools(modulation::PAGE))).unwrap();
+    a.sway_new(crate::audio::modulation::Kind::Scan).unwrap();
+    a.action(Tab(Tab::Tools(modulation::PAGE))).unwrap();
+    let mut s = Stage::new(a);
+    let said = s.run("table.edit");
+    assert!(said[0].contains("A built-in table plays"), "{said:?}");
+    let d = s.find("dialog", "Wavetable");
+    assert!(d.is("modal"));
+    // A new one is a sine, whose cycle has its place and a button: its crest is a quarter of the way through.
+    s.press("W");
+    let all = s.all();
+    let count = |p: &str| all.iter().filter(|t| t.name.starts_with(p)).count();
+    assert_eq!((count("Cycle 1 of 1"), count("At 25%, level 100%")), (2, 1));
+    let said = s.press("Right");
+    assert!(said[0].starts_with("At 26.6%, level 99.5%, 18 of 64"), "{said:?}");
+    let said = s.press("Tab");
+    assert!(said[0].starts_with("Harmonic 1, level 100%"), "{said:?}");
+    let said = s.press("Right");
+    assert!(said[0].starts_with("Harmonic 2, level 0%"), "{said:?}");
+    let said = s.press("Up");
+    assert!(said[0].starts_with("Harmonic 2, level"), "{said:?}");
+    let said = s.press("Tab");
+    assert!(said[0].starts_with("Harmonic 2, phase"), "{said:?}");
+    // The reader goes to another harmonic and to another table.
+    let all = s.all();
+    let fifth = all.iter().find(|t| t.name.starts_with("Harmonic 5, level"));
+    let said = s.does(fifth.unwrap(), "activate");
+    assert!(said[0].starts_with("Harmonic 5, level 0%"), "{said:?}");
+    s.press("Tab");
+    s.press("Tab");
+    let name = crate::audio::wavetable::supply::ALL[1].name;
+    let all = s.all();
+    let second = all.iter().find(|t| t.name.starts_with(name));
+    let said = s.does(second.unwrap(), "activate");
+    assert!(said.iter().any(|x| x.contains(name)), "{said:?}");
+    let d = s.find("dialog", "Wavetable");
+    let mut buttons = s.all();
+    buttons.retain(|t| t.parent == d.path && t.role == "push button");
+    assert!(buttons.len() > 20, "{}", buttons.len());
+    let close = buttons.iter().find(|t| t.name.starts_with("Close"));
+    s.act(close.unwrap(), "activate");
+    assert!(!s.a.milling());
 }
 #[test]
 fn playing_is_announced() {

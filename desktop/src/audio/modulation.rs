@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod carried;
 mod cues;
+pub mod fine;
 pub(super) mod follow;
 pub mod kernel;
 pub mod keyed;
@@ -219,6 +220,9 @@ const LFO: &[Spec] = &[
     BOTH,
     START,
     time("Fade in", 10_000., LEAST),
+    // See `fine`. A length of its own takes the place of the one in the list.
+    pick("Every frame", &["No", "Yes"], 0).fixed(),
+    lin("Own length", 0., 64., 0., Unit::Number),
 ];
 const ADSR: &[Spec] = &[
     time("Attack", 20_000., 5.),
@@ -557,6 +561,9 @@ pub struct Route {
     /// Past the end of a setting whose ends meet it comes in at the other one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub around: bool,
+    /// It takes a share of a level instead of adding to it, see `fine`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub down: bool,
 }
 /// Another modulator that a maths modulator takes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1083,6 +1090,7 @@ impl Modulators {
                     output,
                     label: label.chars().take(200).collect(),
                     around: false,
+                    down: false,
                 });
             }
         })?;
@@ -1391,28 +1399,10 @@ fn modulators(s: &Session) -> impl Iterator<Item = &Modulator> {
     let all = lanes.map(|l| &l.modulation).chain(buses).chain(master);
     all.flat_map(|m| &m.list)
 }
-/// Who has a modulator that follows how far the song is between its two ends,
-/// and so moves otherwise in a song that is longer.
-pub(crate) fn spans(s: &Session) -> Option<String> {
-    let used = |all: &Modulators| {
-        let on = || all.list.iter().filter(|m| m.on);
-        let taken = |id: u16| {
-            let mut inputs = on().flat_map(|m| m.inputs.iter().chain(&m.more).flatten());
-            inputs.any(|i| i.modulator == id && i.output == 0)
-        };
-        let moves = |m: &Modulator| m.routes.iter().any(|r| r.on && r.output == 0);
-        let mut songs = on().filter(|m| m.kind == Kind::Song);
-        songs.any(|m| moves(m) || taken(m.id))
-    };
-    let s = s.awake();
-    let lane = |l: &Lane| l.lanes().into_iter().any(|l| used(&l.modulation));
-    if let Some(t) = s.tracks.iter().find(|t| lane(&t.lane)) {
-        return Some(t.lane.name.clone());
-    }
-    if let Some(b) = s.routing.buses.iter().find(|b| used(&b.modulation)) {
-        return Some(b.name.clone());
-    }
-    used(&s.routing.master.modulation).then(|| say("the project").into())
+/// Whether a modulator can follow how far the song is between its two ends, and
+/// so moves otherwise in a song that is longer.
+pub(crate) fn spans(s: &Session) -> bool {
+    modulators(s).any(|m| m.kind == Kind::Song)
 }
 /// Whether a modulator anywhere has a place at this track as its source.
 pub(crate) fn followed(s: &Session, id: u16) -> bool {

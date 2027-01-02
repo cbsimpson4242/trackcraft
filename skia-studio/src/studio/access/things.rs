@@ -505,6 +505,19 @@ impl Studio {
             r.chosen = c.chosen.contains(&n.id);
             r
         });
+        let texts = (0..p.remarks.len()).map(patch::Mark::Text);
+        let frames = (0..p.regions.len()).map(patch::Mark::Frame);
+        let marks: Vec<_> = texts.chain(frames).collect();
+        if !marks.is_empty() {
+            let all = room("patch marks", Role::List, "Texts and frames");
+            let here = c.mark.and_then(|m| marks.iter().position(|a| *a == m));
+            s.list(page, &all, marks.len(), here, |i| {
+                let name = say::line(&patch::mark_whole(p, marks[i]));
+                let mut r = Row::new(told!("patch mark {i}", i), name, Way::Mark(marks[i]));
+                r.about = self.about(&help::Place::topic("page.modular"));
+                r
+            });
+        }
         if let Some(k) = c.panel {
             let part = match k.checked_sub(patch::SETTINGS.len()) {
                 None => patch::Part::Setting(k),
@@ -512,10 +525,8 @@ impl Studio {
             };
             return Some(Focus::Hit(Action::Patch(part)));
         }
-        if let Some(m) = c.mark {
-            let name = say::line(&patch::mark_text(p, m));
-            let place = help::Place::topic("page.modular");
-            return Some(self.tell_spot_of(s, "patch mark", name, &place));
+        if let Some(i) = c.mark.and_then(|m| marks.iter().position(|a| *a == m)) {
+            return Some(Focus::Key(told!("patch mark {i}", i)));
         }
         let Some(n) = c.focus.and_then(|id| p.node(id)) else {
             let name = match p.nodes.len() {
@@ -579,6 +590,9 @@ impl Studio {
         let mut focus = None;
         if let Some(b) = &d.board {
             focus = self.tell_board(s, b);
+        }
+        if let Some(b) = &d.bench {
+            focus = self.tell_bench(s, b);
         }
         if self.browser.shown.is_some() || self.browser.form.is_some() {
             let at = self.tell_browser(s);
@@ -690,8 +704,9 @@ impl Studio {
             _ => None,
         };
         if let Some(mine) = mine {
-            let r = room("shortcut question", Role::Dialog, say::line(&e.note));
-            let at = s.room(at, &r);
+            let (asks, about) = e.question(map).unwrap_or_default();
+            let at = s.room(at, &room("shortcut question", Role::Dialog, asks));
+            s.tree.nodes[at].about = about;
             for (n, name) in choices.iter().enumerate() {
                 let b = s.node(&format!("choice {n}"), Role::Button, *name);
                 s.put(at, b, Way::Choice(n));
@@ -725,13 +740,9 @@ impl Studio {
         }
         if !e.typing() {
             // It waits for a key.
-            let text = say::line(&e.note);
-            let text = if text.is_empty() {
-                say("Press a key").into()
-            } else {
-                text
-            };
-            let n = s.node("shortcut wait", Role::Panel, text);
+            let (asks, about) = e.question(map).unwrap_or_default();
+            let mut n = s.node("shortcut wait", Role::Panel, asks);
+            n.about = about;
             s.put(at, n, Way::None);
             return Some(Focus::Key("shortcut wait".into()));
         }
@@ -887,6 +898,67 @@ impl Studio {
         Some(Focus::Key(match b.listing {
             true => format!("picture {pick}", pick = b.pick),
             false => format!("shape {at}", at = b.at),
+        }))
+    }
+    fn tell_bench(&self, s: &mut Sheet, b: &tables::Bench) -> Option<Focus> {
+        use tables::{Face, SPOTS};
+        if !self.milling() {
+            return None;
+        }
+        let r = room("bench", Role::Dialog, b.title.clone());
+        let at = s.room(s.frame, &r);
+        s.tree.nodes[at].state |= State::MODAL;
+        let count = self.tables_own().map_or(0, |o| o.cycles());
+        let cycles = room("bench cycles", Role::List, "Cycles");
+        s.list(at, &cycles, count, Some(b.at), |i| {
+            let marked = if b.mark == Some(i) { "marked" } else { "" };
+            let name = say::list([&*told!("Cycle {number} of {count}", number = i + 1, count), marked]);
+            Row::new(told!("cycle {i}", i), name, Way::Cycle(i))
+        });
+        let part = |x: f64| say::value(&told!("{number:.1}", number = x * 100.));
+        let wave = self.tables_wave().unwrap_or_default();
+        let places = room("bench wave", Role::List, "Wave");
+        let spots = if wave.is_empty() { 1 } else { SPOTS };
+        s.list(at, &places, spots, Some(b.spot), |i| {
+            if wave.is_empty() {
+                // A built-in table has no wave to show, and says so.
+                let name = self.tables_point().unwrap_or_default();
+                return Row::new("wave none".into(), name, Way::Mill(Face::Wave, 0));
+            }
+            let y = f64::from(wave[i * wave.len() / SPOTS]);
+            let at = part(i as f64 / SPOTS as f64);
+            let name = told!("At {at}%, level {part}%", at, part = part(y));
+            Row::new(told!("wave {i}", i), name, Way::Mill(Face::Wave, i))
+        });
+        let bars = self.tables_bars();
+        for (key, title, face) in [
+            ("level", "Levels of harmonics", Face::Level),
+            ("phase", "Phases of harmonics", Face::Phase),
+        ] {
+            let all = room(told!("bench {key}", key), Role::List, title);
+            s.list(at, &all, bars.len(), Some(b.bar - 1), |i| {
+                let (level, phase) = bars[i];
+                let value = match face {
+                    Face::Level => told!("level {part}%", part = part(level)),
+                    _ => told!("phase {phase:.0} degrees", phase = phase * 360.),
+                };
+                let name = told!("Harmonic {number}, {value}", number = i + 1, value);
+                Row::new(told!("{key} {i}", key, i), name, Way::Mill(face, i))
+            });
+        }
+        let list = self.tables_list();
+        let all = room("bench tables", Role::List, "Wavetables");
+        s.list(at, &all, list.len(), Some(b.pick), |i| {
+            let a = &list[i].about;
+            let name = say::list([a.name.as_str(), &a.category]);
+            Row::new(told!("table {i}", i), name, Way::Mill(Face::Tables, i))
+        });
+        Some(Focus::Key(match b.face {
+            Face::Wave if spots > 1 => told!("wave {spot}", spot = b.spot),
+            Face::Level if !bars.is_empty() => told!("level {bar}", bar = b.bar - 1),
+            Face::Phase if !bars.is_empty() => told!("phase {bar}", bar = b.bar - 1),
+            Face::Tables => told!("table {pick}", pick = b.pick),
+            _ => "wave none".into(),
         }))
     }
     fn tell_browser(&self, s: &mut Sheet) -> Option<Focus> {

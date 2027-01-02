@@ -285,6 +285,15 @@ impl Session {
         };
         id != 0 && books.any(|b| b.0.iter().any(named))
     }
+    /// Whether a page of a folder or of the project names this setting of a
+    /// track.
+    pub(in crate::session) fn is_paged_for(&self, id: u16, param: &Param) -> bool {
+        let folders = self.folders.iter().map(|f| &f.remotes);
+        let books = folders.chain([&self.routing.master.remotes]);
+        let slots = books.flat_map(|b| &b.0).flat_map(|p| p.slots.iter().flatten());
+        let named = |s: &Slot| s.of == Some(Whose::Track(id)) && s.param.base() == param;
+        id != 0 && slots.into_iter().any(named)
+    }
     /// Give the settings of a track or bus other addresses wherever a page names
     /// them. Slots of those that get none are emptied.
     pub(crate) fn repage(&mut self, owner: Owner, to: &dyn Fn(&Param) -> Option<Param>) {

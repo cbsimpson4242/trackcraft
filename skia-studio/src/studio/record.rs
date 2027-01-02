@@ -36,6 +36,14 @@ mod page;
 
 /// How long after the end the last input may still arrive.
 const TRAIL: Duration = Duration::from_millis(600);
+/// What the bottom line says while it counts in, and from then on.
+const COUNTING: &str = "Counting in   •   R or Space to finish";
+fn going(punch: bool) -> &'static str {
+    match punch {
+        true => "Recording between the punch points   •   R or Space to finish",
+        false => "Recording • R or Space to finish",
+    }
+}
 /// Shortest pass that is kept beside others, in frames.
 const LEAST: u64 = RATE as u64 / 20;
 /// Notes this early still mean the first beat: a thirty-second note.
@@ -509,7 +517,7 @@ impl Studio {
                         picks: input_picks(t.input.unwrap_or_default(), line.channels),
                     });
                 }
-                reels.push(line.record(&keep, &lanes)?);
+                reels.push(line.record(&keep, &lanes, self.now.session.chosen)?);
             }
             let inside = |t: &&mut Target| t.input.is_some_and(Input::inside);
             for t in targets.iter_mut().filter(inside) {
@@ -534,7 +542,6 @@ impl Studio {
                 };
                 self.cursor = start;
                 self.play = Some(self.tape_output(&view, start, lap.is_some(), roll)?);
-                self.midi.idle_cue = None;
                 self.midi.roll.follow = true;
                 self.sync.play(self.play.as_ref().unwrap().clock());
                 self.control_play();
@@ -604,9 +611,8 @@ impl Studio {
             lost: 0,
         });
         self.status = say(match (intro > 0, punch) {
-            (true, _) => "Counting in   •   R or Space to finish",
-            (_, Some(_)) => "Recording between the punch points   •   R or Space to finish",
-            _ => "Recording • R or Space to finish",
+            (true, _) => COUNTING,
+            (_, punch) => going(punch.is_some()),
         })
         .into();
         self.status += say(without);
@@ -635,6 +641,11 @@ impl Studio {
         mut roll: Roll,
     ) -> Result<Playback> {
         roll.begin = self.meet_start(roll.intro, true);
+        self.hand_roll(&mut roll);
+        let roll = match self.hand_begin(s, (at, cycle), None, roll)? {
+            Ok(play) => return Ok(play),
+            Err(roll) => roll,
+        };
         #[cfg(test)]
         if let Some(desk) = &mut self.live.desk {
             let (play, out) = Playback::simulated_roll(s, at, cycle, RATE, None, roll)?;
@@ -684,6 +695,10 @@ impl Studio {
         self.hold_on();
         Ok(())
     }
+    /// The project as the recording that runs plays it.
+    pub(super) fn tape_heard(&self) -> Result<Session> {
+        self.pass_view(&[])
+    }
     fn pass_view(&self, notes: &[(usize, Vec<Shot>)]) -> Result<Session> {
         let pass = self.tape.pass.as_ref().context("Nothing is recorded")?;
         let from = pass
@@ -730,6 +745,7 @@ impl Studio {
             }
             if let Some(line) = self.tape.line.as_ref().filter(|_| pass.device) {
                 pass.watch.look(&pass.clock, line, now);
+                pass.watch.lag(line, pass.output);
             }
         }
         let lost: u64 = pass.reels.iter().map(|r| r.lost().0).sum();
@@ -769,6 +785,10 @@ impl Studio {
                 return Ok(());
             }
             return done;
+        }
+        if self.status.starts_with(say(COUNTING)) && self.play.as_ref().is_some_and(|p| p.counting() == 0) {
+            let now = going(pass.punch.is_some());
+            self.status = self.status.replacen(say(COUNTING), say(now), 1).into();
         }
         self.tape_rounds()
     }
@@ -827,6 +847,10 @@ impl Studio {
         let Some(pass) = &self.tape.pass else {
             return true;
         };
+        if end <= pass.begin {
+            // It ended in the count-in.
+            return true;
+        }
         (0..pass.reels.len()).all(|k| {
             let place = self.tape_place(k);
             place.is_some_and(|p| p + pass.reels[k].received() as i64 >= end as i64)
@@ -864,7 +888,7 @@ impl Studio {
     fn tape_hear(&mut self) {
         let notes = |p: &Pass| p.targets.iter().any(|t| t.input.is_none());
         if self.tape.pass.as_ref().is_some_and(notes) {
-            for (at, message, slot) in self.control_messages() {
+            for (at, message, slot, _) in self.control_messages() {
                 self.tape_midi(at, message, slot);
             }
         }
@@ -1154,6 +1178,10 @@ impl Studio {
                 if !names.contains(&target.name) {
                     names.push(target.name.clone());
                 }
+                continue;
+            }
+            if end <= pass.begin {
+                // It ended in the count-in, perhaps before anything came in.
                 continue;
             }
             let reel = &pass.reels[target.reel];

@@ -56,6 +56,15 @@ fn a_glance_says_what_opening_it_says() -> Result<()> {
     }];
     s.save(&path, true)?;
     assert!(glance(&path)?.moves);
+    assert_eq!((g.rate, g.rate_name()), (Rate::FILE, None));
+    s.run_at(Rate::ALL[3]);
+    s.save(&path, true)?;
+    let told = glance(&path)?;
+    assert_eq!(told.rate_name().as_deref(), Some("96 kHz"));
+    // What the index keeps says so too, and nothing of the usual one.
+    let kept = |g: &Glance| serde_json::to_string(g);
+    assert!(!kept(&g)?.contains("rate"));
+    assert_eq!(serde_json::from_str::<Glance>(&kept(&told)?)?, told);
     // The demo has everything that a project usually has.
     let demo = Session::demo()?;
     demo.save(&path, true)?;
@@ -174,7 +183,7 @@ fn hundreds_of_projects_are_found_without_waiting() -> Result<()> {
     assert_eq!(text.lines().count(), MANY + 1);
     for (broken, read) in [
         (text[..text.len() / 2].to_string(), 1..MANY as u64),
-        (text.replacen('1', "2", 1), MANY as u64 - 1..MANY as u64),
+        (text.replacen('2', "1", 1), MANY as u64 - 1..MANY as u64),
         (String::new(), MANY as u64 - 1..MANY as u64),
     ] {
         fs::write(&kept, broken)?;

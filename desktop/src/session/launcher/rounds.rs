@@ -3,8 +3,8 @@
 //! until then. The engine goes by this to play, and the editor to show it, so
 //! what is shown is what will be heard without the engine having to say more
 //! than that a clip was launched.
-use super::{boundary, settle, Cue, Lap, Motion, Quantum};
-use crate::session::{follow, tempo, Section};
+use super::{boundary, road::Road, Cue, Lap, Motion, Quantum};
+use crate::session::{tempo, Section};
 
 /// Waits that a changed setting is followed through at most.
 const PASSED: usize = 1024;
@@ -32,6 +32,27 @@ pub fn quarters(map: &[Section], lap: Option<Lap>, from: u64, to: u64) -> f64 {
     place(to) - place(from)
 }
 
+/// The performance frame so many quarter notes after another one, the nearest.
+pub fn beyond(map: &[Section], lap: Option<Lap>, from: u64, count: f64) -> u64 {
+    let far = |to: u64| quarters(map, lap, from, to);
+    let mut step = 1 << 16;
+    while far(from + step) < count && step < 1 << 50 {
+        step *= 2;
+    }
+    let (mut low, mut high) = (from, from + step);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        match far(mid) < count {
+            true => low = mid + 1,
+            false => high = mid,
+        }
+    }
+    match low > from && count - far(low - 1) < far(low) - count {
+        true => low - 1,
+        false => low,
+    }
+}
+
 /// How long a clip has played and waited for its next action.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Wait {
@@ -41,6 +62,9 @@ pub struct Wait {
     /// How often a next action has come and let it go on, and when it last did.
     pub passed: u64,
     pub since: u64,
+    /// Rounds that were over when it went on here in the middle, after the
+    /// tempo of the song had changed. They count for the next action.
+    pub before: u64,
 }
 /// A round of a clip, counted from its launch or from the last next action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,8 +78,7 @@ pub struct Count {
 /// What a wait goes by besides the clip.
 #[derive(Clone, Copy)]
 pub struct Ways<'a> {
-    pub map: &'a [Section],
-    pub lap: Option<Lap>,
+    pub road: &'a Road,
     /// The launch grid of the project.
     pub quantum: Quantum,
     /// The older setting of a track for what comes after its clips.
@@ -68,11 +91,11 @@ impl Ways<'_> {
             return None;
         }
         let due = if cue.timed() {
-            follow::after(self.map, self.lap, w.since, cue.bars, cue.beats)
+            self.road.after(w.since, cue.bars, cue.beats)
         } else {
-            let due = w.at + motion.plays(w.from, cue.plays as u64 * (w.passed + 1));
-            let at = self.lap.map_or(due, |lap| lap.timeline(due));
-            (due - at) + settle(self.map, at)
+            let plays = (cue.plays as u64 * (w.passed + 1)).saturating_sub(w.before);
+            let due = w.at + motion.plays(w.from, plays);
+            self.road.settle(due)
         };
         Some(self.on_grid(cue, due.max(w.since + 1)))
     }
@@ -81,7 +104,7 @@ impl Ways<'_> {
         match cue.quantum.unwrap_or(self.quantum) {
             Quantum::Off => due,
             _ if cue.next.is_none() || !cue.grid => due,
-            q => line_after(self.map, self.lap, due - 1, q),
+            q => self.road.line_after(due - 1, q),
         }
     }
     /// The same once the clip or its settings have changed at `at`. Changed
@@ -127,11 +150,11 @@ impl Wait {
     pub fn count(&self, cue: &Cue, motion: &Motion, due: Option<u64>, now: u64) -> Count {
         let round = |at: u64| motion.round(self.from, at.saturating_sub(self.at));
         // Those before the last next action are over.
-        let base = match self.since > self.at {
-            true => round(self.since + NEAR - 1) - 1,
-            false => 0,
+        let (base, before) = match self.since > self.at {
+            true => (round(self.since + NEAR - 1) - 1, 0),
+            false => (0, self.before),
         };
-        let since = |at: u64| round(at).saturating_sub(base).max(1);
+        let since = |at: u64| round(at).saturating_sub(base).max(1) + before;
         let counts = due.filter(|_| !cue.timed());
         let of = counts.map(|due| since(due.saturating_sub(NEAR).max(self.at)));
         let round = since(now);
@@ -188,8 +211,7 @@ mod tests {
     fn rounds_are_counted_to_the_frame_that_the_next_action_comes_on() {
         let map = song().sections();
         let ways = Ways {
-            map: &map,
-            lap: None,
+            road: &Road::plain(map.into(), None),
             quantum: Quantum::Bar,
             follow: 0,
         };
@@ -234,8 +256,7 @@ mod tests {
     fn rounds_start_over_after_a_next_action_that_let_the_clip_go_on() {
         let map = song().sections();
         let ways = Ways {
-            map: &map,
-            lap: None,
+            road: &Road::plain(map.into(), None),
             quantum: Quantum::Off,
             follow: 0,
         };

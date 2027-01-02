@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     audio::instruments::{motion, pad_place, pictures, Patch, Way, Zone, MUTE, PADS, SOLO},
+    session::stretch::Mode,
     studio::{
         sampler::{Fader, Mark, Part, Side},
         Shown,
@@ -371,7 +372,14 @@ fn playhead(p: &Patch, z: &Zone, since: f32, key: u8, v: &View<'_>) -> Option<u6
             (up / 12.).exp2()
         }
         _ => {
-            let speed = get("motion.speed") / 100.;
+            let speed = match z.way {
+                Way::Stretched if z.style().mode == Mode::Raw => {
+                    let up = key as f64 - z.root as f64 + z.cents as f64 / 100. + get("play.tune");
+                    (up / 12.).exp2()
+                }
+                Way::Stretched => 1.,
+                _ => get("motion.speed") / 100.,
+            };
             let song = v.session.bpm_at(v.cursor).f64();
             match z.beats > 0. && get("motion.tempo") > 0. {
                 true => speed * len / (z.beats as f64 * 60. / song * RATE as f64),
@@ -381,7 +389,7 @@ fn playhead(p: &Patch, z: &Zone, since: f32, key: u8, v: &View<'_>) -> Option<u6
     };
     let first = if rate < 0. { len } else { 0. };
     let mut at = first + rate * since as f64 * RATE as f64;
-    if z.way != Way::Repitch {
+    if !matches!(z.way, Way::Repitch | Way::Stretched) {
         at += get("motion.position") / 100. * len;
     }
     if let Some((a, b)) = z.repeat {
@@ -449,6 +457,7 @@ pub(super) fn motion_of(d: &mut Draw<'_>, s: &Shown<'_>, area: Area, c: u32) {
     let z = s.patch.zones.get(s.zone);
     let way = z.map_or("No zone yet", |z| match z.way {
         Way::Repitch => "Zone plays as Repitch",
+        Way::Stretched => "Zone is stretched",
         _ => z.way.name(),
     });
     let (x, y, w, h) = frame(d, area, "Playhead", way);
@@ -456,9 +465,13 @@ pub(super) fn motion_of(d: &mut Draw<'_>, s: &Shown<'_>, area: Area, c: u32) {
         return;
     };
     silhouette(d, media, z, (x, y, w, h), c);
-    let place = get("motion.position") / 100.;
+    // What is stretched as clips are begins where the zone does.
+    let (place, speed) = match z.way {
+        Way::Stretched => (0., 1.),
+        _ => (get("motion.position") / 100., get("motion.speed") / 100.),
+    };
     let len = (z.end - z.start) as f32 / RATE as f32;
-    let reach = get("motion.speed") / 100. / len.max(1e-3);
+    let reach = speed / len.max(1e-3);
     let start = if reach < 0. { 1. } else { 0. };
     let from = x + w * (start + place).clamp(0., 1.);
     let to = x + w * (start + place + reach * 0.25).clamp(0., 1.);

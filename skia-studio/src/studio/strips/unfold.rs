@@ -663,7 +663,7 @@ impl Studio {
         let asked = self.mixer.asked.iter().map(|x| x.0);
         let seen: Vec<Lane> = seen.iter().copied().chain(asked).collect();
         let want: Vec<Inner> = seen.iter().filter_map(|l| l.told()).collect();
-        if let Some(p) = &self.play {
+        if let Some(p) = self.handplay.sounding(&self.play) {
             p.levels().within.want(&want);
         }
         let time = self.printed_time();
@@ -674,7 +674,7 @@ impl Studio {
             }
             let was = old.iter().position(|x| x.0 == *lane);
             let mut l = was.map_or(Level::default(), |k| old.swap_remove(k).1);
-            let play = self.play.as_ref();
+            let play = self.handplay.sounding(&self.play);
             let told = || play?.levels().within.told(lane.told()?);
             let found = told().or_else(|| {
                 // Pads of a track that was rendered.

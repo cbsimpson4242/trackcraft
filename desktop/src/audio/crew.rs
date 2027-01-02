@@ -3,7 +3,7 @@
 //! and ended here, by whoever holds the `Playback`. The audio thread only
 //! trades one set for another between two blocks.
 use super::{
-    load::{Costs, Gauge, Load},
+    load::{Costs, Gauge, Hand, Load},
     pool::{self, Pool},
     *,
 };
@@ -17,6 +17,8 @@ use std::{
 pub(super) struct Crew {
     load: Arc<Load>,
     costs: Arc<Costs>,
+    /// What the part that is played live costs.
+    hands: Arc<Costs>,
     /// Threads that were traded in, to be ended here.
     old: RefCell<Consumer<Pool>>,
     threads: Cell<usize>,
@@ -31,11 +33,14 @@ pub(super) struct Meter {
 
 impl Crew {
     /// Threads as they are set for a mix that is about to start.
-    pub fn hire(graph: &mut Graph) -> (Self, Meter) {
+    pub fn hire(graph: &mut Graph) -> (Self, Meter, Hand) {
         let tracks = graph.sources.len();
         let buses = graph.router.as_ref().map_or(0, |r| r.len() - tracks);
-        let load = Arc::new(Load::new(tracks, buses, graph.rate));
+        let load = Arc::new(Load::both(tracks, buses, graph.rate));
         let costs = Arc::new(Costs::new(tracks, buses));
+        let hands = Arc::new(Costs::new(tracks, buses));
+        let beside = load.hand().expect("both are counted");
+        let hand = Hand::new(beside, hands.clone(), tracks);
         let (tx, rx) = RingBuffer::new(8);
         graph.pool = Pool::live(pool::threads());
         graph.costs = Some(costs.clone());
@@ -43,6 +48,7 @@ impl Crew {
         let crew = Self {
             load: load.clone(),
             costs,
+            hands,
             old: rx.into(),
             threads: graph.threads().into(),
             ahead: false.into(),
@@ -51,7 +57,7 @@ impl Crew {
             gauge: Gauge::new(load),
             old: tx,
         };
-        (crew, meter)
+        (crew, meter, hand)
     }
     /// The thread that hands out the work is as urgent as those that help it.
     /// On its own it stays an ordinary one, far ahead of the speakers.
@@ -65,6 +71,7 @@ impl Crew {
     pub fn grow(&self, tracks: usize, buses: usize) {
         self.load.grow(buses);
         self.costs.grow(tracks + buses);
+        self.hands.grow(tracks + buses);
     }
     /// End the threads that were traded in.
     fn sweep(&self) {
@@ -75,8 +82,17 @@ impl Meter {
     /// Render a block and take its time. While the queue is filled for the
     /// first time nobody waits for a block, so none of those is late.
     pub fn block(&mut self, g: &mut Graph, out: &mut [Frame; BLOCK], on: bool) -> Result<usize> {
+        self.time(g, on, |g| g.block(out))
+    }
+    /// The same for anything that takes a block of time.
+    pub fn time<T>(
+        &mut self,
+        g: &mut Graph,
+        on: bool,
+        work: impl FnOnce(&mut Graph) -> Result<T>,
+    ) -> Result<T> {
         let began = Instant::now();
-        let n = g.block(out)?;
+        let n = work(g)?;
         if on {
             let (tracks, threads) = (g.sources.len(), g.threads());
             let costs = g.costs.as_deref();

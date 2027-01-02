@@ -42,8 +42,8 @@ mod before {
             (false, K::F2) => Tab(crate::bridge::Tab::Tools(1)),
             (false, K::F3) => Tab(crate::bridge::Tab::Tools(2)),
             (false, K::F4) => Tab(crate::bridge::Tab::Tools(3)),
-            (false, K::F5) => Tab(crate::bridge::Tab::Tools(4)),
-            (false, K::F6) => Tab(crate::bridge::Tab::Tools(5)),
+            (false, K::F5) => Tab(crate::bridge::Tab::Tools(9)),
+            (false, K::F6) => Tab(crate::bridge::Tab::Mixer),
             (false, K::F7) => Tab(crate::bridge::Tab::Tools(6)),
             (false, K::F8) => Tab(crate::bridge::Tab::Tools(7)),
             (false, K::F10) => Tab(crate::bridge::Tab::Tools(9)),
@@ -580,6 +580,8 @@ fn build(a: &mut Studio, n: usize) -> Result<()> {
         let most = layout.param(layout.find(id).unwrap()).max;
         assert!(patch.set(id, (n as f32).min(most)));
     }
+    // Behind the types come the oscillators that stand in place of one.
+    assert!(patch.set("more.type", n.saturating_sub(6) as f32));
     a.now.session.reinstrument(0, seq, vec![])?;
     a.refresh_tools(740.);
     Ok(())
@@ -1140,7 +1142,7 @@ fn no_page_takes_a_key_of_its_modulators() {
         Context::Sheet(Sheet::TrackMidi),
         Context::Sheet(Sheet::Controllers),
         Context::Sheet(Sheet::Network),
-        Context::Sheet(Sheet::Mix),
+        Context::Sheet(Sheet::Inserts),
         Context::Sheet(Sheet::Buses),
         Context::Sheet(Sheet::Sound),
         Context::Sheet(Sheet::Hosted),
@@ -1214,7 +1216,7 @@ fn fuzzy_search_ranks_what_was_meant_first() -> Result<()> {
         ("dup", "Duplicate clip"),
         ("quant", "Quantize starts"),
         ("mixer", "Go to Mixer"),
-        ("room send", "Channel: Room send"),
+        ("add strip", "Add strip send"),
         ("warm", "Warm Pad"),
         ("track 3", "Warm Pad"),
         ("scene 7", "Scene 7"),
@@ -1223,7 +1225,7 @@ fn fuzzy_search_ranks_what_was_meant_first() -> Result<()> {
         ("stop all", "Stop all launched clips"),
         ("overdub", "Overdub notes"),
         ("legato", "Slot legato on or off"),
-        ("clock in", "Playback: Clock in"),
+        ("clock in", "Use it for: Clock input"),
         ("instrument pages", "Go to instrument pages"),
     ] {
         assert_eq!(first(query), want, "for {query}");
@@ -1274,6 +1276,7 @@ fn heavy(id: &str) -> bool {
             | "cue.outputs"
             // Need a MIDI port.
             | "sync.follow"
+            | "launcher.set.clock"
             | "sync.send"
     )
 }
@@ -1574,8 +1577,7 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
         Midi,
         Detail,
         NoteFx,
-        Launch,
-        Mix,
+        Inserts,
         Buses,
         Sound,
         Time,
@@ -1697,10 +1699,10 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
                 );
             }
         }
-        for n in 0..7 * usize::from(kind == Kind::Parts) {
+        for n in 0..10 * usize::from(kind == Kind::Parts) {
             build(&mut a, n)?;
             look(&mut a);
-            for _ in 0..5 {
+            for _ in 0..6 {
                 a.adjust(0, 1)?;
                 a.refresh_tools(740.);
                 look(&mut a);
@@ -1818,6 +1820,15 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
     };
     let from = all[all.len() - 1].id;
     modulation::assign(&mut a.now.session, owner, from, 0, &to, 0.2)?;
+    a.open_modulators()?;
+    a.refresh_tools(740.);
+    look(&mut a);
+    // One to the level of a track may only turn it down.
+    let mut a = fresh()?;
+    a.sway_add(modulation::Kind::Lfo)?;
+    let owner = Owner::Track(a.now.track);
+    let from = a.now.session.tracks[a.now.track].lane.modulation.list[0].id;
+    modulation::assign(&mut a.now.session, owner, from, 0, &Param::Gain, 0.2)?;
     a.open_modulators()?;
     a.refresh_tools(740.);
     look(&mut a);
@@ -2649,7 +2660,7 @@ fn the_palette_leads_to_every_control_of_every_instrument() -> Result<()> {
             a.action(Tab(Page::Devices))?;
             if let (Kind::Parts, Some(why)) = (kind, a.missing(sheet, group, label)) {
                 assert!(why.contains("type"), "{why}");
-                let shown = (0..7).any(|n| {
+                let shown = (0..10).any(|n| {
                     build(&mut a, n).unwrap();
                     a.missing(sheet, group, label).is_none()
                 });

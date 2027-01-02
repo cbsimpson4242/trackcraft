@@ -612,6 +612,9 @@ fn quoted_names_are_on_the_screen() {
     let mut bad = vec![];
     for t in blocks() {
         for text in texts(t) {
+            // That topic is a list of what has gone, each with what is there now.
+            let gone = t.id == "guide.older-pages";
+            let text = text.split_once(": ").filter(|_| gone).map_or(text, |x| x.1);
             for q in text.split('“').skip(1).filter_map(|q| q.split_once('”')) {
                 let name = q.0.trim_end_matches([',', '.']);
                 let quoted = format!("\"{name}");
@@ -633,6 +636,7 @@ fn drawn() -> String {
         include_str!("../keymap/sets.rs"),
         include_str!("../outgoing/page.rs"),
         include_str!("../midi.rs"),
+        include_str!("../routing.rs"),
         include_str!("../patch.rs"),
         include_str!("../clip.rs"),
         include_str!("../settings.rs"),
@@ -654,6 +658,8 @@ fn drawn() -> String {
         include_str!("../templates.rs"),
         include_str!("../../../../desktop/src/audio/mastering/ranges.rs"),
         include_str!("../../workspace/curves.rs"),
+        include_str!("../../workspace/tables.rs"),
+        include_str!("../waves.rs"),
         include_str!("../../workspace/modulation_more.rs"),
         include_str!("../variants.rs"),
         include_str!("../nest/panel.rs"),

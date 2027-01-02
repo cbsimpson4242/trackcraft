@@ -20,6 +20,7 @@ use super::{
 };
 use crate::audio::{
     automation::{self, Curve, Param},
+    instruments::{KNOWN, PADS},
     rig as engine,
 };
 
@@ -68,7 +69,17 @@ impl Kind {
         match self {
             Self::Chain => 1..=1,
             Self::Corners => 4..=4,
-            Self::Layers | Self::Selector | Self::Pads | Self::Replacer => 0..=LAYERS,
+            Self::Layers | Self::Selector | Self::Replacer => 0..=LAYERS,
+            Self::Pads => 0..=PADS,
+        }
+    }
+    /// Why no more cells go into a full one.
+    pub fn full(self) -> &'static str {
+        match self {
+            Self::Chain => "This container holds one instrument. Wrap it in layers for more",
+            Self::Corners => "This container has its four corners already",
+            Self::Pads => "Every pad has a chain",
+            _ => FULL,
         }
     }
     /// The track's own instrument or clips play beside it.
@@ -169,7 +180,7 @@ impl Way {
     }
 }
 
-pub const FULL: &str = "There is room for 32 instruments in one container";
+const FULL: &str = "There is room for 32 instruments in one container";
 pub const LIMIT: &str = "Instrument containers fit into each other up to 8 levels";
 
 impl Cell {
@@ -206,7 +217,7 @@ impl Cell {
             && low.max(high) < 128
             && (1..128).contains(&soft)
             && (1..128).contains(&loud)
-            && self.pad.is_none_or(|p| p < 128)
+            && self.pad.is_none_or(|p| usize::from(p) < PADS)
             && l.name.chars().count() <= 80
             && bare
             && plays
@@ -462,10 +473,10 @@ pub(crate) fn way(id: u16) -> impl Fn(&Param) -> Option<Param> {
     }
 }
 /// A bit for each pad of the drum machine that has a chain which is on.
-pub(crate) fn chained(l: &Lane) -> u64 {
+pub(crate) fn chained(l: &Lane) -> u128 {
     let rig = l.rig.as_ref().filter(|r| r.plays() && r.kind == Kind::Pads);
     let pads = rig.into_iter().flat_map(|r| &r.cells).filter(|c| c.plays());
-    pads.filter_map(|c| c.pad.filter(|p| *p < 64))
+    pads.filter_map(|c| c.pad.filter(|p| usize::from(*p) < PADS))
         .fold(0, |all, p| all | 1 << p)
 }
 impl Lane {

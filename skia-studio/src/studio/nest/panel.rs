@@ -182,12 +182,12 @@ impl Studio {
     pub fn nested(&self) -> &Nest {
         &self.nest
     }
-    /// The chosen device among those of its chain, inserts first.
+    /// The chosen device among those of its chain, as the signal goes.
     pub fn chosen_card(&self) -> Option<usize> {
         let (row, l) = (self.chosen_device()?, self.lane()?);
         match row.item {
-            Item::Insert(i) => Some(i),
-            Item::Module(id) => Some(l.chain.len() + l.sound.index_of(id)?),
+            Item::Insert(i) => Some(l.sound.len() + i),
+            Item::Module(id) => l.sound.index_of(id),
             _ => None,
         }
     }
@@ -494,8 +494,8 @@ impl Studio {
         self.editable()?;
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
         self.nest_follow_page();
-        if to == Where::Around && !self.on_bus() {
-            ensure!(!self.chosen_devices().is_empty(), NOTHING);
+        if to == Where::Around {
+            self.nest_wraps(false)?;
         }
         self.nest.wants = to;
         self.show_list(Scope::Devices)
@@ -536,7 +536,29 @@ impl Studio {
         };
         self.nest_holder(&rows, at).is_some()
     }
-    fn nest_offers(&self) -> Vec<New> {
+    /// Whether there is a container that can take what is chosen, or what is on
+    /// the page in front.
+    pub(in crate::studio) fn nest_wraps(&self, page: bool) -> Result<()> {
+        if self.on_bus() {
+            return Ok(());
+        }
+        let row = || self.chosen_devices().into_iter().next();
+        let page = self.page_device().filter(|_| page);
+        let (way, item) = match page.or_else(|| row().map(|r| (r.way, r.item))) {
+            Some(on) => on,
+            None => bail!(NOTHING),
+        };
+        match item {
+            Item::Chain(..) => bail!("Choose what is in this chain, or the whole container"),
+            Item::Patch => bail!("The patch of a track has its place. Choose other devices"),
+            Item::Insert(_) => bail!("This device has its place. Choose others"),
+            Item::Module(id) | Item::Notes(id) if self.is_layer(way, item, id) => {
+                bail!("Choose what is in this layer, or the whole container")
+            }
+            _ => Ok(()),
+        }
+    }
+    pub(super) fn nest_offers(&self) -> Vec<New> {
         let to = self.nest.wants;
         if self.on_bus() {
             let fits = |n: &New| match n {

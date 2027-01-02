@@ -8,16 +8,16 @@ use crate::{
     session::{rig::Way, sequence::Expression},
 };
 
-type Audio = Vec<[f32; 2]>;
+pub(super) type Audio = Vec<[f32; 2]>;
 /// Frame, key, velocity and what the note says. Velocity zero lets it go.
-type Notes = [(u64, u8, u8, Expression)];
+pub(super) type Notes = [(u64, u8, u8, Expression)];
 
-fn plain(kind: &[(&str, f32)]) -> Patch {
+pub(super) fn plain(kind: &[(&str, f32)]) -> Patch {
     // Nothing here is drawn by chance.
     let first = [("wave.drift", 0.), ("voice.count", 32.)];
     Patch::new(Kind::Parts).with(&first).with(kind)
 }
-fn instrument(p: &Patch, notes: &Notes, frames: usize) -> Audio {
+pub(super) fn instrument(p: &Patch, notes: &Notes, frames: usize) -> Audio {
     let mut host = Host::new(Program::new(p, vec![], 7, 120).unwrap());
     let mut events: Vec<Event> = vec![];
     for (i, &(at, key, velocity, says)) in notes.iter().enumerate() {
@@ -70,7 +70,7 @@ fn instrument(p: &Patch, notes: &Notes, frames: usize) -> Audio {
     }
     out
 }
-fn canvas(p: &Patch, notes: &Notes, frames: usize) -> Audio {
+pub(super) fn canvas(p: &Patch, notes: &Notes, frames: usize) -> Audio {
     let made = convert(p, |_| false).unwrap();
     let mut engine = Engine::new(&made.patch, 120).unwrap();
     let mut pcm = vec![0f32; frames * 2];
@@ -89,26 +89,26 @@ fn canvas(p: &Patch, notes: &Notes, frames: usize) -> Audio {
     }
     pcm.chunks_exact(2).map(|f| [f[0], f[1]]).collect()
 }
-fn peak(x: &Audio) -> f32 {
+pub(super) fn peak(x: &Audio) -> f32 {
     x.iter().flatten().fold(0f32, |a, x| a.max(x.abs()))
 }
 /// The largest difference, in decibels below the loudest sample.
-fn apart(a: &Audio, b: &Audio) -> f32 {
+pub(super) fn apart(a: &Audio, b: &Audio) -> f32 {
     let off = a.iter().flatten().zip(b.iter().flatten());
     let off = off.fold(0f32, |m, (a, b)| m.max((a - b).abs()));
     20. * (off.max(1e-12) / peak(a)).log10()
 }
-fn rms(x: &[[f32; 2]]) -> f64 {
+pub(super) fn rms(x: &[[f32; 2]]) -> f64 {
     let sum: f64 = x.iter().flatten().map(|x| (*x as f64).powi(2)).sum();
     (sum / (x.len() * 2) as f64).sqrt()
 }
 /// A note that says nothing.
-fn bare() -> Expression {
+pub(super) fn bare() -> Expression {
     Expression::default()
 }
 
 /// A chord, a melody over its end, and a last note that rings out.
-fn song() -> Vec<(u64, u8, u8, Expression)> {
+pub(super) fn song() -> Vec<(u64, u8, u8, Expression)> {
     vec![
         (0, 48, 100, bare()),
         (0, 55, 80, bare()),
@@ -279,6 +279,7 @@ fn every_type_sounds_and_none_like_another() {
         "filter.type",
         "filter_form.type",
         "amp_form.type",
+        "more.type",
     ] {
         let layout = Kind::Parts.layout();
         let most = layout.param(layout.find(id).unwrap()).max as usize;
@@ -348,7 +349,12 @@ fn another_type_keeps_what_both_have() {
     });
     let mut out = vec![[0.; 2]; 4_800];
     host.render(&mut out, None);
-    for (id, most) in [("osc.type", 6), ("filter.type", 6), ("amp_form.type", 1)] {
+    for (id, most) in [
+        ("osc.type", 6),
+        ("filter.type", 6),
+        ("amp_form.type", 1),
+        ("more.type", 3),
+    ] {
         for n in 0..=most {
             let i = layout.find(id).unwrap();
             host.program.set(i, n as f32);
@@ -373,7 +379,7 @@ fn every_setting_reaches_the_canvas() {
     ];
     let layout = Kind::Parts.layout();
     let mut found = std::collections::HashSet::new();
-    for p in combinations() {
+    for p in combinations().into_iter().chain(further_tests::further()) {
         let made = convert(&p, |_| true).unwrap();
         for h in &made.heirs {
             let node = made.patch.node(h.node).unwrap();

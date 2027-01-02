@@ -76,6 +76,20 @@ pub fn drums(chain: bool) -> Result<Studio> {
     }
     mix(s)
 }
+/// A drum machine with a sound on every pad.
+pub fn every_pad() -> Result<Studio> {
+    let mut a = drums(false)?;
+    let p = a.now.session.tracks[0].lane.sequence.as_mut().unwrap();
+    let p = p.patch.as_mut().unwrap();
+    for pad in 0..PADS {
+        p.dress(pad, 1 + pad % 20);
+        p.pad_mut(pad).name = format!("Sound {}", pad + 1);
+    }
+    a.rebuild()?;
+    show(&mut a)?;
+    a.undo.clear();
+    Ok(a)
+}
 fn patch(s: &Session) -> instruments::Patch {
     let q = s.tracks[0].lane.sequence.as_ref().unwrap();
     q.patch.as_deref().unwrap().clone()
@@ -293,6 +307,46 @@ fn the_strip_of_a_pad_sets_what_its_page_sets() -> Result<()> {
         a.action(Undo)?;
     }
     assert!(bytes(&a) == bytes(&drums(false)?));
+    Ok(())
+}
+/// Each of the 128 pads has a strip, and the last one sets its own pad.
+#[test]
+fn every_pad_has_a_strip_and_a_chain_of_its_own() -> Result<()> {
+    let mut a = every_pad()?;
+    let was = bytes(&a);
+    press(&mut a, Part::Fold(0))?;
+    let strips = names(&a);
+    assert_eq!(strips.len(), PADS + 1);
+    for (pad, s) in strips[1..].iter().enumerate() {
+        assert_eq!(s.0, format!("{0} Sound {0}", pad + 1));
+    }
+    let last = PADS as u8 - 1;
+    let lane = Lane::Pad(0, Way::default(), last);
+    let n = a.mixer.strips.iter().position(|s| s.lane == lane).unwrap();
+    a.mixer_select(n)?;
+    show(&mut a)?;
+    assert_eq!(a.midi.inst.pad, PADS - 1);
+    a.mixer.spot = Spot::Volume;
+    keys(&mut a, "Up")?;
+    let pad = |a: &Studio, p: usize, k: usize| patch(&a.now.session).at(pad_place(p, k));
+    assert_eq!((pad(&a, PADS - 1, GAIN), steps(&a)), (1., 1));
+    a.solo_inside(lane, true)?;
+    let solos = (0..PADS).filter(|p| pad(&a, *p, SOLO) > 0.).collect::<Vec<_>>();
+    assert_eq!((solos, steps(&a)), (vec![PADS - 1], 2));
+    // A chain of its own stands where its pad stood.
+    a.layout_show(Layout::Arrange)?;
+    a.open_instrument()?;
+    show(&mut a)?;
+    a.pad_effects()?;
+    a.layout_show(Layout::Mix)?;
+    show(&mut a)?;
+    let rig = a.now.session.tracks[0].lane.rig.as_ref().unwrap();
+    assert_eq!(rig.cells[0].pad, Some(last));
+    assert_eq!((names(&a).len(), steps(&a)), (PADS + 1, 3));
+    for _ in 0..3 {
+        a.action(Undo)?;
+    }
+    assert!(bytes(&a) == was);
     Ok(())
 }
 /// A send on a pad gives it a chain that sounds as the pad did.

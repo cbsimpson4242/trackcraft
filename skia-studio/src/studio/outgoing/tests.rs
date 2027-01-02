@@ -245,6 +245,37 @@ fn a_track_with_notes_and_audio_gives_a_file_of_each() -> Result<()> {
     Ok(())
 }
 #[test]
+fn what_note_plugins_do_is_missed_aloud() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path());
+    let plugin = crate::audio::plugins::Plugin::received(
+        dir.path().join("octave.clap"),
+        "org.example.octave".into(),
+        "Octave".into(),
+        vec![],
+        &[],
+        true,
+    )?;
+    let player = session::hosted::Player {
+        plugin,
+        on: true,
+        off: false,
+    };
+    a.now.session.tracks[2].lane.players.push(player);
+    for row in [Line::Clips, Line::Tracks] {
+        for (track, played, told) in [(2, false, false), (2, true, true), (0, true, false)] {
+            a.now.track = track;
+            a.arrange.tracks = vec![track];
+            a.arrange.clips = vec![(track, 0)];
+            a.shelf.settings.outgoing.effects = played;
+            copied(&mut a, row)?;
+            let says = a.status.contains("note plug-ins");
+            assert_eq!(says, told, "{track} {played}: {}", a.status);
+        }
+    }
+    Ok(())
+}
+#[test]
 fn a_take_and_a_file_of_the_browser() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = open(dir.path());

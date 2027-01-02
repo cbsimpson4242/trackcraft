@@ -30,6 +30,7 @@ pub(super) mod chosen;
 mod deeper;
 #[path = "graph_tests/marks.rs"]
 mod marks;
+pub(super) use marks::known;
 #[path = "graph_tests/steps.rs"]
 mod steps;
 #[path = "graph_tests/union.rs"]
@@ -162,7 +163,8 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
     p.set("more.layers", 1. + d.of(7) as f32);
     for i in 0..2 + d.of(6) {
         let mut z = Zone::new(format!("{i}"), d.of(2) as u16, 40_000, 40 + d.of(30) as u8);
-        z.way = d.pick(&Way::ALL);
+        // Zones that stretch as clips do come from `marks`.
+        z.way = d.pick(&Way::ALL[..5]);
         z.low = d.of(50) as u8;
         z.high = z.low.max(60 + d.of(60) as u8);
         z.repeat = d.one(2).then_some((8_000, 30_000));
@@ -180,6 +182,7 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
         ensure!(z.valid(), "a zone that cannot be");
         p.zones.push(z);
     }
+    marks::stretches(&mut p);
     Ok((p, bank))
 }
 fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
@@ -196,7 +199,8 @@ fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
             sound::presets::apply(&mut m, d.of(20));
         }
         // Devices that take a sidechain key do so half of the time.
-        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+        let known = marks::known(m.kind);
+        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).take(known) {
             if let sound::Unit::Choice(names) = spec.unit {
                 let key = names.iter().position(|n| n.contains("idechain"));
                 if let Some(key) = key.filter(|_| d.one(2)) {
@@ -209,7 +213,7 @@ fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
     Ok(p)
 }
 fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
-    let all = automation::list(s, owner);
+    let all = marks::list(s, owner);
     let mut out: Vec<Curve> = vec![];
     for _ in 0..count {
         if all.is_empty() {
@@ -233,6 +237,7 @@ fn curves(d: &mut Dice, s: &Session, owner: Owner, count: usize) -> Vec<Curve> {
             points,
         });
     }
+    out.retain(|c| !session::older::is_old(&c.param));
     out
 }
 
@@ -258,7 +263,8 @@ fn movers(
         };
         *turn += 1;
         let mut m = Modulator::new(Mover::ALL[*turn % Mover::ALL.len()], home);
-        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+        let had = marks::had(m.kind);
+        for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).take(had) {
             if d.one(2) {
                 *v = spec.land(d.real());
             }
@@ -285,14 +291,17 @@ fn movers(
             };
             let _ = all.wire(id, k, Some(from));
         }
-        let mut targets = automation::list(s, owner);
+        let mut targets = marks::list(s, owner);
         targets.extend(automation::Place::ALL.map(automation::Param::Voice));
         for _ in 0..1 + d.of(3) {
             // Whatever cannot be moved, or would go round in a circle, is
             // refused.
             let by = (d.real() - 0.5) * 0.6;
             let output = d.of(kind.outputs().len()) as u8;
-            let _ = modulation::assign(s, owner, id, output, &d.pick(&targets), by);
+            let to = d.pick(&targets);
+            if !session::older::is_old(&to) {
+                let _ = modulation::assign(s, owner, id, output, &to, by);
+            }
         }
     }
     Ok(())
@@ -300,6 +309,14 @@ fn movers(
 
 /// Any project at all.
 pub(super) fn song(seed: u64) -> Result<Session> {
+    let (mut s, plain) = early(seed)?;
+    marks::last(seed, plain, &mut s)?;
+    Ok(s)
+}
+/// The same without what came in the last round, and whether it does without
+/// buses, keys and curves. Whoever goes on from it adds `marks::last` at the
+/// end, so that the dice fall as they did before.
+fn early(seed: u64) -> Result<(Session, bool)> {
     let d = &mut Dice::new(seed);
     let mut s = Session {
         master: 0.5 + d.real() * 0.5,
@@ -348,13 +365,14 @@ pub(super) fn song(seed: u64) -> Result<Session> {
         l.pan = d.real() as f64 * 2. - 1.;
         l.mute = d.one(9);
         l.solo = d.one(40);
-        l.group = d.of(3) as u16;
-        (l.bus, l.duck) = (d.one(5), d.one(5));
-        if d.one(3) {
-            l.send = d.real() as f64;
-        }
-        if d.one(4) {
-            (l.depth, l.pan_depth, l.period) = (d.real(), d.real(), 0.25);
+        // The parts of older projects are played from files of theirs, see
+        // `older_tests.rs`. Their dice still fall, so that the rest of each
+        // song stays as it was.
+        let _ = (d.of(3), d.one(5), d.one(5));
+        for (seldom, more) in [(3, 1), (4, 2)] {
+            if d.one(seldom) {
+                (0..more).for_each(|_| _ = d.real());
+            }
         }
         l.fx = d.pick(&[Fx::Dry, Fx::Dry, Fx::Filter, Fx::Drive, Fx::Delay]);
         if d.one(3) {
@@ -549,7 +567,7 @@ pub(super) fn song(seed: u64) -> Result<Session> {
     if seed % 4 == 1 {
         marks::kinds(&mut Dice::new(seed + 12_000), &mut s)?;
     }
-    Ok(s)
+    Ok((s, plain))
 }
 /// Sides of the crossfader, what is cued, what is deactivated, and actions
 /// that follow.
@@ -687,8 +705,14 @@ fn wired(d: &mut Dice) -> Result<modular::Patch> {
 /// which some follow another track or are patches, and modules and devices of
 /// every kind.
 pub(crate) fn newer(seed: u64) -> Result<Session> {
+    let (mut s, plain) = new(seed)?;
+    marks::last(seed, plain, &mut s)?;
+    Ok(s)
+}
+/// The same as `early` is.
+fn new(seed: u64) -> Result<(Session, bool)> {
     use session::{key::Key as Tonic, notefx::Program};
-    let mut s = song(seed)?;
+    let (mut s, plain) = early(seed)?;
     let d = &mut Dice::new(seed + 7_000);
     s.tonal.set(0, Some(Tonic::new(d.of(12) as u8, 0)));
     for i in 1..1 + d.of(4) as u64 {
@@ -733,7 +757,8 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
             let mut kinds = sound::Kind::ALL.to_vec();
             kinds.retain(|k| new.contains(&(*k as usize)));
             let mut m = sound::Module::new(d.pick(&kinds));
-            for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+            let known = marks::known(m.kind);
+            for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).take(known) {
                 if d.one(2) {
                     *v = spec.land(d.real());
                 }
@@ -743,7 +768,7 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
         }
     }
     // Curves and modulators for settings that are gone do nothing.
-    Ok(s)
+    Ok((s, plain))
 }
 /// Any project whose tracks also have the devices of the collection's second
 /// part, and older ones with whatever was added to them.
@@ -758,7 +783,10 @@ pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
             *turn += 1;
             let mut m = sound::Module::new(kinds[*turn % kinds.len()]);
             let first = m.kind.first();
-            for (n, (v, spec)) in m.params.iter_mut().zip(m.kind.specs()).enumerate() {
+            // The newest ones come from dice of their own, below.
+            let count = marks::known(m.kind);
+            let known = m.params.iter_mut().zip(m.kind.specs()).take(count);
+            for (n, (v, spec)) in known.enumerate() {
                 if d.one(if n < first { 4 } else { 2 }) {
                     *v = spec.land(d.real());
                 }
@@ -776,11 +804,13 @@ pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
             }
         }
     }
+    marks::sweeps(&mut Dice::new(seed + 22_000), &mut s)?;
+    marks::pads(&mut Dice::new(seed + 23_000), &mut s)?;
     Ok(s)
 }
-/// Whether a kind got settings after its first build.
+/// Whether a kind got settings after its first build and before the last round.
 fn later(k: sound::Kind) -> bool {
-    k.specs().len() > k.first()
+    marks::known(k) > k.first()
 }
 /// Which kinds of modulator a project has, and whether one of its followers
 /// listens to another track.
@@ -827,8 +857,8 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
     let board = performance::Board::default();
     let mut click = click::Click::new(s, cycle);
     click.on = d.one(2);
-    let heard = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len(), Rate::FILE));
-    let mut tap = levels::Tap::new(heard.clone(), Rate::FILE);
+    let heard = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len(), s.chosen));
+    let mut tap = levels::Tap::new(heard.clone(), s.chosen);
     let mut out = [[0.; 2]; BLOCK];
     // Parts of the mix are recorded on the way, as resampling does it.
     let dir = tempfile::tempdir()?;
@@ -893,7 +923,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
         board.collect(&mut g);
         take.sent.extend(board.pulses());
         for tap in &mut taps {
-            tap.hear(&g, began, &out[..n]);
+            tap.hear(&g, (s.chosen.back(began), began), &out[..n]);
         }
         click.add(began, &mut out[..n]);
         tap.hear(&g.mixer, g.router.as_ref(), &out[..n]);
@@ -942,7 +972,7 @@ pub(super) fn played_once(s: &Session, seed: u64, frames: usize) -> Result<[Vec<
 /// The number of threads makes no difference, and neither does changing it on
 /// the way.
 /// Tells whether there was anything to hear.
-pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) -> Result<bool> {
+pub(crate) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) -> Result<bool> {
     let one = play(s, seed, &[1], frames)?;
     let crews: [&[usize]; 4] = [&[2], &[4], &[8], &[3, 1, 8, 2]];
     for round in 0..rounds {
@@ -951,6 +981,9 @@ pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) 
             assert_eq!(one.mix.len(), other.mix.len());
             let apart = one.mix.iter().zip(&other.mix).position(|(a, b)| a != b);
             assert_eq!(apart, None, "seed {seed}, {crew:?} threads, round {round}");
+            let apart = one.rest.iter().zip(&other.rest).position(|(a, b)| a != b);
+            assert_eq!(apart, None, "seed {seed}, {crew:?} threads, beside the mix");
+            assert_eq!(one.events, other.events, "seed {seed}, {crew:?} threads");
             assert!(one == other, "seed {seed}, {crew:?} threads, round {round}");
         }
     }
@@ -988,7 +1021,8 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         let g = Graph::new(&s, 0, false)?;
         let way = g.router.as_ref().map_or(0, |r| 1 + (r.lead > 0) as usize);
         ways[way] += 1;
-        keys[0] += g.routed as usize;
+        // What older projects had is played in `older_tests.rs`.
+        keys[0] += !g.routed as usize;
         keys[1] += g.sources.iter().any(|s| !s.synth.found().is_empty()) as usize;
         keys[2] += g.sources.iter().any(|s| s.rack.listens()) as usize;
         keys[3] += assert_same(&s, seed, LEN as usize / 3, 1)? as usize;
@@ -1212,7 +1246,7 @@ fn blocks_are_shared_without_allocating() -> Result<()> {
     s.tracks[20].lane.routing.dynamics.key = routing::track_key(&mut s, 3)?;
     let mut g = Graph::new(&s, 0, true)?;
     pool::FORCED.set(3);
-    let (_crew, mut meter) = crew::Crew::hire(&mut g);
+    let (_crew, mut meter, _) = crew::Crew::hire(&mut g);
     let mut out = [[0.; 2]; BLOCK];
     let mut others: Vec<_> = (0..4).map(|n| Pool::live(n + 1)).collect();
     for round in 0..400 {
@@ -1278,7 +1312,7 @@ fn playback_goes_on_untouched_while_threads_come_and_go() -> Result<()> {
 /// Export a song as a mix and as stems with each number of threads, and compare
 /// every byte with what the first one wrote. Returns how many were made. Mixes
 /// that are not finite are refused, whoever makes them.
-fn compare_exports(
+pub(super) fn compare_exports(
     s: &Session,
     what: &str,
     opts: mastering::Options,
@@ -1334,7 +1368,10 @@ fn compare_exports(
                     assert_eq!(apart, None, "{which}");
                 }
             }
-            (a, b) => assert_eq!(a.as_ref().err(), b.as_ref().err(), "{what}"),
+            (a, b) => {
+                assert_eq!(a.as_ref().err(), b.as_ref().err(), "{what}");
+                println!("{what} cannot be exported: {:?}", a.as_ref().err());
+            }
         }
         // Many stems take a lot of room.
         let _ = std::fs::remove_file(&mix);

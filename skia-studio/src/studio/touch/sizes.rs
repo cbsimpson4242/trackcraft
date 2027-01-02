@@ -153,7 +153,7 @@ fn everything_is_nine_millimetres_large_for_a_finger_in_a_small_window() -> Resu
                     && a.hit(x, y).is_some_and(|t| matches!(t.action, Action::Carried(_)));
                 // What a window or the help lies over is worked when that is
                 // gone. Their own things and the keys for the other hand are not.
-                let over = |a: Action| matches!(a, Curves(_) | Action::Help(_) | Library(_));
+                let over = |a: Action| matches!(a, Curves(_) | Action::Tables(_) | Action::Help(_) | Library(_));
                 let own = over(h.action) || matches!(h.action, Action::Touch(_));
                 let below = !own && a.hit(x, y).is_some_and(|t| over(t.action));
                 if !aim::ground(h.action) && !fades(h.action) && !list && !below {
@@ -191,7 +191,7 @@ fn fades(a: Action) -> bool {
 fn sizes_for_fingers_are_drawn_well_in_every_theme_and_scale() -> Result<()> {
     let mut poor = vec![];
     for (name, mut a) in pages()? {
-        let few = ["Devices", "Mixer", "Notes", "Audio", "Session", "Launch", "Mix layout", "Keys"];
+        let few = ["Devices", "Mixer", "Notes", "Audio", "Session", "Mix layout", "Keys"];
         let line = ["Automation", "Curves", "Settings", "Operators", "Stretch", "Relative", "Curve", "Pictures", "Help", "Sync", "Strip"];
         let line = line.iter().any(|w| name.starts_with(w));
         if !line && !few.contains(&name.as_str()) {

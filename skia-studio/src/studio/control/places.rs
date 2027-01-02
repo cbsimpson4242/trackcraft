@@ -486,7 +486,7 @@ const ROWS: &[Row] = {
         ("master.cue_mix", Setting, true, S::Master(Strip::CueMix), "How much of the mix is heard along with the cue."),
         ("master.meter", Number(0., 4., false), false, S::Master(Strip::Meter), "The peak of the mix. 1 is full scale."),
         ("drums.ready", Switch, false, S::Drums, "Whether the track that has the focus has a drum machine."),
-        ("drums.first", Number(1., 64., true), true, S::DrumFirst, "The pad that pad 1 stands for."),
+        ("drums.first", Number(1., 128., true), true, S::DrumFirst, "The pad that pad 1 stands for. It is the first one of the bank that the window shows. Another number holds until that goes to another bank."),
         ("drums.pad.#.name", Text, false, S::DrumName, "The sound on a pad, or no text."),
         ("drums.pad.#.key", COUNT, false, S::DrumKey, "The key that plays it."),
         ("drums.pad.#.lit", Switch, false, S::DrumLit, "Whether it is held on a keyboard, a pad or the screen."),

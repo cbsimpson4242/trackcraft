@@ -24,8 +24,16 @@ const BUILT_IN: [&str; 4] = [
     include_str!("profiles/keyboard.json"),
     include_str!("profiles/grid.json"),
     include_str!("profiles/scenes.json"),
-    include_str!("profiles/mackie.json"),
+    include_str!("profiles/motors.json"),
 ];
+/// Built-in profiles that had another name once, and their names of today.
+/// Settings, files of the user and learned knobs may still have the older one.
+const OLDER: [(&str, &str); 1] = [("Mackie Control", "Surface with 8 motor faders")];
+/// The name that a profile has today.
+pub fn today(name: &str) -> &str {
+    let older = OLDER.iter().find(|(old, _)| *old == name);
+    older.map_or(name, |(_, new)| new)
+}
 /// The commented file that is written for the user to start from.
 pub const EXAMPLE: &str = include_str!("profiles/example.json");
 
@@ -289,7 +297,7 @@ pub struct Grid {
 pub enum Protocol {
     #[default]
     Plain,
-    Mackie,
+    Motors,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
@@ -474,7 +482,7 @@ impl Profile {
         let flag = |name: &str, usual| v.get(name).and_then(Value::as_bool).unwrap_or(usual);
         let list = |name: &str| v.get(name).and_then(Value::as_array).into_iter().flatten();
         let mut out = Self {
-            name: name.into(),
+            name: today(name).into(),
             names: list("match")
                 .filter_map(|x| x.as_str().map(str::to_lowercase))
                 .filter(|x| !x.is_empty())
@@ -486,7 +494,8 @@ impl Profile {
         let mut left = vec![];
         match word("protocol") {
             None => {}
-            Some("mackie") => out.protocol = Protocol::Mackie,
+            // The second word is how files say it that were written earlier.
+            Some("motors" | "mackie") => out.protocol = Protocol::Motors,
             Some(other) => bail!("This profile needs the protocol {other}", other = own(other)),
         }
         for (name, to) in [("hello", &mut out.hello), ("goodbye", &mut out.goodbye)] {
@@ -595,7 +604,12 @@ pub fn load(folder: Option<&Path>) -> (Vec<Arc<Profile>>, Vec<String>) {
         let Some(path) = folder.map(|f| f.join(mapped(&p.name))) else {
             continue;
         };
-        let read = fs::read(&path).ok();
+        let mut read = fs::read(&path).ok();
+        // Those that were learned under an older name, until others are kept.
+        if let (None, Some(f)) = (&read, folder) {
+            let mut older = OLDER.iter().filter(|(_, new)| *new == p.name);
+            read = older.find_map(|(old, _)| fs::read(f.join(mapped(old))).ok());
+        }
         let read = read.and_then(|t| serde_json::from_slice::<Vec<Value>>(&t).ok());
         for v in read.into_iter().flatten() {
             match serde_json::from_value::<Mapping>(v) {
@@ -689,7 +703,7 @@ mod tests {
             panic!("no light")
         };
         assert_eq!(to.bytes(0., Some(127), None), [0xbf, 31, 127]);
-        assert_eq!(built("Mackie").protocol, Protocol::Mackie);
+        assert_eq!(built("motor faders").protocol, Protocol::Motors);
     }
 
     #[test]
@@ -738,7 +752,7 @@ mod tests {
         let (all, trouble) = load(Some(dir.path()));
         assert_eq!(all.len(), BUILT_IN.len());
         assert_eq!(trouble.len(), 1);
-        let mine = all.iter().find(|p| p.name == "Mackie Control").unwrap();
+        let mine = all.iter().find(|p| p.name == today("Mackie Control")).unwrap();
         assert!(!mine.built_in && mine.fits("thing // one 2"));
         // Learned knobs go to a file beside it.
         let from = Source {
@@ -750,9 +764,38 @@ mod tests {
         store(dir.path(), &mine.name, std::slice::from_ref(&m))?;
         let (all, _) = load(Some(dir.path()));
         assert_eq!(all.len(), BUILT_IN.len());
-        let mine = all.iter().find(|p| p.name == "Mackie Control").unwrap();
+        let mine = all.iter().find(|p| p.name == today("Mackie Control")).unwrap();
         assert_eq!(mine.mappings, [m]);
         assert_eq!(fs::read_to_string(dir.path().join("mine.json"))?, own);
+        Ok(())
+    }
+
+    #[test]
+    fn older_names_and_words_of_a_profile_are_still_read() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for (old, new) in OLDER {
+            let (all, _) = load(None);
+            assert!(all.iter().any(|p| p.name == new) && all.iter().all(|p| p.name != old));
+            assert_eq!((today(old), today(new)), (new, new));
+            // Knobs that were learned under the older name are still there. Once
+            // they are changed, the file with the name of today has the word.
+            let from = Source {
+                port: String::new(),
+                channel: None,
+                signal: Signal::Cc(9),
+            };
+            let m = Mapping::new(from, Goal::Master);
+            store(dir.path(), old, std::slice::from_ref(&m))?;
+            let knobs = || {
+                let (all, _) = load(Some(dir.path()));
+                all.iter().find(|p| p.name == new).unwrap().mappings.clone()
+            };
+            assert_eq!(knobs(), [m]);
+            store(dir.path(), new, &[])?;
+            assert!(knobs().is_empty());
+        }
+        let p = Profile::parse(r#"{"format":1,"name":"Mine","protocol":"mackie"}"#)?;
+        assert_eq!(p.protocol, Protocol::Motors);
         Ok(())
     }
 

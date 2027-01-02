@@ -12,9 +12,9 @@ use crate::audio::modular::{
     Sample, Signal, Trace, Unit, FEW, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE,
     MAX_SECONDS, MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
-use crate::audio::{io::Jack, wavetable::Own};
+use crate::audio::{io::Jack, wavetable::{supply, Own}};
 use session::preset;
-use std::{collections::HashMap, fs, sync::OnceLock};
+use std::{borrow::Cow, collections::HashMap, fs, sync::OnceLock};
 
 #[path = "patch/gear.rs"]
 mod gear;
@@ -23,7 +23,7 @@ mod fingers;
 #[path = "patch/marks.rs"]
 mod marks;
 pub use marks::{
-    frame_area, lines, mark_text, shown_of, text_area, Home, Mark, BAR, CORNER, LINE_H,
+    frame_area, lines, mark_text, mark_whole, shown_of, text_area, Home, Mark, BAR, CORNER, LINE_H,
 };
 
 #[cfg(test)]
@@ -424,6 +424,17 @@ pub enum Spot {
     Frame(usize),
     Corner(usize),
 }
+impl Spot {
+    /// The module that this is a part of.
+    pub fn node(self) -> Option<u16> {
+        match self {
+            Self::Node(id) | Self::Curve(id) | Self::Pad(id) => Some(id),
+            Self::In(id, _) | Self::Out(id, _) | Self::Knob(id, _) => Some(id),
+            Self::Step(id, _) | Self::Point(id, _) => Some(id),
+            _ => None,
+        }
+    }
+}
 /// The part of the focused node that the keys act on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum At {
@@ -493,6 +504,8 @@ pub enum Pick {
     Rename,
     /// Audio of a clip, by track and position.
     Clip(usize, usize),
+    /// A wavetable that comes with the program.
+    Supply(usize),
     /// Every zone of the sampler on a track.
     Zones(usize),
     /// A table of the project, and one that a file has.
@@ -503,6 +516,7 @@ pub enum Pick {
     /// Take the recording, table or connector away again.
     Nothing,
 }
+#[derive(Clone)]
 pub struct Row {
     pub label: String,
     pub side: String,
@@ -527,6 +541,7 @@ enum Ask {
     Title(usize),
 }
 /// A list with a text field that narrows it down.
+#[derive(Clone)]
 pub struct Popup {
     ask: Ask,
     pub title: &'static str,
@@ -543,12 +558,53 @@ pub struct Popup {
     most: f32,
     /// The only family of modules it shows, by its place in `Family::ALL`.
     pub family: Option<usize>,
+    /// The first line of the column with the families that is in sight.
+    pub side: usize,
 }
 impl Popup {
     pub const LINE: f32 = 20.;
     pub const HEAD: f32 = 58.;
-    /// Width of the column with the families, where there is one.
-    pub const SIDE: f32 = 118.;
+    /// Width of the column with the families, where there is one. Small letters
+    /// are wider than their share, so this is for the smallest scale.
+    pub const SIDE: f32 = 150.;
+    /// The list as it is drawn on a canvas that may have changed its size since
+    /// it was drawn last.
+    pub fn on(&self, was: Area, now: Area) -> Cow<'_, Self> {
+        if was == now {
+            return Cow::Borrowed(self);
+        }
+        let mut p = self.clone();
+        p.fit(now);
+        Cow::Owned(p)
+    }
+    /// Take the place that there is for it on a canvas.
+    fn fit(&mut self, a: Area) {
+        let modules = self.families().is_some();
+        let w = if modules { 300. + Self::SIDE } else { 300. };
+        let h = if modules { 410f32 } else { 330. };
+        let (w, h) = (w.min(a.w), h.min(a.h - 8.).max(Self::HEAD + Self::LINE + 4.));
+        let Area { x, y, .. } = self.area;
+        self.area = Area {
+            x: x.clamp(a.x, (a.x + a.w - w).max(a.x)),
+            // On a canvas lower than one line it reaches over the buttons.
+            y: y.max(a.y + 4.).min(a.y + a.h - h - 4.),
+            w,
+            h,
+        };
+        self.most = h;
+        let pick = self.pick as i32;
+        self.find();
+        self.step(pick);
+    }
+    /// Whether what the marked module does stands above the rows. In a low
+    /// window the rows come first.
+    pub fn tells(&self) -> bool {
+        self.families().is_some() && self.most >= Self::HEAD + 18. + Self::LINE * 2. + 4.
+    }
+    /// How far down the rows begin.
+    pub fn head(&self) -> f32 {
+        Self::HEAD + if self.tells() { 18. } else { 0. }
+    }
     /// Families to choose from, if this is a list of modules.
     pub fn families(&self) -> Option<usize> {
         Canvas::families(self)
@@ -563,7 +619,7 @@ impl Popup {
         }
     }
     pub fn shown(&self) -> usize {
-        (((self.area.h - Self::HEAD - 4.) / Self::LINE) as usize).max(1)
+        (((self.area.h - self.head() - 4.) / Self::LINE) as usize).max(1)
     }
     /// Still without the rows that the project knows.
     fn waits(&self) -> bool {
@@ -639,8 +695,11 @@ impl Popup {
             Some(n) => self.rows.len().max(n + 1),
             None => self.rows.len().max(1),
         };
-        let lines = Self::HEAD + count as f32 * Self::LINE + 6.;
+        let lines = self.head() + count as f32 * Self::LINE + 6.;
         self.area.h = lines.min(self.most);
+        // The chosen family stays in sight.
+        let (at, shown) = (self.family.map_or(0, |f| f + 1), self.shown());
+        self.side = self.side.min(at).max((at + 1).saturating_sub(shown));
     }
     fn step(&mut self, d: i32) {
         let last = self.rows.len().saturating_sub(1) as i32;
@@ -683,7 +742,7 @@ fn edit(label: &'static str, p: Patch) -> Outcome {
 pub const SETTINGS: [&str; 9] = [
     "Patch", "Voices", "Stack", "Detune", "Spread", "Glide", "Legato", "Ends", "Rate",
 ];
-pub fn setting(p: &Patch, i: usize) -> String {
+pub fn setting(p: &Patch, i: usize, own: session::Rate) -> String {
     match i {
         0 => match (p.enabled, p.active()) {
             (false, _) => say("Off").into(),
@@ -708,7 +767,7 @@ pub fn setting(p: &Patch, i: usize) -> String {
                 .into(),
             None => say("Last envelope").into(),
         },
-        _ => told!("{what} kHz", what = p.oversample as u32 * 48),
+        _ => audio::khz(p.oversample as u32 * own.hz()),
     }
 }
 /// Turn a setting by one click, or say why it cannot go further.
@@ -821,6 +880,8 @@ pub struct Canvas {
     pub mark: Option<Mark>,
     /// Whose patch this is.
     pub home: Home,
+    /// The rate of the engine that plays it.
+    pub own: session::Rate,
     drag: Option<Drag>,
     /// The patch as it looks in the middle of a gesture.
     work: Option<Patch>,
@@ -897,6 +958,7 @@ impl Default for Canvas {
             pictures: vec![],
             mark: None,
             home: Home::Track,
+            own: Default::default(),
             drag: None,
             work: None,
             heard: None,
@@ -1090,6 +1152,9 @@ impl Canvas {
                     | Key::Adjust(..)
                     | Key::Toggle
                     | Key::Delete
+                    | Key::Copy
+                    | Key::Cut
+                    | Key::Duplicate
             );
             if own {
                 return None;
@@ -2025,11 +2090,7 @@ impl Canvas {
                 self.clip = Some(marks::piece(&next, &ids));
                 self.pasted = 0;
                 if k == Key::Cut {
-                    for id in &ids {
-                        if let Some(i) = next.index_of(*id) {
-                            next.remove(i);
-                        }
-                    }
+                    marks::cut(&mut next, &ids);
                     self.chosen.clear();
                     (self.focus, self.at) = (None, At::Body);
                     return Ok(edit("Nodes cut", next));
@@ -2046,9 +2107,7 @@ impl Canvas {
                     // Under the pointer, or beside the last copy.
                     Some((x, y)) => {
                         let (x, y) = self.world(x, y);
-                        let all: Vec<_> = piece.nodes.iter().filter_map(|n| n.at).collect();
-                        let left = all.iter().map(|a| a[0]).min().unwrap_or(0);
-                        let top = all.iter().map(|a| a[1]).min().unwrap_or(0);
+                        let [left, top] = marks::corner(&piece);
                         [snap(x).saturating_sub(left), snap(y).saturating_sub(top)]
                     }
                     None => [self.pasted; 2],
@@ -2180,10 +2239,20 @@ impl Canvas {
         label: &'static str,
     ) -> Result<Outcome> {
         settle(&mut next);
-        if next.nodes.is_empty() {
+        // What is only written down switches nothing on.
+        if next.nodes.is_empty() && !piece.nodes.is_empty() {
             next.enabled = true;
         }
         self.chosen = next.insert(piece, by)?;
+        // A frame that comes alone, or a text, has the focus afterwards.
+        if piece.nodes.is_empty() {
+            self.mark_on(match piece.regions.is_empty() {
+                true => Mark::Text(next.remarks.len() - 1),
+                false => Mark::Frame(next.regions.len() - 1),
+            });
+            return Ok(edit(label, next));
+        }
+        self.mark = None;
         if let Some(&id) = self.chosen.first() {
             (self.focus, self.at) = (Some(id), At::Body);
             self.reveal(&next, id);
@@ -2456,10 +2525,6 @@ impl Canvas {
 
     fn ask(&mut self, ask: Ask, title: &'static str, all: Vec<Row>) {
         let a = self.area;
-        let modules = matches!(ask, Ask::Add(..) | Ask::Into(..) | Ask::Swap(_));
-        let w = if modules { 300. + Popup::SIDE } else { 300. };
-        let h = if modules { 410f32 } else { 330. };
-        let (w, h) = (w.min(a.w), h.min(a.h - 8.).max(100.));
         let (x, y) = match self.pointer.filter(|(x, y)| a.has(*x, *y)) {
             Some(at) => at,
             None => {
@@ -2478,16 +2543,12 @@ impl Canvas {
             rows: vec![],
             pick: 0,
             top: 0,
-            area: Area {
-                x: x.clamp(a.x, (a.x + a.w - w).max(a.x)),
-                y: y.clamp(a.y + 4., (a.y + a.h - h - 4.).max(a.y + 4.)),
-                w,
-                h,
-            },
-            most: h,
+            area: Area { x, y, w: 0., h: 0. },
+            most: 0.,
             family: None,
+            side: 0,
         };
-        popup.find();
+        popup.fit(a);
         self.popup = Some(popup);
     }
     fn ask_add(&mut self, wire: Option<Loose>) {
@@ -2626,10 +2687,11 @@ impl Canvas {
             self.popup = None;
             return false;
         }
-        let row = ((y - popup.area.y - Popup::HEAD) / Popup::LINE).floor();
+        let row = ((y - popup.area.y - popup.head()) / Popup::LINE).floor();
         if let Some(n) = popup.families().filter(|_| x < popup.area.x + Popup::SIDE) {
-            if (0. ..=n as f32).contains(&row) {
-                popup.family = (row as usize).checked_sub(1);
+            let at = popup.side + row.max(0.) as usize;
+            if row >= 0. && (row as usize) < popup.shown() && at <= n {
+                popup.family = at.checked_sub(1);
                 popup.find();
             }
             return false;
@@ -2644,10 +2706,15 @@ impl Canvas {
         popup.pick = i;
         true
     }
-    pub fn popup_wheel(&mut self, up: f32) {
+    pub fn popup_wheel(&mut self, x: f32, up: f32) {
         if let Some(p) = &mut self.popup {
-            let last = p.rows.len().saturating_sub(p.shown());
             let by = (up * 3.).round() as i32;
+            if let Some(n) = p.families().filter(|_| x < p.area.x + Popup::SIDE) {
+                let last = (n + 1).saturating_sub(p.shown());
+                p.side = (p.side as i32 - by).clamp(0, last as i32) as usize;
+                return;
+            }
+            let last = p.rows.len().saturating_sub(p.shown());
             p.top = (p.top as i32 - by).clamp(0, last as i32) as usize;
             p.pick = p.pick.clamp(p.top, p.top + p.shown() - 1);
         }
@@ -2775,7 +2842,7 @@ impl Canvas {
     fn tell(&self, p: &Patch) -> Outcome {
         if let Some(k) = self.panel {
             let text = match k.checked_sub(SETTINGS.len()) {
-                None => told!("{what}: {setting}", what = SETTINGS[k], setting = setting(p, k)),
+                None => told!("{what}: {setting}", what = SETTINGS[k], setting = setting(p, k, self.own)),
                 Some(k) => match macros(p).nth(k) {
                     Some(n) => told!("{n}: {knob_text}", n = n.title(), knob_text = knob_text(n, 0)),
                     None => String::new(),
@@ -3092,7 +3159,7 @@ impl Studio {
         let n = self.patch_now().ok()?.node(id)?;
         (n.kind == Kind::Sidechain).then_some(id)
     }
-    fn patch_now(&self) -> Result<&Patch> {
+    pub(in crate::studio) fn patch_now(&self) -> Result<&Patch> {
         let lane = self.lane().context("Select a track first")?;
         Ok(shown_of(lane, self.patch.home))
     }
@@ -3130,13 +3197,17 @@ impl Studio {
             w: h.w,
             h: h.h,
         };
-        std::mem::replace(&mut self.patch.area, area) == area
+        let stays = std::mem::replace(&mut self.patch.area, area) == area;
+        if let Some(p) = self.patch.popup.as_mut().filter(|_| !stays) {
+            p.fit(area);
+        }
+        stays
     }
     /// Before drawing: follow the selected track and collect what it plays.
     pub(super) fn patch_tick(&mut self) {
         let shown = self.patch_ready();
         let settled = self.patch_area();
-        if let Some(p) = &self.play {
+        if let Some(p) = self.handplay.sounding(&self.play) {
             let own = shown && self.patch_home() == Home::Track;
             // Another window may show it while this one does not.
             if own || !self.windows.others().any(|o| o.patch().0) {
@@ -3176,7 +3247,7 @@ impl Studio {
         c.traces.resize(p.nodes.len(), None);
         c.levels.resize(p.nodes.len(), 0.);
         for (i, n) in p.nodes.iter().enumerate() {
-            let trace = self.play.as_ref().and_then(|s| s.tap().read(i, n.id));
+            let trace = self.handplay.sounding(&self.play).and_then(|s| s.tap().read(i, n.id));
             let peak = trace.as_ref().map_or(0., |t| t.peak);
             c.levels[i] = (c.levels[i] * 0.86).max(peak);
             c.traces[i] = trace;
@@ -3184,7 +3255,7 @@ impl Studio {
         let count = p.nodes.iter().filter(|n| n.kind.pictured() > 0).count();
         c.pictures.resize(count.min(modular::PICTURES), None);
         for (k, old) in c.pictures.iter_mut().enumerate() {
-            let new = self.play.as_ref().and_then(|s| s.tap().picture(k));
+            let new = self.handplay.sounding(&self.play).and_then(|s| s.tap().picture(k));
             // The last one stays when playback stops.
             *old = new.or(old.take());
         }
@@ -3228,7 +3299,7 @@ impl Studio {
                     self.patch.written = true;
                 } else if self.patch_home() != Home::Track {
                     // A note patch changes once the knob is let go.
-                } else if let Some(p) = self.play.as_ref().filter(|p| !p.done()) {
+                } else if let Some(p) = self.handplay.sounding(&self.play).filter(|p| !p.done()) {
                     // Heard at once. The edit follows when the knob is let go.
                     p.tweak(self.now.track, self.way(), node, param as usize, value)?;
                 }
@@ -3288,6 +3359,7 @@ impl Studio {
                         let own = (*own).clone();
                         self.waves_put(goal, Some(own))?;
                     }
+                    Pick::Supply(i) => self.waves_put(goal, supply::own(i).cloned())?,
                     _ => self.waves_put(goal, None)?,
                 }
             }
@@ -3442,6 +3514,9 @@ impl Studio {
             for (track, clip, name) in self.waves_clips() {
                 rows.push(row(name, say("Cut from audio").into(), Pick::Clip(track, clip)));
             }
+            for (i, t) in supply::ALL.iter().enumerate() {
+                rows.push(row(t.name.into(), t.family().into(), Pick::Supply(i)));
+            }
             rows
         } else if let Ask::Connect(id) = ask {
             self.connectors(id)
@@ -3552,7 +3627,7 @@ impl Studio {
         let m = self.midi.roll.mods;
         let c = &mut self.patch;
         match part {
-            Part::Popup => c.popup_wheel(up),
+            Part::Popup => c.popup_wheel(x, up),
             _ if m.ctrl => c.zoom(1.15f32.powf(up), x, y),
             _ if m.shift => c.pan(-up * 60. + across * 60., 0.),
             _ => c.pan(across * 60., -up * 60.),

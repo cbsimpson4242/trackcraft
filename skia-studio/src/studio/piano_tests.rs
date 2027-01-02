@@ -5,10 +5,10 @@ use crate::studio::shell_tests::*;
 
 type Keys = Vec<(u8, u8)>;
 
-fn down(a: &mut Studio, code: S) -> bool {
+pub(in crate::studio) fn down(a: &mut Studio, code: S) -> bool {
     a.piano_key(Some(code), true, false, false)
 }
-fn up(a: &mut Studio, code: S) {
+pub(in crate::studio) fn up(a: &mut Studio, code: S) {
     a.piano_key(Some(code), false, false, false);
 }
 /// What was played, as key and velocity. Zero lets go.
@@ -270,6 +270,10 @@ fn drawn_keys_play_with_the_pointer_and_show_what_arrives() -> Result<()> {
 #[test]
 fn takes_hear_the_letters_like_any_keyboard() -> Result<()> {
     let mut a = Studio::new(None)?;
+    // Its first track still has notes of the oldest kind, which play as well.
+    a.piano_toggle()?;
+    assert!(a.status.starts_with("Letters play notes"));
+    a.piano_toggle()?;
     a.action(New)?;
     a.piano_toggle()?;
     assert!(a.status.contains("plain tone"));

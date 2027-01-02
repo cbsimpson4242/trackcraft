@@ -102,6 +102,8 @@ pub enum Context {
     Comment,
     /// The window for drawn curves.
     Board,
+    /// The window for wavetables.
+    Bench,
     /// The list that finds a parameter to automate.
     Chooser,
     /// The browser, while it takes the text.
@@ -153,6 +155,7 @@ impl Context {
             Self::Text => "Text fields",
             Self::Comment => "Comment field",
             Self::Board => "Curve window",
+            Self::Bench => "Wavetable window",
             Self::Chooser => "Parameter list",
             Self::Browser => "Browser",
             Self::Start => "Start page",
@@ -193,6 +196,7 @@ impl Context {
             Self::Drawn => "Open the page of a modulator first",
             Self::Assigning => "Assign a modulator first",
             Self::Board => "Open the curve window first",
+            Self::Bench => "Open the wavetable window first",
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
             Self::Browser => "Open the browser first",
@@ -285,6 +289,8 @@ pub enum Run {
     Write(comment::Key),
     /// A key of the window for drawn curves.
     Board(crate::studio::curves::Key),
+    /// A key of the window for wavetables.
+    Bench(crate::studio::tables::Key),
     List(Step),
     /// A key of the help panel, the manual or the tour.
     Help(Pages),
@@ -333,7 +339,8 @@ pub struct Registry {
 }
 impl Registry {
     pub fn find(&self, id: &str) -> Option<usize> {
-        self.ids.get(id).copied()
+        let known = self.ids.get(id).copied();
+        known.or_else(|| self.ids.get(older::now(id)?).copied())
     }
     pub fn categories(&self) -> Vec<&'static str> {
         let mut all: Vec<_> = self.list.iter().map(|c| c.category).collect();
@@ -441,6 +448,7 @@ fn build(r: &mut Rows) {
     glass::touch(r);
     sync::sync(r);
     drawn::all(r);
+    tabled::all(r);
     bounces(r);
     leaving::files(r);
     stem_types(r);
@@ -503,7 +511,7 @@ fn transport(r: &mut Rows) {
     r.add("transport.loop", &["L"], "Loop", "Repeat the arrangement while playing", Do(Loop));
     r.add("transport.click", &["Ctrl+Shift+M"], "Metronome", "Hear every beat while playing. It stays out of exports", Run::Call(Studio::toggle_click));
     r.add("transport.tap", &["Ctrl+Space"], "Tap tempo", "Tap the beat, and the tempo under the playhead follows", Run::Call(Studio::tap_tempo))
-        .when(recording_or_live)
+        .when(Studio::tempo_bound)
         .loose(0);
 }
 /// Tempo and meter. See `tempo.rs`.
@@ -511,7 +519,7 @@ fn transport(r: &mut Rows) {
 fn tempo(r: &mut Rows) {
     use Run::Call;
     fn free(a: &Studio) -> Option<&'static str> {
-        recording_or_live(a).or_else(|| a.tempo_led().then_some(super::pace::FOLLOWING))
+        a.tempo_bound().or_else(|| a.tempo_led().then_some(super::pace::FOLLOWING))
     }
     fn song(a: &Studio) -> &Session {
         &a.now.session
@@ -524,7 +532,7 @@ fn tempo(r: &mut Rows) {
         free(a).or_else(|| last().then_some(session::flow::LAST_TEMPO))
     }
     fn meter(a: &Studio) -> Option<&'static str> {
-        recording_or_live(a)
+        a.tempo_bound()
             .or_else(|| (song(a).meter_at(a.cursor) == 0).then_some(session::flow::FIRST_METER))
     }
     fn later(a: &Studio) -> Option<&'static str> {
@@ -560,9 +568,9 @@ fn tempo(r: &mut Rows) {
     r.add("tempo.previous", &["Ctrl+Alt+;"], "Previous tempo or meter change", "Move the playhead to the change before", Call(|a| a.tempo_step(-1)))
         .when(earlier);
     r.add("meter.type", &["Ctrl+Alt+Shift+M"], "Type meter", "Enter the time signature at the playhead, such as 7/8", Call(|a| a.meter_ask(a.cursor, false)))
-        .when(recording_or_live);
+        .when(Studio::tempo_bound);
     r.add("meter.add", &["Alt+M"], "Change meter from this bar", "Enter another time signature for the bar at the playhead and those after it", Call(|a| a.meter_ask(a.cursor, true)))
-        .when(recording_or_live);
+        .when(Studio::tempo_bound);
     r.add("meter.remove", &["Ctrl+Alt+Shift+V"], "Remove meter change", "Take away the time signature change that is in force at the playhead", Call(|a| a.meter_remove(a.cursor)))
         .when(meter);
     r.add("meter.later", &[], "Move meter change later", "Begin the time signature in force at the playhead a bar later", Call(|a| a.meter_move(a.cursor, 1)))
@@ -570,13 +578,13 @@ fn tempo(r: &mut Rows) {
     r.add("meter.earlier", &[], "Move meter change earlier", "Begin the time signature in force at the playhead a bar earlier", Call(|a| a.meter_move(a.cursor, -1)))
         .when(meter).repeats();
     r.add("meter.more", &[], "More beats in a bar", "Add a beat to the bars at the playhead", Call(|a| a.meter_step(a.cursor, 1)))
-        .when(recording_or_live).repeats();
+        .when(Studio::tempo_bound).repeats();
     r.add("meter.fewer", &[], "Fewer beats in a bar", "Take a beat off the bars at the playhead", Call(|a| a.meter_step(a.cursor, -1)))
-        .when(recording_or_live).repeats();
+        .when(Studio::tempo_bound).repeats();
     r.add("meter.shorter", &[], "Shorter beats", "Count the next shorter note value", Call(|a| a.meter_unit(a.cursor, 1)))
-        .when(recording_or_live);
+        .when(Studio::tempo_bound);
     r.add("meter.longer", &[], "Longer beats", "Count the next longer note value", Call(|a| a.meter_unit(a.cursor, -1)))
-        .when(recording_or_live);
+        .when(Studio::tempo_bound);
 }
 #[rustfmt::skip]
 fn engine(r: &mut Rows) {
@@ -587,7 +595,7 @@ fn engine(r: &mut Rows) {
     r.add("engine.more-cores", &[], "Mix on more cores", "Share the mix between more processor cores. Playback goes on", Call(|a| a.step_cores(1)));
     r.add("engine.fewer-cores", &[], "Mix on fewer cores", "Leave more of the processor to other programs. Playback goes on", Call(|a| a.step_cores(-1)));
     r.add("engine.auto-cores", &[], "Choose cores automatically", "Mix on every processor core but one", Call(Studio::auto_cores));
-    r.add("engine.reset", &[], "Reset peak load", "Forget the highest load and the count of late blocks", Call(Studio::forget_load));
+    r.add("engine.reset", &[], "Reset peak load", "Forget the highest load, the count of late blocks and how much was stretched simply", Call(Studio::forget_load));
 }
 #[rustfmt::skip]
 fn device(r: &mut Rows) {
@@ -660,6 +668,8 @@ fn files(r: &mut Rows) {
         .when(Studio::types_refusal);
     r.add("file.export-dawproject", &[], "Export DAWproject", "Write the project in the format that many other DAWs open", Call(Studio::export_dawproject))
         .when(writable);
+    r.add("file.renew", &[], "Bring project up to date", "Turn what older projects had, such as groups with numbers and the room, into what does the same now", Call(Studio::renew_project))
+        .when(Studio::renew_refusal);
     r.add("file.export-folder", &[], "Export project folder", "Unpack the project into audio files and a readable description", Call(Studio::export_folder))
         .when(writable);
     r.add("file.export-midi", &[], "Export all MIDI", "Write every track of notes with tempo and meter to one MIDI file", Call(Studio::export_midi))
@@ -668,7 +678,7 @@ fn files(r: &mut Rows) {
         .when(writable);
     r.add("file.export-parts", &[], "Export stems and MIDI", "Write stems of every track and a MIDI file to a new folder", Call(Studio::export_parts))
         .when(writable);
-    r.add("file.results", &[], "Import and export results", "See what the last import or export kept, changed and left out", Call(Studio::open_results))
+    r.add("file.results", &[], "Import and export results", "See what the last import or export kept, changed and left out, or what became of older parts", Call(Studio::open_results))
         .when(|a| recording_or_live(a).or_else(|| a.exchange.last.is_none().then_some("Nothing was imported or exported yet")));
     r.add("file.cancel-exchange", &[], "Cancel import or export", "Stop the import or export that is running. Nothing changes", Call(Studio::exchange_cancel))
         .when(|a| (!a.exchange_pending()).then_some("No import or export is running"));
@@ -793,6 +803,10 @@ fn projects(r: &mut Rows) {
     r.add("project.reopen-all", &[], "Open last projects on start", "Open the projects of the last session again when the program starts", Call(Studio::toggle_reopen));
     r.add("project.page", &["Alt+P"], "Project page", "Notes about the project, templates, snapshots and self-contained copies", Call(Studio::open_project_page))
         .when(|a| a.capturing().then_some(TAKING));
+    r.add("project.rate-up", &[], "Higher sample rate for the project", "Work everything out at the next higher rate. Nothing in the project moves", Call(|a| a.project_rate_step(1)))
+        .when(quiet);
+    r.add("project.rate-down", &[], "Lower sample rate for the project", "Work everything out at the next lower rate. Nothing in the project moves", Call(|a| a.project_rate_step(-1)))
+        .when(quiet);
     r.add("project.collect", &["Ctrl+Shift+L"], "Collect and save", "Write one file with everything in it, and check it by reading it back", Call(Studio::collect_ask))
         .when(quiet);
     r.add("project.save-template", &["Alt+Shift+T"], "Save as template", "Keep this project as a starting point for new ones", Call(Studio::template_ask))
@@ -1035,11 +1049,11 @@ fn bounces(r: &mut Rows) {
         .when(Studio::bounce_refusal);
     r.add("bounce.files", &["Ctrl+Alt+Shift+F"], "Bounce selection to files", "Write the selection to audio files in the format of the Export page. The project stays as it is", Call(|a| a.bounce_go(bounce::Way::Files)))
         .when(Studio::bounce_refusal);
-    r.add("bounce.join", &["Ctrl+Alt+Shift+J"], "Consolidate selected clips", "Join the selected clips, or the marked time, into one clip on every track. Notes stay notes", Call(Studio::consolidate))
+    r.add("bounce.join", &["Ctrl+Alt+Shift+J"], "Consolidate selected clips", "Join the selected clips, or the marked time, into one clip on every track. Only notes alone stay notes", Call(Studio::consolidate))
         .when(Studio::bounce_refusal);
     r.add("bounce.cancel", &[], "Cancel bounce", "Stop the bounce that is running. Nothing changes", Call(Studio::bounce_cancel))
         .when(|a| (a.bounce.is_none() && !a.master_ending()).then_some("No bounce is running"));
-    r.add("stems.split", &[], "Split into stems", "Take clips of audio, or marked time, apart into tracks for drums, bass, voice and the rest", Call(Studio::split_go))
+    r.add("stems.split", &[], "Split into stems", "Take clips, or marked time, apart into tracks for drums, bass, voice and the rest", Call(Studio::split_go))
         .when(Studio::stems_refusal);
     r.add("stems.cancel", &[], "Cancel splitting", "Stop the split that is under way, and those that wait for it. Nothing changes", Call(Studio::split_cancel))
         .when(|a| (!a.splitting()).then_some("Nothing is being split"));
@@ -1147,7 +1161,7 @@ fn pages(r: &mut Rows) {
     let tools = |n| Do(Tab(Page::Tools(n)));
     r.section("Go to", Context::Global, SHIFT_ALT);
     r.add("go.devices", &["1"], "Go to Devices", "Effects of the selected track", Do(Tab(Page::Devices)));
-    r.add("go.mixer", &["2"], "Go to Mixer", "Faders, pan and meters of every track", Do(Tab(Page::Mixer)));
+    r.add("go.mixer", &["2", "F6"], "Go to Mixer", "Faders, pan and meters of every track", Do(Tab(Page::Mixer)));
     r.add("go.notes", &["3"], "Go to Notes", "Piano roll of the selected track, or the editor of its audio clip", Do(Tab(Page::Notes)));
     r.add("go.session", &["F1"], "Go to Session page", "Files, audio devices, tempo and export", tools(0));
     r.add("go.settings", &["Ctrl+F12"], "Go to Settings", "Appearance, scale, autosave, playhead, mouse and new notes", Call(Studio::open_settings));
@@ -1158,8 +1172,8 @@ fn pages(r: &mut Rows) {
     r.add("go.midi", &["F4"], "Go to MIDI page", "Sequences, instruments, MIDI input and learning", tools(3));
     r.add("go.note-effects", &["Ctrl+F4"], "Go to note effects", "Arpeggiator, chords, echo, operators and groove", Call(Studio::open_note_effects))
         .when(|a| a.midi_recording().then_some(TAKING));
-    r.add("go.instrument", &["Shift+F4"], "Go to instrument pages", "Sound settings, pads, samples and presets of this track's instrument", Call(Studio::open_instrument))
-        .when(|a| a.midi_recording().then_some(TAKING).or_else(|| a.unplayed()));
+    r.add("go.instrument", &["Shift+F4"], "Go to instrument pages", "Sound settings, pads, samples and presets of this track's instrument", Call(Studio::go_instrument))
+        .when(|a| a.midi_recording().then_some(TAKING).or_else(|| a.instrument_refusal()));
     r.add("go.ports", &["Ctrl+F9"], "Go to MIDI ports", "Every port with its roles, MPE zones and controller profile", Call(|a| a.open_control(control::pages::Kind::Ports)))
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.mappings", &["Ctrl+F5"], "Go to mappings", "Knobs, faders and buttons that move parameters", Call(|a| a.open_control(control::pages::Kind::Mappings)))
@@ -1168,8 +1182,7 @@ fn pages(r: &mut Rows) {
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.track-midi", &["Ctrl+F3"], "Go to track MIDI", "Where the notes of this track come from, and an instrument outside that plays them", Call(|a| a.open_control(control::pages::Kind::Track)))
         .when(|a| a.midi_recording().then_some(TAKING));
-    r.add("go.launch", &["F5"], "Go to Launch page", "Scenes, slot length, follow actions, MIDI pads and clock", tools(4));
-    r.add("go.mix", &["F6"], "Go to Mix page", "Groups, room send, automation, inserts and plug-ins", tools(5));
+    r.add("go.inserts", &[], "Go to Inserts page", "Plug-in files, and the small effects of the selected track", tools(5));
     r.add("go.routing", &["Ctrl+F6"], "Go to buses and sends", "Buses, sends, sidechains, bus effects and meters", Call(Studio::open_routing));
     r.add("go.sound", &["F7"], "Go to Sound page", "Sound modules, modulation, LFOs and presets", tools(6));
     r.add("go.device", &[], "Go to Device page", "Graph and every setting of the chosen device of this track", Call(|a| {
@@ -1179,7 +1192,7 @@ fn pages(r: &mut Rows) {
         .when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
     r.add("go.help", &["F8"], "Go to Help page", "The most used actions and their keys", tools(7));
     r.add("go.time", &["F9"], "Go to Time page", "Tempo and meter sections, stored workspaces and recovery", tools(8));
-    r.add("go.launcher", &["F10"], "Go to clip launcher", "Grid of clips and scenes", tools(9));
+    r.add("go.launcher", &["F10", "F5"], "Go to clip launcher", "Grid of clips and scenes", tools(9));
     r.add("go.automation", &["F11"], "Go to automation page", "Curves for every parameter of a track, a clip or a bus", tools(10));
     r.add("go.automate", &["A"], "Automate focused control", "Show the curve of the control with the focus, or choose a parameter", Do(Auto(Piece::Focused)));
     r.add("go.modulators", &["Ctrl+F11"], "Go to Modulator page", "Settings and routes of the modulators of this device or track", Call(Studio::open_modulators))
@@ -1813,7 +1826,7 @@ type Setting = (
 );
 /// Settings under the grid that have no key of their own.
 #[rustfmt::skip]
-const KNOBS: [Setting; 25] = [
+const KNOBS: [Setting; 28] = [
     ("launcher.set.take", Some("launcher.set.take.lower"), Knob::Which, "Slot take", "Which of the takes in this slot plays"),
     ("launcher.set.length", Some("launcher.set.length.lower"), Knob::Length, "Slot length", "How much of the source this slot holds"),
     ("launcher.set.launch-at", Some("launcher.set.launch-at.lower"), Knob::Quantum, "Slot launch point", "Where a launch of this slot waits for. Default follows the project"),
@@ -1829,8 +1842,8 @@ const KNOBS: [Setting; 25] = [
     ("launcher.set.after-beats", Some("launcher.set.after-beats.lower"), Knob::Beats, "Beats before next action", "Beats until the next action, on top of the bars"),
     ("launcher.set.chance", Some("launcher.set.chance.lower"), Knob::Chance, "Chance of next action", "How often the next action happens. Otherwise the second one does"),
     ("launcher.set.else", Some("launcher.set.else.lower"), Knob::Second, "Second next action", "What happens when the next action does not"),
-    ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene follow action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
-    ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene follow action", "How many bars this scene plays before what follows"),
+    ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene next action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
+    ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene next action", "How many bars this scene plays before what follows"),
     ("launcher.set.seed", Some("launcher.set.seed.lower"), Knob::Seed, "Order of random actions", "Another number draws another order. The same one always draws the same"),
     ("launcher.set.ending", Some("launcher.set.ending.lower"), Knob::Ending, "After an automation clip", "What an automation clip leaves behind: its settings on their lanes, at the last value, or as they were before"),
     ("launcher.set.default", Some("launcher.set.default.lower"), Knob::Global, "Default launch point", "Where launches wait for, unless a clip says otherwise"),
@@ -1838,6 +1851,9 @@ const KNOBS: [Setting; 25] = [
     ("launcher.set.rounds", Some("launcher.set.rounds.lower"), Knob::Rounds, "Rounds of a slot recording", "How often a recording goes round. Every round is kept as a take"),
     ("launcher.set.then-play", None, Knob::Keeps, "Take that plays after recording", "The last round plays on, or the one with the most marks"),
     ("launcher.set.edits", None, Knob::Edits, "Edits of playing slots", "Hear edits of a clip that plays from a slot at once, or from its next round on"),
+    ("launcher.set.track-then", Some("launcher.set.track-then.lower"), Knob::TrackThen, "Track next action", "What clips of this track do at their end: go on, return to the arrangement, or launch the next one"),
+    ("launcher.set.pads", None, Knob::Pads, "Launch scenes from MIDI keys", "Launch the scenes with the keys 36 to 51 of a MIDI input"),
+    ("launcher.set.clock", None, Knob::Clock, "Clock of the launcher", "Follow the clock and transport of a MIDI input, and show its tempo"),
     ("launcher.set.print", None, Knob::Print, "Print performance on stop", "Write the performance into the arrangement when it stops"),
 ];
 /// Keys of the automation page. What each does is in `envelope.rs`, and so
@@ -2093,7 +2109,7 @@ fn canvas(r: &mut Rows) {
 
     r.section("Patch: files and view", here, 0);
     r.add("patch.load", &["P"], "Load patch", "Choose a factory patch or one of your own", P(Nodes::Load));
-    r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in Music/TrackCraft/Skia/Patches", P(Nodes::Save));
+    r.add("patch.save", &["Shift+P"], "Save patch", "Keep this patch in your library under a name", P(Nodes::Save));
     r.add("patch.home", &["Y"], "Note patch or track patch", "Show the patch among the track's note effects, which makes and changes notes, or the track's own", P(Nodes::Home)).loose(SHIFT);
     r.add("patch.full", &["O"], "Whole window", "Use the whole window for the canvas, or give the arrangement back", P(Nodes::Full)).loose(SHIFT);
     r.add("patch.list", &["V"], "Patch as rows of controls", "Edit the patch with rows of controls instead of the canvas", P(Nodes::List)).loose(SHIFT);
@@ -2162,6 +2178,7 @@ fn modulators(r: &mut Rows) {
     key!("modulator.power", ["Alt+U"], "Modulator on or off", "Stop the chosen modulator, or let it move again", Sway::Power);
     key!("modulator.output", ["Alt+Shift+P"], "Next value of modulator", "Assign the next value of a modulator that gives several", Sway::Output);
     r.add("modulator.around", &[], "Route comes round or stops", "Let the chosen route of a modulator go on around the ends of a phase or a root, or stop there", Call(Studio::sway_around)).when(Studio::sway_around_refusal);
+    r.add("modulator.down", &[], "Route only turns down, or both ways", "Let the chosen route of an LFO take a level down from where it stands, or move it up and down", Call(Studio::sway_down)).when(Studio::sway_down_refusal);
     r.add("modulator.keys-line", &[], "Key curve: straight line", "Let the modulator Keys rise evenly from the lowest key to the highest", Call(|a| a.sway_layout(Some(0), 1))).when(Studio::sway_layout_refusal);
     r.add("modulator.keys-split", &[], "Key curve: split at centre", "Let the modulator Keys jump from its lowest value to its highest at the key Centre", Call(|a| a.sway_layout(Some(1), 1))).when(Studio::sway_layout_refusal);
     r.add("modulator.keys-octaves", &[], "Key curve: octave steps", "Let the modulator Keys go up one step with every octave", Call(|a| a.sway_layout(Some(2), 1))).when(Studio::sway_layout_refusal);
@@ -2304,8 +2321,8 @@ fn page_controls(r: &mut Rows) {
                 1 => "Takes page",
                 2 => "Clip page",
                 3 => "MIDI page",
-                4 => "Launch page",
-                5 => "Mix page",
+                5 if s == Sheet::Buses => "Bus pages",
+                5 => "Inserts page",
                 6 if s == Sheet::Hosted => "Plug-in pages",
                 6 => "Sound page",
                 8 => "Time page",
@@ -2488,6 +2505,8 @@ pub struct Desk {
     pub comment: Option<comment::Writing>,
     /// The window for drawn curves.
     pub board: Option<crate::studio::curves::Board>,
+    /// The window for wavetables.
+    pub bench: Option<crate::studio::tables::Bench>,
     /// How it was used last in this window.
     pub(super) sketch: displays::Sketch,
     /// Commands that the user has as buttons in this window.
@@ -2560,9 +2579,8 @@ impl Studio {
                 Some("Detail") => Sheet::Detail,
                 _ => Sheet::Midi,
             },
-            4 => Sheet::Launch,
             5 if self.routes => Sheet::Buses,
-            5 => Sheet::Mix,
+            5 => Sheet::Inserts,
             6 if self.hosted_open() => Sheet::Hosted,
             6 => Sheet::Sound,
             8 => Sheet::Time,
@@ -2623,6 +2641,9 @@ impl Studio {
     pub(super) fn layers_behind(&self) -> Vec<Context> {
         if self.drawing() {
             return vec![Context::Board, Context::Global];
+        }
+        if self.milling() {
+            return vec![Context::Bench, Context::Global];
         }
         if self.lanes_ready() && !self.inspector.focus {
             // Everything else in the arrangement stays in reach.
@@ -2774,7 +2795,7 @@ impl Studio {
                 i.filter(|i| HELP.contains(&&*registry().list[*i].id))
             });
         }
-        if layers[0] == Context::Board {
+        if matches!(layers[0], Context::Board | Context::Bench) {
             // Nothing behind the window changes by a key that is meant for it.
             return map.find(&layers[..1], chord).or_else(|| {
                 let i = map.find(&layers[1..], chord);
@@ -2919,6 +2940,7 @@ impl Studio {
             }
             Run::Write(k) => self.comment_key(k),
             Run::Board(k) => self.curves_key(k),
+            Run::Bench(k) => self.tables_key(k),
             Run::Help(k) => self.help_key(k),
             Run::Text(_) | Run::List(_) => Ok(()),
         }
@@ -2947,6 +2969,7 @@ impl Studio {
             Run::Grid(k) => self.grid_refusal(k),
             Run::Knob(k, _) => self.knob_refusal(k),
             Run::Board(k) => self.curves_block(k),
+            Run::Bench(k) => self.tables_block(k),
             Run::Control(sheet, group, label, _) => self.missing(sheet, group, label),
             _ => None,
         };
@@ -2982,7 +3005,8 @@ impl Studio {
             Redo => self.live_can_restore(self.redo.last().as_ref()),
             _ => false,
         };
-        if self.live.running && !live && !back {
+        let tempo = matches!(a, Action::Tempo(_)) && self.tempo_bound().is_none();
+        if self.live.running && !live && !back && !tempo {
             return Some(LIVE);
         }
         let take = matches!(
@@ -3037,7 +3061,7 @@ impl Studio {
         }
     }
     /// The selected track has no instrument with pages of its own.
-    fn unplayed(&self) -> Option<&'static str> {
+    pub fn unplayed(&self) -> Option<&'static str> {
         let t = self.now.session.tracks.get(self.now.track);
         let own = self.lane().filter(|l| l.rigged().is_none());
         let patch = own.and_then(|l| l.sequence.as_ref()?.patch.as_ref());
@@ -3266,8 +3290,13 @@ impl Studio {
             first.filter(|t| t.label == "Page").map(|t| t.value.clone())
         };
         let from = page(self);
+        // Or what stands for it where there is nothing yet.
+        let id = controls::find(sheet, group, label).map(|c| c.id());
+        let stands = |c: &controls::Control| c.sheet == sheet && id.as_deref() == c.alias();
+        let other = id.as_ref().and_then(|_| controls::all().find(stands));
         let k = loop {
-            if let Some(k) = self.control(sheet, group, label) {
+            let other = || other.and_then(|c| self.control(sheet, c.group, c.label));
+            if let Some(k) = self.control(sheet, group, label).or_else(other) {
                 break k;
             }
             ensure!(page(self).is_some(), "{label} is not on this page now", label = known(label));
@@ -3534,6 +3563,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "command_tables.rs"]
+mod tabled;
 #[path = "command_curves.rs"]
 mod drawn;
 #[path = "outgoing/keys.rs"]

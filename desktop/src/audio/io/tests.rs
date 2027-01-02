@@ -125,7 +125,7 @@ fn every_channel_of_the_device_plays_and_records() -> Result<()> {
     let s = song(tracks);
     let p = play(&rig, &s)?;
     let dir = tempdir()?;
-    let mut line = takes::Line::through(&rig, 64, Rate::FILE)?;
+    let mut line = takes::Line::through(&rig, 64)?;
     let keep = takes::Keep {
         dir: dir.path().into(),
         depth: takes::Depth::Float,
@@ -138,7 +138,7 @@ fn every_channel_of_the_device_plays_and_records() -> Result<()> {
         })
         .collect();
     d.run(256);
-    let mut reel = line.record(&keep, &lanes)?;
+    let mut reel = line.record(&keep, &lanes, Rate::FILE)?;
     d.run(8_192);
     for i in 0..32usize {
         let heard = pair(&d, i * 2);
@@ -195,7 +195,7 @@ fn four_tracks_from_four_ports_lie_where_they_were_played() -> Result<()> {
         section.phones.jack = Pair(6);
         (section.second.on, section.phones.on) = (true, true);
         rig.wire(section);
-        let mut line = takes::Line::through(&rig, 8, Rate::FILE)?;
+        let mut line = takes::Line::through(&rig, 8)?;
         let p = play(&rig, &s)?;
         let mut watch = takes::Watch::default();
         d.run(4_000);
@@ -209,7 +209,7 @@ fn four_tracks_from_four_ports_lie_where_they_were_played() -> Result<()> {
             depth: takes::Depth::Float,
             scratch: None,
         };
-        let mut reel = line.record(&keep, &lanes)?;
+        let mut reel = line.record(&keep, &lanes, Rate::FILE)?;
         d.run(20_000);
         watch.look(&p.clock(), &line, Instant::now());
         line.finish();
@@ -390,10 +390,11 @@ fn the_round_trip_is_exact_or_not_told() -> Result<()> {
     let (_, rx) = RingBuffer::<Frame>::new(8);
     let one = Speaker::new(rx, Default::default(), 1);
     let _player = rig.play(one, vec![Feed::Send(Pair(0))], false, vec![])?;
-    let _line = takes::Line::through(&rig, 1, Rate::FILE)?;
+    let _line = takes::Line::through(&rig, 1)?;
     for _ in 0..2 {
         (0..20).for_each(|_| drop(d.turn()));
         d.fail();
+        // The gap that the two sides have to get over.
         thread::sleep(Duration::from_millis(40));
         rig.tick();
         let found = measure(&d, &rig, Pair(0), Mono(0))?;
@@ -648,7 +649,7 @@ fn a_device_that_vanishes_ends_playback_and_keeps_the_take() -> Result<()> {
     d.bench().air = Some(Box::new(|at, _| noise(at as usize)));
     let rig = d.rig();
     let mut p = play(&rig, &s)?;
-    let mut line = takes::Line::through(&rig, 2, Rate::FILE)?;
+    let mut line = takes::Line::through(&rig, 2)?;
     let dir = tempdir()?;
     let keep = takes::Keep {
         dir: dir.path().into(),
@@ -660,7 +661,7 @@ fn a_device_that_vanishes_ends_playback_and_keeps_the_take() -> Result<()> {
         name: "Take".into(),
         picks: vec![0],
     };
-    let mut reel = line.record(&keep, &[lane])?;
+    let mut reel = line.record(&keep, &[lane], Rate::FILE)?;
     d.run(10_240);
     assert_eq!(rig.tick(), None);
 

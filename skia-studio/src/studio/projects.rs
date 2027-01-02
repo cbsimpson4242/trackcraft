@@ -23,6 +23,9 @@ use std::{
     },
 };
 
+#[path = "projects/rate.rs"]
+mod rate;
+
 pub const MOST_TABS: usize = 16;
 const RECENT: usize = 20;
 /// Recent projects that have a row on the project page.
@@ -265,7 +268,7 @@ impl Studio {
         // A control that is being learned was meant for this project.
         self.control_cancel_learn();
         self.pause()?;
-        self.midi.idle_cue = None;
+        self.hand_close();
         self.elastic.active = false;
         self.sway.assign = false;
         self.peaks.iter_mut().for_each(|p| *p = 0.);
@@ -355,12 +358,15 @@ impl Studio {
         next.desk.editor = None;
         next.desk.comment = None;
         next.desk.board = None;
+        next.desk.bench = None;
         self.phones.pass_on(&mut next.phones);
         next.out = std::mem::take(&mut self.out);
         next.out.page = false;
         next.desk.help.manual = None;
         next.panel.io = self.panel.io.clone();
-        next.panel.output_rate = self.panel.output_rate;
+        // A device that follows the project is asked again for another rate.
+        let paced = next.now.session.chosen == self.now.session.chosen;
+        next.panel.output_rate = self.panel.output_rate.filter(|_| paced);
         next.panel.listen = self.panel.listen;
         next.midi.take_over(&mut self.midi);
         next.hands.take_over(&self.hands);
@@ -887,7 +893,7 @@ impl Studio {
             self.keep_settings();
         }
     }
-    fn remember(&mut self, path: &Path) {
+    pub(super) fn remember(&mut self, path: &Path) {
         let s = &mut self.shelf.settings;
         s.recent.retain(|p| p != path);
         s.recent.insert(0, path.into());
@@ -1027,6 +1033,24 @@ impl Studio {
         }
         gone
     }
+    /// Once a project has a file, the copies of its earlier work go by the name
+    /// of that file, or the start page takes them for work that was lost.
+    pub(super) fn copies_named(&mut self) {
+        let Some(name) = self.file.as_deref().map(stem).map(|n| plain(&n)) else {
+            return;
+        };
+        for old in std::mem::take(&mut self.keep.copies) {
+            let Some((time, title)) = version_of(&old) else {
+                continue;
+            };
+            let new = old.with_file_name(format!("Skia-{time}-{name}.tcs"));
+            // One that cannot be renamed stays as it is, which loses nothing.
+            if title != name && !new.exists() && fs::rename(&old, &new).is_err() && old.exists() {
+                self.keep.copies.push(old);
+            }
+        }
+        self.prune_titled(&name);
+    }
     /// Called once a snapshot has been written.
     pub(super) fn prune_versions(&self) {
         self.prune_titled(&self.title);
@@ -1061,6 +1085,7 @@ impl Studio {
         self.hosted_flush();
         self.now.session.save(&path, true)?;
         self.panel.copied(self.now.id);
+        self.keep.copies.push(path.clone());
         self.journal_note(self.key, self.lost(path));
         self.takes_settled(Some(self.key));
         self.prune_versions();
@@ -1085,6 +1110,7 @@ impl Studio {
         let (note, work) = match path {
             Ok(p) => {
                 let write = p.clone();
+                old.keep.copies.push(p.clone());
                 let work = std::thread::spawn(move || snapshot.save(&write, true));
                 (Ok(old.lost(p)), work)
             }
@@ -1151,6 +1177,7 @@ impl Studio {
         // It is in no file of its own yet.
         next.file = None;
         next.saved = u64::MAX;
+        next.keep.copies.push(path.into());
         self.tab_open(next)?;
         self.status = said!("Recovered {path}   •   Save As keeps it", path = path.display());
         Ok(())
@@ -1277,6 +1304,12 @@ impl Studio {
                 self.shelf.closed.len(),
                 false,
             ),
+            tool(
+                "Sound",
+                "Sample rate",
+                crate::audio::khz(self.now.session.chosen.hz()),
+                self.now.session.chosen != session::Rate::FILE,
+            ),
         ]
         .into_iter()
         .chain(s.recent.iter().take(SHOWN).map(|p| {
@@ -1328,9 +1361,10 @@ impl Studio {
             13 => self.show_list(Scope::Versions),
             14 => self.snapshot(),
             15 => self.tab_reopen(),
+            16 => self.project_rate_step(d),
             _ => {
                 let recent = &self.shelf.settings.recent;
-                let path = recent.get(k - 16).context("This list has changed")?.clone();
+                let path = recent.get(k - 17).context("This list has changed")?.clone();
                 if d < 0 {
                     self.forget_recent(&path);
                     self.status = said!("{stem} is off the list. The file stays", stem = stem(&path));

@@ -16,7 +16,7 @@ use super::{
         control::{remote, stations},
         displays,
         inspector::spread::Dial,
-        midi, strands, sync, timeline,
+        midi, strands, sync, tables, timeline,
         roll::feel::Grain,
         touch, wires,
     },
@@ -34,16 +34,17 @@ use crate::{
         modular,
         modulation::kinds,
         plugins::{live::HANG, twice::Prefer},
-        sound::{nest, tools::SWEEP, contour, eq, midi_out::control},
+        sound::{self, nest, tools::SWEEP, contour, eq, midi_out::control},
+        wavetable,
     },
     session::{
         control::SLOTS,
-        library::Facet,
+        library::Facet, rig,
         sequence::PPQ,
         stems, stretch,
         takes::{rounds, MAX_TAKES},
         tempo::Bpm,
-        RATE,
+        Rate, RATE,
     },
 };
 use std::collections::{BTreeMap, HashSet};
@@ -109,6 +110,18 @@ fn counted() -> Vec<Counted> {
             "48,000 samples in a second and 32 bits",
             vec![RATE as usize, 8 * std::mem::size_of::<f32>()],
         ),
+        (
+            "page.project",
+            "six rates, from 44,100 to 192,000 samples in a second",
+            {
+                let all = Rate::ALL.map(|r| r.hz() as usize);
+                vec![all.len(), all[0], all[all.len() - 1]]
+            },
+        ),
+        ("page.start", "sample rate other than 48 kHz", vec![RATE as usize / 1000]),
+        ("page.project", "A new project has 48 kHz", vec![RATE as usize / 1000]),
+        ("page.project", "at another rate than 48 kHz", vec![RATE as usize / 1000]),
+        ("page.project", "mean those of 48 kHz in every project", vec![RATE as usize / 1000]),
         ("panel.browser-filters", "Ten columns", vec![Facet::ALL.len()]),
         ("container.Corners", "Four instruments", vec![nest::corners(0., 0., false).len()]),
         ("container.Corners", "All four play", vec![nest::corners(0., 0., false).len()]),
@@ -136,10 +149,10 @@ fn counted() -> Vec<Counted> {
         ),
         (
             "device.Convolver",
-            "Sixteen spaces",
+            "Seventeen spaces",
             vec![choices("device.Convolver", "Impulse") + choices("device.Convolver", "Space") - 2],
         ),
-        ("device.Convolver", "Eight more spaces", vec![choices("device.Convolver", "Space") - 1]),
+        ("device.Convolver", "Nine more spaces", vec![choices("device.Convolver", "Space") - 1]),
         ("device.FourTap", "Four echoes", vec![set("device.FourTap", "# Time")]),
         ("device.FourTap", "the four lengths", vec![set("device.FourTap", "# Length")]),
         ("device.FourTap", "all four taps", vec![set("device.FourTap", "# Time")]),
@@ -191,7 +204,7 @@ fn counted() -> Vec<Counted> {
         ("drum.fm-clap", "from two to six", vec![2, 6]),
         ("page.lanes", "Seven tools", vec![strands::Tool::ALL.len()]),
         (
-            "page.launch",
+            "page.launcher",
             "the keys 36 to 51",
             vec![pads.clone().min().unwrap(), pads.max().unwrap()],
         ),
@@ -210,10 +223,12 @@ fn counted() -> Vec<Counted> {
             "Nine drawbars",
             vec![facts("instrument.Organ").iter().filter(|f| f.name.ends_with('\'')).count()],
         ),
-        ("instrument.Sampler", "five ways", vec![Way::ALL.len()]),
-        ("instrument.Drums", "Sixty-four pads in four banks", vec![PADS, PADS / 16]),
+        ("instrument.Sampler", "six ways", vec![Way::ALL.len()]),
+        ("instrument.Drums", "128 pads in eight banks", vec![PADS, PADS / 16]),
+        ("container.Pads", "Each of the 128 pads", vec![*rig::Kind::Pads.room().end()]),
         ("instrument.Drums", "The six knobs", vec![percussion::knobs(1).len()]),
         ("instrument.Drum", "the six knobs", vec![percussion::knobs(1).len()]),
+        ("modulator.Lfo", "every 16 frames", vec![crate::audio::automation::TICK as usize]),
         ("modulator.Path", "120 beats", vec![120]),
         ("modulator.Scan", "eight sets", vec![kinds::SETS.len()]),
         ("modulator.Blend", "four or eight values", vec![4, kinds::CORNERS]),
@@ -243,6 +258,7 @@ fn counted() -> Vec<Counted> {
         ("module.Math", "the five sums", vec![choices("module.Math", "Do")]),
         ("module.Sub", "Three more waves", vec![choices("module.Sub", "More shapes") - 1]),
         ("module.Colour", "five colors", vec![choices("module.Colour", "Colour")]),
+        ("page.modular", "room for 256 texts", vec![modular::MAX_REMARKS]),
         ("module.Sample", "twenty seconds", vec![modular::many::MAX_NUMBERS / 2 / 48000]),
         (
             "module.Svf",
@@ -294,6 +310,16 @@ fn counted() -> Vec<Counted> {
         ("page.sampler", "three values of its own, “Value 1” to “Value 3”", vec![3, 1, 3]),
         ("page.pads", "banks of sixteen", vec![16]),
         ("panel.curves", "at its 32 places", vec![point]),
+        ("panel.wavetable", "its first 128 harmonics", vec![wavetable::sheet::BARS]),
+        ("panel.wavetable", "know 64 places", vec![tables::SPOTS]),
+        ("panel.wavetable", "does at 55 Hz", vec![wavetable::LOWEST as usize]),
+        ("guide.wavetables", "cycles of 2048 samples", vec![wavetable::sheet::SIZE]),
+        ("panel.wavetable", "are 74 tables", vec![wavetable::supply::ALL.len()]),
+        (
+            "guide.wavetables",
+            "has 16 to 8,192 samples",
+            vec![wavetable::SHORTEST, wavetable::LONGEST],
+        ),
         ("page.remotes", "Eight knobs", vec![SLOTS]),
         ("page.remotes", "to eight knobs", vec![SLOTS]),
         ("page.remotes", "four sorts", vec![remote::levels::Level::ALL.len()]),
@@ -397,6 +423,12 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
                 ("insert.Delay", "and the next. 0.5 is an eighth"),
                 ("guide.wavetables", "other. Most have 2048 or 256 samples"),
                 ("guide.wavetables", "Most have 2048 or 256 samples in"),
+                ("guide.wavetables", "rows of 2048 or 256 samples come first"),
+                ("panel.wavetable", "both from 0 to 1"),
+                ("panel.wavetable", "as c goes from 0 to 1"),
+                ("panel.wavetable", "pow take two values, mix and clamp take three"),
+                // Measured in wavetable/made_tests.rs at every rate.
+                ("guide.wavetables", "more than 80 dB below it"),
                 ("guide.screens", "For three screens"),
                 ("page.cue", "1 for the first sound"),
                 ("page.cue", "In a bar of six, 1.+.+. makes three pairs"),
@@ -543,6 +575,9 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
         (
             "How a design is built, compared with its code when this was written.",
             &[
+                ("guide.devices-inside", "0.4 ms for devices of this program and 5.4 ms"),
+                ("guide.devices-inside", "Hardware needs 176 ms and"),
+                ("guide.devices-inside", "at 0 dBFS or below"),
                 // The tests of the laws and of the true peak hold these.
                 ("page.mixer-meters", "from -54 dB to +6 dB"),
                 ("page.mixer-meters", "Even, down to -90"),
@@ -823,5 +858,18 @@ fn what_the_help_counts_is_what_the_program_has() {
     // The only one that is no whole number.
     let near = format!("within {} milliseconds", deck::LIMIT * 1e3);
     let mut set = all.iter().filter(|t| t.0.id == "page.audio-set");
+    assert!(set.any(|t| t.2.contains(&near)), "{near}");
+    // And what the devices in the loop of a delay need.
+    let least = |inside: sound::Kind| {
+        let mut m = sound::Module::new(sound::Kind::Echo);
+        m.room(0).unwrap().push(sound::Module::new(inside));
+        m.least_round(crate::session::Rate::FILE).unwrap()
+    };
+    let (own, block) = (least(sound::Kind::Gain), least(sound::Kind::Receiver));
+    let near = format!("{own:.1} ms for devices of this program and {block:.1} ms with");
+    let mut set = all.iter().filter(|t| t.0.id == "guide.devices-inside");
+    assert!(set.any(|t| t.2.contains(&near)), "{near}");
+    let near = format!("Hardware needs {:.0} ms and", least(sound::Kind::HardwareFx));
+    let mut set = all.iter().filter(|t| t.0.id == "guide.devices-inside");
     assert!(set.any(|t| t.2.contains(&near)), "{near}");
 }

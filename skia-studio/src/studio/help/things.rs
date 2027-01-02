@@ -18,7 +18,7 @@ use std::{collections::HashSet, sync::OnceLock};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Thing {
     Device(sound::Kind),
-    /// One of the small effects of the mix page.
+    /// One of the small effects of the inserts page.
     Insert(Fx),
     Modulator(modulation::Kind),
     Module(modular::Kind),
@@ -180,7 +180,9 @@ impl Thing {
                 // The pads of the drum machine are alike, and one stands for all.
                 let others = |i: &usize| {
                     let pads = instruments::pad_place(1, 0)..instruments::pad_place(PADS, 0);
-                    k != instruments::Kind::Drums || !pads.contains(i)
+                    // The voice stack of the kit stands between them.
+                    let stack = layout.id(*i).starts_with("stack");
+                    k != instruments::Kind::Drums || stack || !pads.contains(i)
                 };
                 let row = |i| Fact {
                     group: Some(layout.title(i).into()),

@@ -33,11 +33,18 @@ pub fn cycle(p: &Patch) -> Vec<f32> {
     if osc.kind == Module::Trio {
         values[8] = 0.;
     }
+    if osc.kind == Module::Swarm {
+        values[4] = 1.;
+    }
     let osc = Recipe::new(osc.kind, &values, RATE);
+    let drawn = p.drawn_wave(RATE).unwrap_or_default();
     let own = p.waves[0].as_ref().and_then(|w| w.table());
     let mut x: Ins = part::SILENT;
     x[0] = [[(RATE.f32() / SIZE as f32 / part::MIDDLE_C).log2(); FRAMES]; 2];
     x[4] = [[1.; FRAMES]; 2];
+    if osc.kind == Module::Swarm {
+        x[2] = x[4];
+    }
     let mut cell = Cell::NEW;
     let mut fast = [part::rates(), part::rates()];
     let mut out = vec![];
@@ -49,6 +56,7 @@ pub fn cycle(p: &Patch) -> Vec<f32> {
             more: &mut [],
             fast: &mut fast,
             table: own.as_deref(),
+            drawn: &drawn,
         };
         part::play(&osc, state, span(at, 0, 1), &x, &mut y);
         if at >= SIZE {
@@ -74,6 +82,7 @@ pub fn response(p: &Patch) -> Vec<f32> {
             more: &mut [],
             fast: &mut fast,
             table: None,
+            drawn: &[],
         };
         part::play(&set.filter, state, span(at, 1, 1 << set.pass), &x, &mut y);
         for (re, y) in re[at..].iter_mut().zip(y[set.pass * 2]) {

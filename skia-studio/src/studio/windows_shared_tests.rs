@@ -825,7 +825,7 @@ fn a_lane_is_edited_in_one_window_and_drawn_in_both() -> Result<()> {
     assert!(!a.strand_choosing());
     // The lane of a control on a page elsewhere opens from its own window.
     press(&mut a, 1, "Esc")?;
-    run(&mut a, "go.mix")?;
+    run(&mut a, "go.inserts")?;
     Ok(())
 }
 
@@ -1006,6 +1006,72 @@ pub(super) fn curve(a: &mut Studio, w: usize, pane: usize, track: usize) -> Resu
     run(a, "shape.edit")?;
     seen(a);
     assert!(a.drawing(), "{}", a.status);
+    Ok(())
+}
+/// The same with the window for wavetables, for a modulator that reads one.
+pub(super) fn bench(a: &mut Studio, w: usize, pane: usize, track: usize) -> Result<()> {
+    a.window_pane(w, pane);
+    a.now.track = track;
+    a.action(Action::Tab(Tab::Tools(modulation::PAGE)))?;
+    seen(a);
+    run(a, "table.edit")?;
+    seen(a);
+    assert!(a.milling(), "{}", a.status);
+    Ok(())
+}
+pub(super) fn scanner(a: &mut Studio, track: usize) -> Result<()> {
+    use crate::audio::modulation::{Home, Kind, Modulator};
+    let l = &mut a.now.session.tracks[track].lane;
+    l.modulation.add(Modulator::new(Kind::Scan, Home::Track))?;
+    a.tidy();
+    Ok(())
+}
+/// The window for wavetables is there wherever it is opened, as the one for
+/// drawn curves, and both can be open in windows of their own.
+#[test]
+fn the_wavetable_window_is_drawn_and_used_in_every_profile() -> Result<()> {
+    use tables::{Face, Key, Part};
+    for profile in PROFILES {
+        let mut a = wide(4)?;
+        scanner(&mut a, 0)?;
+        a.windows_start(TWO.to_vec());
+        a.windows_use(profile)?;
+        side_by_side(&mut a);
+        seen(&mut a);
+        let count = a.window_ids().len();
+        for w in 0..count {
+            for pane in 0..a.windows.list[w].panes.len() {
+                let what = format!("{profile}, window {w}, pane {pane}");
+                bench(&mut a, w, pane, 0).with_context(|| what.clone())?;
+                let mut want = vec![false; count];
+                want[a.windows.focus] = true;
+                let w = a.windows.focus;
+                let on = |a: &mut Studio| having(a, |x| matches!(x, Action::Tables(_)));
+                assert_eq!(on(&mut a), want, "{what}");
+                let title = &titles(&a)[w];
+                assert!(title.ends_with("Wavetable window"), "{what}: {title}");
+                // A line is drawn through the wave where it stands.
+                let hits = a.window_hits(w);
+                let h = hits.iter().rfind(|h| h.action == Action::Tables(Part::Wave));
+                let f = tables::Frame::of(*h.context(what.clone())?);
+                a.window_press(f.x + 1., f.y + f.h / 4.)?;
+                let id = a.window_ids()[w];
+                a.window_motion(id, f.x + f.w - 1., f.y + f.h / 4.);
+                a.window_release()?;
+                seen(&mut a);
+                let wave = a.tables_wave().context("No wave")?;
+                // The middle stands at a half, all the way.
+                assert!((wave[1000] - 0.5).abs() < 0.05, "{what}: {}", wave[1000]);
+                press(&mut a, w, "Shift+Tab")?;
+                seen(&mut a);
+                assert_eq!(a.desk.bench.as_ref().unwrap().face, Face::Tables, "{what}");
+                tap(&mut a, w, Action::Tables(Part::Do(Key::Close)))?;
+                seen(&mut a);
+                assert!(!on(&mut a).contains(&true) && !a.milling(), "{what}");
+                a.action(Undo)?;
+            }
+        }
+    }
     Ok(())
 }
 fn curves(a: &mut Studio) -> Vec<bool> {

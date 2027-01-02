@@ -99,7 +99,7 @@ impl Calibration {
                 channels = shape.channels
             );
         }
-        let mut line = takes::Line::through(rig, task.back.last() + 1, Rate::FILE)?;
+        let mut line = takes::Line::through(rig, task.back.last() + 1)?;
         ensure!(
             line.rate == shape.rate,
             "Input and output run at different rates"

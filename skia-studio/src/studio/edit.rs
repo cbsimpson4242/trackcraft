@@ -213,7 +213,7 @@ impl Studio {
             }
             22 => return self.wave_extend_next(),
             23 => return self.wave_consolidate(),
-            24..=27 => return self.bounce_row(k - 24),
+            24..=28 => return self.bounce_row(k - 24),
             _ => {}
         }
         let at = self.cursor;
@@ -228,6 +228,7 @@ impl Studio {
             let c = &mut t.lane.clips[j];
             let (lo, hi) = c.elastic_bounds().unwrap_or((0, available));
             let len = c.len;
+            let before = matches!(k, 2 | 4 | 5 | 7 | 18 | 19).then(|| c.clone());
             match k {
                 0 => s.edit(i, j, "Group split", at)?,
                 2 => {
@@ -283,6 +284,16 @@ impl Studio {
                 }
                 _ => bail!("Unknown clip operation"),
             }
+            // What is at its end already leaves no step to undo.
+            if before.is_some_and(|c| s.tracks[i].lane.clips[j] == c) {
+                bail!(match k {
+                    2 if hi.saturating_sub(len) <= lo => "This clip shows all of its audio. Trim it first",
+                    2 => "There is no more audio on that side",
+                    4 | 5 => "This fade cannot change any further",
+                    7 => "This clip has no fades",
+                    _ => "It is at its end already",
+                });
+            }
             Ok(())
         })
     }
@@ -336,6 +347,44 @@ mod tests {
         assert_eq!(Session::open(&path)?.meter, 7);
         Ok(())
     }
+}
+/// A tool that has nothing to do says why and leaves no step to undo.
+#[cfg(test)]
+#[test]
+fn clip_tools_at_their_end_say_so() -> Result<()> {
+    let hum = session::create("Hum".into(), |w| {
+        (0..RATE).try_for_each(|i| Ok(w.write_sample((i as f32 * 0.01).sin() * 0.1)?))
+    })?;
+    let s = Session { tracks: vec![hum], ..Session::default() };
+    let mut a = Studio::from_session(s, "Hum".into());
+    let refused = |a: &mut Studio, k: usize, d: i32, why: &str| -> Result<()> {
+        let (n, id) = (a.undo.len(), a.now.id);
+        let e = a.clip_tool(k, d).err().context("it was done")?.to_string();
+        assert!(e.contains(why), "{k} {d}: {e}");
+        assert_eq!((a.undo.len(), a.now.id), (n, id));
+        Ok(())
+    };
+    for d in [1, -1] {
+        refused(&mut a, 2, d, "shows all of its audio")?;
+    }
+    refused(&mut a, 4, -1, "cannot change")?;
+    refused(&mut a, 7, 1, "no fades")?;
+    a.change(|s, _, _| {
+        s.tracks[0].lane.clips[0].len -= 960;
+        Ok(())
+    })?;
+    let at = |a: &Studio| a.now.session.tracks[0].lane.clips[0].offset;
+    for want in [480, 960] {
+        a.clip_tool(2, 1)?;
+        assert_eq!(at(&a), want);
+    }
+    refused(&mut a, 2, 1, "on that side")?;
+    a.clip_tool(2, -1)?;
+    assert_eq!(at(&a), 480);
+    for _ in 0..20 {
+        a.clip_tool(19, 1)?;
+    }
+    refused(&mut a, 19, 1, "at its end")
 }
 #[cfg(test)]
 #[test]

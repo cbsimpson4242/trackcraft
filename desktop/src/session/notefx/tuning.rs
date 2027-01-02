@@ -44,7 +44,7 @@ pub const TUNINGS: [&str; 8] = [
     "Werckmeister 3",
     "Quarter tones",
     "Own",
-    "Scala file",
+    "SCL file",
 ];
 const fn cents(name: &'static str) -> Spec {
     spec(name, (-2000, 2000), 0, 10, Show::Tenths)
@@ -134,7 +134,7 @@ impl ScaleFile {
             && self.steps.iter().all(|c| c.unsigned_abs() <= 12_000_000)
             && self.steps.last().is_some_and(|c| *c >= 1000)
     }
-    /// Read a Scala file: a description, a count, and that many pitches as
+    /// Read an SCL file: a description, a count, and that many pitches as
     /// fractions or, with a point, in cents.
     pub fn from_scl(data: &[u8]) -> Result<Self> {
         ensure!(
@@ -148,7 +148,7 @@ impl ScaleFile {
         let count = lines.next().and_then(|l| l.split_whitespace().next());
         let count: usize = count
             .and_then(|c| c.parse().ok())
-            .context("Not a Scala scale file")?;
+            .context("Not an SCL scale file")?;
         ensure!(
             (1..=Self::MOST).contains(&count),
             "A scale needs 1 to {what} notes, this one has {count}",

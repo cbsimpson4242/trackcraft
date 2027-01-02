@@ -598,7 +598,7 @@ impl Studio {
         let now = Instant::now();
         let s = &self.now.session;
         self.mixer.tracks.resize(s.tracks.len(), Level::default());
-        let play = self.play.as_ref();
+        let play = self.handplay.sounding(&self.play);
         for (i, l) in self.mixer.tracks.iter_mut().enumerate() {
             let rms = play.map_or(0., |p| p.levels().track(i));
             l.hear(self.peaks.get(i).copied().unwrap_or(0.), rms, fall, now);
@@ -891,14 +891,14 @@ impl Studio {
             m.buses.iter_mut().for_each(|l| l.1.clear());
             m.inner.iter_mut().for_each(|l| l.1.clear());
             m.master.clear();
-            if let Some(p) = &self.play {
+            if let Some(p) = self.handplay.sounding(&self.play) {
                 p.levels().ears.again();
             }
             self.status = say("Clip marks cleared").into();
         }
         if loud {
             m.loud = Loud::default();
-            if let Some(p) = &self.play {
+            if let Some(p) = self.handplay.sounding(&self.play) {
                 p.levels().restart();
             }
             self.status = say("Loudness starts again").into();
@@ -1143,7 +1143,7 @@ impl Studio {
                 if !s.lane.inner() {
                     all.push(Spot::Output);
                 }
-                if matches!(s.lane, Lane::Track(_)) {
+                if !s.group.is_empty() {
                     all.push(Spot::Group);
                 }
                 all.extend((0..s.sends.len()).map(Spot::Send));

@@ -32,6 +32,8 @@ pub(in crate::studio) enum Goal {
     Modulator(Owner, Way, u16),
     /// A sound device, by its number, and which of its curves.
     Device(Owner, Way, u16, usize),
+    /// The drawn wave of an instrument, by its track and chain.
+    Instrument(usize, Way),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -430,6 +432,15 @@ fn modulator_of(s: &Session, goal: Goal) -> Option<&model::Modulator> {
     };
     model::all_in(s, owner, way)?.get(id)
 }
+/// The module that an instrument plays its drawn wave with, if it plays one.
+fn wave_of(s: &Session, goal: Goal) -> Option<crate::audio::modular::Node> {
+    let Goal::Instrument(track, way) = goal else {
+        return None;
+    };
+    let lane = s.tracks.get(track)?.lane.within(way.path())?;
+    let p = lane.sequence.as_ref()?.patch.as_ref()?;
+    p.drawn_node().filter(|_| p.draws())
+}
 /// The curve as it is played, and what can be done with it.
 fn curve_in(s: &Session, goal: Goal) -> Option<(Drawing, Limits)> {
     match goal {
@@ -449,6 +460,10 @@ fn curve_in(s: &Session, goal: Goal) -> Option<(Drawing, Limits)> {
             let m = module_of(s, goal)?;
             Some((places::of_module(m, which)?, places::module_limits(m)?))
         }
+        Goal::Instrument(..) => {
+            let n = wave_of(s, goal)?;
+            Some((places::of_node(&n)?, places::node_limits(&n)?))
+        }
     }
 }
 fn there(s: &Session, goal: Goal) -> bool {
@@ -458,10 +473,19 @@ fn there(s: &Session, goal: Goal) -> bool {
             modulator_of(s, goal).is_some_and(|m| places::modulator_limits(m).is_some())
         }
         Goal::Device(..) => module_of(s, goal).is_some_and(|m| places::module_limits(m).is_some()),
+        Goal::Instrument(..) => wave_of(s, goal).is_some(),
     }
 }
 /// Draw another curve there.
 fn curve_set(s: &mut Session, goal: Goal, d: &Drawing) -> Result<()> {
+    match goal {
+        Goal::Node(track, ..) | Goal::Instrument(track, _) => {
+            super::tables::heard(s, track, |s| curve_put(s, goal, d))
+        }
+        _ => curve_put(s, goal, d),
+    }
+}
+fn curve_put(s: &mut Session, goal: Goal, d: &Drawing) -> Result<()> {
     const GONE: &str = "This curve is gone";
     match goal {
         Goal::Node(track, way, home, id) => {
@@ -503,6 +527,16 @@ fn curve_set(s: &mut Session, goal: Goal, d: &Drawing) -> Result<()> {
             let m = patch.module_mut(at).context(GONE)?;
             places::to_module(m, which, d)
         }
+        Goal::Instrument(track, way) => {
+            let mut n = wave_of(s, goal).context(GONE)?;
+            places::to_node(&mut n, d)?;
+            let lane = &mut s.tracks.get_mut(track).context(GONE)?.lane;
+            let lane = lane.within_mut(way.path()).context(GONE)?;
+            let p = lane.sequence.as_mut().and_then(|q| q.patch.as_mut());
+            // As the module keeps it.
+            p.context(GONE)?.drawn = places::of_node(&n);
+            Ok(())
+        }
     }
 }
 pub(in crate::studio) const NONE: &str =
@@ -539,9 +573,15 @@ impl Studio {
                 return Some(g);
             }
         }
-        let owner = self.sway_owner().filter(|_| self.sway_strip())?;
-        let id = self.sway_chosen()?.id;
-        Some(Goal::Modulator(owner, self.sway_way(), id)).filter(real)
+        let owner = self.sway_owner().filter(|_| self.sway_strip());
+        if let Some((owner, m)) = owner.zip(self.sway_chosen()) {
+            let g = Goal::Modulator(owner, self.sway_way(), m.id);
+            if real(&g) {
+                return Some(g);
+            }
+        }
+        self.inst().filter(|_| !self.mixer_shown())?;
+        Some(Goal::Instrument(track, self.way())).filter(real)
     }
     /// The one in the window, or else the one with the focus.
     fn curves_goal(&self) -> Option<Goal> {
@@ -563,6 +603,10 @@ impl Studio {
             Goal::Node(..) => {
                 let n = node_of(s, goal).map(|n| n.title().to_string());
                 told!("Curve of the module {n}", n = n.unwrap_or_default())
+            }
+            Goal::Instrument(track, _) => {
+                let name = self.owner_name(Owner::Track(track));
+                told!("Drawn wave on {name}", name)
             }
             Goal::Modulator(..) => {
                 let m = modulator_of(s, goal).map(|m| match m.name.as_str() {
@@ -663,6 +707,7 @@ impl Studio {
         let s = &self.now.session;
         // As its place says it, which may be all above zero.
         let own = node_of(s, goal).and_then(places::of_node);
+        let own = own.or_else(|| wave_of(s, goal).and_then(|n| places::of_node(&n)));
         let own = own.or_else(|| curve_in(s, goal).map(|c| c.0));
         own.context(NONE)
     }

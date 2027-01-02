@@ -7,13 +7,22 @@
 //! that point is behind the cursor is known, and made up for.
 //!
 //! What it gives lies in a scratch file that is gone when nobody holds it.
+//!
+//! Every trim of a stem type is on meanwhile, as whoever listens to one of its
+//! members behind the fader is to hear it as in the song. A new track has the
+//! trim of its type ahead of it, though. So its sound is taken ahead of that,
+//! or where the trim is further inside, it is taken out again at the end.
 use super::{
     mastering::{Progress, Stage},
     sound::Wait,
     *,
 };
 use session::{launcher::BLEND, takes::Tape};
-use std::io::{Read, Seek, SeekFrom, Write};
+use crate::session::stemtypes::Type;
+use std::{
+    collections::VecDeque,
+    io::{Read, Seek, SeekFrom, Write},
+};
 
 /// Quieter than -100 dB counts as silence behind the end.
 const SILENCE: f32 = 1e-5;
@@ -84,35 +93,118 @@ pub struct Tap {
     /// where such a clip comes in: ahead of a patch that listens to the track,
     /// and behind the devices ahead of the dynamics.
     pub alone: bool,
+    /// The type of the track that it goes onto, which turns it down by its trim
+    /// once more. Its sound is taken without that one.
+    pub trim: Option<Type>,
     /// In order, none over another.
     pub cuts: Vec<Cut>,
 }
 
-/// One stretch that was taken: frames of the tape that follow each other.
-#[derive(Clone, Debug, PartialEq)]
+/// One stretch that was taken: where it is in the project, frames of a tape
+/// that follow each other, and those of the engine if it has another rate.
+#[derive(Clone)]
 pub struct Print {
     pub from: u64,
     /// Frames of it that were heard before the cut began.
     pub lead: u64,
+    pub tape: Tape,
     pub parts: Vec<(u64, u64)>,
+    raw: Vec<(u64, u64)>,
 }
 impl Print {
     pub fn len(&self) -> u64 {
         self.parts.iter().map(|p| p.1).sum()
     }
 }
+/// What a tape of the engine has of one stretch, in frames of the engine.
+#[derive(Debug, PartialEq)]
+struct Rough {
+    from: u64,
+    lead: u64,
+    parts: Vec<(u64, u64)>,
+}
 pub struct Printed {
-    pub own: Rate,
-    pub tape: Tape,
+    /// The rate of the engine that played it.
+    own: Rate,
+    /// Its frames.
+    tape: Tape,
     pub prints: Vec<Print>,
 }
+/// The last frame of a project that begins no later than one of the engine, or
+/// with `up` the first that begins no earlier.
+fn beside(own: Rate, frame: u64, up: bool) -> u64 {
+    let near = own.back(frame);
+    match own.long(near).cmp(&frame) {
+        std::cmp::Ordering::Less if up => near + 1,
+        std::cmp::Ordering::Greater if !up => near - 1,
+        _ => near,
+    }
+}
 impl Printed {
-    /// Offer the sound of one print in small pieces.
-    pub fn each(&self, print: &Print, mut f: impl FnMut(&[f32]) -> Result<()>) -> Result<()> {
+    /// `cuts` are the places in the project that the prints were asked for.
+    fn new(own: Rate, tape: Tape, all: Vec<Rough>, cuts: &[Cut], dir: &Path) -> Result<Self> {
+        let mut out = Self { own, tape, prints: vec![] };
+        for (Rough { from, lead, parts }, cut) in all.into_iter().zip(cuts) {
+            if own == Rate::FILE {
+                out.prints.push(Print {
+                    from,
+                    lead,
+                    tape: out.tape.clone(),
+                    parts,
+                    raw: vec![],
+                });
+                continue;
+            }
+            let len: u64 = parts.iter().map(|p| p.1).sum();
+            // Asked for by the project, or found by the engine.
+            let first = match lead {
+                0 => cut.from,
+                _ => beside(own, from, false),
+            };
+            let known = [cut.to, cut.limit].into_iter();
+            let end = known.filter(|x| own.long(*x) == from + len).max();
+            let end = end.unwrap_or_else(|| beside(own, from + len, true));
+            let tape = Tape::at_rate(dir, own)?;
+            let file = tape.original()?.context("Missing original audio")?;
+            let mut file = BufWriter::with_capacity(1 << 17, file);
+            for _ in own.long(first)..from {
+                file.write_all(&[0; 8])?;
+            }
+            out.pieces(&parts, |pcm| {
+                pcm.iter().try_for_each(|x| file.write_all(&x.to_le_bytes()))?;
+                Ok(())
+            })?;
+            file.flush()?;
+            tape.derive(first, end - first)?;
+            out.prints.push(Print {
+                from: first,
+                lead: cut.from - first,
+                tape,
+                parts: vec![(0, end - first)],
+                raw: parts,
+            });
+        }
+        Ok(out)
+    }
+    /// Offer the sound of one print in small pieces, as the engine played it.
+    pub fn each(&self, print: &Print, f: impl FnMut(&[f32]) -> Result<()>) -> Result<()> {
+        self.pieces(self.raw(print), f)
+    }
+    fn raw<'a>(&self, print: &'a Print) -> &'a [(u64, u64)] {
+        match self.own == Rate::FILE {
+            true => &print.parts,
+            false => &print.raw,
+        }
+    }
+    fn pieces(
+        &self,
+        parts: &[(u64, u64)],
+        mut f: impl FnMut(&[f32]) -> Result<()>,
+    ) -> Result<()> {
         let mut file = self.tape.file()?;
         let mut raw = vec![0; BLOCK * 16 * 8];
         let mut pcm = Vec::with_capacity(raw.len() / 4);
-        for &(from, len) in &print.parts {
+        for &(from, len) in parts {
             file.seek(SeekFrom::Start(from * 8))?;
             let mut left = len * 8;
             while left > 0 {
@@ -257,7 +349,68 @@ enum Port {
     Nodes(Vec<usize>),
     /// One behind its fader and ahead of the crossfader.
     Post(usize),
+    /// The same ahead of the trim of its stem type.
+    Plain(usize),
     Bus(usize),
+}
+/// Undoes the trim that the printed sound goes through again.
+struct Undo {
+    of: usize,
+    /// The gains since the frame that was taken last, as they were and as they
+    /// would be in the song.
+    gains: VecDeque<(f32, f32)>,
+}
+/// Where that leaves more than this behind, it cannot be undone: -50 dBFS.
+const LEFT: f32 = 3e-3;
+impl Undo {
+    /// For a port that has the trim of this type in it. One that has it only at
+    /// its very end is moved ahead of that.
+    fn new(g: &mut Graph, port: &mut Port, returns: bool, of: &Type) -> Option<Self> {
+        let router = g.router.as_mut()?;
+        match port {
+            Port::Ear(..) | Port::Pre(..) | Port::Plain(_) => return None,
+            Port::Bus(i) if router.trimmed(*i, of) => return None,
+            Port::Nodes(all) if all.len() == 1 && !returns && router.trimmed(all[0], of) => {
+                router.lay_plain(all[0]);
+                *port = Port::Plain(all[0]);
+                return None;
+            }
+            Port::Post(i) if router.trimmed(*i, of) => {
+                router.lay_plain(*i);
+                *port = Port::Plain(*i);
+                return None;
+            }
+            _ => {}
+        }
+        let of = g.desk.trims.hold_up(of)?;
+        let gains = VecDeque::new();
+        Some(Self { of, gains })
+    }
+    /// What begins with the frame `first` and is as late as that says. True if
+    /// something is heard where the trim is all the way down.
+    fn run(&mut self, g: &Graph, first: i64, pcm: &mut [f32], cuts: &[Cut]) -> bool {
+        self.gains.extend(g.desk.trims.held(self.of));
+        // Counted from the front of the queue to the first of these frames.
+        let skip = self.gains.len() as i64 - (g.now as i64 - first);
+        let mut left = false;
+        for (k, f) in pcm.chunks_exact_mut(2).enumerate() {
+            let at = usize::try_from(skip + k as i64).ok();
+            let Some(&(gain, meant)) = at.and_then(|at| self.gains.get(at)) else {
+                continue;
+            };
+            if meant < gain {
+                let lost = f[0].abs().max(f[1].abs()) * (1. - meant / gain);
+                let at = first + k as i64;
+                let inside = |c: &Cut| (c.from as i64..c.limit as i64).contains(&at);
+                left |= lost > LEFT && cuts.iter().any(inside);
+            }
+            f[0] /= gain;
+            f[1] /= gain;
+        }
+        let done = (skip + pcm.len() as i64 / 2).clamp(0, self.gains.len() as i64);
+        self.gains.drain(..done as usize);
+        left
+    }
 }
 impl Port {
     fn new(g: &mut Graph, s: &Session, tap: &Tap) -> Result<Self> {
@@ -368,6 +521,13 @@ impl Port {
                     return first;
                 };
                 out.extend_from_slice(&router.track(*i)[..len]);
+                first - router.late(*i).0 as i64
+            }
+            Self::Plain(i) => {
+                let Some(router) = &g.router else {
+                    return first;
+                };
+                out.extend_from_slice(&router.plain(*i)[..len]);
                 first - router.late(*i).0 as i64
             }
             Self::Nodes(all) => {
@@ -493,8 +653,12 @@ pub fn hardware(song: &Session, s: &Session, taps: &[Tap]) -> Result<Vec<String>
                         let l = &s.tracks[k].lane;
                         (l.mute, l.volume == 0.)
                     };
-                    let clips = song.tracks[k].lane.clips == render.tracks[k].lane.clips;
-                    (clips, of(&song) == of(&render))
+                    // Its own devices never hear what comes in behind them.
+                    let all = |s: &Session| {
+                        let all = s.tracks[k].lane.clips.iter();
+                        all.filter(|c| k != i || !c.past).cloned().collect::<Vec<_>>()
+                    };
+                    (all(&song) == all(&render), of(&song) == of(&render))
                 }
                 Some(b) => {
                     let mute = |s: &Session| s.routing.buses[b].mute;
@@ -546,7 +710,7 @@ struct Hand<'a> {
     free: u64,
     /// How long a silence has to last.
     hold: u64,
-    prints: Vec<Print>,
+    prints: Vec<Rough>,
 }
 impl<'a> Hand<'a> {
     fn new(cuts: &'a [Cut], dir: &Path, hold: u64) -> Result<Self> {
@@ -641,7 +805,7 @@ impl<'a> Hand<'a> {
                 false => all,
             };
             self.free = b;
-            self.prints.push(Print {
+            self.prints.push(Rough {
                 from,
                 lead: cut.from - from,
                 parts: vec![(self.begun, len)],
@@ -661,13 +825,9 @@ impl<'a> Hand<'a> {
         }
         Ok(())
     }
-    fn finish(mut self, own: Rate) -> Result<Printed> {
+    fn finish(mut self, own: Rate, cuts: &[Cut], dir: &Path) -> Result<Printed> {
         self.out.flush()?;
-        Ok(Printed {
-            own,
-            tape: self.tape,
-            prints: self.prints,
-        })
+        Printed::new(own, self.tape, self.prints, cuts, dir)
     }
 }
 
@@ -682,6 +842,19 @@ pub struct Share {
 pub fn length(taps: &[Tap]) -> u64 {
     let ends = taps.iter().filter_map(|t| t.cuts.last());
     ends.map(|c| c.limit).max().unwrap_or(0)
+}
+
+impl Cut {
+    /// The same for the engine.
+    fn cast(&self, own: Rate) -> Self {
+        Self {
+            from: own.long(self.from),
+            to: own.long(self.to),
+            limit: own.long(self.limit),
+            all: self.all.map(|x| own.long(x)),
+            ..*self
+        }
+    }
 }
 
 /// Run the song once and keep what every tap asks for, in scratch files in
@@ -700,8 +873,12 @@ pub fn take(
     progress.step(Stage::Render, share.done, share.total)?;
     let mut s = s.awake().into_owned();
     open(&mut s, taps);
-    let hold = (HOLD * s.rate.u64()).max(hosted::longest(&s, false));
-    let hands = taps.iter().map(|t| Hand::new(&t.cuts, dir, hold));
+    let s = s.at_own();
+    let own = s.rate;
+    let hold = (HOLD * own.u64()).max(hosted::longest(&s, false));
+    let cast = |t: &Tap| t.cuts.iter().map(|c| c.cast(own)).collect::<Vec<_>>();
+    let cuts: Vec<_> = taps.iter().map(cast).collect();
+    let hands = cuts.iter().map(|c| Hand::new(c, dir, hold));
     let mut hands = hands.collect::<Result<Vec<_>>>()?;
     let wired = taps.iter().map(|t| wired(&s, t));
     let wired = wired.collect::<Result<Vec<_>>>()?;
@@ -717,13 +894,16 @@ pub fn take(
     g.pool = pool::Pool::offline(pool::threads());
     let ports = taps.iter().map(|t| Port::new(&mut g, &s, t));
     let mut ports = ports.collect::<Result<Vec<_>>>()?;
+    let undo = ports.iter_mut().zip(taps);
+    let undo = undo.map(|(p, t)| Undo::new(&mut g, p, t.returns, t.trim.as_ref()?));
+    let mut undo: Vec<_> = undo.collect();
     // Everything late has to come out as well, and most tails end earlier.
-    let end = (length(taps) + g.behind()).min(s.rate.most());
+    let end = (own.long(length(taps)) + g.behind()).min(own.most());
     g.cursor = Transport::new(0..end as i64).map_err(|_| anyhow!("Invalid bounce length"))?;
     let mut buf = [[0.; 2]; BLOCK];
     let mut pcm = Vec::with_capacity(BLOCK * 2);
     while !hands.iter().all(Hand::done) {
-        progress.step(Stage::Render, share.done + g.now, share.total)?;
+        progress.step(Stage::Render, share.done + own.back(g.now), share.total)?;
         let n = g.turn(&mut buf)?;
         if n == 0 {
             // At the very end of the longest song there is no more.
@@ -734,12 +914,24 @@ pub fn take(
             }
             break;
         }
-        for (port, hand) in ports.iter_mut().zip(&mut hands) {
+        for (i, (port, hand)) in ports.iter_mut().zip(&mut hands).enumerate() {
             let first = port.read(&mut g, n, &mut pcm);
+            if let Some(undo) = &mut undo[i] {
+                let left = undo.run(&g, first, &mut pcm, hand.cuts);
+                let of = taps[i].trim.as_ref().map_or(crate::lang::Name::Word(""), |t| t.name());
+                ensure!(
+                    !left,
+                    "{spot_name} is heard while the trim of its type is all the way down, and would not be \
+                     on a track of the type {of}. Turn the trim up first, or take the type away",
+                    spot_name = s.spot_name(taps[i].spot),
+                    of
+                );
+            }
             hand.take(first, &pcm)?;
         }
     }
-    hands.into_iter().map(|h| h.finish(s.rate)).collect()
+    let all = hands.into_iter().zip(taps);
+    all.map(|(h, t)| h.finish(own, &t.cuts, dir)).collect()
 }
 impl Graph {
     /// More frames than anything in it is late by.
@@ -769,6 +961,7 @@ pub fn take_slot(
     progress: &Progress,
 ) -> Result<Printed> {
     progress.step(Stage::Render, share.done, share.total)?;
+    let trim = s.trim_ahead(Spot::Track(track));
     // The slot is played at the tempo of the song's start all the way, and
     // nothing comes in its place.
     let mut s = s.awake().at_one_tempo()?;
@@ -782,12 +975,20 @@ pub fn take_slot(
         point,
         returns: false,
         alone,
+        trim,
         cuts: vec![],
     };
     open(&mut s, std::slice::from_ref(&tap));
     ensure!(wired(&s, &tap)?.is_empty(), NO_SLOTS);
-    let clip = s.tracks[track].lane.slot(slot).cloned();
-    let clip = clip.context("Choose a slot with a clip")?;
+    let find = |s: &Session| {
+        let clip = s.tracks[track].lane.slot(slot).cloned();
+        clip.context("Choose a slot with a clip")
+    };
+    let plain = find(&s)?;
+    let s = s.at_own();
+    let clip = find(&s)?;
+    let own = s.rate;
+    let tail = tail.map(|t| own.long(t));
     let motion = session::launcher::Motion::new(&clip, s.bpm_at(0), s.rate);
     let (a, b) = clip.loop_range();
     let looped = clip.cue().looped;
@@ -825,6 +1026,8 @@ pub fn take_slot(
     let (tx, _rx) = mpsc::channel();
     g.open_with(Some((Some(track), slot)), &tx);
     let mut port = Port::new(&mut g, &s, &tap)?;
+    // A track by itself is always taken ahead of its trim.
+    tap.trim.as_ref().and_then(|of| Undo::new(&mut g, &mut port, false, of));
     // Its tail may reach further than the song.
     g.end = g.end.max(limit + g.behind()).min(s.rate.most());
     let mut buf = [[0.; 2]; BLOCK];
@@ -832,7 +1035,7 @@ pub fn take_slot(
     let mut rounds = 1;
     let mut steady = false;
     while !hand.done() && !steady {
-        progress.step(Stage::Render, share.done + g.now.min(limit), share.total)?;
+        progress.step(Stage::Render, share.done + own.back(g.now.min(limit)), share.total)?;
         let n = g.turn(&mut buf)?;
         if n == 0 {
             while !hand.done() {
@@ -853,16 +1056,25 @@ pub fn take_slot(
     }
     hand.out.flush()?;
     let tape = hand.tape.clone();
+    // The places in the project where it may end.
+    let done = |end: u64, parts: Vec<(u64, u64)>| {
+        let cut = Cut {
+            from: 0,
+            to: end,
+            limit: end,
+            ..cut
+        };
+        let all = Rough { from: 0, lead: 0, parts };
+        Printed::new(own, tape.clone(), vec![all], &[cut], dir)
+    };
     if !looped {
-        let mut out = hand.finish(s.rate)?;
-        let print = out.prints.first_mut().context("Nothing was played")?;
+        let print = hand.prints.pop().context("Nothing was played")?;
+        let mut parts = print.parts;
         if entry > 0 {
             // What comes before the entry is never heard.
-            print
-                .parts
-                .insert(0, append(&tape, &vec![0.; entry as usize * 2])?);
+            parts.insert(0, append(&tape, &vec![0.; entry as usize * 2])?);
         }
-        return Ok(out);
+        return done(plain.len, parts);
     }
     let rounds = if steady || tail.is_none() {
         rounds.max(if entry > a { 2 } else { 1 })
@@ -926,15 +1138,7 @@ pub fn take_slot(
         }
     }
     parts.retain(|p| p.1 > 0);
-    Ok(Printed {
-        own: s.rate,
-        tape,
-        prints: vec![Print {
-            from: 0,
-            lead: 0,
-            parts,
-        }],
-    })
+    done(plain.loop_range().1, parts)
 }
 /// Whether round `n` of a loop sounds like the one before.
 fn same(tape: &Tape, motion: &session::launcher::Motion, entry: u64, n: u64) -> Result<bool> {
@@ -980,7 +1184,8 @@ pub fn save(
     spec: mastering::Spec,
     progress: &Progress,
 ) -> Result<mastering::Report> {
-    mastering::write(path, spec, (print.len(), printed.own), progress, |out| {
+    let frames = printed.raw(print).iter().map(|p| p.1).sum();
+    mastering::write(path, spec, (frames, printed.own), progress, |out| {
         printed.each(print, |pcm| out(pcm))
     })
 }

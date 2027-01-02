@@ -193,9 +193,8 @@ fn open_display(sdl: &sdl2::Sdl, app: &mut Studio) -> Result<(VideoSubsystem, sc
     app.display_opened(outcome);
     Ok(opened)
 }
-fn run() -> Result<()> {
+fn run(path: Option<PathBuf>) -> Result<()> {
     display::introduce();
-    let path = std::env::args_os().nth(1).map(PathBuf::from);
     let mut app = Studio::new(path.as_deref())?;
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
     let keys = Keymap::place(folder("XDG_CONFIG_HOME"), folder("HOME"));
@@ -264,11 +263,17 @@ fn run() -> Result<()> {
                 text_input.stop()
             }
         }
+        // A field that opens from here on gets no text for the keys at hand.
+        let deaf = !app.typing();
         redraw |= screens.follow(&mut app)?;
         let mut events = Vec::new();
         if !redraw && !app.animating() {
             let often = app.busy() || app.in_session();
-            let most = if often { 50 } else { 350 };
+            let most = match app.attends() {
+                true => studio::control::stir::OFTEN,
+                false if often => 50,
+                false => 350,
+            };
             let script = script.as_ref().map(|s| s.rest(touch::feed::now()).as_millis() as u32);
             if let Some(e) = pump.wait_event_timeout(script.unwrap_or(most).clamp(1, most)) {
                 events.push(e)
@@ -373,7 +378,15 @@ fn run() -> Result<()> {
                     shortcut = m.intersects(Mod::LALTMOD | Mod::LCTRLMOD);
                     match keycode {
                         _ if app.piano_key(scancode, true, repeat, m.intersects(held)) => Ok(()),
-                        Some(key) => app.window_key(Chord::of(key, m), repeat),
+                        Some(key) => {
+                            let early = display::input::early(key, m);
+                            let early = early.filter(|_| deaf && app.typing());
+                            let r = app.window_key(Chord::of(key, m), repeat);
+                            match early.filter(|_| r.is_ok() && app.typing()) {
+                                Some(text) => app.type_text(&text),
+                                None => r,
+                            }
+                        }
                         None => Ok(()),
                     }
                 }
@@ -624,7 +637,7 @@ fn main() {
     if audio::plugins::run_helper() {
         return;
     }
-    if let Err(e) = run() {
+    if let Err(e) = run(std::env::args_os().nth(1).map(PathBuf::from)) {
         eprintln!("{e:#}");
         let _ = show_simple_message_box(
             MessageBoxFlag::ERROR,
@@ -1015,12 +1028,13 @@ mod pixel_tests {
             // Held at the edge, the grid scrolls towards the rest.
             app.press(b.x + b.w - 8., b.y + 8.)?;
             let area = find(&app, Part::Area);
-            for _ in 0..3 {
+            let end = Instant::now() + Duration::from_secs(20);
+            while app.view().live.left == 0 {
+                assert!(Instant::now() < end, "it does not scroll");
                 app.motion(area.x + area.w - 1., b.y + 8.);
-                std::thread::sleep(Duration::from_millis(130));
+                std::thread::sleep(Duration::from_millis(5));
                 frame(&mut app, window, density)?;
             }
-            assert!(app.view().live.left > 0);
             app.grid_key(Key::Escape, false)?;
             assert_eq!(app.view().session.tracks[3].lane.slot(7), held.as_ref());
 

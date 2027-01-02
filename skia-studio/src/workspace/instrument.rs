@@ -32,7 +32,7 @@ fn pictures_of(p: &Patch, groups: &'static [&'static str]) -> Vec<Picture> {
     let mut out = vec![];
     for g in groups {
         let next = match *g {
-            "osc" | "osc1" => Picture::Wave(1),
+            "osc" | "osc1" | "more" => Picture::Wave(1),
             "osc2" => Picture::Wave(2),
             "op1_bend" => Picture::Wave(1),
             "op2_bend" => Picture::Wave(2),
@@ -61,8 +61,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
     let pictures = pictures_of(s.patch, s.groups);
     let whole = !matches!(s.page, Page::Settings(_) | Page::Presets);
     let share = match s.page {
-        Page::Pads => 0.27,
-        Page::Zones => 0.32,
+        Page::Pads | Page::PadStretch => 0.27,
+        Page::Zones | Page::ZoneStretch => 0.32,
         Page::Mixer => 0.76,
         Page::Map => 0.62,
         Page::Wave => 0.62,
@@ -87,12 +87,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
     );
     if whole {
         match s.page {
-            Page::Pads => pads(d, v, s, x, y, side, h, accent),
+            Page::Pads | Page::PadStretch => pads(d, v, s, x, y, side, h, accent),
             Page::Map => sampler::map(d, v, s, (x, y, side, h), accent),
             Page::Wave => sampler::wave(d, v, s, (x, y, side, h), accent, true),
             Page::Slices => slices::page(d, v, s, (x, y, side, h), accent),
             Page::Mixer => sampler::mixer(d, v, s, (x, y, side, h), accent),
-            Page::Waves => waves::stack(d, s, (x, y, side, h), accent),
+            Page::Waves => waves::stack(d, v, s, (x, y, side, h), accent),
             _ => zones(d, v, s, x, y, side, h, accent),
         }
         return;
@@ -107,7 +107,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
             Picture::Cloud => sampler::cloud(d, s, area, accent),
             Picture::Window => sampler::window(d, s.patch, area, accent),
             Picture::Hit => sampler::hit(d, s, area, accent),
-            picture => paint(d, s.patch, *picture, area, accent),
+            picture => {
+                paint(d, s.patch, *picture, area, (accent, v.session.chosen));
+                if matches!(picture, Picture::Wave(_)) && s.patch.draws() {
+                    curves::opener(d, v, x + side - 3., y + 1.);
+                }
+            }
         }
     }
 }
@@ -161,7 +166,14 @@ fn part(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) 
     };
     match picture {
         Picture::Wave(_) => {
-            let area = frame(d, area, "Oscillator", &show("osc.type"));
+            let further = p.get("more.type").unwrap_or(0.) > 0.;
+            let id = if further { "more.type" } else { "osc.type" };
+            let name = show(id);
+            // The button for the curve window stands at the other end.
+            let area = match p.draws() {
+                true => frame(d, area, &name, ""),
+                false => frame(d, area, "Oscillator", &name),
+            };
             let (x, y, w, h) = area;
             d.rect(x, y + h / 2., w, 1., 0., LINE_ZERO);
             let wave = parts_picture::cycle(p);
@@ -226,7 +238,7 @@ pub(super) fn small(d: &mut Draw<'_>, l: &crate::session::Lane, area: Area, acce
         }
     });
 }
-fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) {
+fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, (accent, own): (u32, Rate)) {
     if p.kind == Kind::Parts {
         return part(d, p, picture, area, accent);
     }
@@ -263,7 +275,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
                 0.5 + 0.46 * pictures::cycle(p, i, t)
             });
         }
-        Picture::Filter => filter(d, p, area, accent),
+        Picture::Filter => filter(d, p, area, accent, own),
         Picture::Envelope(g) => {
             let ms = |id: &str| get(format!("{g}.{id}"));
             let title = match g {
@@ -326,7 +338,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
         Picture::Motion | Picture::Cloud | Picture::Window | Picture::Hit => {}
     }
 }
-fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
+fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32, own: Rate) {
     let get = |id: &str| p.get(id).unwrap_or(0.);
     let (mode, cutoff) = (get("filter.mode") as usize, get("filter.cutoff"));
     let resonance = get("filter.resonance") / 100.;
@@ -336,7 +348,7 @@ fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
         if open {
             1.
         } else {
-            response(mode, cutoff, resonance, f, Rate::FILE)
+            response(mode, cutoff, resonance, f, own)
         }
     };
     curve(d, area, accent, cutoff, gain);
@@ -430,9 +442,20 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
         } else {
             DIM
         };
-        let label = fit(d, lang::Name::or(name.as_deref().unwrap_or_default(), "Empty"), 11., bw - 12.);
-        d.text(px + 7., py + bh / 2. - 5., 11., &label, ink);
-        let key = key_name((s.patch.base() as usize + pad).min(127) as u8);
+        // The smallest pads only show their key. Names that somebody gave may
+        // be cut, those of the sounds only get smaller.
+        let room = bw - 12.;
+        let label = name.as_deref().unwrap_or(say("Empty"));
+        let given = s.patch.pads.get(pad).is_some_and(|p| !p.name.is_empty());
+        let (label, size) = if given && room >= d.measure(own("Wm…"), 11.) {
+            (fit(d, own(label), 11., room), 11.)
+        } else {
+            let size = largest(11., |s| d.measure(own(label), s) <= room);
+            let whole = d.measure(own(label), size) <= room;
+            (if whole { label.into() } else { String::new() }, size)
+        };
+        d.text(px + 7., py + bh / 2. - 5., size, &label, ink);
+        let key = key_name(s.patch.key_of(pad));
         d.text(
             px + 7.,
             py + bh / 2. + 9.,
@@ -565,8 +588,8 @@ pub(super) fn describe(v: &View<'_>, i: usize) -> String {
         return String::new();
     };
     match s.page {
-        Page::Pads | Page::Mixer => {
-            let key = key_name((s.patch.base() as usize + i).min(127) as u8);
+        Page::Pads | Page::Mixer | Page::PadStretch => {
+            let key = key_name(s.patch.key_of(i));
             let name = s.patch.pad_name(i).unwrap_or(say("Empty").into());
             told!(
                 "Pad {number} on {key}: {name}. Click to hear, drop a sample to use it",

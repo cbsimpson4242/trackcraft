@@ -322,6 +322,8 @@ pub fn render(
     progress: &mastering::Progress,
 ) -> Result<mastering::Report> {
     ensure!(from < to && to <= s.rate.most(), "Choose a range inside the song");
+    let s = &*s.at_own();
+    let (from, to) = (s.rate.long(from), s.rate.long(to));
     let mut click = Click::new(s, false);
     click.dress(style);
     click.on = true;

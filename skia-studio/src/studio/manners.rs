@@ -251,7 +251,7 @@ impl Studio {
         self.manners.origin.unwrap_or(self.cursor)
     }
     fn return_to(&mut self, from: u64) {
-        self.cursor = from.min(self.now.session.end());
+        self.cursor = from.min(self.song());
         self.show_frame(self.cursor);
     }
 

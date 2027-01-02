@@ -101,7 +101,7 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Color | F::ClipColor => "Its color in all views",
         F::Channel => "Which MIDI channel the track listens to",
         F::Arm => "The track records when recording begins",
-        F::Group => "Tracks with the same number share a fader",
+        F::Group => "A group of an older project",
         F::Volume => "Its level in the mix. At 0 decibels it plays as it is",
         F::Pan => "Its place between left and right",
         F::Mute | F::Silent | F::NoteMute => "Silences it",
@@ -173,7 +173,7 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Desk(_) => "From the mix alone to the cue alone, where they share an output",
             M::Law => "How the two sides are mixed on the way",
             M::Output(_) => "Where it plays to: the master, a bus or an output of the audio device",
-            M::Group(_) => "Tracks with the same number share a fader",
+            M::Group(_) => "A group of an older project",
             M::Send(..) => "How much of it goes there",
             M::Knob(..) => "A setting of the page of remote controls that this strip shows",
             M::Page(..) => "Which remote controls the strip shows",
@@ -512,7 +512,7 @@ impl Studio {
                 patch::Part::Setting(k) => {
                     let p = self.patch_shown()?;
                     let name = *patch::SETTINGS.get(k)?;
-                    let text = patch::setting(p, k);
+                    let text = patch::setting(p, k, self.now.session.chosen);
                     let mut c =
                         Card::new(sort(&text, true, false), name, self.group("Patch settings"))
                             .value(&text);
@@ -544,7 +544,8 @@ impl Studio {
             Auto(part) => self.curve_card(v, a, part)?,
             Action::Cell(i) => {
                 let s = self.inst()?;
-                let pads = matches!(s.page, InstrumentPage::Pads | InstrumentPage::Mixer);
+                use InstrumentPage::{Mixer, PadStretch, Pads};
+                let pads = matches!(s.page, Pads | Mixer | PadStretch);
                 let (list, at) = match pads {
                     true => (room("pads", Role::List, "Pads"), s.pad),
                     false => (room("zones", Role::List, "Zones"), s.zone),
@@ -736,6 +737,15 @@ impl Studio {
                 | curves::Part::Panel
                 | curves::Part::Canvas
                 | curves::Part::Row(_) => return None,
+            },
+            Action::Tables(part) => match part {
+                tables::Part::Do(k) => {
+                    let mut all = commands::registry().list.iter();
+                    let own = all.find(|c| matches!(c.run, commands::Run::Bench(b) if b == k));
+                    let name = own.map_or_else(spoken, |c| c.name.to_string());
+                    Card::new(Role::Button, name, vec![room("bench", Role::Dialog, "")])
+                }
+                _ => return None,
             },
             Action::Rows(part) => self.steps_card(part)?,
             Action::Hand(part) => self.hand_card(part, &spoken())?,
@@ -980,7 +990,7 @@ impl Studio {
             }
             M::Group(n) => {
                 let (s, r) = mine(n)?;
-                let mut c = Card::new(Role::Spin, "Group", r).value(&s.group);
+                let mut c = Card::new(Role::Spin, "Older group", r).value(&s.group);
                 c.steps = true;
                 c
             }

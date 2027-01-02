@@ -311,7 +311,7 @@ impl Studio {
         let p = p.context("This plug-in is gone")?;
         ensure!(
             p.approved(),
-            "Approve {path} on the Mix page first",
+            "Approve {path} on the Inserts page first",
             path = p.path().display()
         );
         let wanted = Wanted {
@@ -451,7 +451,7 @@ impl Studio {
         let Some((_, _, p)) = self.hosted_seat() else {
             return Some(NONE);
         };
-        (!p.approved()).then_some("Approve its file on the Mix page first")
+        (!p.approved()).then_some("Approve its file on the Inserts page first")
     }
     pub(super) fn outputs_refusal(&self) -> Option<&'static str> {
         let i = self.now.track;
@@ -495,6 +495,7 @@ impl Studio {
             out.push(tool(G, "Add plug-in", self.sound_channel(), false));
             return out;
         };
+        let own = self.now.session.chosen;
         let uid = p.uid();
         let instance = live::find(uid);
         let kept = instance.as_ref();
@@ -535,8 +536,8 @@ impl Studio {
                         "Latency",
                         told!(
                             "{latency} frames, {what:.1} ms",
-                            latency = p.latency(),
-                            what = p.latency() as f64 * 1000. / RATE as f64
+                            latency = p.latency(own),
+                            what = f64::from(p.latency(own)) * 1000. / own.f64()
                         ),
                         false,
                     ),
@@ -560,7 +561,7 @@ impl Studio {
                     tool(
                         "Setup",
                         "Longest tail",
-                        match (p.ring, p.has().tail) {
+                        match (p.ring, p.tail(session::Rate::FILE)) {
                             (0, _) => say("Off").into(),
                             (n, 0) => told!("{n} s", n),
                             (n, t) if u64::from(t) > u64::from(n) * RATE as u64 => {
@@ -1131,6 +1132,9 @@ impl Studio {
         for uid in all {
             self.hosted_instance(*uid)?;
         }
+        if !all.is_empty() {
+            self.handplay.again();
+        }
         if let Some(play) = self.play.as_ref().filter(|_| !all.is_empty()) {
             // The next mix takes the new ones.
             if play.replace_graph(&self.now.session, self.looping)? {
@@ -1410,7 +1414,7 @@ impl Studio {
     pub(super) fn plugin_offer(&mut self, path: PathBuf, owner: Owner) -> Result<()> {
         ensure!(!self.live.running, commands::LIVE);
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
-        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
+        self.show_control(controls::Sheet::Inserts, "Files", "File")?;
         self.hosted.adding = Some((owner, None));
         self.hosted.within = None;
         self.mix_choose(path)
@@ -1494,6 +1498,10 @@ impl Studio {
     /// The parameter that was last turned in a plug-in's own window.
     pub(super) fn hosted_touched(&self) -> Option<(Owner, Param)> {
         let (uid, id) = self.hosted.last?;
+        self.hosted_setting(uid, id)
+    }
+    /// A setting of a plug-in by the plug-in's lasting number.
+    pub(super) fn hosted_setting(&self, uid: u64, id: u32) -> Option<(Owner, Param)> {
         let seat = self.now.session.seat_of(uid)?;
         let p = self.now.session.plugin(seat)?;
         Some((seat.owner, address(seat, p, id)))
@@ -1552,7 +1560,7 @@ impl Studio {
 
     // --------------------------------------------------------------- new ones
 
-    /// Choose a file on the Mix page for the channel on show here.
+    /// Choose a file on the Inserts page for the channel on show here.
     pub(super) fn add_plugin(&mut self) -> Result<()> {
         ensure!(!self.live.running, commands::LIVE);
         ensure!(!self.capturing(), commands::TAKING);
@@ -1560,7 +1568,7 @@ impl Studio {
         let here = self.plugin_here();
         let within = self.plugin_chain(here);
         let name = self.sound_channel();
-        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
+        self.show_control(controls::Sheet::Inserts, "Files", "File")?;
         self.hosted.adding = Some(here);
         self.hosted.within = within;
         if !self.mix_has_files() {
@@ -1930,7 +1938,7 @@ impl Studio {
     }
     pub(super) fn hosted_tick(&mut self) {
         // A place is meant for the next file, not for one much later.
-        if self.tab != Tab::Tools(4) && self.mix.pending.is_none() {
+        if self.tab != Tab::Tools(5) && self.mix.pending.is_none() {
             self.hosted.within = None;
         }
         self.plugs_tick();
@@ -2047,11 +2055,14 @@ impl Studio {
                 let Some(p) = self.now.session.plugin_mut(seat) else {
                     return;
                 };
-                let moved = p.latency() != has.latency;
+                let moved = p.latency(i.rate()) != has.latency;
                 let before = (p.side_bits(), p.taps().collect::<Vec<_>>());
-                p.note(has);
+                p.note_at(has, i.rate());
                 // Inputs that came, went or changed places while it runs.
                 let sides = before != (p.side_bits(), p.taps().collect::<Vec<_>>());
+                if moved || sides {
+                    self.handplay.again();
+                }
                 if (moved || sides) && self.play.is_some() {
                     self.status = match moved {
                         true => said!("{name} has another latency. The mix follows", name),
@@ -2109,10 +2120,10 @@ impl Studio {
                 // The song may end later for it. The mix that plays goes on.
                 let has = i.has();
                 if let Some(p) = self.now.session.plugin_mut(seat) {
-                    p.note(has.clone());
+                    p.note_at(has.clone(), i.rate());
                 }
                 if let Some(p) = self.live.base.as_mut().and_then(|b| b.plugin_mut(seat)) {
-                    p.note(has);
+                    p.note_at(has, i.rate());
                 }
             }
             Word::News(News::Said(how, words)) => {
@@ -2245,7 +2256,7 @@ impl Studio {
             Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. }
         );
         let s = &self.now.session;
-        let Some(play) = self.play.as_ref().filter(|_| hosted) else {
+        let Some(play) = self.handplay.sounding(&self.play).filter(|_| hosted) else {
             return;
         };
         let curve = auto::points(s, owner, param).is_some_and(|p| !p.is_empty());

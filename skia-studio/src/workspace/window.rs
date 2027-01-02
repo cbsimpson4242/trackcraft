@@ -119,6 +119,7 @@ fn around(
     let strip = v.studio.touch_strip();
     d.over();
     curves::draw(d, v, w, h - strip);
+    tables::draw(d, v, w, h - strip);
     d.over();
     browser::over(d, v, w, h - v.studio.touch_floor());
     // The help points at things in the panes, which are found by their hits.

@@ -358,7 +358,7 @@ fn a_control_on_any_page_opens_its_curve() -> Result<()> {
         }
     }
     let has = |p: Param| found.iter().any(|f| f.4 == p);
-    assert!(has(Param::Room) && has(Param::Macro(2)) && has(Param::Volume));
+    assert!(has(Param::Macro(2)) && has(Param::Volume));
     assert!(has(Param::Sidechain(Response::Ratio)));
     assert!(found.iter().any(|f| f.3 == Owner::Bus(bus)));
     // The A key does it for the control in focus.
@@ -500,6 +500,7 @@ fn latch_takes_controls_of_any_page_and_is_heard_at_once() -> Result<()> {
     a.curve_refresh();
     assert!(a.curve_page().strips[1].unwrap()[0] < 0.2);
     // Clicks on a tool page, without preparing playback again each time.
+    a.sound.page = 0;
     a.keyboard(Action::Tab(Tab::Tools(6)))?;
     a.refresh_tools(900.);
     let (_, param) = a.parameter(Tool(8)).unwrap();
@@ -728,14 +729,14 @@ fn instrument_settings_follow_clicks_and_controllers() -> Result<()> {
         &media,
         &a.now.session.tracks[track].media
     ));
-    std::thread::sleep(Duration::from_millis(300));
-    a.tick()?;
+    let until = Instant::now() + Duration::from_secs(20);
+    while std::sync::Arc::ptr_eq(&media, &a.now.session.tracks[track].media) {
+        assert!(Instant::now() < until, "never rendered");
+        std::thread::sleep(Duration::from_millis(5));
+        a.tick()?;
+    }
     let v = auto::read(&a.now.session, owner, &release).unwrap();
     near(v, 100. / 127.);
-    assert!(!std::sync::Arc::ptr_eq(
-        &media,
-        &a.now.session.tracks[track].media
-    ));
     assert_eq!(lane(&a, owner, &release).len(), 1);
     Ok(())
 }

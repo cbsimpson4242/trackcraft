@@ -35,6 +35,9 @@ Add it on the page of a device, then draw a route from it to a setting.
 = Range
 = Start
 = Fade in: Time until the movement has its full size, counted from the start or from the note.
+= Every frame: Works the wave out for every frame where it moves the gain, the pan or a mixer setting of the track. Otherwise it looks at it every 16 frames and goes straight in between, which is enough for almost everything. It has no effect while the wave starts with each note.
+= Own length: Beats of one cycle, for lengths that “Length” does not have. At zero, “Length” counts.
+On the gain or the volume of a track a route has “Level goes”. With “Only down” the top of the wave is the level as it stands, and the bottom takes the amount away: a tremolo that never gets louder and leaves the shape of a drawn level alone. <modulator.down> switches it.
 
 # modulator.Adsr
 see: modulator.Ahdsr, modulator.Path, modulator.After
@@ -245,7 +248,7 @@ The longest envelope: up to 63 segments with a time, a level and a bend each. A 
 # modulator.Scan
 see: guide.wavetables, modulator.Lfo, modulator.Drawn
 An LFO whose shape is not fixed. It holds eight sets of related shapes, and Position moves through one set without steps. Let another modulator move the position.
-“Own table” takes the shapes from a wavetable of the project instead of a set, and “Load table” from a file.
+“Own table” takes the shapes from a wavetable of the project instead of a set, and “Load table” from a file. “Edit table” opens the [panel.wavetable|wavetable window], where you can draw one or choose one that comes with the program.
 = Set: The family of shapes.
 = Position: Place between the first and the last shape of the set.
 = Clock
@@ -419,7 +422,7 @@ Knows where the song is. Its outputs follow the position, the bar, the beat and 
 = Tempo from: Tempo that gives the bottom value.
 = Tempo to: Tempo that gives the top value.
 = Range
-> Song: Rises from the beginning of the song to its end.
+> Song: Rises from the beginning of the song to its end. What a [page.bounce|bounce] rings on for behind that end does not count.
 > Bars: Rises over the number of bars set above.
 > Beat: Rises over each beat.
 > Tempo: Follows the tempo between the two limits.

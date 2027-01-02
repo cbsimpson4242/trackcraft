@@ -116,7 +116,7 @@ fn plans(input: bool, config: &AudioConfig) -> Result<Vec<Plan>> {
         if fit.is_empty() || done {
             continue;
         }
-        let (rate, option) = negotiate(input, &fit, config.rate)?;
+        let (rate, option) = negotiate(input, &fit, (config.rate, config.near))?;
         let (mut stream, format) = settle(option, rate, config);
         stream.channels = count as u16;
         plans.push(Plan {
@@ -136,10 +136,43 @@ struct Keeper {
     /// Off once nobody cares about the stream any more.
     live: Arc<AtomicBool>,
 }
+/// Notices an input from which nothing comes any more. After a program was too
+/// late for it once, the library waits for the card to go on, which it does not
+/// do by itself, and says nothing.
+struct Guard {
+    /// Blocks that have come.
+    came: Arc<AtomicU64>,
+    /// Without any for so long, more was missed than the card can keep.
+    rest: Duration,
+    tell: Box<dyn Fn() + Send>,
+}
+impl Guard {
+    fn new(plan: &Plan, tell: impl Fn() + Send + 'static) -> Self {
+        // The buffer of the card has four blocks.
+        let long = shape(plan).block as f64 * 8. / plan.config.sample_rate.0 as f64;
+        Self {
+            came: Default::default(),
+            rest: Duration::from_secs_f64(long).max(Duration::from_millis(60)),
+            tell: Box::new(tell),
+        }
+    }
+    /// Look until the stream is to be closed.
+    fn watch(&self, wait: &mpsc::Receiver<()>) {
+        let mut seen = 0;
+        while let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(self.rest) {
+            let came = self.came.load(Relaxed);
+            if came > 0 && came == seen {
+                (self.tell)();
+            }
+            seen = came;
+        }
+    }
+}
 impl Keeper {
     /// Run `make` on a new thread and keep what it makes there.
     fn new(
         live: Arc<AtomicBool>,
+        guard: Option<Guard>,
         make: impl FnOnce() -> Result<Stream> + Send + 'static,
     ) -> Result<Self> {
         let (stop, wait) = mpsc::channel::<()>();
@@ -163,7 +196,10 @@ impl Keeper {
                     }
                 };
                 // Ends when the other side is dropped.
-                let _ = wait.recv();
+                match guard {
+                    Some(guard) => guard.watch(&wait),
+                    None => drop(wait.recv()),
+                }
                 drop(stream);
                 let _ = tell.send(());
             })?;
@@ -253,6 +289,7 @@ fn play_as<T: SizedSample + FromSample<f32>>(
     Ok(plan.device.build_output_stream(
         &plan.config,
         move |data: &mut [T], info| {
+            crate::audio::live::urgent::serves();
             let t = info.timestamp();
             let late = t.playback.duration_since(&t.callback);
             let late = late.map(|d| (d.as_secs_f64() * rate).round() as u32);
@@ -270,14 +307,19 @@ fn play_as<T: SizedSample + FromSample<f32>>(
         None,
     )?)
 }
-fn hear(plan: &Plan, half: impl Drink, error: Error) -> Result<Stream> {
+fn hear(plan: &Plan, came: Arc<AtomicU64>, half: impl Drink, error: Error) -> Result<Stream> {
     match plan.format {
-        SampleFormat::F32 => hear_as::<f32>(plan, half, error),
-        SampleFormat::I16 => hear_as::<i16>(plan, half, error),
-        _ => hear_as::<i32>(plan, half, error),
+        SampleFormat::F32 => hear_as::<f32>(plan, came, half, error),
+        SampleFormat::I16 => hear_as::<i16>(plan, came, half, error),
+        _ => hear_as::<i32>(plan, came, half, error),
     }
 }
-fn hear_as<T: SizedSample>(plan: &Plan, mut half: impl Drink, error: Error) -> Result<Stream>
+fn hear_as<T: SizedSample>(
+    plan: &Plan,
+    came: Arc<AtomicU64>,
+    mut half: impl Drink,
+    error: Error,
+) -> Result<Stream>
 where
     f32: FromSample<T>,
 {
@@ -287,6 +329,7 @@ where
     Ok(plan.device.build_input_stream(
         &plan.config,
         move |data: &[T], info| {
+            came.fetch_add(1, Relaxed);
             let t = info.timestamp();
             let late = t.callback.duration_since(&t.capture);
             let mut left = data.len() / ch;
@@ -332,6 +375,7 @@ impl Cards for Direct {
             ins: wish.channels as u16,
             outs: wish.channels as u16,
             rate: wish.rate,
+            near: wish.near,
             buffer: wish.buffer,
             ..AudioConfig::default()
         };
@@ -339,10 +383,14 @@ impl Cards for Direct {
         let plan = plan.context("The device has no usable channels")?;
         let shape = shape(&plan);
         let live = Arc::new(AtomicBool::new(true));
-        let error = trouble(live.clone(), wish.broken);
-        let hold = Keeper::new(live, move || match make(shape) {
+        let broken = Arc::new(wish.broken);
+        let tell = broken.clone();
+        let guard = input.then(|| Guard::new(&plan, move || tell()));
+        let came = guard.as_ref().map(|g| g.came.clone());
+        let error = trouble(live.clone(), move || broken());
+        let hold = Keeper::new(live, guard, move || match make(shape) {
             Work::Out(half) => play(&plan, half, error),
-            Work::In(half) => hear(&plan, half, error),
+            Work::In(half) => hear(&plan, came.unwrap_or_default(), half, error),
         })?;
         Ok(Card {
             shape,
@@ -372,14 +420,16 @@ impl System for Direct {
             let tell = health.clone();
             let error = trouble(live.clone(), move || tell.stumble(side));
             let opened = if input {
-                let half = Alone(parts.intake(shape.channels, shape.rate), health);
-                Keeper::new(live, move || hear(&plan, half, error))
+                let half = Alone(parts.intake(shape.channels, shape.rate), health.clone());
+                let guard = Guard::new(&plan, move || health.stumble(side));
+                let came = guard.came.clone();
+                Keeper::new(live, Some(guard), move || hear(&plan, came, half, error))
             } else {
                 let rate = shape.rate;
                 let bridge = Duration::from_secs_f64(shape.block as f64 * 4. / rate as f64);
                 let half = parts.outlet(shape.channels, rate, shape.block, Some(bridge));
                 let half = Alone(half, health);
-                Keeper::new(live, move || play(&plan, half, error))
+                Keeper::new(live, None, move || play(&plan, half, error))
             };
             match opened {
                 Ok(keeper) => {
@@ -413,7 +463,7 @@ mod tests {
 
     #[test]
     fn a_stream_that_never_closes_holds_nobody_up() {
-        let keeper = Keeper::new(Default::default(), || bail!("No such device"));
+        let keeper = Keeper::new(Default::default(), None, || bail!("No such device"));
         assert!(keeper.is_err());
         // The thread is still busy when nobody waits for it any more.
         let (stop, wait) = mpsc::channel::<()>();

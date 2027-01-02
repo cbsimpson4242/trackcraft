@@ -229,12 +229,6 @@ fn any_track_is_replaced_by_its_sound_or_says_why_not() -> Result<()> {
             let new = inside(&s, &o);
             let (now, new) = match new.and_then(|new| Ok((render(&new)?, new))) {
                 Ok(both) => both,
-                // How long it rings on is only known once it is printed.
-                Err(e) if e.to_string().contains("which the tail makes longer") => {
-                    *why.entry("A modulator follows the whole song".into())
-                        .or_default() += 1;
-                    continue;
-                }
                 Err(e) => {
                     wrong.push(format!("song {seed}, track {i}, {point:?}: {e:#}"));
                     continue;
@@ -394,7 +388,7 @@ fn curves_and_plugins_are_in_the_bounce_once() -> Result<()> {
     };
     s.tracks[0].lane.curves = vec![line(Param::Volume, 0.2, 0.9), line(Param::Gain, 0.3, 0.8)];
     let late = studio("late");
-    assert_eq!(late.latency(), 100);
+    assert_eq!(late.latency(Rate::FILE), 100);
     let owner = automation::Owner::Track(0);
     crate::session::hosted::insert(&mut s, owner, late, None)?;
     s.settle_plugins();
@@ -1162,46 +1156,7 @@ fn curves_that_notes_carry_are_in_the_bounce_or_it_is_refused() -> Result<()> {
     Ok(())
 }
 
-/// A modulator can follow how far the song is between its ends. What rings on
-/// past the end of the last clip would make the song longer.
-#[test]
-fn a_tail_does_not_make_the_song_longer_for_who_follows_it() -> Result<()> {
-    use crate::audio::modulation::{Input, Kind as Mover, Modulator};
-    let mut s = song()?;
-    let all = &mut s.tracks[2].lane.modulation;
-    let id = all.add(Modulator::new(Mover::Song, Home::Track))?;
-    let place = |s: &mut Session, output| {
-        let all = &mut s.tracks[2].lane.modulation;
-        all.list[0].routes.clear();
-        all.connect(id, output, Param::Balance, 0.5, String::new())
-    };
-    let lead = |tail| order(What::Spots(vec![Spot::Track(0)], None), Point::Devices, tail);
-    let refused = |s: &Session| {
-        let error = inside(s, &lead(Tail::Silent)).err().map(|e| e.to_string());
-        error.is_some_and(|e| e.starts_with("A modulator of Kick follows the whole song"))
-    };
-    // Bars and beats do not ask where the song ends.
-    place(&mut s, 1)?;
-    let new = inside(&s, &lead(Tail::Silent))?;
-    assert!(new.end() > s.end());
-    place(&mut s, 0)?;
-    assert!(refused(&s));
-    // Without a tail the song stays as long as it was.
-    assert_eq!(inside(&s, &lead(Tail::None))?.end(), s.end());
-    // What another modulator takes in counts as well, and one that is off not.
-    let mut other = Modulator::new(Mover::Hold, Home::Track);
-    other.inputs[0] = Some(Input {
-        modulator: id,
-        output: 0,
-    });
-    s.tracks[2].lane.modulation.list[0].routes.clear();
-    inside(&s, &lead(Tail::Silent))?;
-    s.tracks[2].lane.modulation.add(other)?;
-    assert!(refused(&s));
-    s.tracks[2].lane.modulation.list[0].on = false;
-    inside(&s, &lead(Tail::Silent))?;
-    Ok(())
-}
-
 #[path = "alone_tests.rs"]
 mod alone_tests;
+#[path = "length_tests.rs"]
+mod length_tests;

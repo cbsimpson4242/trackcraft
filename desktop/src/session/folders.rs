@@ -1219,6 +1219,6 @@ mod tests {
             (name("Bass"), name("Bass 2")),
             ("Bass 3".into(), "Bass 3".into())
         );
-        assert_eq!(name("808"), "808 2");
+        assert_eq!(name("120"), "120 2");
     }
 }

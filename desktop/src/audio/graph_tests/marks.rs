@@ -6,7 +6,39 @@
 //! and without it.
 use super::*;
 use crate::audio::curves::{places, Dot, Drawing, Line, MOST};
-use session::{folders::Row, stemtypes::Type};
+use session::{
+    folders::Row,
+    stemtypes::Type,
+    stretch::{Mode, Style},
+};
+
+/// Some zones of a sampler stretch as clips do, in one mode or another.
+pub(super) fn stretches(p: &mut instruments::Patch) {
+    for (i, z) in p.zones.iter_mut().enumerate() {
+        let d = &mut Dice::new(18_000 + 8 * u64::from(z.root) + i as u64);
+        if d.one(4) {
+            z.way = instruments::Way::Stretched;
+            z.stretch = Some(mode(d.of(Mode::VOICES.len())));
+        }
+    }
+}
+/// One more zone that does, above the others of a track with a sampler.
+pub(super) fn stretched_zone(n: usize, t: &mut session::Track) {
+    let patch = t.lane.sequence.as_mut().and_then(|q| q.patch.as_mut());
+    let p = patch.filter(|p| p.kind == instruments::Kind::Sampler).expect("a sampler");
+    let mut z = p.zones[0].clone();
+    z.name = instruments::Way::Stretched.name().into();
+    (z.low, z.high) = (84, 95);
+    z.way = instruments::Way::Stretched;
+    z.stretch = Some(mode(n % Mode::VOICES.len()));
+    p.zones.push(z);
+}
+fn mode(at: usize) -> Style {
+    Style {
+        mode: Mode::VOICES[at],
+        ..Style::fresh()
+    }
+}
 
 /// Stem types on some tracks, folders and buses, and trims of them, some of
 /// which move or are moved.
@@ -40,6 +72,178 @@ pub(super) fn types(d: &mut Dice, s: &mut Session) -> Result<()> {
                 .map(|k| Point::new(k * 9_001, d.real(), Shape::Linear))
                 .collect();
             automation::store(s, Owner::PROJECT, &param, points)?;
+        }
+    }
+    Ok(())
+}
+
+/// How many settings of a device came in the last round. Songs that turn those
+/// of every round leave them to dice of their own.
+pub(super) fn newest(k: sound::Kind) -> usize {
+    use sound::{rounds, Kind::*};
+    match k {
+        Chorus | Flanger => 3,
+        Phaser | Tremolo | Convolver => 1,
+        k => usize::from(rounds::loops(k)),
+    }
+}
+/// How many settings it had before.
+pub(in crate::audio) fn known(k: sound::Kind) -> usize {
+    k.specs().len() - newest(k)
+}
+/// The same for a modulator.
+pub(super) fn had(k: Mover) -> usize {
+    k.specs().len() - if k == Mover::Lfo { 2 } else { 0 }
+}
+/// What can be moved there, without what came in the last round. The parts of
+/// older projects are still drawn, so that the rest of each song stays as it
+/// was, and whoever draws one leaves it out.
+pub(super) fn list(s: &Session, owner: Owner) -> Vec<automation::Param> {
+    let mut all = automation::every(s, owner);
+    all.retain(|p| match p.inmost() {
+        automation::Param::Module { kind, param, .. } => (*param as usize) < known(*kind),
+        automation::Param::Modulator { kind, param, .. } => (*param as usize) < had(*kind),
+        _ => true,
+    });
+    all
+}
+/// What came in the last round, for most songs with buses.
+pub(super) fn last(seed: u64, plain: bool, s: &mut Session) -> Result<()> {
+    if plain || seed % 3 == 2 {
+        return Ok(());
+    }
+    loops(&mut Dice::new(seed + 21_000), s)?;
+    waves(&mut Dice::new(seed + 22_000), s);
+    Ok(())
+}
+/// Waves that are worked out for every frame, have a length of their own or only
+/// turn down, and spaces that are added to the sound.
+fn waves(d: &mut Dice, s: &mut Session) {
+    use modulation::fine;
+    let tracks = s.tracks.iter_mut().map(|t| (&mut t.lane.modulation, &mut t.lane.sound));
+    let buses = s.routing.buses.iter_mut().map(|b| (&mut b.modulation, &mut b.effects));
+    for (all, sound) in tracks.chain(buses) {
+        for m in all.list.iter_mut().filter(|m| m.kind == Mover::Lfo) {
+            m.params[fine::EVERY] = f32::from(d.one(2));
+            m.params[fine::OWN] = if d.one(3) { 0.1 + d.real() } else { 0. };
+            for r in m.routes.iter_mut().filter(|r| fine::meets(Mover::Lfo, &r.to)) {
+                r.down = d.one(2);
+            }
+        }
+        for m in sound.modules.iter_mut().filter(|m| m.kind == sound::Kind::Convolver) {
+            m.params[sound::impulse::KEEP] = f32::from(d.one(2));
+        }
+    }
+}
+/// Sweeps that go by the song, by its bars or by themselves, wherever there is
+/// one, and in one more device that comes last on some track.
+pub(super) fn sweeps(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use sound::{rounds, Kind, Module};
+    let sweeps = |k: Kind| newest(k) > 0 && !rounds::loops(k) && k != Kind::Convolver;
+    let kinds: Vec<_> = Kind::ALL.into_iter().filter(|k| sweeps(*k)).collect();
+    let i = d.of(s.tracks.len());
+    let own = &mut s.tracks[i].lane.sound;
+    own.enabled = true;
+    own.insert(own.len().checked_sub(1), Module::new(d.pick(&kinds)))?;
+    let tracks = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
+    let buses = s.routing.buses.iter_mut().map(|b| &mut b.effects);
+    for m in tracks.chain(buses).flat_map(|p| &mut p.modules) {
+        let count = known(m.kind);
+        if sweeps(m.kind) {
+            for (v, spec) in m.params.iter_mut().zip(m.kind.specs()).skip(count) {
+                *v = spec.land(d.real());
+            }
+            let sync = m.kind.specs().iter().position(|s| s.name == "Sync");
+            m.params[sync.context("no Sync")?] = f32::from(!d.one(3));
+        }
+    }
+    // One of them moves as well.
+    let owner = Owner::Track(i);
+    let mut all = automation::list(s, owner);
+    all.retain(|p| match p {
+        automation::Param::Module { kind, param, .. } => {
+            sweeps(*kind) && *param as usize >= known(*kind)
+        }
+        _ => false,
+    });
+    let param = d.pick(&all);
+    let points = (0..4)
+        .map(|k| Point::new(k * 7_001, d.real(), Shape::Linear))
+        .collect();
+    automation::store(s, owner, &param, points)
+}
+
+/// One more track: a kit with sounds behind its first 64 pads, some of which
+/// choke each other or have chains.
+pub(super) fn pads(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use instruments::{percussion::NAMES, KNOWN, PADS};
+    use session::{notefx, rig};
+    let mut kit = instruments::factory(instruments::Kind::Drums).swap_remove(d.of(2));
+    kit.set("kit.base", d.of(65) as f32);
+    let some = (0..8).map(|i| match i {
+        0..5 => KNOWN + d.of(PADS - KNOWN),
+        _ => d.of(16),
+    });
+    let some: Vec<usize> = some.collect();
+    for pad in &some {
+        kit.dress(*pad, 1 + d.of(NAMES.len() - 1));
+        kit.put(instruments::pad_place(*pad, 2), 30. + d.real() * 400.);
+        kit.put(instruments::pad_place(*pad, instruments::CHOKING), d.of(3) as f32);
+    }
+    let mut seq = Sequence::new(120, 1);
+    seq.notes = (0..24)
+        .map(|i| super::union::hit(i, kit.key_of(d.pick(&some))))
+        .collect();
+    seq.tidy();
+    // A note effect has the notes played while mixing, not ahead of it.
+    let fx = notefx::Device::new(notefx::Kind::Humanize);
+    seq.fx = notefx::Chain(vec![fx]);
+    seq.play_with(kit);
+    let mut t = session::sequence::instrument_track("All pads".into(), seq, 0, vec![])?;
+    t.lane.volume = 0.3;
+    if d.one(2) {
+        let mut r = rig::Rig::new(rig::Kind::Pads);
+        for pad in [some[0], some[7]] {
+            r.add(session::Lane::cell("Chain".into()));
+            r.cells.last_mut().context("no chain")?.pad = Some(pad as u8);
+        }
+        ensure!(r.valid(), "a container that cannot be");
+        t.lane.rig = Some(Box::new(r));
+    }
+    s.tracks.push(t);
+    Ok(())
+}
+
+/// Devices in the loops of all delays of a song, and of one that comes last on
+/// some track, in case there is none.
+pub(super) fn loops(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use sound::{rounds, Kind, Module};
+    let kinds: Vec<_> = Kind::ALL.into_iter().filter(|k| rounds::loops(*k)).collect();
+    let i = d.of(s.tracks.len());
+    let own = &mut s.tracks[i].lane.sound;
+    own.enabled = true;
+    own.insert(own.len().checked_sub(1), Module::new(d.pick(&kinds)))?;
+    let tracks = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
+    let buses = s.routing.buses.iter_mut().map(|b| &mut b.effects);
+    for p in tracks.chain(buses) {
+        for i in 0..p.modules.len() {
+            let at = p.index_of(p.modules[i].id).context("lost")?;
+            if !rounds::loops(p.modules[i].kind) {
+                continue;
+            }
+            for _ in 0..1 + d.of(2) {
+                let inside = [Kind::Lowpass, Kind::TwoWay, Kind::CompPlus, Kind::PingPong];
+                let mut m = Module::new(d.pick(&inside));
+                for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
+                    // No key from elsewhere, which could make a ring.
+                    if d.one(3) && !matches!(spec.unit, sound::Unit::Choice(_)) {
+                        *v = spec.land(d.real());
+                    }
+                }
+                p.nest(at, 0, m)?;
+            }
+            let last = p.modules[i].params.len() - 1;
+            p.modules[i].params[last] = f32::from(!d.one(4));
         }
     }
     Ok(())
@@ -91,7 +295,8 @@ pub(super) fn circles(d: &mut Dice, s: &mut Session) -> Result<()> {
     let mut owners: Vec<Owner> = (0..s.tracks.len()).map(Owner::Track).collect();
     owners.extend(s.routing.buses.iter().map(|b| Owner::Bus(b.id)));
     for owner in owners {
-        let mut round = automation::list(s, owner);
+        let mut round = list(s, owner);
+        round.retain(|p| !session::older::is_old(p));
         round.retain(|p| {
             modulation::round::meets(p) && modulation::refusal(s, owner, p).is_none()
         });

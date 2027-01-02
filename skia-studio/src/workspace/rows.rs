@@ -176,7 +176,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     d.restore();
     d.rect(axis.x - 1., top, 1., bottom - top, 0., INK);
     if v.session.tracks.is_empty() {
-        welcome(d, v, axis.x + axis.w / 2., (lanes + bottom) / 2.);
+        welcome(d, v, axis.x + axis.w / 2., (lanes, bottom));
     } else if a.rows.is_empty() {
         let mid = (lanes + bottom) / 2.;
         d.center(
@@ -717,7 +717,14 @@ fn head(
     );
     let lit = if heat(v, vol) > 0. { TEXT } else { MID };
     if w > 150. && d.whole(q, 11.) {
-        d.text(x + 38., q, 11., db(gain[0]), lit);
+        // In folders of folders there is less room before the pan.
+        let said = db(gain[0]);
+        let room = right - 84. - 5. - (x + 38.);
+        let said = match d.measure(&said, 11.) <= room {
+            true => &said[..],
+            false => said.trim_end_matches(" dB"),
+        };
+        d.text(x + 38., q, 11., own(said), lit);
     }
     d.hit(vol, x + 10., q - 12., if w > 150. { 74. } else { 28. }, 24.);
     let px = right - 84.;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only DJ library helpers: Traktor NML crates and cues, NI Stem files.
+"""Read-only DJ library helpers: crates and cues of NML files, and files that hold stems.
 
 Standard library only; stem extraction needs FFmpeg/ffprobe. Nothing here
 writes to a DJ library or talks to a running application: NML files are only
@@ -29,13 +29,13 @@ CUE_TYPES = {0: 'cue', 1: 'fade-in', 2: 'fade-out', 3: 'load', 4: 'grid', 5: 'lo
 FF_TIMEOUT = 300
 
 
-# ------------------------------------------------------------------ Traktor NML
+# ---------------------------------------------------------------------- NML
 
 def load_nml(path):
     tc.check(os.path.getsize(path) <= MAX_NML, 'NML file is larger than 256 MiB')
     with open(path, 'rb') as fh:
         root = tc.safe_xml(fh.read(), os.path.basename(path), MAX_NML)
-    tc.check(root.tag == 'NML', 'not a Traktor NML file (root is not <NML>)')
+    tc.check(root.tag == 'NML', 'not an NML collection (root is not <NML>)')
     return root
 
 
@@ -166,7 +166,7 @@ def cmd_markers(args):
     return 0
 
 
-# ------------------------------------------------------------------ NI Stem files
+# ------------------------------------------------------------------ files of stems
 
 def _boxes(fh, start, end, depth=0):
     pos = start
@@ -186,7 +186,7 @@ def _boxes(fh, start, end, depth=0):
 
 
 def stem_metadata(path):
-    """Read the JSON in moov/udta/stem, if present (NI Stem format)."""
+    """Read the JSON in moov/udta/stem, if present (files with the ending .stem.mp4)."""
     end = os.path.getsize(path)
     with open(path, 'rb') as fh:
         for kind, s, e in _boxes(fh, 0, end):
@@ -232,7 +232,7 @@ def stem_layout(path):
 def cmd_stem_info(args):
     layout, meta = stem_layout(args.file)
     if len(layout) != 5:
-        print(f'WARNING: {len(layout)} audio stream(s); NI Stem files normally have 5 (mix + 4 stems)',
+        print(f'WARNING: {len(layout)} audio stream(s); files of stems normally have 5 (mix + 4 stems)',
               file=sys.stderr)
     print(json.dumps({'streams': layout, 'has_stem_metadata': bool(meta)}, indent=2))
     return 0
@@ -287,7 +287,7 @@ def cmd_stem_extract(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
-    p = sub.add_parser('nml-crates', help='list Traktor playlists/crates')
+    p = sub.add_parser('nml-crates', help='list playlists/crates')
     p.add_argument('nml')
     p.set_defaults(fn=cmd_crates)
     for name, fn in (('nml-cues', cmd_cues), ('nml-markers', cmd_markers)):

@@ -6,9 +6,9 @@
  *                           lazy)
  *   wayland clipboard TYPE  a window that prints the clipboard once it has the
  *                           keys
- *   wayland hand W H        read "move X Y", "down", "up", "key CODE" and
- *                           "press CODE", "release CODE" from the input, on a
- *                           screen of W by H */
+ *   wayland hand W H        read "move X Y", "down", "up", "key CODE",
+ *                           "press CODE", "release CODE" and "mods MASK" from
+ *                           the input, on a screen of W by H */
 #define _GNU_SOURCE
 #include "xdg-shell.h"
 #include <fcntl.h>
@@ -154,8 +154,12 @@ static void enter(void *_, struct wl_data_device *v, uint32_t serial, struct wl_
 static void leave(void *_, struct wl_data_device *v) { puts("LEAVE"); }
 static void motion(void *_, struct wl_data_device *v, uint32_t t, wl_fixed_t x,
                    wl_fixed_t y) {
-  if (!moved++)
+  if (!moved++) {
     puts("OVER");
+    /* What was said to the offer is out. */
+    wl_display_flush(d);
+    puts("SAID");
+  }
 }
 static void drop(void *_, struct wl_data_device *v) {
   puts("DROP");
@@ -216,6 +220,8 @@ static int hand(int w, int h) {
       wl_proxy_marshal(k, 1, now(), code, 1);
     else if (sscanf(line, "release %d", &code) == 1)
       wl_proxy_marshal(k, 1, now(), code, 0);
+    else if (sscanf(line, "mods %d", &code) == 1)
+      wl_proxy_marshal(k, 2, code, 0, 0, 0);
     wl_proxy_marshal(p, 4);
     if (wl_display_roundtrip(d) < 0)
       return 4;

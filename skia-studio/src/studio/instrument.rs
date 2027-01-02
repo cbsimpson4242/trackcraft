@@ -24,6 +24,8 @@ use crate::{
 use std::sync::Arc;
 #[path = "sampler.rs"]
 pub mod sampler;
+#[path = "stretched.rs"]
+pub mod stretched;
 #[path = "variants.rs"]
 pub mod variants;
 #[path = "waves.rs"]
@@ -111,6 +113,7 @@ const PARTS: &[Section] = &[
     ("Filter", &["filter", "tone", "filter_form", "filter_env"]),
     ("Amp, noise", &["amp_form", "amp_env", "noise", "out"]),
     ("Voices", &["voice", "stack", "touch"]),
+    ("Further", &["more", "cross", "levels"]),
 ];
 const KIT: &[Section] = &[("Voices", &["stack"])];
 /// Controls ahead of the settings on a page of settings.
@@ -147,6 +150,9 @@ pub enum Page {
     Pads,
     /// Strips of a bank of pads.
     Mixer,
+    /// Zones, and pads, that are stretched as clips are.
+    ZoneStretch,
+    PadStretch,
     Settings(usize),
     /// The table that an oscillator reads.
     Waves,
@@ -161,8 +167,9 @@ impl Page {
                 Self::Wave,
                 Self::Setup,
                 Self::Slices,
+                Self::ZoneStretch,
             ],
-            Kind::Drums => &[Self::Pads, Self::Mixer],
+            Kind::Drums => &[Self::Pads, Self::Mixer, Self::PadStretch],
             _ => &[],
         };
         let rest = (0..sections(kind).len()).map(Self::Settings);
@@ -184,6 +191,7 @@ impl Page {
             Self::Slices => "Slices",
             Self::Pads => "Pads",
             Self::Mixer => "Pad mixer",
+            Self::ZoneStretch | Self::PadStretch => "Stretch",
             Self::Settings(i) => sections(kind).get(i).map_or("-", |s| s.0),
             Self::Waves => "Wavetables",
             Self::Presets => "Presets",
@@ -216,7 +224,7 @@ pub(in crate::studio) struct Editor {
     open: bool,
     /// The page of an instrument container is in front instead.
     rack: bool,
-    page: usize,
+    pub(in crate::studio) page: usize,
     pub pad: usize,
     pub zone: usize,
     slot: usize,
@@ -417,6 +425,25 @@ fn shifted(value: u8, d: i32, low: u8, high: u8) -> u8 {
 }
 
 impl Studio {
+    /// The built-in synth and drums play this track. They have no pages of
+    /// their own, so the way there leads to where another one is chosen.
+    fn plainly_played(&self) -> bool {
+        let own = self.own_sequence();
+        let boxed = self.lane().is_none_or(|l| l.rigged().is_some());
+        !boxed && own.is_ok_and(|s| s.0.patch.is_none())
+    }
+    /// Why `go.instrument` has nowhere to go.
+    pub fn instrument_refusal(&self) -> Option<&'static str> {
+        self.unplayed().filter(|_| !self.plainly_played())
+    }
+    pub fn go_instrument(&mut self) -> Result<()> {
+        if self.midi_recording() || !self.plainly_played() {
+            return self.open_instrument();
+        }
+        self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
+        self.status = say("This instrument has no pages of its own   •   Enter takes the next one, Shift+Enter the one before").into();
+        Ok(())
+    }
     pub fn open_instrument(&mut self) -> Result<()> {
         ensure!(!self.midi_recording(), "Stop MIDI recording first");
         let seq = self.own_sequence().map(|s| s.0);
@@ -541,7 +568,6 @@ impl Studio {
                     p.kind.layout().param(2).show(p.at(2)),
                     false,
                 ));
-                let key = p.base() as usize + s.pad;
                 out.push(tool(
                     "Pad",
                     "Bank",
@@ -551,7 +577,7 @@ impl Studio {
                 out.push(tool(
                     "Pad",
                     "Pad",
-                    told!("{pad} {show_key}", pad = s.pad + 1, show_key = show_key(key.min(127) as u8)),
+                    told!("{pad} {show_key}", pad = s.pad + 1, show_key = show_key(p.key_of(s.pad))),
                     false,
                 ));
                 let name = sampler::pad_sound_name(sound);
@@ -597,6 +623,7 @@ impl Studio {
                 out.push(tool("Level", "Clear pad", "", false));
                 out.extend(self.variants_tools(&s));
             }
+            Page::ZoneStretch | Page::PadStretch => out.extend(self.stretched_tools(&s)),
             Page::Zones => {
                 out.push(tool("Instrument", "Add sample", load, loading));
                 out.push(tool("Instrument", "Add folder", load, loading));
@@ -969,8 +996,13 @@ impl Studio {
     fn inst_listen(&mut self) {
         let Some(s) = self.inst() else { return };
         let (key, velocity) = match s.page {
-            Page::Pads | Page::Mixer => ((s.patch.base() as usize + s.pad).min(127) as u8, 100),
-            Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices => {
+            Page::Pads | Page::Mixer | Page::PadStretch => (s.patch.key_of(s.pad), 100),
+            Page::Zones
+            | Page::Map
+            | Page::Wave
+            | Page::Setup
+            | Page::Slices
+            | Page::ZoneStretch => {
                 match s.patch.zones.get(s.zone) {
                     Some(z) => (z.root.clamp(z.low, z.high), z.loud.min(100).max(z.soft)),
                     None => return,
@@ -1037,6 +1069,7 @@ impl Studio {
                 };
                 self.inst_param(i, k, d, fine)
             }
+            Page::ZoneStretch | Page::PadStretch => self.stretched_page(i, d, fine),
             Page::Waves => self.waves_page(i - 2, d, fine),
             Page::Pads => self.inst_pads(i, d, fine, pad),
             Page::Zones => self.inst_zones(i, d, fine, zone),
@@ -1050,7 +1083,7 @@ impl Studio {
         let t = self.now.session.tracks.get(self.now.track);
         let sent = t.is_some_and(|t| t.lane.midi.output.is_some());
         let own = self.lane().map(|l| &l.sound);
-        let all = own.map(|p| bay::within(owner, self.way(), p, self.now.session.rate));
+        let all = own.map(|p| bay::within(owner, self.way(), p, self.now.session.chosen));
         sent || all.is_some_and(|all| all.iter().any(|s| s.notes.is_some()))
     }
     /// Why the instrument cannot become a patch now.
@@ -1254,16 +1287,23 @@ impl Studio {
     /// Select a pad or zone and hear it.
     fn inst_pick(&mut self, i: usize) {
         match self.inst().map(|s| s.page) {
-            Some(Page::Pads | Page::Mixer) => self.midi.inst.pad = i.min(PADS - 1),
-            Some(Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices) => {
-                self.midi.inst.zone = i
+            Some(Page::Pads | Page::Mixer | Page::PadStretch) => {
+                self.midi.inst.pad = i.min(PADS - 1)
             }
+            Some(
+                Page::Zones
+                | Page::Map
+                | Page::Wave
+                | Page::Setup
+                | Page::Slices
+                | Page::ZoneStretch,
+            ) => self.midi.inst.zone = i,
             _ => return,
         }
         if let Some(s) = self.inst() {
             self.status = match s.page {
-                Page::Pads | Page::Mixer => {
-                    let key = show_key((s.patch.base() as usize + s.pad).min(127) as u8);
+                Page::Pads | Page::Mixer | Page::PadStretch => {
+                    let key = show_key(s.patch.key_of(s.pad));
                     let name = s.patch.pad_name(s.pad).unwrap_or(say("Empty").into());
                     said!("Pad {pad}   •   {key}   •   {name}", pad = s.pad + 1, key, name)
                 }
@@ -1486,21 +1526,36 @@ impl Studio {
                 };
                 match (self.joins(page, over), page) {
                     (Some(to), _) => Target::Join(to),
-                    (None, Page::Pads | Page::Mixer) => Target::Pad(over),
+                    (None, Page::Pads | Page::Mixer | Page::PadStretch) => Target::Pad(over),
                     (
                         None,
-                        Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices,
+                        Page::Zones
+                        | Page::Map
+                        | Page::Wave
+                        | Page::Setup
+                        | Page::Slices
+                        | Page::ZoneStretch,
                     ) => Target::Zones,
                     _ => return Ok(false),
                 }
             }
-            (None, Some((Page::Pads | Page::Mixer, pad))) if !several => Target::Pad(pad),
+            (None, Some((Page::Pads | Page::Mixer | Page::PadStretch, pad))) if !several => {
+                Target::Pad(pad)
+            }
             (None, Some(_)) if several && self.inst_kind() == Some(Kind::Sampler) => Target::Sound,
             // Anywhere else it makes a track of its own.
             _ if several => Target::Track,
             (
                 None,
-                Some((Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices, _)),
+                Some((
+                    Page::Zones
+                    | Page::Map
+                    | Page::Wave
+                    | Page::Setup
+                    | Page::Slices
+                    | Page::ZoneStretch,
+                    _,
+                )),
             ) => Target::Zones,
             _ => return Ok(false),
         };
@@ -1655,7 +1710,7 @@ impl Studio {
     }
     /// The selected clip as a new sampler track, whatever its length.
     pub(super) fn inst_from_clip(&mut self) -> Result<()> {
-        if self.print_first(Self::inst_from_clip)? {
+        if self.print_first(bounce::After::Gone, session::bounce::Tail::Silent, Self::inst_from_clip)? {
             return Ok(());
         }
         let s = &self.now.session;
@@ -1754,7 +1809,7 @@ mod tests {
                 "filter_form.type",
                 "amp_form.type",
             ];
-            let builds = if kind == Kind::Parts { 7 } else { 1 };
+            let builds = if kind == Kind::Parts { 10 } else { 1 };
             for (page, build) in
                 (0..Page::all(kind).len()).flat_map(|p| (0..builds).map(move |b| (p, b)))
             {
@@ -1765,6 +1820,8 @@ mod tests {
                             let most = kind.layout().param(kind.layout().find(id).unwrap()).max;
                             assert!(patch.set(id, (build as f32).min(most)));
                         }
+                        // Behind the types, what stands in place of one.
+                        assert!(patch.set("more.type", (build - 6).max(0) as f32));
                         Ok(())
                     })?;
                 }

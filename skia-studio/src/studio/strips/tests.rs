@@ -404,6 +404,8 @@ fn the_lower_panel_has_the_same_in_less_room() -> Result<()> {
     a.layout_show(Layout::Arrange)?;
     a.action(Action::Tab(crate::bridge::Tab::Mixer))?;
     a.arrange.focus = false;
+    // As low as it has room for no more than that.
+    a.dock_step(-1)?;
     set(&mut a, FIRST, &VOLUME, &RISE);
     a.mixer_select(0)?;
     see(&mut a);

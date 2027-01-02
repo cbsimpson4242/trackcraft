@@ -15,9 +15,8 @@ use std::{
 
 /// Where the number is not the rate of the engine, or is the one constant, with
 /// how often it stands there.
-const KNOWN: [(&str, usize, &str); 7] = [
+const KNOWN: [(&str, usize, &str); 6] = [
     ("desktop/src/session.rs", 1, "the constant"),
-    ("desktop/src/audio.rs", 1, "rates of a device, the best first"),
     ("desktop/src/audio/resample.rs", 1, "rates of a device"),
     ("desktop/src/audio/mastering/delivery.rs", 2, "rates of files, and the dither for the lower ones"),
     ("desktop/src/audio/mastering/flac.rs", 1, "the code of a rate in a file"),
@@ -29,22 +28,30 @@ const KNOWN: [(&str, usize, &str); 7] = [
 const SOUNDS: [&str; 3] = ["desktop/src/audio", "desktop/src/session/stretch", "desktop/src/session/notefx"];
 /// The code there that names the rate of files all the same, how often, and why
 /// that is right. Whoever adds a line says why its frames are not the engine's.
-const READS: [(&str, usize, &str); 42] = [
-    ("desktop/src/audio.rs", 1, "until the queue is told"),
-    ("desktop/src/audio/audition.rs", 2, "keys played live belong to the device, their note effects count ticks"),
-    ("desktop/src/audio/bounce.rs", 1, "a limit of the song, which counts as files do"),
+const READS: [(&str, usize, &str); 52] = [
+    ("desktop/src/audio.rs", 2, "until the queue is told, and the latency that the editor gets"),
+    ("desktop/src/audio/automation.rs", 1, "nothing to turn there"),
+    ("desktop/src/audio/automation/cover.rs", 2, "until it is told, and for the editor, which counts as a project does"),
+    ("desktop/src/audio/performance.rs", 8, "what the editor asks and is told counts as a project does"),
+    ("desktop/src/audio/takes/mix/joined.rs", 2, "runs at several rates, and the half of a take for the project"),
+    ("desktop/src/audio/audition.rs", 1, "keys played live belong to the device"),
+    ("desktop/src/audio/bounce.rs", 3, "a limit of the song, and whether a print needs frames for the project"),
+    ("desktop/src/audio/preview.rs", 1, "the clock tells frames of the project"),
+    ("desktop/src/audio/carry.rs", 1, "what one playback tells the next counts as a project does"),
     ("desktop/src/audio/handover.rs", 1, "a length of the device, only told to the editor"),
     ("desktop/src/audio/instruments.rs", 1, "what a copied rush may hold in a file"),
     ("desktop/src/audio/instruments/before_drums.rs", 1, "the drums as they were, for a test"),
     ("desktop/src/audio/instruments/drums.rs", 1, "until it is read"),
     ("desktop/src/audio/instruments/motion.rs", 1, "samples keep their own rate"),
     ("desktop/src/audio/instruments/parts/canvas.rs", 7, "a patch that is written, not played"),
-    ("desktop/src/audio/instruments/parts/draw.rs", 7, "pictures"),
+    ("desktop/src/audio/instruments/parts/draw.rs", 8, "pictures"),
     ("desktop/src/audio/instruments/pictures.rs", 10, "pictures"),
     ("desktop/src/audio/instruments/sampler.rs", 1, "samples keep their own rate"),
+    ("desktop/src/audio/instruments/stretched.rs", 1, "samples keep their own rate"),
     ("desktop/src/audio/io/bay.rs", 2, "what a project says of hardware"),
-    ("desktop/src/audio/io/calibrate.rs", 3, "its own signals, without the engine"),
-    ("desktop/src/audio/io/loopback.rs", 2, "what a project says of hardware"),
+    ("desktop/src/audio/io/calibrate.rs", 2, "its own signals, without the engine"),
+    ("desktop/src/audio/io/joint.rs", 1, "until the project is known"),
+    ("desktop/src/audio/io/loopback.rs", 1, "what a project says of hardware"),
     ("desktop/src/audio/io/server.rs", 2, "places in the song, for others"),
     ("desktop/src/audio/mastering/delivery.rs", 1, "the first choice for a file"),
     ("desktop/src/audio/modular/kinds.rs", 6, "where a setting does nothing, and the name or number of a setting"),
@@ -54,24 +61,26 @@ const READS: [(&str, usize, &str); 42] = [
     ("desktop/src/audio/modulation.rs", 2, "the name or number of a setting"),
     ("desktop/src/audio/modulation/kernel.rs", 1, "pictures"),
     ("desktop/src/audio/modulation/kinds.rs", 3, "the name or number of a setting"),
-    ("desktop/src/audio/plugins.rs", 1, "what a file may hold"),
     ("desktop/src/audio/plugins/helper.rs", 1, "until the first place is told"),
     ("desktop/src/audio/sound/filters.rs", 1, "where a circuit ends, in hertz"),
     ("desktop/src/audio/sound/fx/crush.rs", 1, "where a setting does nothing"),
-    ("desktop/src/audio/sound/impulse.rs", 16, "rooms are made as files are and then converted"),
+    ("desktop/src/audio/sound/impulse.rs", 17, "rooms are made as files are and then converted, and shown as files are"),
     ("desktop/src/audio/sound/impulse/spaces.rs", 11, "rooms are made as files are and then converted"),
     ("desktop/src/audio/sound/impulse/suit.rs", 4, "converts them"),
     ("desktop/src/audio/sound/mids.rs", 1, "pictures"),
     ("desktop/src/audio/sound/passive.rs", 1, "pictures"),
     ("desktop/src/audio/sound/still.rs", 3, "works on files"),
-    ("desktop/src/audio/wavetable/cut.rs", 3, "works on files"),
-    ("desktop/src/session/notefx.rs", 8, "plans of the editor, and the name or number of a setting"),
+    ("desktop/src/audio/takes.rs", 3, "the half of a take for the project, and its length"),
+    ("desktop/src/audio/warm.rs", 1, "nothing to turn there"),
+    ("desktop/src/audio/wavetable/cut.rs", 5, "works on files"),
+    ("desktop/src/session/notefx.rs", 10, "plans of the editor, and the name or number of a setting, and whether stored audio has the rate of the project"),
     ("desktop/src/session/notefx/again.rs", 4, "the name or number of a setting"),
     ("desktop/src/session/notefx/grid.rs", 3, "the name or number of a setting"),
     ("desktop/src/session/notefx/keep.rs", 4, "the name or number of a setting"),
     ("desktop/src/session/notefx/rows.rs", 2, "the name or number of a setting"),
     ("desktop/src/session/notefx/strokes.rs", 5, "the name or number of a setting"),
     ("desktop/src/session/notefx/written.rs", 2, "notes that are written into a project"),
+    ("desktop/src/session/stretch/voice.rs", 3, "samples are stretched at their own rate, as clips are"),
 ];
 
 /// The code alone: comments go, and texts and letters are empty.

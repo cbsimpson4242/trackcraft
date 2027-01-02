@@ -116,7 +116,7 @@ pub(super) fn open(mut input: Box<dyn Input>) -> Result<Option<Raw>> {
                 Some(f) => found = Some(f),
                 None => return Ok(None),
             },
-            b"acid" => acid(&bytes(24)?, &mut hint),
+            b"acid" => loops(&bytes(24)?, &mut hint),
             b"smpl" => sampler(&bytes(60)?, &mut hint),
             b"data" if data.is_none() => {
                 if len == UNKNOWN {
@@ -158,7 +158,7 @@ pub(super) fn open(mut input: Box<dyn Input>) -> Result<Option<Raw>> {
 }
 
 /// What loop libraries say about tempo.
-fn acid(b: &[u8], hint: &mut Hint) {
+fn loops(b: &[u8], hint: &mut Hint) {
     if b.len() < 24 {
         return;
     }

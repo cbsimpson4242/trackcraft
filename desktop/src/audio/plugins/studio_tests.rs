@@ -68,7 +68,7 @@ pub(super) fn song(tracks: usize, frames: u64) -> Result<Session> {
 pub(super) fn track(i: usize) -> Owner {
     Owner::Track(i)
 }
-pub(super) fn put(s: &mut Session, to: Owner, plugin: &Plugin) -> Result<Seat> {
+pub(crate) fn put(s: &mut Session, to: Owner, plugin: &Plugin) -> Result<Seat> {
     let seat = hosted::insert(s, to, plugin.clone(), None)?;
     s.settle_plugins();
     Ok(seat)
@@ -90,7 +90,7 @@ pub(super) fn close(a: &[f32], b: &[f32], room: f32) {
 fn a_latent_plugin_stays_in_step_wherever_it_is() -> Result<()> {
     let _dir = setup();
     let late = studio("late");
-    assert_eq!(late.latency(), 100);
+    assert_eq!(late.latency(Rate::FILE), 100);
     let mut s = song(3, 9000)?;
     let group = s.routing.add("Group")?;
     s.tracks[1].lane.routing.output = Way::Bus(group);
@@ -159,7 +159,7 @@ fn devices_beside_a_plugin_sound_as_before() -> Result<()> {
     let mut through = studio("late");
     through.set(1000, 0.)?;
     let through = through.refresh()?;
-    assert_eq!(through.latency(), 0);
+    assert_eq!(through.latency(Rate::FILE), 0);
     let mut s = song(2, 30_000)?;
     s.timing(session::Marker {
         frame: 12_345,

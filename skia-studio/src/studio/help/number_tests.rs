@@ -10,17 +10,19 @@ use super::{
 use crate::{
     audio::{
         curves,
-        instruments::{MAX_VOICES, MAX_ZONES},
+        instruments::{stretched, MAX_VOICES, MAX_ZONES},
         io, modular,
         modulation::{self, kinds},
         routing::{MAX_BUSES, MAX_SENDS},
         sound::{self, contour, midi_out::control},
+        wavetable,
     },
     session::{
         carried, folders,
         notefx::{self, nest, rows, Operators},
         range::Info,
-        MAX_FRAMES, MAX_GROUPS, MAX_TRACKS, RATE,
+        stretch::Style,
+        MAX_FRAMES, MAX_TRACKS, RATE,
     },
     studio::{browser, history, keymap, pins, projects, tools::spray, windows},
 };
@@ -77,7 +79,6 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("panel.shortcuts", "up to # sets", keymap::sets::MOST_SETS),
         ("panel.shortcuts", "up to # letters", keymap::sets::LONGEST),
         ("panel.pins", "with up to # buttons", pins::MOST),
-        ("page.mix", "The numbers go up to #", MAX_GROUPS),
         ("page.buses", "up to # buses", MAX_BUSES),
         ("page.buses", "up to # sends", MAX_SENDS),
         ("page.sound", "up to # chains", sound::MAX_CHAINS),
@@ -91,9 +92,20 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
             MAX_VOICES,
         ),
         ("page.sampler", "up to # zones", MAX_ZONES),
+        ("sampler-mode.Stretched", "up to # of these voices", stretched::VOICES),
+        ("sampler-mode.Stretched", "up to # steps", stretched::TEMPOS),
+        (
+            "sampler-mode.Stretched",
+            "in the mode Stretch counts as #",
+            Style::fresh().weight().into(),
+        ),
         ("page.notefx", "up to # of them", notefx::MAX_DEVICES),
         ("page.folders", "up to # folders", folders::MAX_FOLDERS),
         ("panel.curves", "up to # points", curves::MOST),
+        ("panel.wavetable", "up to # characters", wavetable::formula::TEXT),
+        ("panel.wavetable", "up to # of them", wavetable::MOST),
+        ("guide.wavetables", "up to # cycles", wavetable::MOST),
+        ("guide.wavetables", "up to # MB", wavetable::HEAVY >> 20),
         ("guide.audition", "up to # copies", spray::MOST),
         ("page.windows", "one to # panels", windows::PANES),
         ("guide.screens", "up to # windows", windows::MOST),
@@ -171,9 +183,10 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
 /// A number in figures or as a word.
 pub(super) fn number(word: &str) -> Option<usize> {
     let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-    const WORDS: [&str; 17] = [
+    const WORDS: [&str; 18] = [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+        "seventeen",
     ];
     let known = WORDS.iter().position(|w| *w == word);
     known.or_else(|| word.replace(',', "").parse().ok())

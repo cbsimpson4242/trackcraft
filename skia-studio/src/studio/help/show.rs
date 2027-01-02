@@ -195,7 +195,7 @@ impl Studio {
                     self.focus_panel();
                     return self.perform(index("go.devices"));
                 }
-                self.help_point(Sheet::Mix, "Add", t.name())
+                self.help_point(Sheet::Inserts, "Add", t.name())
             }
             Thing::Modulator(kind) => {
                 let add = |c: &commands::Command| matches!(c.run, Run::Mover(k) if k == kind);

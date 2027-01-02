@@ -10,6 +10,7 @@ use crate::audio::{
     modulation::Home,
     plugins::{self, Plugin},
 };
+use crate::studio::midi::instrument::waves;
 use crate::studio::nest::{edits::Where, tree::Item as Entry};
 use session::{
     elastic,
@@ -22,6 +23,7 @@ use session::{
         Site,
     },
     rig::Way,
+    stretch::Progress,
 };
 
 /// The device that a result will take the place of.
@@ -58,6 +60,10 @@ pub enum Target {
     Curve,
     /// The drawn curve in its window or with the focus.
     Drawn,
+    /// The wavetable in its window or with the focus, and that of an
+    /// oscillator, a module or a modulator.
+    Table,
+    Wave(waves::Goal),
 }
 /// What was read for it.
 enum Cargo {
@@ -141,7 +147,7 @@ fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
         }
         Origin::File(path) => match item.what {
             What::Plugin => Ok(Cargo::Plugins(Plugin::approve_all(path)?, None, None)),
-            What::Sample => content(Content::Clip(Box::new(sample(item, path, timed)?))),
+            What::Sample => content(Content::Clip(Box::new(sample(item, path, timed, false)?))),
             What::Preset(_) if item.describes_itself() => {
                 let (mut c, _) = Preset::read(path)?.content()?;
                 if c.plugged() {
@@ -169,11 +175,13 @@ fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
         },
     }
 }
-/// A sample as a clip, as it is or in the tempo of the song.
+/// A sample as a clip, as it is or in the tempo of the song. One that is only
+/// to be heard is stretched while it plays.
 pub(in crate::studio) fn sample(
     item: &Item,
     path: &Path,
     timed: Option<(Session, u64)>,
+    hear: bool,
 ) -> Result<ClipSound> {
     let t = session::import(path)?;
     let mut clip = t.lane.clips[0].clone();
@@ -191,14 +199,19 @@ pub(in crate::studio) fn sample(
     let Some(((mut s, at), beats)) = timed.zip(beats(item)) else {
         return Ok(plain);
     };
-    let (track, clip, _) = s.put_clip(&plain, Spot::Song(None, at))?;
-    s.elastic(
-        track,
-        clip.context("The timeline has no room for this")?,
-        elastic::Edit::Fit(beats),
-    )?;
-    let t = &s.tracks[track];
-    ClipSound::of(&s, track, &t.lane.clips[clip.unwrap_or(0)])
+    let spot = Spot::Song(None, at);
+    let (progress, (track, clip, _)) = match hear {
+        true => (Progress::later(), s.hear_clip(&plain, spot)?),
+        false => (Progress::default(), s.put_clip(&plain, spot)?),
+    };
+    let place = clip.context("The timeline has no room for this")?;
+    let fit = [elastic::Edit::Fit(beats)];
+    s.adopt(s.warped(track, place, &fit, &progress)?)?;
+    let clip = &s.tracks[track].lane.clips[clip.unwrap_or(0)];
+    match hear {
+        true => ClipSound::to_hear(&s, track, clip),
+        false => ClipSound::of(&s, track, clip),
+    }
 }
 /// Whole beats of a sample that has a tempo. One that ends between two beats
 /// is no loop, and is left alone.
@@ -513,6 +526,8 @@ impl Studio {
             _ if beside => new,
             (_, Some(Kind::Curve)) => Target::Curve,
             (_, Some(Kind::Shape)) => Target::Drawn,
+            (_, Some(Kind::Table)) if self.tables_goal().is_some() => Target::Table,
+            (_, Some(Kind::Table)) => new,
             (_, Some(Kind::Track)) => on,
             (What::Sample, _) | (_, Some(Kind::Clip | Kind::Pattern)) => {
                 match self.grid_ready() && !self.live.head {
@@ -707,11 +722,19 @@ impl Studio {
                 return self.take_files(vec![path], false);
             }
             (What::Plugin, Some(path)) if !plugins::trusted(&path) => {
-                // Only the Mix page asks for trust.
+                // Only the Inserts page asks for trust.
                 self.browser_done()?;
                 let owner = target.owner().unwrap_or(Owner::Track(self.now.track));
                 self.plugin_offer(path, owner)?;
                 self.plugin_there(self.plugin_row(target));
+                return Ok(());
+            }
+            (What::Sample, Some(path)) if matches!(target, Target::Wave(_)) => {
+                if let Target::Wave(goal) = target {
+                    self.waves_file(goal, &path)?;
+                }
+                self.browser_done()?;
+                self.browser_used(&item.id);
                 return Ok(());
             }
             (What::Sample, Some(path)) => {
@@ -919,6 +942,7 @@ impl Studio {
                 (say("the curve").to_string(), Done::default())
             }
             Content::Shape(d) => (self.curves_take(&d)?, Done::default()),
+            Content::Table(own) => (self.waves_land(own, &name, target)?, Done::default()),
         };
         self.browser_used(&item.id);
         let status = told!("{name} on {place}{report}   •   Ctrl+Z to undo", name, place, report = report(&done));
@@ -984,6 +1008,7 @@ impl Studio {
                 ((Owner::Track(i), way).into(), put)
             }
             Target::Curve | Target::Drawn => bail!("Only a curve goes there"),
+            Target::Table | Target::Wave(_) => bail!("Only a wavetable goes there"),
             Target::New(to, _) => {
                 ensure!(
                     kind != Kind::Modulator,
@@ -1137,7 +1162,9 @@ impl Studio {
             | Target::Channel(_)
             | Target::Row(..)
             | Target::Curve
-            | Target::Drawn => Spot::Song(Some(self.now.track), self.cursor),
+            | Target::Drawn
+            | Target::Table
+            | Target::Wave(_) => Spot::Song(Some(self.now.track), self.cursor),
         };
         let label = told!("Add clip {name}", name = own(name));
         let count = self.now.session.tracks.len();

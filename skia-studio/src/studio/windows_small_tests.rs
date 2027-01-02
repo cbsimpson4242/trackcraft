@@ -678,3 +678,71 @@ fn whatever_waits_for_an_answer_is_drawn_in_every_arrangement() -> Result<()> {
     }
     Ok(())
 }
+
+/// A track in folders of folders has less room for its level, which then goes
+/// without its unit and never runs into the pan beside it.
+#[test]
+fn the_level_of_a_track_deep_in_folders_keeps_off_the_pan() -> Result<()> {
+    for deep in 0..3 {
+        let mut a = in_layout("", Theme::Dark)?;
+        for n in 0..deep {
+            a.now.session.fold_tracks(&[0], &format!("F{n}"))?;
+        }
+        a.now.session.tracks[0].lane.volume = 0.25;
+        a.rebuild()?;
+        for s in SCALES {
+            let id = a.window_ids()[0];
+            marked(&mut a, id, s);
+            let all = marked(&mut a, id, s);
+            let pan = *a.hits.iter().find(|h| h.action == Action::Pan(0)).unwrap();
+            let level = all.iter().find_map(|m| match m {
+                Mark::Text { text, ink, .. } if text.starts_with("-12.0") => {
+                    let level = (ink.top / s..ink.bottom / s).contains(&(pan.y + pan.h / 2.));
+                    (level && ink.left / s < pan.x).then_some(*ink)
+                }
+                _ => None,
+            });
+            let level = level.with_context(|| format!("no level, {deep} deep"))?;
+            assert!(level.right / s <= pan.x, "{deep} deep at {s}: {level:?}, {pan:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Where a control has no room for its name and its value, a value that could
+/// be anybody's, such as On or Open, gives way to the name.
+#[test]
+fn a_control_never_shows_a_lone_word_without_its_name() -> Result<()> {
+    let (mut low, mut bad) = (0, vec![]);
+    let all = commands::registry().list.iter().enumerate();
+    for (i, c) in all.filter(|(_, c)| c.id.starts_with("go.")) {
+        let mut a = in_layout("", Theme::Dark)?;
+        if a.blocked_in(i, &a.layers()).is_some() {
+            continue;
+        }
+        a.perform(i).context(&c.id)?;
+        // The bar of pinned commands takes some of the height of a page.
+        a.pins_toggle(commands::index("track.solo-only"))?;
+        a.windows_settle();
+        let id = a.window_ids()[0];
+        marked(&mut a, id, 1.);
+        let all = marked(&mut a, id, 1.);
+        for h in &a.hits {
+            let Action::Tool(n) = h.action else { continue };
+            let t = &a.panel.tools[n];
+            let lone = !t.value.contains(' ') && t.value.starts_with(char::is_alphabetic);
+            let on = Rect::from_xywh(h.x, h.y, h.w, h.h);
+            let says = |word: &str| {
+                all.iter().any(|m| matches!(m, Mark::Text { text, ink, .. }
+                    if text == word && holds(&on, ink, 1.)))
+            };
+            if lone && says(&t.value) && !says(&t.label) {
+                bad.push(format!("{}: {} says only {}", c.id, t.label, t.value));
+            }
+            low += usize::from(lone && says(&t.label) && !says(&t.value));
+        }
+    }
+    ensure!(bad.is_empty(), "{}", bad.join("\n"));
+    ensure!(low > 5, "only {low} controls had room for one of the two");
+    Ok(())
+}

@@ -38,6 +38,13 @@ pub const OSCILLATORS: [Module; 7] = [
     Module::PhaseWarp,
     Module::Wavetable,
 ];
+/// Those that came later. They have a setting of their own, as a curve of the
+/// first one would otherwise choose something else than it did.
+pub const LATER: [Module; 3] = [Module::Swarm, Module::Duo, Module::DrawnWave];
+/// What `more.type` holds for the last of them.
+pub const DRAWN: f32 = LATER.len() as f32;
+/// Groups of settings that came with them.
+pub const FURTHER: [&str; 3] = ["more", "cross", "levels"];
 pub const FILTERS: [Module; 7] = [
     Module::Svf,
     Module::Ladder,
@@ -96,6 +103,35 @@ const WAVE: &[Param] = &[
     choice("table", "Table", crate::audio::modular::TABLES, 0),
     percent("position", "Position", 0.),
     choice("blend", "Blend", part::BLENDS, 0),
+];
+/// Oscillators of the patch canvas that take the place of the chosen type.
+const MORE: &[Param] = &[
+    choice(
+        "type",
+        "Instead",
+        &["Nothing", "Swarm", "Cross pair", "Drawn wave"],
+        0,
+    ),
+    count("saws", "Saws", 9, 7),
+    percent("detune", "Saws detune", 25.),
+    percent("spread", "Saws spread", 70.),
+];
+const SHAPES: &[&str] = &["Sine", "Triangle", "Saw", "Pulse"];
+const CROSS: &[Param] = &[
+    choice("a_shape", "A shape", SHAPES, 0),
+    choice("b_shape", "B shape", SHAPES, 0),
+    semitones("offset", "B offset", 48., 0.),
+    choice("sync", "Sync B to A", &["Off", "On"], 0),
+    Param {
+        unit: Unit::Octaves,
+        ..p("bend", "A bends B", 0., 4., 0.)
+    },
+    percent("widen", "B widens A", 0.),
+];
+const LEVELS: &[Param] = &[
+    percent("a_level", "A level", 50.),
+    percent("b_level", "B level", 50.),
+    percent("times", "A times B", 0.),
 ];
 /// The type of oscillator that reads tables.
 pub const TABLED: f32 = 6.;
@@ -235,7 +271,28 @@ pub const GROUPS: &[(&str, &str, &[Param])] = &[
     ("voice", "Voices", VOICE),
     ("touch", "Expression", TOUCH),
     ("out", "Output", OUT),
+    ("more", "Further oscillators", MORE),
+    ("cross", "Cross pair", CROSS),
+    ("levels", "Pair levels", LEVELS),
 ];
+/// What plays at the place of the oscillator.
+#[cfg(test)]
+pub fn source(p: &super::Patch) -> Module {
+    let at = |id: &str| p.get(id).unwrap_or(0.) as usize;
+    match at("more.type").checked_sub(1) {
+        Some(i) => LATER[i.min(LATER.len() - 1)],
+        None => OSCILLATORS[at("osc.type").min(OSCILLATORS.len() - 1)],
+    }
+}
+/// The input of an oscillator that changes its shape.
+fn shaper(kind: Module) -> Option<usize> {
+    match kind {
+        // How far the saws are apart, and how much one bends the other.
+        Module::Swarm | Module::Duo => Some(1),
+        Module::DrawnWave => None,
+        kind => (kind.info().ins.len() > 5).then_some(5),
+    }
+}
 
 /// The settings that do something while a type is chosen, for the page. Others
 /// keep what they are set to.
@@ -243,12 +300,19 @@ pub fn shows(p: &super::Patch, id: &str) -> bool {
     let (group, name) = id.split_once('.').unwrap_or((id, ""));
     let kind = |id: &str| p.get(id).unwrap_or(0.) as usize;
     let (osc, filter) = (kind("osc.type"), kind("filter.type"));
+    let later = kind("more.type");
     let form = match group {
         "filter_form" | "filter_env" => kind("filter_form.type"),
         "amp_form" | "amp_env" => kind("amp_form.type"),
         _ => 0,
     };
     match (group, name) {
+        ("more", "type") => true,
+        ("more", _) => later == 1,
+        ("cross" | "levels", _) => later == 2,
+        ("osc", "type") => later == 0,
+        ("wave" | "unison", _) if later != 0 => false,
+        ("touch", "timbre_shape") => later != 3,
         ("wave", "width") => matches!(osc, 3 | 4),
         ("wave", "way" | "warp") => osc == 5,
         ("wave", "table" | "position" | "blend") => osc == 6,
@@ -385,6 +449,28 @@ impl Set {
         (self.pressure, self.timbre) = (r.raw(), r.raw());
         self.timbre_shape = r.share();
         self.level = part::amp(r.raw());
+        let later = r.index();
+        let swarm = [r.raw(), r.share(), r.share()];
+        let pair = [r.raw(), r.raw(), r.raw(), r.raw(), r.raw()];
+        let pair = pair.into_iter().chain([r.share(), r.share(), r.share(), r.share()]);
+        if let Some(i) = later.checked_sub(1) {
+            let kind = LATER[i.min(LATER.len() - 1)];
+            let mut all = [0.; part::SETTINGS];
+            all[..3].copy_from_slice(&[tune, fine, level]);
+            let count = match kind {
+                Module::Swarm => {
+                    all[4..7].copy_from_slice(&swarm);
+                    7
+                }
+                Module::Duo => {
+                    all[4..].iter_mut().zip(pair).for_each(|(to, v)| *to = v);
+                    13
+                }
+                // Its points lie beside the settings.
+                _ => 4,
+            };
+            self.osc = Recipe::new(kind, &all[..count], rate);
+        }
     }
     /// Frames a note rings after its key. The last ones are faded, so there
     /// have to be some behind the end of the envelope.
@@ -392,13 +478,14 @@ impl Set {
         self.amp.tail() + last(self.amp.recipe.rate) + 2
     }
     fn lines(&self) -> usize {
-        let at = self.osc.kind.choir().unwrap_or(0);
-        self.osc.values[at] as usize
+        let at = self.osc.kind.choir();
+        at.map_or(1, |at| self.osc.values[at] as usize)
     }
 }
 /// Make everything that playing reads.
 pub fn prepare() {
     OSCILLATORS.into_iter().for_each(part::prepare);
+    LATER.into_iter().for_each(part::prepare);
     part::prepare(Module::Sub);
 }
 
@@ -550,16 +637,19 @@ impl Voice for Sound {
             frames: n,
             on: 0,
             used: 1,
-            sides: if lines > 1 { 2 } else { 1 },
+            sides: if lines > 1 || set.osc.kind == Module::Swarm { 2 } else { 1 },
             seed: self.seed,
         };
         // The sources, in the order in which a patch adds them up.
         x[0][0] = pitch;
         x[4] = [[1.; FRAMES]; 2];
+        if set.osc.kind == Module::Swarm {
+            x[2] = x[4];
+        }
         let mut shaped = 0;
-        if self.shape != 0. {
-            x[5] = [[self.shape; FRAMES]; 2];
-            shaped = 1 << 5;
+        if let Some(i) = shaper(set.osc.kind).filter(|_| self.shape != 0.) {
+            x[i] = [[self.shape; FRAMES]; 2];
+            shaped = 1 << i;
         }
         let table = set.osc.kind == Module::Wavetable;
         if let Some(by) = rush.position[0].filter(|_| table) {
@@ -576,6 +666,7 @@ impl Voice for Sound {
             more: &mut self.lines,
             fast: &mut self.fast,
             table: p.tables[0].as_deref(),
+            drawn: p.drawn.as_deref().unwrap_or(&[]),
         };
         let on = shaped;
         part::play(&set.osc, state, Span { on, ..span }, &x, &mut sum);
@@ -625,6 +716,7 @@ impl Voice for Sound {
             more: &mut [],
             fast: &mut self.around,
             table: None,
+            drawn: &[],
         };
         let filter = Span {
             on: 0b11,
@@ -656,6 +748,7 @@ fn alone(cell: &mut Cell) -> State<'_> {
         more: &mut [],
         fast: &mut [],
         table: None,
+        drawn: &[],
     }
 }
 impl Sound {
@@ -687,5 +780,7 @@ impl Sound {
     }
 }
 
+#[cfg(test)]
+mod further_tests;
 #[cfg(test)]
 mod tests;

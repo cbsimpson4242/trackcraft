@@ -75,7 +75,7 @@ pub fn of_param(p: &Param) -> Option<Place> {
         Param::Voice(_) => page("page.modulation"),
         Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. } => page("page.plugins"),
         Param::Send(_) | Param::Sidechain(_) => page("page.buses"),
-        Param::Room | Param::Tremolo | Param::AutoPan => page("page.mix"),
+        Param::Room | Param::Tremolo | Param::AutoPan => page("guide.older-pages"),
         Param::Volume | Param::Balance | Param::Mute => page("page.mixer"),
         Param::Insert { fx, knob, .. } => {
             named(Thing::Insert(*fx), knob_scale(*fx, *knob).map(|k| k.0))
@@ -129,12 +129,12 @@ impl Studio {
         let first = *self.layers_below().first()?;
         use Context::*;
         let line = matches!(first, Blocks | Carried | Stretch);
-        let own = line || matches!(first, Strands | Events | Takes | Board);
+        let own = line || matches!(first, Strands | Events | Takes | Board | Bench);
         own.then(|| Place::topic(pages::of_context(first)))
     }
     /// The control that the keys work on, where there is one on the screen.
     pub(in crate::studio) fn help_focus(&self) -> Option<Action> {
-        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() {
+        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() || self.milling() {
             return None;
         }
         if self.browsing() {
@@ -273,6 +273,9 @@ impl Studio {
         if self.drawing() {
             return Place::topic("panel.curves");
         }
+        if self.milling() {
+            return Place::topic("panel.wavetable");
+        }
         if self.browsing() {
             return self.help_browser(self.browser_spot());
         }
@@ -325,8 +328,8 @@ impl Studio {
             Page::Tools(1) => "page.takes",
             Page::Tools(2) => "page.clip",
             Page::Tools(3) => "page.midi",
-            Page::Tools(4) => "page.launch",
-            Page::Tools(5) => "page.mix",
+            Page::Tools(crate::studio::touch::board::KEYS) => "page.keys",
+            Page::Tools(5) => "page.inserts",
             Page::Tools(6) => "page.sound",
             Page::Tools(7) => "guide.help",
             Page::Tools(8) => "page.time",
@@ -418,7 +421,9 @@ impl Studio {
             },
             Sway(part) => self.help_sway(part),
             Action::Cell(_) => match self.inst().map(|s| s.page) {
-                Some(InstrumentPage::Pads | InstrumentPage::Mixer) => self.help_pad(a),
+                Some(
+                    InstrumentPage::Pads | InstrumentPage::Mixer | InstrumentPage::PadStretch,
+                ) => self.help_pad(a),
                 _ => page("page.sampler".into()),
             },
             Action::Sampler(sampler::Part::Strip(..)) => page("page.pads".into()),
@@ -466,6 +471,7 @@ impl Studio {
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
             Action::Curves(_) => page("panel.curves".into()),
+            Action::Tables(_) => page("panel.wavetable".into()),
             Action::Hand(_) | Action::Carried(_) | Action::Touch(_) => self.help_line(a),
             Action::Event(_) => self.help_line(a),
             Grid(launch::Part::Comp(_) | launch::Part::Lanes) => page("panel.take-lanes".into()),

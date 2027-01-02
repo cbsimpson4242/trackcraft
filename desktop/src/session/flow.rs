@@ -288,6 +288,7 @@ impl Clip {
         c.len = part(self.len).max(1);
         (c.fade_in, c.fade_out, c.brace) =
             (pair(self.fade_in), pair(self.fade_out), pair(self.brace));
+        c.tail = self.tail.map(&f);
         c.level.envelope.iter_mut().for_each(|p| p.0 = f(p.0));
         auto::unmet_line(&mut c.level.envelope);
         for line in &mut c.curves {

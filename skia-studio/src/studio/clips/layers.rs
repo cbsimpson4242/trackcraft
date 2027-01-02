@@ -403,6 +403,8 @@ impl Studio {
         let next = next.map(|i| i as usize).find(|i| !all[*i].sound);
         let next = next.context("There is no other clip of notes")?;
         self.layer_focus(next);
+        let grid = self.roll_grid();
+        self.midi.roll.bring(true, grid);
         self.status = said!("{layer_name} gets new notes", layer_name = self.layer_name(next));
         Ok(())
     }

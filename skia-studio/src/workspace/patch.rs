@@ -9,7 +9,7 @@ use crate::{
     },
     studio::patch::{
         along, answers, curve, describe as tell, given, has_meter, knob_text, lit, macros, mark_text,
-        places, setting, shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part,
+        places, setting, shape, shown_of, Area, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part,
         Popup, Spot, GRID, HEAD as TITLE, SETTINGS,
     },
 };
@@ -126,6 +126,23 @@ const KEYS: [roll::Line; 55] = [
 fn print(size: f32, z: f32) -> f32 {
     (size * z).max(7.5)
 }
+/// A word of the program is never cut: it gets smaller with the canvas, and on
+/// the smallest, or across the edge of it, it is not there at all.
+fn word(
+    d: &Draw<'_>,
+    text: &'static str,
+    y: f32,
+    size: f32,
+    room: f32,
+) -> (&'static str, f32) {
+    let all = [size, 7.5, 7., 6.5];
+    let seen = d.whole(y, size);
+    let fits = |s: &f32| seen && *s <= size && d.measure(text, *s) <= room;
+    match all.into_iter().find(fits) {
+        Some(s) => (text, s),
+        None => ("", size),
+    }
+}
 pub(super) fn tint(s: Signal) -> u32 {
     match s {
         Signal::Audio => WIRE_AUDIO,
@@ -160,10 +177,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.clip(x, y, w, h);
     canvas(d, v, c, p, (x, y, w, h));
     put(d, Part::Canvas, x, y, w, h);
-    if let Some(popup) = &c.popup {
-        list(d, popup);
-    }
     d.restore();
+    if let Some(popup) = &c.popup {
+        list(d, &popup.on(c.area, Area { x, y, w, h }));
+    }
 }
 
 // ------------------------------------------------------- strip and column
@@ -226,6 +243,12 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
         curves::opener(d, v, right, y + 1.);
         at = right + 5.;
     }
+    if focus.is_some_and(|n| n.kind.tabled().is_some()) {
+        let wide = d.measure("Edit table", 10.) + 16.;
+        let right = (at + wide).min(x + w);
+        tables::opener(d, v, right, y + 1.);
+        at = right + 5.;
+    }
     let (nodes, cables) = (lang::count(p.nodes.len(), "node"), lang::count(p.cables.len(), "cable"));
     let text = format!("{nodes}, {cables}");
     if x + w - at > d.measure(&text, 11.) + 16. {
@@ -255,7 +278,7 @@ fn side(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32, h: f3
             x + w - 14.,
             cy,
             11.,
-            setting(p, k),
+            setting(p, k, v.patch.own),
             if lit { HOT } else { MID },
         );
         d.hit(a, x + 6., ry, w - 12., line - 1.);
@@ -726,7 +749,7 @@ fn node(
             if n.kind.records() && (quiet || n.sample.is_none()) {
                 recording(d, n, here, z, hue);
             } else if answers(n.kind) {
-                marks::response(d, n, here, z, hue);
+                marks::response(d, n, here, z, hue, v.patch.own);
             } else if n.kind.pictured() > 0 {
                 let k = p.picture(n.id);
                 let shown = k.and_then(|k| c.pictures.get(k)?.as_ref());
@@ -761,14 +784,14 @@ fn node(
         port(d, q.signal, px, py, 3.6 * z.max(0.6), on, ring);
         if small {
             let room = if both(k) { 0.48 } else { 0.9 } * b.w - 10. * z;
-            let name = fit(d, q.name, print(9.5, z), room);
+            let (name, size) = word(d, q.name, py, print(9.5, z), room);
             let follows = matches!(q.normal, Normal::Pitch | Normal::Gate) && !on;
             // Played by the note until something else is connected.
             d.text(
                 px + 9. * z,
                 py,
-                print(9.5, z),
-                &name,
+                size,
+                name,
                 if on || follows { MID } else { DIM },
             );
         }
@@ -779,8 +802,8 @@ fn node(
         port(d, q.signal, px, py, 3.6 * z.max(0.6), used(k), ring);
         if small {
             let room = if both(k) { 0.48 } else { 0.9 } * b.w - 10. * z;
-            let name = fit(d, q.name, print(9.5, z), room);
-            d.right(px - 9. * z, py, print(9.5, z), &name, MID);
+            let (name, size) = word(d, q.name, py, print(9.5, z), room);
+            d.right(px - 9. * z, py, size, name, MID);
         }
     }
     let busy = match c.grab() {
@@ -952,12 +975,12 @@ fn knob(
         modulation::node_marks(d, v, n.id, k, (cx - r, cy - r, 2. * r, 2. * r), true);
     }
     if z >= READ {
-        let text = fit(d, spec.name, print(8.5, z), w - 1.);
+        let (text, size) = word(d, spec.name, y + 32. * z, print(8.5, z), w - 1.);
         d.center(
             cx,
             y + 32. * z,
-            print(8.5, z),
-            &text,
+            size,
+            text,
             if lit { TEXT } else { DIM },
         );
     }
@@ -1062,15 +1085,16 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
         d.measure(&text, 12.) + 1.
     };
     d.caret(a.x + 16. + caret, a.y + 30., 14.);
+    if let Some(text) = p.about().filter(|_| p.tells()) {
+        d.text(a.x + 12., a.y + 62., 10., text, MID);
+    }
     // Families of modules stand beside them.
     let a = match p.families() {
         None => a,
         Some(n) => {
-            for k in 0..=n {
-                let y = a.y + Popup::HEAD + k as f32 * Popup::LINE;
-                if y + Popup::LINE > a.y + a.h {
-                    break;
-                }
+            let shown = p.shown();
+            for k in (0..=n).skip(p.side).take(shown) {
+                let y = a.y + p.head() + (k - p.side) as f32 * Popup::LINE;
                 let on = p.family == k.checked_sub(1);
                 if on {
                     d.rect(a.x + 6., y, Popup::SIDE - 10., Popup::LINE - 1., 3., ROW_ON);
@@ -1086,12 +1110,13 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
                 let name = fit(d, name, 11., Popup::SIDE - 26.);
                 d.text(a.x + 17., cy, 11., &name, if on { TEXT } else { MID });
             }
+            further(d, (a.x + Popup::SIDE - 4., a.y + p.head()), p.side, shown, n + 1);
             let line = d.px(a.x + Popup::SIDE);
             d.rect(
                 line,
-                a.y + Popup::HEAD,
+                a.y + p.head(),
                 1.,
-                a.h - Popup::HEAD - 6.,
+                a.h - p.head() - 6.,
                 0.,
                 EDGE,
             );
@@ -1105,7 +1130,7 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
     for i in 0..p.shown() {
         let k = p.top + i;
         let Some(r) = p.row(k) else { break };
-        let y = a.y + Popup::HEAD + i as f32 * Popup::LINE;
+        let y = a.y + p.head() + i as f32 * Popup::LINE;
         let on = k == p.pick;
         if on {
             d.rect(a.x + 6., y, a.w - 12., Popup::LINE - 1., 3., LIT);
@@ -1118,18 +1143,15 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
         let label = fit(d, &r.label, 12., room);
         d.text(a.x + 16., cy, 12., &label, TEXT);
     }
-    // How far down the list this is.
-    let (n, shown) = (p.rows.len() as f32, p.shown() as f32);
-    if n > shown {
-        let (top, tall) = (a.y + Popup::HEAD, shown * Popup::LINE);
-        d.rect(
-            a.x + a.w - 5.,
-            top + tall * p.top as f32 / n,
-            2.,
-            tall * shown / n,
-            1.,
-            FAINT,
-        );
+    let at = (a.x + a.w - 5., a.y + p.head());
+    further(d, at, p.top, p.shown(), p.rows.len());
+}
+/// How far down a list that has more lines than are shown this is.
+fn further(d: &mut Draw<'_>, (x, y): (f32, f32), top: usize, shown: usize, all: usize) {
+    if all > shown {
+        let tall = shown as f32 * Popup::LINE;
+        let part = tall / all as f32;
+        d.rect(x, y + part * top as f32, 2., part * shown as f32, 1., FAINT);
     }
 }
 
@@ -1142,7 +1164,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let p = c.shown(shown_of(t, c.home));
     match part {
         Part::Setting(k) => match SETTINGS.get(k) {
-            Some(name) => told!("{name}: {setting}", name, setting = setting(p, k)),
+            Some(name) => told!("{name}: {setting}", name, setting = setting(p, k, c.own)),
             None => String::new(),
         },
         Part::Macro(k) => macros(p).nth(k).map_or(String::new(), |n| {

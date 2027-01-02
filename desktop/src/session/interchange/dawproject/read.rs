@@ -171,6 +171,8 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         _ => title,
     };
     let ours = kept.is_some();
+    // Where the project works at the rate of its audio, that is heard as it is.
+    let own = kept.map_or(Rate::FILE, |x| x.rate);
     let Read {
         mut zip,
         song,
@@ -185,7 +187,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         }
         let mut file = NamedTempFile::new()?;
         zip.copy(name, &mut file, |_| progress.step(0))?;
-        let mut done = decode::decode(file.path(), Default::default(), progress)?;
+        let mut done = decode::decode_for(file.path(), Default::default(), own, progress)?;
         let media = done.parts.pop().context("This file holds no audio")?.media;
         known.insert(name.into(), media.clone());
         Ok(media)

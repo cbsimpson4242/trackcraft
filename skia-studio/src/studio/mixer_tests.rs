@@ -129,8 +129,6 @@ fn outputs_groups_and_sends() -> Result<()> {
     let (x, y) = middle(find(&a, Strip(Part::Output(0))));
     a.secondary(x, y)?;
     assert_eq!(a.now.session.tracks[0].lane.routing.output, Output::Master);
-    click(&mut a, Strip(Part::Group(0)))?;
-    assert!(a.now.session.tracks[0].lane.bus);
     // The first send goes to the return, the next needs a new one.
     click(&mut a, Strip(Part::AddSend(0)))?;
     see(&mut a);
@@ -286,11 +284,12 @@ fn meters_hold_peaks_and_mark_clipping() -> Result<()> {
     assert!(!a.mixer.master.clip && a.mixer.loud.peak < 0.);
     a.pause()?;
     // The numbers stay after playback, the bars fall.
-    for _ in 0..5 {
-        std::thread::sleep(std::time::Duration::from_millis(500));
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    while a.mixer.level(a.mixer.strips[2].lane).peak >= 0.001 {
+        assert!(Instant::now() < end, "they stay up");
+        std::thread::sleep(std::time::Duration::from_millis(20));
         a.tick()?;
     }
-    assert!(a.mixer.level(a.mixer.strips[2].lane).peak < 0.001);
     Ok(())
 }
 
@@ -327,26 +326,27 @@ fn hundreds_of_strips_scroll() -> Result<()> {
     Ok(())
 }
 
-/// One step down from no group is the last one that there is.
+/// A group of an older project that has to stay is named, and can be left.
 #[test]
-fn the_last_group_has_the_same_number_everywhere() -> Result<()> {
+fn a_group_that_stays_has_the_same_name_everywhere() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("old.tcs");
+    std::fs::write(&path, audio::older_tests::project("kept")?)?;
     let mut a = Studio::new(None)?;
+    a.open_project(&path)?;
     a.action(Tab(Tab::Mixer))?;
     see(&mut a);
-    a.mixer.spot = Spot::Group;
-    keys(&mut a, "Down")?;
-    see(&mut a);
-    let last = session::MAX_GROUPS;
-    assert_eq!(a.now.session.tracks[a.now.track].lane.group as usize, last - 1);
-    assert!(a.status.contains(&format!("Group {last}")), "{}", a.status);
+    let group = a.mixer.strips[0].group.clone();
+    assert!(group.contains('1'), "{group}");
+    assert!(a.mixer.strips[1].group.is_empty());
     a.perform(commands::index("view.inspect"))?;
     see(&mut a);
-    let row = a.inspector.rows.iter().find(|r| r.label == "Group");
-    assert_eq!(row.context("No row")?.value, format!("{last} fader"));
-    a.action(Tab(Tab::Tools(5)))?;
+    let row = a.inspector.rows.iter().find(|r| r.label == "Older group");
+    assert!(row.context("No row")?.value.contains('1'));
+    click(&mut a, Strip(Part::Group(0)))?;
+    assert!(!a.now.session.tracks[0].lane.bus);
     see(&mut a);
-    let tool = a.panel.tools.iter().find(|t| t.label == "Group");
-    assert_eq!(tool.context("No tool")?.value, last.to_string());
+    assert!(a.mixer.strips[0].group.is_empty());
     Ok(())
 }
 

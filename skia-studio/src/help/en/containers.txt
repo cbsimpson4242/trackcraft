@@ -29,8 +29,11 @@ This works in layers of instruments, of note effects and of sound devices, and i
 - “Taken” says whether it comes after the fader over there, before it, or before all devices. Put an effect behind the receiver to work on it here.
 A [notefx.Receiver|note receiver] does the same with the notes of another track.
 ## In an echo and behind it
-Delays have two places of their own, Feedback and Wet, and reverbs have Wet. What stands in Feedback works on every repeat once more, so a filter there makes each echo darker than the last. What stands in Wet works on the echoes or the reverb alone, never on the dry sound. Plug-ins, receivers and hardware do not go into Feedback, because they work in blocks that are longer than a short echo.
-In the loop the filters, Diffusion, Drive and Character come first. The devices in Feedback follow, and behind them a limiter keeps the loop at a safe level whatever they add. While a delay is frozen, its sound goes round without any of them and stays as it is. A reversed delay turns its pieces around before they go through Wet.
+Delays have two places of their own, Feedback and Wet, and reverbs have Wet. What stands in Feedback works on every repeat once more, so a filter there makes each echo darker than the last. What stands in Wet works on the echoes or the reverb alone, never on the dry sound. Plug-ins, receivers and hardware work in both places.
+In the loop the filters, Diffusion, Drive and Character come first. The devices in Feedback follow, and behind them a limiter keeps the loop at 0 dBFS or below whatever they add. What is quieter it leaves alone. While a delay is frozen, its sound goes round without any of them and stays as it is. A reversed delay turns its pieces around before they go through Wet.
+Devices in Feedback do not move the repeats: a delay lets the sound into them as much sooner as they need. So its time cannot be shorter than that and a little more, 0.4 ms for devices of this program and 5.4 ms with a plug-in or a receiver among them. Hardware needs 176 ms and the time of its own way out and back, as the mix is made that far ahead of the speakers. A shorter time is held there. The page of the delay says so below its picture, and so does the line at the bottom when an edit makes it happen. Taps of a four-tap delay that are heard once and not sent back keep any time.
+A delay in a project of an older version that has devices in Feedback sounds as it did. Switch “In time” on to have its repeats on their beats and the limiter at its end.
+While the mix is made again during play, for a new track or another device, the repeats go on. If other devices on the same track need time of their own and the track itself was changed, they begin anew.
 ## Keep it
 A container is saved like any device, with all that is in it: press <preset.save> on it. Only what a receiver takes is left out, because that belongs to the project.
 
@@ -106,7 +109,7 @@ Drag the point on the [page.container|container page], or let two modulators mov
 
 # container.Pads
 see: page.pads, instrument.Drums, container.Layers, page.container
-Chains for single pads of the drum machine. A pad with a chain plays the instrument of the chain instead of its own sound; all other pads stay as they are.
+Chains for single pads of the drum machine. A pad with a chain plays the instrument of the chain instead of its own sound; all other pads stay as they are. Each of the 128 pads can have one.
 Choose a pad on the [page.pads|pads page], then add a chain for it from the list of new devices. The chain gets the note C4, so an instrument plays at its normal pitch. Level, pan, mute, solo and choke group of the pad still count. Under “Pad” on the container page a chain moves to another pad.
 To keep the sound of a pad and only add effects to it, choose the pad and press <nest.pad-effects>, or “Effects” in the pad mixer. The chain then begins with a drum machine that has this pad alone, with its samples and settings, and what you choose from the list stands behind it. From then on the sound is shaped there. Automation curves and modulators of the pad stay with the big drum machine, where only level, pan, mute, solo and choke group still work for it.
 = Gain: Level of the chains of all pads, but not of the sounds that the drum machine plays itself.

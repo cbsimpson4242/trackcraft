@@ -306,16 +306,22 @@ impl Sequence {
         self.patch = Some(Box::new(patch));
     }
     /// The program that plays this track, or None for the older instruments.
-    pub(crate) fn program(&self, bank: &Bank, rate: Rate) -> Result<Option<Program>> {
+    /// `map` is how the tempo runs, for what is stretched to it.
+    pub(crate) fn program(
+        &self,
+        bank: &Bank,
+        rate: Rate,
+        map: &[Section],
+    ) -> Result<Option<Program>> {
         let Some(patch) = self.patch.as_deref().filter(|_| self.collected()) else {
             return Ok(None);
         };
-        Program::at_rate(patch, bank::waves(bank)?, self.seed, self.bpm, rate).map(Some)
+        Program::for_song(patch, bank::waves(bank)?, self.seed, (self.bpm, map), rate).map(Some)
     }
     /// How long a note of this track's instrument can ring after its key, and
     /// whether that instrument recalls notes that are silent already.
     pub(super) fn ring(&self, voice: Voice, bank: &Bank) -> Result<(u64, bool)> {
-        Ok(match self.program(bank, Rate::FILE)? {
+        Ok(match self.program(bank, Rate::FILE, &[])? {
             Some(p) => (p.tail(), p.recalls()),
             // Only the settings count. No sampler rings on past its source.
             None => (Tone::new(self, voice, &[], Rate::FILE).ring(), false),
@@ -1163,7 +1169,7 @@ impl<'a> Work<'a> {
         bank: &Bank,
         rate: Rate,
     ) -> Result<Self> {
-        let part = match seq.program(bank, rate)? {
+        let part = match seq.program(bank, rate, &[])? {
             None => Part::Classic(strikes(seq, voice, swing, source, rate)?),
             Some(p) => {
                 ensure!(
@@ -1322,7 +1328,7 @@ fn patch(
     std::fs::copy(&old.path, temp.path())?;
     let mut out = BufWriter::new(File::options().write(true).open(temp.path())?);
     out.seek(SeekFrom::Start(data + from * 8))?;
-    let mut peaks = old.peaks.clone();
+    let mut peaks = old.peaks.to_vec();
     const { assert!(BLOCK.is_multiple_of(PEAK as u64)) };
     let (mut at, mut peak) = (from as usize * 2, 0f32);
     now.run((from, to), |x| {
@@ -1350,10 +1356,11 @@ fn patch(
         bytes: path.metadata()?.len(),
         path,
         frames: old.frames,
-        peaks,
+        peaks: peaks.into(),
         layout: Default::default(),
         _scratch: Some(temp.into_temp_path()),
         loaded: Default::default(),
+        turned: Default::default(),
     }))
 }
 

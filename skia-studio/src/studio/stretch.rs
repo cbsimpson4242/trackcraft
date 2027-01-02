@@ -16,8 +16,14 @@ use crate::session::{
     Clip as Audio,
 };
 
-/// Why no curve that travels with an event moves the mode or its settings.
-pub const AHEAD: &str = "Stretching is worked out before it plays, so no curve can move it. The event's own pitch and formant curves can";
+#[path = "stretch/curved.rs"]
+mod curved;
+
+/// Where the curves of stretch settings are, which are not among those that
+/// move settings of the track.
+pub const AHEAD: &str = "Pitch, formants and stretch settings have curves of their own. Choose one under Edit in the audio editor";
+/// Why a setting with a curve cannot be turned.
+pub const CURVED: &str = "A curve moves this setting. Choose it under Edit and reset it first";
 /// Whether somebody who looks for a setting means one of these.
 pub fn looked_for(words: &str) -> bool {
     let modes = Mode::ALL.iter().map(|m| m.name());
@@ -142,6 +148,9 @@ impl Setting {
     }
     pub fn value(self, w: &Warp) -> String {
         let style = w.style();
+        if self.moved(w) {
+            return say("Curve").into();
+        }
         let yes = |x, a: &'static str, b: &'static str| say(if x { a } else { b }).to_string();
         match self {
             Self::Formants => yes(style.formants, "Held", "Move"),
@@ -166,6 +175,9 @@ impl Setting {
     /// It is not as it comes.
     pub fn lit(self, w: &Warp) -> bool {
         let (style, new) = (w.style(), Style::fresh());
+        if self.moved(w) {
+            return true;
+        }
         match self {
             Self::Formants => style.formants,
             Self::Formant => w.formant() != 0,
@@ -475,6 +487,7 @@ impl Studio {
     /// The same for one setting, which not every mode has.
     fn stretch_lacks(&self, what: Setting) -> Option<&'static str> {
         self.stretch_refusal().or_else(|| match self.stretch_map() {
+            Some(w) if what.moved(&w) => Some(CURVED),
             Some(w) if Setting::of(w.style().mode).contains(&what) => None,
             Some(_) => Some(what.needs()),
             None => Some("Select an audio clip first"),
@@ -549,6 +562,7 @@ impl Studio {
             bail!(why);
         }
         let w = self.stretch_map().context("Select an audio clip first")?;
+        ensure!(!what.moved(&w), CURVED);
         ensure!(Setting::of(w.style().mode).contains(&what), what.needs());
         let edit = what.turned(&w, d);
         let new = w.clone().styled(what.after(&w, &edit));
@@ -703,6 +717,7 @@ impl Studio {
             if !Setting::of(w.style().mode).contains(&what) {
                 continue;
             }
+            ensure!(!what.moved(&w), CURVED);
             let Some(edit) = what.entered(&w, text, add)? else {
                 continue;
             };
@@ -872,6 +887,7 @@ pub(super) fn register(r: &mut Rows) {
     r.add("stretch.raise", &["Right"], "Raise marked setting", "Raise the setting on the marked row, or take the next choice", Call(|a| a.stretch_side(1))).repeats();
     r.add("stretch.lower", &["Left"], "Lower marked setting", "Lower the setting on the marked row, or go back one choice", Call(|a| a.stretch_side(-1))).repeats();
     r.add("stretch.use", &["Enter", "Keypad Enter"], "Use marked row", "Stretch in the marked mode, or raise the marked setting", Call(|a| a.stretch_use(1)));
+    r.add("stretch.curve", &["C"], "Draw curve of marked setting", "Show the curve that moves the marked setting while the clip plays, and give it the keys", Call(Studio::stretch_curve)).when(Studio::stretch_uncurved).loose(super::keymap::SHIFT);
     r.add("stretch.close", &["Esc"], "Close stretch page", "Show the values of the clip again", Call(Studio::stretch_close)).loose(super::keymap::SHIFT);
 }
 

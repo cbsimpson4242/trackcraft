@@ -6,8 +6,8 @@ use crate::lang::{own, say};
 use super::{
     super::{
         mapping::{self, Assembler, Grip},
-        mcu,
-        places::{Aspect, Kind as Holds, Place},
+        motors,
+        places::{Aspect, Kind as Holds, Place, Spot},
         profile::Send,
     },
     device::{self, Move, Outlet, Point, To, Told},
@@ -436,6 +436,53 @@ impl Script {
     /// A message of the device. True if it belongs to the script.
     pub fn hear(&mut self, m: LiveMidi, w: &mut dyn World, at: Instant) -> bool {
         self.now = at;
+        let mut parts = std::mem::take(&mut self.assembler);
+        let moves = self.moves(m, &mut parts);
+        self.assembler = parts;
+        let mut used = false;
+        for i in 0..self.points.len() {
+            let p = self.points[i];
+            let held = &mut self.held[p.control][p.at];
+            let mut found = p.lean(m).map(Move::Lean);
+            for x in &moves {
+                found = found.or(p.hear(x, at, &mut held.turned));
+            }
+            if let Some(m) = found {
+                used |= self.moved(&p, m, w);
+            }
+        }
+        used
+    }
+    /// Whether a message of the device turns nothing but knobs of the user's,
+    /// with the modes and pages that are on now.
+    pub fn turns_free(&mut self, m: LiveMidi, w: &mut dyn World, at: Instant) -> bool {
+        let moves = self.moves(m, &mut self.assembler.clone());
+        let mut free = false;
+        for i in 0..self.points.len() {
+            let p = self.points[i];
+            let mut turned = self.held[p.control][p.at].turned;
+            if !moves.iter().any(|x| p.hear(x, at, &mut turned).is_some()) {
+                continue;
+            }
+            let all = self.active(w);
+            let scope = all.into_iter().find(|s| self.says(*s, p.control, p.at));
+            let Some(scope) = scope else {
+                continue;
+            };
+            let binds = self.program.scopes[scope].binds.iter();
+            for (b, which) in binds.zip(&self.reaches[scope].binds) {
+                if b.control == p.control && which.has(p.at) {
+                    if !matches!(b.to.place.spot, Spot::User(_)) {
+                        return false;
+                    }
+                    free = true;
+                }
+            }
+        }
+        free
+    }
+    /// What a message means, together with those before it.
+    fn moves(&self, m: LiveMidi, parts: &mut mapping::Assembler) -> Vec<mapping::Move> {
         let mut moves = vec![];
         // Four controllers choose the long number that others belong to. For a
         // script without long numbers they are buttons like the rest.
@@ -453,21 +500,9 @@ impl Script {
                 signal: Signal::Cc(control),
                 value: mapping::Value::At(value.min(127) as f32 / 127., Some(value.min(127))),
             }),
-            m => self.assembler.feed(m, |x| moves.push(x)),
+            m => parts.feed(m, |x| moves.push(x)),
         }
-        let mut used = false;
-        for i in 0..self.points.len() {
-            let p = self.points[i];
-            let held = &mut self.held[p.control][p.at];
-            let mut found = p.lean(m).map(Move::Lean);
-            for x in &moves {
-                found = found.or(p.hear(x, at, &mut held.turned));
-            }
-            if let Some(m) = found {
-                used |= self.moved(&p, m, w);
-            }
-        }
-        used
+        moves
     }
     /// An exclusive message. True if it belongs to the script.
     pub fn exclusive(&mut self, bytes: &[u8], w: &mut dyn World, at: Instant) -> bool {
@@ -1104,7 +1139,7 @@ impl Run<'_> {
         };
         let m = mapped(b, c.takeover, reading);
         let place = if b.taper {
-            mcu::volume(x as f32)
+            motors::volume(x as f32)
         } else {
             x as f32
         };
@@ -1137,7 +1172,7 @@ impl Run<'_> {
             Value::Num(n) => {
                 let m = mapped(b, Takeover::Jump, Reading::Absolute);
                 let x = m.position(((n - low) / (high - low)) as f32);
-                Value::from(if b.taper { mcu::position(x) } else { x })
+                Value::from(if b.taper { motors::position(x) } else { x })
             }
             v => v,
         })
@@ -1958,8 +1993,8 @@ impl Run<'_> {
                 };
                 (v as f64).into()
             }
-            "taper" => Value::from(mcu::volume(num(self, 0)? as f32)),
-            "untaper" => Value::from(mcu::position(num(self, 0)? as f32)),
+            "taper" => Value::from(motors::volume(num(self, 0)? as f32)),
+            "untaper" => Value::from(motors::position(num(self, 0)? as f32)),
             "key_name" => match u8::try_from(whole(self, 0)?).ok().filter(|k| *k < 128) {
                 Some(k) => key::note_name(k, None).into(),
                 None => Value::None,

@@ -147,12 +147,12 @@ The tempo has no ranges, because the length of the song would change with it. Dr
 title: Events in an audio clip
 see: page.audio-clip, page.clips, page.event-operators, page.event-curves, page.stretch-modes, page.lanes, panel.take-lanes
 Several pieces of sound inside one clip. Each event has a place, a gain, a pan, fades, a pitch and a stretch of its own, and the clip can still be moved, looped and linked as one thing.
-<audio.events> in the audio editor shows the clip as events. In the arrangement, <clips.events> gives the keys to the events of the selected clip, if its row is tall enough to show them. The clip is not changed until you edit something. <events.clear> gives the keys back to the clips.
+<audio.events> in the audio editor shows the clip as events. In the arrangement, <clips.events>, which is “Edit events” on the [page.clip|Clip page], gives the keys to the events of the selected clip, if its row is tall enough to show them. A clip of audio is not changed until you edit something. A clip of notes is [guide.mixed-tracks|bounced for it] and becomes audio at once. <events.clear> gives the keys back to the clips.
 ## Cutting and moving
 <events.split> cuts the event under the cursor, <events.slice> cuts at every attack and <events.slice-grid> on the grid. The pieces stay in the clip. Drag an event to move it, drag an edge to trim it, and drag an edge with Ctrl held to stretch it against its neighbour. A drag at its top sets the gain, and at an upper corner the fade.
 Where there is no event the clip is silent. Events that lie on each other are both heard. With a crossfade the change from one to the next is smooth, and new cuts can get one by themselves.
 ## Curves of events
-“Edit” steps through what is on show: the events, or their gain, pan, pitch, formants or onsets. In a curve, a click adds a point and a right click removes it. Such a curve belongs to its event and goes wherever that goes.
+“Edit” steps through what is on show: the events, or their gain, pan, pitch and formants, the settings of their [page.stretch-modes|stretch mode], or their onsets. In a curve, a click adds a point and a right click removes it. Such a curve belongs to its event and goes wherever that goes.
 An event can also carry [page.event-curves|event curves] for any setting of its track, and [page.event-operators|operators] decide how likely and how often it plays. <events.panel> goes through the pages beside the events.
 ## Back to one recording
 <events.join> makes one event of the chosen ones. Pieces of the same recording that belong together become one again, others are printed. <events.bounce> prints the whole clip. The recording itself is never changed.
@@ -258,7 +258,7 @@ On the keyboard there is a note cursor. The arrows move it, <notes.insert> write
 title: Velocities of notes
 see: page.piano, page.note-tools, page.instruments
 The bars below the piano roll show how hard each note is played, from 1 to 127. What that changes is up to the instrument: usually the level, often the brightness as well.
-Drag a bar up or down. Drag across several bars to draw a ramp, or by hand with the velocity brush of the note tools. With notes selected, only those follow. The release lane shows how fast keys come up; not every instrument listens to that.
+Drag a bar up or down. Drag across several bars to draw a ramp, or by hand with the velocity brush of the note tools. With several notes selected, only those follow. The release lane shows how fast keys come up; not every instrument listens to that.
 ! notes.louder notes.softer notes.louder-fine notes.softer-fine notes.ramp
 
 # page.expression
@@ -352,7 +352,7 @@ Click a step to turn it on or off, and draw across a row to do so with many. Dra
 The effect [notefx.Strum|Strum] has one row, and its steps are strokes. An arrow shows the way of the hand, a cross a damped stroke and a dash a rest. The lines below show which strings it meets. A click or <rows.toggle> goes on to the next kind, and “Value” shows velocity, speed or strings instead.
 “Pattern” takes a finished one to begin from. Any change of a stroke turns the pattern on, and “Use pattern” turns it off again.
 ## Keep it as a clip
-“Write to a clip” makes the notes that you hear into a clip, from the bar at the playhead on and as long as “Bars to write” says. It takes the place of what the track has there. The effect and those before it are turned off, so that nothing plays twice; turn them on again to go on with the rows. Where the track has no clip, the rows play as if C4 were held.
+“Write to a clip” makes the notes that you hear into a clip, from the bar at the playhead on and as long as “Bars to write” says. It takes the place of what the track has there. Where a clip lies there already, its notes go through the rows, and behind its end the new clip is empty. The effect and those before it are turned off, so that nothing plays twice; turn them on again to go on with the rows. Where the track has no clip, the rows play as if C4 were held.
 While an automation curve or a modulator is chosen for a step, it moves the value that the page shows at that moment.
 ! rows.*
 
@@ -368,7 +368,7 @@ The loop length is the number of passes after which the pattern of played and sk
 title: Groove
 see: page.operators, page.note-tools, page.time, page.automation, page.random-ranges
 Shuffle and accents for the whole project. Notes are played later or louder than they are written, and the notes in the piano roll stay straight.
-The amount says how late every second step lands, and “Step” how large the steps are. Accents raise single steps in regular distances. A track or a clip can stay out of the groove.
+The amount says how late every second step lands, and “Step” how large the steps are. Accents come in regular distances: a note on one is louder, a note halfway to the next is softer by as much, and in between it goes smoothly from one to the other. A track or a clip can stay out of the groove.
 ## Along the song
 The two amounts, both step sizes and the phase of the accents are settings of the song with automation lanes. Give one of them the focus and press <go.automate>, or choose it among the lanes of the master. While an automation curve moves one, the page shows where it is now, and the guide lines in the piano roll follow.
 Notes move in pairs of steps, so a new amount counts from the next pair on and a new size from the next half bar on. A change that lies on a beat is heard with the note on that beat. Accents change at once.
@@ -405,9 +405,9 @@ The takes of a slot lie in the same lanes, below the grid of the [page.launcher|
 
 # page.launcher
 title: Clip launcher
-see: page.follow, page.launch, panel.slot-automation, page.bounce, page.cue, page.arranger
+see: page.follow, panel.slot-automation, page.bounce, page.cue, page.arranger, guide.older-pages
 A grid of clips: a row for every track and a column for every scene. Clips are started by hand, in any order, and wait for the next bar or another point of the grid, so they stay in time.
-Click a full slot to launch it, and the head of a column to launch the scene on every track. A track plays one clip at a time; a launched clip takes the place of the arrangement on its track until you return it. A clip in a slot is the same thing as one in the [page.clips|arrangement]: it has notes or events of its own, can be linked, and can go from one to the other. Drag a clip to another slot, and right-click it for its settings below the grid.
+Click a full slot to launch it, and the head of a column to launch the scene on every track. A track plays one clip at a time; a launched clip takes the place of the arrangement on its track until you return it. A clip in a slot is the same thing as one in the [page.clips|arrangement]: it has notes or events of its own, can be linked, and can go from one to the other. Drag a clip to another slot, and right-click it for its settings below the grid. A right click on the clip whose settings are on show clears its slot.
 A slot can hold [panel.slot-automation|automation] in place of music, and folders and buses have slots for it as well.
 An empty slot on an armed track records. The recording ends at a launch point and loops at once.
 “Rounds” below the grid lets a recording go round, and every round becomes a take of the slot. How long a round is, “Record for” says, and it has that many whole bars wherever it begins. With “Open end” there, a press of the slot ends the first round at the next launch point and the others get the same length. The slot then records as many rounds as were asked for, or until you press it again, and ends with the round that runs. One press more ends it at the next launch point, and what was begun by then is kept as a shorter take.
@@ -417,6 +417,9 @@ You can edit a clip while it plays from its slot. <launcher.again> starts it onc
 “Edits” says when such an edit is heard: at once, or whole with the next round, so that nobody hears half of it. A launch or a stop before that brings the newest version. What asks for more than other notes or another piece of audio, such as another instrument, is always heard at once. This is a setting of yours and not of the project.
 - Trigger starts the clip, Gate plays it while it is held, Toggle starts and stops it.
 - “Then” says what [page.follow|follows] after some plays or bars, for example the next clip or a random one.
+- “Track then” says what clips of the track do at their end if their own “Then” leaves it open: they go on, return to the arrangement, or go on to the next one.
+- “MIDI pads” launches the first scenes from the keys 36 to 51 of a MIDI device. For other keys and for single slots, [page.mappings|assign] them.
+- “Clock” follows the clock, the start and the stop of a device outside, and shows its tempo. A right click sends the clock of the program instead. The [page.sync|Sync page] has all of it.
 - With “Print on stop”, the performance is written into the arrangement when playback stops.
 ! go.launcher
 - <bounce.in-place> turns the slot with the focus into audio, as a loop of the same length.
@@ -435,13 +438,6 @@ It is launched, stopped, looped and followed by others like any clip, and plays 
 - “At the end” says where a setting stands once the clip is over, stopped, or replaced by one that does not move it. “Lane” gives it back to its lane, or to its knob if it has no curve there. “Keep” leaves it at the last value. “Go back” returns it to where it was before the clip, or before the first of several that followed each other. A value that only stays like this ends when you move the control, or with <launcher.return>.
 <launcher.arrange> writes one pass into the lanes as [page.automation-clips|automation clips], and so does “Print on stop” with all that was played. From then on [page.lane-rules|the rule of each lane] says what they do when clips are moved. Copied to another row, a clip keeps the curves for settings that are there as well. The length of these clips goes by the first tempo of the project, as that of notes in slots does. The tempo and the settings of the master cannot be in them.
 ! launcher.automation launcher.alone launcher.set.ending*
-
-# page.launch
-title: Launch page
-see: page.launcher, page.mappings, page.ports
-Launching from a list of scenes, without the grid, and the older settings for MIDI pads and clock.
-Choose a scene, put the selected clip into its slot, and launch the clip or the whole scene. “MIDI pads” launches from the keys 36 to 51 of a MIDI device. “Clock in” lets a device outside give tempo, start and stop.
-! go.launch
 
 # page.automation
 title: Automation page

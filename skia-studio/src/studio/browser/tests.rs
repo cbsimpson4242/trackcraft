@@ -16,6 +16,8 @@ use session::{hosted, preset::rack::Which};
 mod clips;
 #[path = "tests/nested.rs"]
 mod nested;
+#[path = "tests/tempo.rs"]
+mod tempo;
 #[path = "tests/whole.rs"]
 mod whole;
 

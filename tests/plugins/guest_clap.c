@@ -10,7 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum kind { MEMORY, KIT, KNOBS, CREW, SHAPES, RINGS, PURPOSE, CLOCK, WISHES, KINDS };
+enum kind { MEMORY, KIT, KNOBS, CREW, SHAPES, RINGS, PURPOSE, CLOCK, WISHES, COUNT, KINDS };
 static const char *const effect[] = {"audio-effect", NULL};
 static const char *const instrument[] = {"instrument", NULL};
 #define CLASS(id, name, features) {{1, 2, 0}, "org.trackcraft.guest." id, name, "TrackCraft", "", "", "", "1", "", features}
@@ -24,6 +24,7 @@ static const clap_plugin_descriptor_t classes[KINDS] = {
     CLASS("purpose", "Purpose", effect),
     CLASS("clock", "Clock", effect),
     CLASS("wishes", "Wishes", effect),
+    CLASS("count", "Count", effect),
 };
 struct param { const char *name; double max, normal; uint32_t flags; };
 #define STEPPED 1u
@@ -38,6 +39,7 @@ static const struct param params_of[KINDS][MOST] = {
     [PURPOSE] = {{"Level", 4, 1, 0}},
     [CLOCK] = {{"Ticks", 1000000, 0, STEPPED}, {"Reads", 1000000, 0, STEPPED}},
     [WISHES] = {{"Ask", 8, 0, STEPPED}, {"Level", 4, 1, 0}},
+    [COUNT] = {{"Step", 1, 0, 0}},
 };
 struct guest {
     clap_plugin_t plugin;
@@ -409,7 +411,7 @@ static void destroy(const clap_plugin_t *p) {
 static bool activate(const clap_plugin_t *p, double rate, uint32_t lo, uint32_t hi) {
     on_audio(self(p), false);
     need(!self(p)->active && lo == 1 && hi == 256);
-    return self(p)->active = rate == 48000;
+    return self(p)->active = runs_at(rate);
 }
 static void deactivate(const clap_plugin_t *p) { need(self(p)->active && !self(p)->running); self(p)->active = false; }
 static bool start(const clap_plugin_t *p) { on_audio(self(p), true); return self(p)->running = self(p)->active; }
@@ -474,6 +476,11 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
                 out[0][i] = out[1][i] = x;
                 break;
             }
+            case COUNT:
+                /* Every frame that it was ever given adds one step. */
+                s->hidden += s->values[0];
+                for (int c = 0; c < 2; c++) out[c][i] = in[c][i] + (float)s->hidden;
+                break;
             default: break;
         }
     }

@@ -209,3 +209,24 @@ fn a_choice_to_write_follows_its_track_and_goes_with_it() -> Result<()> {
     assert!(a.arrange.strands.into.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_curve_and_its_lane_become_relative_in_one_step() -> Result<()> {
+    let mut a = open()?;
+    set(&mut a, FIRST, &VOLUME, &RISE);
+    a.undo.clear();
+    a.strand_give(Place::new(FIRST, VOLUME));
+    let has = |a: &Studio| a.now.session.shelf(FIRST).at(&offset()).is_some();
+    exact(&mut a, |a| key(a, "Shift+F"))?;
+    assert!(has(&a) && !curve(&a, FIRST, &offset()).is_empty());
+    a.strand_give(Place::new(FIRST, VOLUME));
+    exact(&mut a, |a| key(a, "F"))?;
+    assert!(!has(&a) && curve(&a, FIRST, &offset()).is_empty());
+    // One undo brings the curve back together with its lane, and one more
+    // leaves neither of them.
+    key(&mut a, "Ctrl+Z")?;
+    assert!(has(&a) && !curve(&a, FIRST, &offset()).is_empty());
+    key(&mut a, "Ctrl+Z")?;
+    assert!(!has(&a) && curve(&a, FIRST, &offset()).is_empty());
+    Ok(())
+}

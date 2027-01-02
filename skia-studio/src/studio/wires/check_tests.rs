@@ -51,7 +51,7 @@ fn every_line_about_the_computer_has_both_states() {
     let all = |change: fn(&mut Seen), granted| {
         let mut s = good();
         change(&mut s);
-        let mut all: Vec<Line> = priority(&s, granted).into();
+        let mut all: Vec<Line> = priority(&s, granted, (false, None)).into();
         all.extend(limits(&s));
         all.extend(machine(&s));
         all
@@ -101,6 +101,22 @@ fn every_line_about_the_computer_has_both_states() {
 }
 
 #[test]
+fn what_is_played_live_has_a_line_of_its_own() {
+    let all = |threads: &[(&str, u32)], hands| {
+        let mut s = good();
+        s.threads.extend(threads.iter().map(|t| (t.0.into(), t.1)));
+        [live(&s, hands)]
+    };
+    let name = "Live playing";
+    is(&all(&[], (false, None)), name, ("Not now", false, "MIDI cue"));
+    is(&all(&[("cpal_alsa_out", 11)], (true, Some(true))), name, ("At the device", false, "one block"));
+    is(&all(&[("cpal_alsa_out", 0)], (true, Some(false))), name, ("Refused", true, "group for audio"));
+    is(&all(&[], (false, Some(false))), name, ("Refused", true, "wait in line"));
+    is(&all(&[], (false, Some(true))), name, ("Had it", false, "last played"));
+    is(&all(&[], (true, None)), name, ("By the server", false, "sound server"));
+}
+
+#[test]
 fn every_line_about_the_device_has_both_states() {
     let io = AudioConfig {
         rate: 48_000,
@@ -118,6 +134,12 @@ fn every_line_about_the_device_has_both_states() {
     let fast = AudioConfig { rate: 96_000, ..io.clone() };
     let all = device(&good(), &fast, &shape(96_000, 128));
     assert!(all.iter().all(|l| !l.bad), "{all:?}");
+    // Neither is wrong, but the page says when sound is converted.
+    is(&ok, "Project rate", ("48 kHz", false, "nothing is resampled"));
+    is(&all, "Project rate", ("48 kHz, converted", false, "set to another rate"));
+    let auto = AudioConfig { rate: 0, near: crate::session::Rate::ALL[3], ..io.clone() };
+    is(&device(&good(), &auto, &shape(96_000, 128)), "Project rate", ("96 kHz", false, "nothing"));
+    is(&device(&good(), &auto, &shape(48_000, 64)), "Project rate", ("96 kHz, converted", false, "exported without"));
     // A server decides about both.
     let server = AudioConfig { system: Kind::Jack, ..io.clone() };
     let all = device(&good(), &server, &shape(44_100, 1_024));

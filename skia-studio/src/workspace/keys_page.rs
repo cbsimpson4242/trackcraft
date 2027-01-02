@@ -13,11 +13,10 @@ use crate::studio::{
 
 const BAR: f32 = 42.;
 /// A label with a button at each side.
-fn stepper(d: &mut Draw<'_>, v: &View<'_>, (x, y, h): (f32, f32, f32), text: impl Show, parts: [Keys; 2]) -> f32 {
+fn stepper(d: &mut Draw<'_>, v: &View<'_>, (x, y, h): (f32, f32, f32), text: impl Show, parts: [Action; 2]) -> f32 {
     let text = &text.said();
     let (bw, wide) = (room::LEAST, (d.measure(own(text), 11.) + 8.).ceil().max(66.));
-    for (k, part) in parts.into_iter().enumerate() {
-        let a = Action::Piano(part);
+    for (k, a) in parts.into_iter().enumerate() {
         let kx = x + k as f32 * (bw + wide);
         key(d, kx, y, bw, h, false, LIT, heat(v, a));
         let (cx, cy, (ux, uy)) = (d.px(kx + bw / 2.), d.py(y + h / 2.), d.unit());
@@ -48,11 +47,15 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let a = Action::Touch(Part::Shape(*shape));
         x = switch(d, v, a, (x, ky, 104., kh), shape.name(), s.board == *shape);
     }
-    let low = told!("From C{what}", what = s.low as i32 - 1);
-    x = stepper(d, v, (x + 6., ky, kh), &low, [Keys::Low(-1), Keys::Low(1)]);
+    let bank = v.studio.pad_bank().filter(|_| s.board == Shape::Kit);
+    let (low, parts) = match bank {
+        Some(n) => (told!("{from} to {to}", from = n * 16 + 1, to = n * 16 + 16), ["keys.bank-previous", "keys.bank-next"].map(hands::command)),
+        None => (told!("From C{what}", what = s.low as i32 - 1), [-1, 1].map(|n| Action::Piano(Keys::Low(n)))),
+    };
+    x = stepper(d, v, (x + 6., ky, kh), &low, parts);
     if s.board == Shape::Piano {
         let count = arrange::count(s.octaves as usize, "octave");
-        x = stepper(d, v, (x, ky, kh), &count, [Keys::Wide(-1), Keys::Wide(1)]);
+        x = stepper(d, v, (x, ky, kh), &count, [-1, 1].map(|n| Action::Piano(Keys::Wide(n))));
     }
     let end = switch(d, v, Action::Piano(Keys::Latch), (x, ky, 60., kh), "Latch", v.piano.latch);
     let end = switch(d, v, hands::command("keys.slides"), (end, ky, 60., kh), "Slides", s.slides);

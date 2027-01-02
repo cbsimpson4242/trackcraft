@@ -650,6 +650,12 @@ fn module_node(m: &sound::Module, freight: &mut Freight) -> Result<Node> {
 fn module(n: Node, freight: &Freight, unknown: &mut Vec<String>) -> Result<sound::Module> {
     let kind: sound::Kind = named::known(&n.kind, "device")?;
     let inside = n.inside.clone();
+    let mut n = n;
+    // A preset from before there was a choice sounds as it did.
+    let used = inside.first().is_some_and(|c| !c.is_empty());
+    if let Some((name, v)) = sound::rounds::unsaid_name(kind, used) {
+        n.settings.entry(name).or_insert_with(|| v.into());
+    }
     let mut map = n.map();
     named::close(&mut map, "params", &named::sound(kind), "device", unknown);
     let mut m: sound::Module = wire::read(Value::Object(map), unknown)?;
@@ -1821,7 +1827,7 @@ impl Session {
         done.lost
             .extend(all.repoint(|id| new_of(&moved.buses, id), |_| None));
         let from = all.list.first().map_or(Home::Track, |m| m.home);
-        let known = automation::list(self, owner);
+        let known = automation::every(self, owner);
         let (old, keep) = match to {
             Put::Instead {
                 old: Which::Modulator(id),

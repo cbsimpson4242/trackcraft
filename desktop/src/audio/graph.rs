@@ -23,6 +23,7 @@
 //! what one thread does on its own, and the measure for all of this. While a
 //! playback has little to do, the audio thread does the units alone.
 use super::{
+    routing::beat::Beat,
     pool::{Lent, Tasks, MOST},
     routing::{self, shared::Ways},
     *,
@@ -73,7 +74,7 @@ impl Plan {
         let count = sources.len();
         let ways = router.map(|r| r.ways());
         let waits = router.zip(ways.as_ref()).map(|(r, w)| r.needs(w));
-        let grouped = |i: &usize| sources[*i].bus || sources[*i].duck;
+        let grouped = |i: &usize| !sources[*i].asleep && (sources[*i].bus || sources[*i].duck);
         let members: Vec<_> = (0..count).filter(grouped).collect();
         let mut units = vec![];
         // The unit that finishes each node of the router. What is deactivated
@@ -136,6 +137,9 @@ impl Plan {
             blocks: 0,
         })
     }
+    pub fn ways(&self) -> Option<&Ways> {
+        self.ways.as_ref()
+    }
     #[cfg(test)]
     pub fn work(&self) -> u64 {
         self.work
@@ -174,14 +178,17 @@ impl Graph {
     }
     /// As `step`, shared with the pool.
     pub(super) fn spread(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
-        self.open_end();
-        self.turn_scenes();
-        self.turn_movers();
-        patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
-        self.overhear();
-        hosted::pass_outs(&mut self.sources);
+        let beat = self.joint.as_ref().map_or(Beat::default(), |j| j.beat);
+        if beat.begins() || beat.fresh {
+            self.open_end();
+            self.turn_scenes();
+            self.turn_movers();
+            patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
+            self.overhear();
+            hosted::pass_outs(&mut self.sources);
+        }
         let Self {
-            pool: Some(pool),
+            pool,
             plan,
             costs,
             router,
@@ -190,20 +197,19 @@ impl Graph {
             groups,
             ahead,
             desk,
+            joint,
             ..
-        } = self
-        else {
-            return Ok(0);
-        };
+        } = self;
         let costs = costs.as_deref();
         // Past the end the sources and buses run on until nothing is under way.
-        let mut beyond = ahead.run_on(&mut self.cursor);
+        let room = ahead.room(beat.room());
+        let mut beyond = ahead.run_on(&mut self.cursor, room);
         let cursor = beyond.as_mut().map_or(&mut self.cursor, |b| &mut b.0);
         let mut next = cursor.clone();
         let mut frames = 0;
         plan.sort();
         plan.spans.clear();
-        while let Some(span) = next.next_span(BLOCK - frames) {
+        while let Some(span) = next.next_span(room - frames) {
             let shift = self.now + frames as u64 - span.start as u64;
             frames += (span.end - span.start) as usize;
             plan.spans.push((span, shift));
@@ -220,6 +226,9 @@ impl Graph {
         );
         desk.run(&self.spans, frames);
         let desk = &*desk;
+        if let Some((joint, router)) = joint.as_mut().zip(router.as_mut()) {
+            joint.take_in(router, &mut plan.ways, self.now, frames);
+        }
         let (solo, ease) = (mixer.soloed(), self.ease);
         let strips = mixer.strips().context("This mix cannot be shared")?;
         {
@@ -301,10 +310,10 @@ impl Graph {
                 took[unit].fetch_add(nanos, Relaxed);
                 sum.fetch_add(nanos, Relaxed);
             };
-            if u128::from(plan.work) < pool.light.as_nanos() {
-                plan.order.iter().for_each(|&unit| work(unit));
-            } else {
-                pool.run(&plan.tasks, &work);
+            let heavy = |p: &&mut pool::Pool| u128::from(plan.work) >= p.light.as_nanos();
+            match pool.as_mut().filter(heavy) {
+                Some(pool) => pool.run(&plan.tasks, &work),
+                None => plan.order.iter().for_each(|&unit| work(unit)),
             }
             plan.work = sum.into_inner();
         }
@@ -313,12 +322,33 @@ impl Graph {
         }
         mixer.played(frames);
         *cursor = next;
+        if joint.is_some() {
+            for s in sources.iter_mut().filter(|s| s.scout.is_some()) {
+                for (span, shift) in &plan.spans {
+                    s.deck.shift = *shift;
+                    s.scout_on(span.clone())?;
+                }
+            }
+        }
         performance::finish_block(&mut self.now, frames, sources);
         listen(&mut self.cue, frames, mixer, router.as_mut());
+        if let Some((joint, router)) = joint.as_mut().zip(router.as_ref()) {
+            let at = self.now - frames as u64;
+            joint.finish(router, &plan.ways, at, &mut self.cue[..frames]);
+        }
         let out = &mut out[..frames];
         if let Some(router) = router {
-            router.pass_keys(sources, frames);
-            router.pass_ears(sources, frames);
+            match joint {
+                Some(joint) => {
+                    router.remember(beat.at, frames);
+                    router.pass_late(sources, beat.at, frames);
+                    joint.beat.go_on(frames);
+                }
+                None => {
+                    router.pass_keys(sources, frames);
+                    router.pass_ears(sources, frames);
+                }
+            }
             router.trouble()?;
             out.fill([0.; 2]);
             for j in (0..router.len()).filter(|&j| router.direct(j)) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the pointer, the wheel and dropped files need on each display system.
+use sdl2::keyboard::{Keycode, Mod};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -21,6 +22,26 @@ pub fn wheel(whole: (i32, i32), exact: (f32, f32), smooth: bool) -> Option<(f32,
         false => steps,
     };
     (by != (0., 0.)).then_some(by)
+}
+
+/// What a key types that came before the display system was told that text is
+/// wanted, which sends no text with it: whoever opens a field and types at once
+/// is faster than a busy program. Letters, digits and the space. What stands on
+/// a key beside those, only the display system knows.
+pub fn early(key: Keycode, m: Mod) -> Option<String> {
+    let other = Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD;
+    let other = other | Mod::LGUIMOD | Mod::RGUIMOD | Mod::MODEMOD;
+    let c = u32::try_from(key.into_i32()).ok().and_then(char::from_u32);
+    let c = c.filter(|_| !m.intersects(other))?;
+    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    match c {
+        ' ' => Some(c.into()),
+        _ if c.is_alphabetic() && shift != m.contains(Mod::CAPSMOD) => {
+            Some(c.to_uppercase().collect())
+        }
+        _ if c.is_alphabetic() || c.is_ascii_digit() && !shift => Some(c.into()),
+        _ => None,
+    }
 }
 
 /// Holds the pointer in place while a knob is turned, so that no edge of the
@@ -102,6 +123,32 @@ impl Drops {
 mod tests {
     use super::*;
 
+    #[test]
+    fn keys_before_the_text_type_what_is_certain() {
+        let none = Mod::empty();
+        let (shift, caps) = (Mod::LSHIFTMOD, Mod::CAPSMOD);
+        let says = |key, m| early(key, m).unwrap_or_default();
+        assert_eq!(says(Keycode::D, none), "d");
+        assert_eq!(says(Keycode::D, shift), "D");
+        assert_eq!(says(Keycode::D, caps), "D");
+        assert_eq!(says(Keycode::D, shift | caps), "d");
+        assert_eq!(says(Keycode::SPACE, shift), " ");
+        assert_eq!(says(Keycode::NUM_4, none), "4");
+        for (key, m) in [
+            (Keycode::NUM_4, shift),
+            (Keycode::D, Mod::LCTRLMOD),
+            (Keycode::D, Mod::RALTMOD),
+            (Keycode::RETURN, none),
+            (Keycode::BACKSPACE, none),
+            (Keycode::DELETE, none),
+            (Keycode::MINUS, none),
+            (Keycode::F4, none),
+            (Keycode::LEFT, none),
+            (Keycode::KP_4, none),
+        ] {
+            assert_eq!(early(key, m), None, "{key:?} {m:?}");
+        }
+    }
     #[test]
     fn steps_stay_steps_and_smooth_pages_get_the_parts() {
         // A wheel with notches says the same twice.

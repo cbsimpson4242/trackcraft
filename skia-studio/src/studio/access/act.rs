@@ -139,6 +139,12 @@ impl Studio {
                 self.patch.mark = None;
                 (self.patch.focus, self.patch.at) = (Some(*id), *at);
             }
+            Way::Mark(m) => {
+                self.focus_panel();
+                let p = self.patch_shown().context(GONE)?;
+                ensure!(!patch::mark_text(p, *m).is_empty(), GONE);
+                self.patch.mark_show(*m);
+            }
             Way::Palette(i) => {
                 let p = self.desk.palette.as_mut().context(GONE)?;
                 p.at = (*i).min(p.rows.len().saturating_sub(1));
@@ -196,6 +202,16 @@ impl Studio {
                 let b = self.desk.board.as_mut().context(GONE)?;
                 (b.at, b.listing) = (*i, false);
             }
+            Way::Mill(face, i) => {
+                let b = self.desk.bench.as_mut().context(GONE)?;
+                b.face = *face;
+                match face {
+                    tables::Face::Wave => b.spot = *i,
+                    tables::Face::Tables => b.choose(*i),
+                    _ => b.bar = i + 1,
+                }
+            }
+            Way::Cycle(i) => self.desk.bench.as_mut().context(GONE)?.at = *i,
             Way::Hit(a) => match *a {
                 Clip(i, j) => return self.access_go(&with(spot, Way::Clip(i, j))),
                 Action::Inspect(inspector::Part::Row(n)) => {
@@ -350,6 +366,11 @@ impl Studio {
                     _ => self.patch_key(patch::Key::Enter, false),
                 }
             }
+            // What it says can be changed.
+            Way::Mark(_) => {
+                self.access_go(spot)?;
+                self.patch_key(patch::Key::Enter, false)
+            }
             Way::Folder(id) => {
                 let here = self.arrange.folder == Some(*id);
                 self.access_go(spot)?;
@@ -374,7 +395,15 @@ impl Studio {
             | Way::Event(_)
             | Way::Text
             | Way::Input(_)
-            | Way::Shape(_) => self.access_go(spot),
+            | Way::Shape(_)
+            | Way::Cycle(_) => self.access_go(spot),
+            Way::Mill(face, _) => {
+                self.access_go(spot)?;
+                match face {
+                    tables::Face::Tables => self.tables_key(tables::Key::Use),
+                    _ => Ok(()),
+                }
+            }
         }
     }
     /// A click in the middle of it, with the left or the right button.
@@ -396,6 +425,10 @@ impl Studio {
                 let i = self.access_tool(&spot.way)?;
                 self.focus_panel();
                 self.adjust(i, d)
+            }
+            Way::Mill(face, _) if *face != tables::Face::Tables => {
+                self.access_go(spot)?;
+                self.tables_key(tables::Key::Up(d, false))
             }
             Way::Module(_, at) => {
                 self.access_go(spot)?;

@@ -52,9 +52,16 @@ pub(super) enum Way {
     Input(usize),
     /// A module of the patch, and what is on it.
     Module(u16, patch::At),
+    /// A text or a frame on the canvas of the patch.
+    Mark(patch::Mark),
     /// The point that the keys move in the window for drawn curves, and a
     /// picture beside it.
     Shape(usize),
+    /// What the keys move in the window for wavetables: a place of the wave, or
+    /// the level or phase of a harmonic.
+    Mill(tables::Face, usize),
+    /// A cycle of the table in that window.
+    Cycle(usize),
     /// An automation clip of the lane that has the keys.
     Block(usize),
     /// A row of the stretch page, by its command.
@@ -498,6 +505,10 @@ impl Studio {
             Action::Curves(curves::Part::Row(n)) => {
                 let top = self.desk.board.as_ref()?.top.get();
                 format!("picture {what}", what = top * curves::COLUMNS + n as usize)
+            }
+            Action::Tables(tables::Part::Row(n)) => {
+                let top = self.desk.bench.as_ref()?.top.get();
+                told!("table {what}", what = top * curves::COLUMNS + n as usize)
             }
             Action::Help(help::Part::Row(n)) => {
                 let top = self.desk.help.manual.as_ref()?.top;

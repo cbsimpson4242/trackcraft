@@ -18,6 +18,7 @@ pub const STRIP: f32 = 15.;
 const DRAG: f64 = 0.5;
 /// How much slower everything is with Ctrl.
 const FINE: f64 = 0.05;
+pub const KEPT: &str = "What is printed or recorded keeps its tempo. Stop it first";
 pub const NO_LATER: &str = "No later change of tempo or meter";
 pub const NO_EARLIER: &str = "No earlier change of tempo or meter";
 /// Repeated steps that come sooner than this are one step to undo.
@@ -254,9 +255,18 @@ impl Studio {
     }
     /// Nothing is recorded or performed.
     fn tempo_still(&self) -> Result<()> {
-        ensure!(!self.live.running, commands::LIVE);
-        ensure!(!self.capturing(), commands::TAKING);
+        let why = self.tempo_bound();
+        ensure!(why.is_none(), why.unwrap_or_default());
         Ok(())
+    }
+    /// Why the tempo has to stay as it is. Clips that were launched go along with
+    /// it, unless what is heard is being kept.
+    pub(super) fn tempo_bound(&self) -> Option<&'static str> {
+        let live = &self.live;
+        let kept = live.capture || live.take.is_some() || live.overdubbing();
+        let kept = live.running && (kept || self.master_rolling());
+        let taking = self.capturing().then_some(commands::TAKING);
+        taking.or(kept.then_some(KEPT))
     }
     /// Take over the tempo of a shared session. All in a row are one step.
     pub(super) fn tempo_taken(&mut self, bpm: Bpm) -> Result<()> {

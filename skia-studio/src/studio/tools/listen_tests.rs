@@ -245,9 +245,12 @@ fn notes_under_the_line_sound_together() -> Result<()> {
     // A quick pointer leaves nothing out.
     a.motion(x(&a, 1800.), y);
     assert_eq!(sounding(&a), [72]);
-    std::thread::sleep(PASSING);
-    a.tick()?;
-    assert!(sounding(&a).is_empty());
+    let passed = Instant::now();
+    while !sounding(&a).is_empty() {
+        assert!(passed.elapsed() < Duration::from_secs(20), "it stays");
+        std::thread::sleep(Duration::from_millis(2));
+        a.tick()?;
+    }
     a.motion(x(&a, 1000.), y);
     assert_eq!(sounding(&a), [72]);
     a.release()?;

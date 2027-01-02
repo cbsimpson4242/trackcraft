@@ -415,6 +415,8 @@ impl Exact {
     /// lost on the way through a file of another program.
     pub fn of(s: &Session) -> Self {
         let Session {
+            // Belongs to the engine.
+            origin: _,
             // Written in words of the format.
             bpm: _,
             meter: _,
@@ -450,6 +452,8 @@ impl Exact {
             chosen,
             // Only parts of projects have these.
             outside: _,
+            // And only copies to render have this.
+            counted: _,
         } = s;
         Self {
             play: *play,
@@ -2907,6 +2911,7 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) -> bool {
     }
     (c.straight, c.past) = (x.straight, x.past);
     c.brace = pair(x.brace);
+    c.tail = x.tail.map(shift);
     c.takes = takes::shifted(x, c.offset, whole);
     if !moved {
         (c.blend, c.turn) = (x.blend.clone(), x.turn);

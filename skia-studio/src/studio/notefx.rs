@@ -854,7 +854,7 @@ impl Studio {
     fn fx_browse(&mut self, at: usize) -> Result<()> {
         self.midi.fx.wanted = Some((self.now.track, at));
         self.browse(home()?)?;
-        self.status = say("Choose a Scala file, ending in .scl").into();
+        self.status = say("Choose a file of a scale, ending in .scl").into();
         Ok(())
     }
     /// A scale that was chosen from the file list or dropped while a tuning is
@@ -900,14 +900,7 @@ impl Studio {
     /// Tell the effects of live keys the chord on another track, and where the
     /// song is.
     pub(super) fn fx_board(&mut self) {
-        let Some(cue) = self
-            .play
-            .as_ref()
-            .map(|p| &p.cue)
-            .or(self.midi.idle_cue.as_ref())
-        else {
-            return;
-        };
+        let Some(cue) = self.cue() else { return };
         let board = cue.board.clone();
         let s = &self.now.session;
         let track = s.tracks.get(self.now.track);

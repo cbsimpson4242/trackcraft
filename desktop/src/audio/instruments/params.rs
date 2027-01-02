@@ -271,12 +271,15 @@ impl Layout {
     /// The same with the settings that every instrument has.
     pub(super) fn common(self) -> Self {
         let mut groups = self.groups;
-        groups.push(Group {
+        groups.push(Self::stack());
+        Self::of(groups)
+    }
+    pub(super) fn stack() -> Group {
+        Group {
             prefix: Cow::Borrowed("stack"),
             title: Cow::Borrowed("Voice stack"),
             params: STACK,
-        });
-        Self::of(groups)
+        }
     }
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {

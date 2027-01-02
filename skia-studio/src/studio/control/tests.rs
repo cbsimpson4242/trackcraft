@@ -110,14 +110,20 @@ impl Rig {
             left -= n;
             self.tick()?;
         }
-        // The thread that sends the notes goes by the time since the last block.
-        std::thread::sleep(Duration::from_millis(30));
+        // The threads that send go by the time since the last block.
+        self.a.control.external.played(480);
+        self.a.sync.played(480);
         self.told();
         Ok(())
     }
 }
 pub(super) fn at(a: &Studio, track: usize, p: &Param) -> f32 {
-    auto::read(&a.now.session, Owner::Track(track), p).unwrap()
+    let (s, owner) = (&a.now.session, Owner::Track(track));
+    // Older names stand for what does the same now.
+    match s.successor(owner, p) {
+        Some(m) => m.back(auto::read(s, owner, &m.to).unwrap()),
+        None => auto::read(s, owner, p).unwrap(),
+    }
 }
 pub(super) fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 2e-3, "{a} is not {b}");
@@ -427,15 +433,18 @@ pub(super) fn wide() -> Result<Studio> {
 }
 
 #[test]
-fn a_mackie_surface_shows_and_moves_the_mixer() -> Result<()> {
-    let mut r = Rig::new(wide()?, &[("dev", "X-Touch")])?;
+fn a_surface_with_motors_shows_and_moves_the_mixer() -> Result<()> {
     // Its profile is suggested by the name of the port.
+    let (all, _) = profile::load(None);
+    let known = all.iter().find(|p| p.name == motors::NAME).unwrap();
+    let port = known.names[0].clone();
+    let mut r = Rig::new(wide()?, &[("dev", &port)])?;
     r.open_control(Kind::Ports)?;
     r.refresh_tools(740.);
     r.control_tool(5, 1)?;
     assert_eq!(
         r.control.ports.setups["dev"].profile.as_deref(),
-        Some("Mackie Control")
+        Some(motors::NAME)
     );
     r.tick()?;
     let first = r.back();
@@ -446,7 +455,7 @@ fn a_mackie_surface_shows_and_moves_the_mixer() -> Result<()> {
     // The first fader is where 0.58 is on the scale, the light of the
     // selected strip is on, and the first knob's ring stands left of the
     // middle.
-    let raw = (mcu::position(0.29) * 16383.).round() as u16;
+    let raw = (motors::position(0.29) * 16383.).round() as u16;
     assert!(has(&first, &[0xe0, (raw & 127) as u8, (raw >> 7) as u8]));
     assert!(has(&first, &[0x90, 24, 127]) && has(&first, &[0x90, 25, 0]));
     assert!(has(&first, &[0xb0, 0x30, 0x10 | 6]));
@@ -454,7 +463,7 @@ fn a_mackie_surface_shows_and_moves_the_mixer() -> Result<()> {
 
     // A finger on fader 2 goes to the unity mark.
     r.send(&[0x90, 0x69, 127, 0xe1, 0x7f, 0x5f])?;
-    near(at(&r, 1, &Param::Volume), mcu::volume(12287. / 16368.));
+    near(at(&r, 1, &Param::Volume), motors::volume(12287. / 16368.));
     assert!((r.now.session.tracks[1].lane.volume - 1.).abs() < 0.01);
     let back = r.back();
     assert!(!back.windows(1).any(|b| b[0] == 0xe1), "the motor is off");
@@ -527,8 +536,28 @@ fn a_mackie_surface_shows_and_moves_the_mixer() -> Result<()> {
     Ok(())
 }
 
+/// Settings of ports that were kept when the profile had another name.
 #[test]
-fn a_mackie_surface_turns_sends_and_devices() -> Result<()> {
+fn a_port_keeps_its_profile_under_the_name_of_today() -> Result<()> {
+    let mut r = Rig::new(wide()?, &[("dev", "Device")])?;
+    let s = r.control.ports.setup_mut("dev");
+    (s.roles.surface, s.profile) = (true, Some(motors::NAME.into()));
+    r.control_store();
+    let file = r.control_file().unwrap();
+    let text = std::fs::read_to_string(&file)?;
+    let older = text.replace(motors::NAME, "Mackie Control");
+    assert_ne!(older, text);
+    std::fs::write(&file, &older)?;
+    let folder = r.control.folder.clone();
+    r.load_control(folder);
+    assert_eq!(r.profile_of("dev").unwrap().name, motors::NAME);
+    // Reading rewrites nothing.
+    assert_eq!(std::fs::read_to_string(&file)?, older);
+    Ok(())
+}
+
+#[test]
+fn a_surface_with_motors_turns_sends_and_devices() -> Result<()> {
     let mut a = wide()?;
     let bus = audio::routing::Bus {
         id: 4,
@@ -544,7 +573,7 @@ fn a_mackie_surface_turns_sends_and_devices() -> Result<()> {
     a.now.session.tracks[1].lane.routing.sends.push(send);
     let mut r = Rig::new(a, &[("dev", "Device")])?;
     let s = r.control.ports.setup_mut("dev");
-    (s.roles.surface, s.profile) = (true, Some("Mackie Control".into()));
+    (s.roles.surface, s.profile) = (true, Some(motors::NAME.into()));
     r.tick()?;
     // Sends: only the second track has one there. The others have the room.
     r.send(&[0x90, 0x29, 127, 0xb0, 0x11, 40])?;
@@ -580,7 +609,7 @@ fn a_mackie_surface_turns_sends_and_devices() -> Result<()> {
     ];
     r.send(&ask)?;
     let back = r.back();
-    let answer = mcu::Surface::answer(&ask).unwrap();
+    let answer = motors::Surface::answer(&ask).unwrap();
     assert!(back.windows(answer.len()).any(|w| w == answer));
     // Without the role it goes dark.
     r.control.ports.setup_mut("dev").roles.surface = false;
@@ -1092,6 +1121,46 @@ fn learned_controls_move_devices_and_patches_while_they_play() -> Result<()> {
     );
     let patch = &r.now.session.tracks[1].lane.modular;
     assert_eq!(&base.tracks[1].lane.modular, patch);
+    Ok(())
+}
+
+/// A row of the inspector has the focus while its page below keeps the place
+/// where it was. What is learned and automated is the row.
+#[test]
+fn a_row_of_the_inspector_lends_its_focus_and_not_the_page_below() -> Result<()> {
+    use crate::studio::inspector::Field;
+    let a = racked(audio::sound::Kind::EqPlus)?;
+    let mut r = Rig::new(a, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.notes = true;
+    r.tick()?;
+    r.a.refresh_tools(740.);
+    r.tick()?;
+    let track = Owner::Track(r.now.track);
+    for (k, (field, owner, param)) in [
+        (Field::Volume, track, Param::Volume),
+        (Field::Pan, track, Param::Balance),
+        (Field::Desk(0), Owner::PROJECT, Param::Crossfade),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        r.a.inspect_enter()?;
+        let at = r.inspector.rows.iter().position(|w| w.field == field);
+        r.a.inspector.at = at.with_context(|| format!("no row {field:?}"))?;
+        assert_eq!(r.focused_parameter(), Some((owner, param.clone())));
+        assert_eq!(r.strand_aim(), Some((owner, param.clone())));
+        let learn = commands::registry().find("control.learn");
+        r.perform(learn.context("no such action")?)?;
+        r.send_from("keys", &[0xb0, 20 + k as u8, 0, 0xb0, 20 + k as u8, 90])?;
+        let last = r.now.session.mappings.last().context("nothing learned")?;
+        let told = format!("{:?}", last.to);
+        assert!(told.contains(&format!("{param:?}")), "{told}");
+    }
+    // A row that is no setting has nothing to learn, whatever is below.
+    r.a.inspect_enter()?;
+    let at = r.inspector.rows.iter().position(|w| w.field == Field::Name);
+    r.a.inspector.at = at.context("no name")?;
+    assert_eq!(r.focused_parameter(), None);
     Ok(())
 }
 

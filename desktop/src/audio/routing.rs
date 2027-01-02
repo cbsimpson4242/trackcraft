@@ -22,7 +22,7 @@ use super::{
         run::{Engine, Tap},
         Modulators,
     },
-    sound, trim, BLOCK,
+    live, sound, trim, BLOCK,
 };
 use crate::audio::exact::Exact;
 use crate::session::{Bpm, Rate, Section, Session};
@@ -43,9 +43,11 @@ use trackcraft_native::{
 pub(super) mod align;
 #[cfg(test)]
 mod align_tests;
+pub(super) mod beat;
 mod edit;
 mod order;
 pub mod ring;
+pub(super) mod seam;
 pub(super) mod shared;
 use super::{
     cells::Row,
@@ -108,6 +110,9 @@ pub enum Mode {
     Compress,
     /// Turn down while the key is below the threshold.
     Gate,
+    /// Turn down by a share that grows with the level of the key, from silence
+    /// on. The ratio says how much, and there is no threshold.
+    Duck,
 }
 
 /// Gain control driven by another channel. Does nothing without a key.
@@ -157,8 +162,18 @@ impl Dynamics {
         match self.mode {
             Mode::Compress => over.max(0.) * (1. - 1. / self.ratio),
             Mode::Gate => (-over).max(0.) * (self.ratio - 1.),
+            // See `duck`.
+            Mode::Duck => 0.,
         }
         .min(self.range_db)
+    }
+    /// What is left of the sound while the level of the key is followed as `e`.
+    fn duck(&self, e: f32) -> f32 {
+        let least = match self.range_db < 60. {
+            true => 10f32.xpowf(-self.range_db / 20.),
+            false => 0.,
+        };
+        (1. / (1. + self.ratio * e)).max(least)
     }
 }
 
@@ -430,6 +445,21 @@ pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec
     }
     Ok(found)
 }
+/// Every way of a project, and the order in which its channels are worked out.
+pub(super) type Net = (Vec<Links>, Vec<usize>);
+pub(super) fn net(s: &Session) -> Result<Net> {
+    let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
+    plan(&s.routing, &channels, &ears(s), &spouts(s))
+}
+/// For each channel, by position with the tracks first, those that its sound
+/// reaches next: where it goes, where it is sent, and who waits for it as a key.
+pub(super) fn followers((links, _): &Net) -> Vec<Vec<usize>> {
+    let mut after = vec![vec![]; links.len()];
+    for (i, needs) in needs(links).iter().enumerate() {
+        needs.iter().for_each(|&n| after[n].push(i));
+    }
+    after
+}
 /// What the plug-ins of each track listen to.
 fn ears(s: &Session) -> Vec<Vec<Ear>> {
     let all = s.tracks.iter();
@@ -507,7 +537,8 @@ enum Out {
     Off,
     Port(super::io::Jack),
 }
-struct Links {
+#[derive(Clone)]
+pub(super) struct Links {
     out: Out,
     /// Destination, level and pre-fader tap. Behind its own sends come those of
     /// the layers in its instrument, whose levels are in what they bring.
@@ -741,6 +772,8 @@ struct Node {
     dynamics: Dynamics,
     /// Current gain reduction in dB.
     reduction: f32,
+    /// The level of the key, as one that ducks follows it.
+    follows: f32,
     open: bool,
     open_sends: Vec<bool>,
     /// Never silenced by the solo of another.
@@ -763,6 +796,12 @@ struct Node {
     modulation: Option<Box<Engine>>,
     /// Deactivated: nothing is worked out, and every signal stays silent.
     asleep: bool,
+    /// Another graph works it out. What those here hear of it comes from there:
+    /// ahead of its devices, of its fader or behind it, a block late, and what
+    /// goes to the output by itself.
+    away: bool,
+    past: [Vec<f32>; 3],
+    ghost: Vec<f32>,
     /// Side of the crossfader, and the output behind it.
     side: Option<Side>,
     faded: Vec<f32>,
@@ -779,6 +818,9 @@ struct Node {
     gains: Option<Box<[f32; BLOCK]>>,
     /// The signal ahead of a mute that moves, if a bounce wants that.
     bare: Option<Vec<f32>>,
+    /// The signal behind the fader and ahead of the trim, if a bounce wants
+    /// that.
+    plain: Option<Vec<f32>>,
     /// The trim of its stem type.
     trim: trim::Hold,
 }
@@ -996,6 +1038,9 @@ impl Node {
                 n.trim.pass(&master.trims, n.waits.own, x);
             }
         }
+        if let Some(plain) = &mut n.plain {
+            plain.copy_from_slice(&n.post);
+        }
         n.trim.apply(&master.trims, n.waits.own, &mut n.post);
         n.level = [0.; 2];
         if n.open || n.open_sends.contains(&true) {
@@ -1040,10 +1085,13 @@ impl Node {
         let mut worst = 0f32;
         let rate = self.rate.f32();
         let pole = |ms: f32| 1. - (-1000. / (ms * rate)).xexp();
+        // Worked out in full, as the least difference in a slow one adds up.
+        let fine = |ms: f32| -(-1000. / (ms as f64 * rate as f64)).xexp_m1() as f32;
         // Attack is the reaction to a key, so it opens a gate.
         let poles = |d: &Dynamics| match d.mode {
             Mode::Compress => (pole(d.attack_ms), pole(d.release_ms)),
             Mode::Gate => (pole(d.release_ms), pole(d.attack_ms)),
+            Mode::Duck => (fine(d.attack_ms), fine(d.release_ms)),
         };
         let (mut up, mut down) = poles(&d);
         let mut first = true;
@@ -1065,6 +1113,17 @@ impl Node {
                     }
                     (up, down) = poles(&d);
                 }
+            }
+            if d.mode == Mode::Duck {
+                let peak = f[0].abs().max(f[1].abs());
+                let e = &mut self.follows;
+                *e += if peak > *e { up } else { down } * (peak - *e);
+                if *e < 1e-9 {
+                    *e = 0.;
+                }
+                *g = d.duck(*e);
+                worst = worst.max(-20. * g.xlog10());
+                continue;
             }
             let peak = f[0].abs().max(f[1].abs()).max(1e-6);
             let target = d.target(20. * peak.xlog10());
@@ -1169,10 +1228,19 @@ pub(super) struct Router {
     /// Where each bus is among them.
     ids: Ids,
     silence: [f32; BLOCK * 2],
+    /// How late each node takes its input.
+    into: Vec<usize>,
+    /// For steps shorter than a block.
+    late: Vec<beat::Late>,
+    keys: beat::Keys,
     /// Frames the mix is behind the cursor.
     pub lead: usize,
     /// Frames of that which nothing needs yet.
     pub spare: usize,
+    /// It may be any number of them, and not only whole blocks.
+    pub exact: bool,
+    /// How late some buses take their input at least, by number.
+    pub floor: Vec<(u16, usize)>,
     desk: Desk,
 }
 /// Room to work on one node.
@@ -1193,16 +1261,26 @@ impl Router {
     /// None when nothing uses flexible routing, leaving the original mixer
     /// path untouched.
     pub fn new(s: &Session, bpm: Bpm) -> Result<Option<Self>> {
-        Self::wanted(s, bpm, false)
+        Self::wanted(s, bpm, false, None)
     }
-    /// The same, or a router whether or not anything uses one.
-    pub fn wanted(s: &Session, bpm: Bpm, always: bool) -> Result<Option<Self>> {
+    /// The same, or a router whether or not anything uses one. One `part` of a
+    /// project always has one.
+    pub fn wanted(
+        s: &Session,
+        bpm: Bpm,
+        always: bool,
+        part: Option<&live::Part>,
+    ) -> Result<Option<Self>> {
+        let always = always || part.is_some();
         ensure!(
             s.routing.valid() && s.tracks.iter().all(|t| t.lane.routing.valid()),
             "Invalid routing"
         );
         let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
-        let (links, order) = plan(&s.routing, &channels, &ears(s), &spouts(s))?;
+        let (links, order) = match part {
+            Some(p) => p.links.clone(),
+            None => plan(&s.routing, &channels, &ears(s), &spouts(s))?,
+        };
         let tracks = channels.len();
         let mut lines: Vec<_> = (0..tracks)
             .map(Owner::Track)
@@ -1211,7 +1289,8 @@ impl Router {
             .collect();
         let strips = |l: &Vec<Line>| l.iter().any(|l| l.param.strip());
         // Those who hear the block before have no say in the order.
-        let loose = before::all(s);
+        let mut loose = before::all(s);
+        loose.extend(part.iter().flat_map(|p| p.taps()));
         if !always
             && s.routing.buses.is_empty()
             && !channels.iter().any(|c| c.safe || c.side.is_some())
@@ -1295,6 +1374,9 @@ impl Router {
                 .then(|| Box::new(Strip::new(&links, controls, own, &mut kernel, s.rate)));
             nodes.push(Node {
                 rate: s.rate,
+                away: part.is_some_and(|p| !p.split.has(p.side, i)),
+                past: Default::default(),
+                ghost: vec![],
                 strip,
                 id: i.checked_sub(tracks).map_or(0, |b| s.routing.buses[b].id),
                 open: true,
@@ -1313,6 +1395,7 @@ impl Router {
                 rack,
                 dynamics: dynamics[i],
                 reduction: 0.,
+                follows: 0.,
                 pre: vec![0.; BLOCK * 2],
                 post: vec![0.; BLOCK * 2],
                 raw: vec![0.; if raw[i] { BLOCK * 2 } else { 0 }],
@@ -1331,10 +1414,14 @@ impl Router {
                 apart: false,
                 gains: None,
                 bare: None,
+                plain: None,
                 trim: trims.hold(i),
             });
         }
         let mut router = Self {
+            into: vec![0; nodes.len()],
+            late: vec![],
+            keys: Default::default(),
             nodes,
             order,
             tracks,
@@ -1342,12 +1429,27 @@ impl Router {
             silence: [0.; BLOCK * 2],
             lead: 0,
             spare: 0,
+            exact: false,
+            floor: vec![],
             desk: Desk::new(),
         };
         router.solo();
         Ok(Some(router))
     }
 
+    /// Some node is later than the same one of a part, and not by a number of
+    /// whole blocks.
+    #[cfg(test)]
+    pub fn shifted(&self, part: &Self) -> bool {
+        let both = self.nodes.iter().zip(&part.nodes).filter(|(_, b)| !b.away);
+        both.into_iter().any(|(a, b)| !a.waits.own.abs_diff(b.waits.own).is_multiple_of(BLOCK))
+    }
+    /// A bus that is cued and not in the mix is later than all of that.
+    #[cfg(test)]
+    pub fn cues_late(&self) -> bool {
+        let buses = &self.nodes[self.tracks..];
+        buses.iter().any(|n| n.cued && n.waits.own > self.lead)
+    }
     /// Hand the mixer what it still does for each track: everything except
     /// solo, and the fader where this router needs the signal ahead of it.
     pub fn prepare(&self, mixer: &mut BlockMixer) {
@@ -1401,6 +1503,9 @@ impl Router {
         let mut any = false;
         for (i, j) in new.known(self) {
             let (old, new) = (&mut self.nodes[j], &mut new.nodes[i]);
+            if new.away || old.away {
+                continue;
+            }
             any |= old.waits.finish(&mut new.waits, more);
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
                 any |= a.0 != b.0 && b.1.finish_pads(&mut a.1);
@@ -1417,8 +1522,12 @@ impl Router {
     pub fn take_over(&mut self, old: &mut Self, more: usize) {
         for (i, j) in self.known(old) {
             let (new, old) = (&mut self.nodes[i], &mut old.nodes[j]);
+            if new.away || old.away {
+                continue;
+            }
             if new.links.key.is_some() && old.links.key.is_some() {
                 new.reduction = old.reduction;
+                new.follows = old.follows;
             }
             new.gain = old.gain;
             new.hush = old.hush;
@@ -1433,6 +1542,7 @@ impl Router {
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
                 if a.0 != b.0 {
                     a.1.follow_pads(&mut b.1);
+                    a.1.keep_rounds(&mut b.1);
                 } else {
                     a.1.resume(&mut b.1);
                     // The rack that goes on still speaks to the old followers.
@@ -1455,6 +1565,12 @@ impl Router {
         }
     }
 
+    /// What goes on in the modulators is counted for another performance.
+    pub(super) fn move_on(&mut self, anew: super::live::carry::Anew) {
+        for m in self.nodes.iter_mut().filter_map(|n| n.modulation.as_mut()) {
+            m.move_on(anew.was, anew.now);
+        }
+    }
     /// Work out which outputs and sends are heard while anything is soloed.
     fn solo(&mut self) {
         let any = self.nodes.iter().any(|n| n.controls.solo);
@@ -1563,6 +1679,9 @@ impl Router {
     }
     /// What someone who hears the block before hears of a node.
     pub(super) fn aside(&self, heard: Heard) -> &[f32] {
+        if let Some(past) = self.past(heard) {
+            return past;
+        }
         match heard {
             Heard::Track(i) => self.track(i),
             Heard::Node(i, tap) => self.nodes[i].heard(tap),
@@ -1746,6 +1865,13 @@ impl Router {
     /// What the node passes to its output: silence when soloed away.
     pub fn stem(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
+        if n.away {
+            // Where another one has it all, this one has none of it.
+            return match n.ghost.is_empty() {
+                true => &self.silence,
+                false => &n.ghost,
+            };
+        }
         match (n.waits.printed.is_empty(), n.open) {
             (false, _) => &n.waits.printed,
             (true, true) => n.given(),
@@ -1780,6 +1906,22 @@ impl Router {
     pub fn bare(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
         n.bare.as_deref().unwrap_or(&n.pre)
+    }
+    /// Whether a node is turned down by the trim of this type itself, and not
+    /// only by what comes into it.
+    pub(super) fn trimmed(&self, i: usize, of: &crate::session::stemtypes::Type) -> bool {
+        self.nodes[i].trim.is(of)
+    }
+    /// Keep what a node has ahead of that.
+    pub fn lay_plain(&mut self, i: usize) {
+        let n = &mut self.nodes[i];
+        n.plain = Some(vec![0.; n.post.len()]);
+    }
+    /// It in this block, silent if the node is not heard.
+    pub fn plain(&self, i: usize) -> &[f32] {
+        let n = &self.nodes[i];
+        let heard = n.plain.as_deref().filter(|_| n.open);
+        heard.unwrap_or(&self.silence)
     }
     /// Frames that a node is behind the cursor, and how many of them it waits
     /// on its way from the mixer.
@@ -1852,6 +1994,19 @@ impl Router {
     pub fn tracks(&self) -> usize {
         self.tracks
     }
+    /// How late each bus takes its input, by its number.
+    pub fn inputs(&self) -> impl Iterator<Item = (u16, usize)> + '_ {
+        let all = self.nodes.iter().zip(&self.into).skip(self.tracks);
+        all.map(|(n, late)| (n.id, *late))
+    }
+    /// Whether a bus is played in another part of the project.
+    pub(super) fn gone(&self, id: u16) -> bool {
+        self.bus(id).is_some_and(|i| self.away(i))
+    }
+    /// The same for any node.
+    pub fn away(&self, i: usize) -> bool {
+        self.nodes.get(i).is_some_and(|n| n.away)
+    }
 }
 
 /// Levels published by the playback worker with a steady fall, so readers of
@@ -1871,24 +2026,28 @@ impl Meters {
     pub(super) fn grow(&self, buses: usize) {
         self.buses.grow(buses);
     }
-    fn hold(cell: &AtomicU32, value: f32, rate: Rate) {
-        let fall = (-(BLOCK as f32) / (rate.f32() * 0.25)).xexp();
+    fn hold(cell: &AtomicU32, value: f32, fall: f32) {
         let held = f32::from_bits(cell.load(Relaxed)) * fall;
         let next = if held < 1e-5 { value } else { value.max(held) };
         cell.store(next.to_bits(), Relaxed);
     }
-    pub(super) fn publish(&self, router: Option<&Router>, rate: Rate) {
+    /// After so many frames. What another part of the project plays is told
+    /// over there.
+    pub(super) fn publish(&self, router: Option<&Router>, rate: Rate, frames: usize) {
+        let fall = (-(frames as f32) / (rate.f32() * 0.25)).xexp();
         let tracks = router.map_or(0, Router::tracks);
-        for (i, cell) in self.tracks.iter().enumerate() {
+        let away = |i: usize| router.is_some_and(|r| r.away(i));
+        for (i, cell) in self.tracks.iter().enumerate().filter(|x| !away(x.0)) {
             let on = router.filter(|_| i < tracks);
-            Self::hold(cell, on.map_or(0., |r| r.reduction(i)), rate);
+            Self::hold(cell, on.map_or(0., |r| r.reduction(i)), fall);
         }
-        for (i, cells) in self.buses.iter().enumerate() {
+        let buses = self.buses.iter().enumerate();
+        for (i, cells) in buses.filter(|x| !away(tracks + x.0)) {
             let on = router.filter(|r| tracks + i < r.len());
             let [l, r] = on.map_or([0.; 2], |r| r.level(tracks + i));
             let gr = on.map_or(0., |r| r.reduction(tracks + i));
             for (cell, v) in cells.iter().zip([l, r, gr]) {
-                Self::hold(cell, v, rate);
+                Self::hold(cell, v, fall);
             }
         }
     }
@@ -2307,7 +2466,7 @@ mod tests {
         for _ in 0..400 {
             assert_eq!(graph.block(&mut block)?, BLOCK);
             assert!(block.iter().flatten().all(|x| x.is_finite()));
-            meters.publish(graph.router.as_ref(), Rate::FILE);
+            meters.publish(graph.router.as_ref(), Rate::FILE, BLOCK);
         }
         for i in 0..3 {
             assert!(meters.bus(i)[0] > 0.001 && meters.bus(i)[1] > 0.001);
@@ -2316,7 +2475,7 @@ mod tests {
         assert_eq!(meters.track(0), 0.);
         assert_eq!((meters.bus(3), meters.bus(99)), ([0.; 3], [0.; 3]));
         let held = meters.bus(0)[0];
-        meters.publish(None, Rate::FILE);
+        meters.publish(None, Rate::FILE, BLOCK);
         assert!(meters.bus(0)[0] > 0.9 * held && meters.bus(0)[0] < held);
         Ok(())
     }

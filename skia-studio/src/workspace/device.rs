@@ -1198,22 +1198,29 @@ pub(super) fn module_card(
     let open = Action::Device(Part::Open(index));
     frame(d, x, y, w, h, heat(v, open));
     let a = Action::Device(Part::Power(index));
-    key(d, x + 9., y + 6., 46., 18., false, RED, heat(v, a));
-    lamp(d, x + 20., y + 15., on);
-    d.text(x + 30., y + 15., 10., if m.on { "On" } else { "Off" }, TEXT);
+    // A long name gets smaller, and then the room of the word on the switch.
+    let title = device_name(m);
+    let ways = [(66., 12.), (66., 11.), (66., 10.), (36., 11.), (36., 10.)];
+    let way = ways.iter().find(|(left, size)| left + d.measure_bold(&title, *size) + 12. <= w);
+    let (left, size) = *way.unwrap_or(&ways[0]);
+    key(d, x + 9., y + 6., left - 20., 18., false, RED, heat(v, a));
+    lamp(d, x + if left < 66. { 17. } else { 20. }, y + 15., on);
+    if left == 66. {
+        d.text(x + 30., y + 15., 10., if m.on { "On" } else { "Off" }, TEXT);
+    }
     d.hit(open, x, y, w, h);
-    d.hit(a, x + 6., y + 3., 52., 24.);
+    d.hit(a, x + 6., y + 3., left - 14., 24.);
     let shown = v.device.module(index);
     let preset = shown.and_then(|s| {
         let all = crate::audio::sound::presets::list(s.module.kind);
         Some(all.get(s.preset?)?.0)
     });
-    let name = fit_bold(d, device_name(m), 12., w - 78.);
-    d.bold(x + 66., y + 15., 12., &name, if on { TEXT } else { MID });
-    let long = d.measure_bold(&name, 12.);
-    let used = 78. + long;
+    let name = fit_bold(d, &title, size, w - left - 12.);
+    d.bold(x + left, y + 15., size, &name, if on { TEXT } else { MID });
+    let long = d.measure_bold(&name, size);
+    let used = left + 12. + long;
     if m.off {
-        rows::struck(d, x + 66., y + 15., long);
+        rows::struck(d, x + left, y + 15., long);
     }
     let note = match (&track.sound.enabled, preset, m.routing) {
         _ if rests => say("Deactivated"),
@@ -1266,7 +1273,7 @@ fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, heat: f32) {
 }
 
 /// Widths of all devices of a track, and the first and last whole ones in
-/// view. The inserts come first, then the modules of its sound.
+/// view: the modules of its sound, then the inserts, as the signal goes.
 struct Row {
     widths: Vec<f32>,
     /// Left edge of the first device and right edge of the view.
@@ -1285,11 +1292,12 @@ impl Row {
             Fx::Drive => 2.3,
             _ => 4.2,
         });
-        let weights: Vec<f32> = inserts.chain((0..lane.sound.len()).map(|_| 2.5)).collect();
+        let sound = (0..lane.sound.len()).map(|_| 2.5);
+        let weights: Vec<f32> = sound.chain(inserts).collect();
         let count = weights.len();
         let gaps = left + 24. + GAP * count.saturating_sub(1) as f32;
         let unit = ((w - gaps) / weights.iter().sum::<f32>()).min(190.);
-        let scrolls = unit < 84.;
+        let scrolls = count > 0 && unit < 84.;
         let unit = if scrolls { 108. } else { unit };
         let (from, to) = if scrolls {
             (left + 40., w - 40.)
@@ -1329,17 +1337,12 @@ impl Row {
     }
 }
 /// "Devices 2 to 4 of 9" once there are more than fit.
-pub(super) fn range(v: &View<'_>, w: f32) -> Option<String> {
+pub(super) fn range(v: &View<'_>, w: f32) -> Option<[String; 2]> {
     let r = Row::new(v, nest::width(w), w);
     let count = r.widths.len();
-    r.scrolls.then(|| {
-        told!(
-            "Devices {first} to {last} of {count}",
-            first = r.first + 1,
-            last = r.last.min(count),
-            count
-        )
-    })
+    let (first, last) = (r.first + 1, r.last.min(count));
+    let whole = || told!("Devices {first} to {last} of {count}", first, last, count);
+    r.scrolls.then(|| [whole(), told!("{first} to {last} of {count}", first, last, count)])
 }
 /// The chain whose devices are in the row: that of the track, or of a layer.
 fn shown_lane<'a>(v: &View<'a>) -> &'a crate::session::Lane {
@@ -1373,13 +1376,18 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: 
         .as_ref()
         .filter(|_| v.studio.way().path().is_empty());
     let chain = own.unwrap_or(&lane.chain);
+    // What stands at a place of the row, if it is one of the inserts.
+    let insert = |i: usize| {
+        let n = i.checked_sub(lane.sound.len())?;
+        Some((n, chain.get(n)?))
+    };
     let r = Row::new(v, left, w);
     let count = r.widths.len();
     if count == 0 {
         let (title, body) = match v.studio.way().path().is_empty() {
             true => (
                 "No devices on this track",
-                "Press F7 to design its sound, or F6 for inserts.",
+                "Press F7 to design its sound, or F6 for the mixer.",
             ),
             false => (
                 "No sound devices in this layer",
@@ -1413,20 +1421,17 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: 
             cw = room;
         }
         if i > r.first && w > 1000. && x + cw > r.to + 0.5 {
-            let name = match chain.get(i) {
-                Some(dev) => say(fx_name(dev.fx)).to_string(),
-                None => {
-                    let m = lane.sound.module(i - lane.chain.len());
-                    m.map(device_name).unwrap_or_default()
-                }
+            let name = match insert(i) {
+                Some((_, dev)) => say(fx_name(dev.fx)).to_string(),
+                None => lane.sound.module(i).map(device_name).unwrap_or_default(),
             };
             ahead(d, v, &name, (x, y + 9., r.to - x, h - 18.));
             break;
         }
         let hits = d.hits.len();
-        match chain.get(i) {
-            Some(dev) => device(d, v, i, dev, x, y + 9., cw, h - 18.),
-            None => module_card(d, v, i - lane.chain.len(), x, y + 9., cw, h - 18.),
+        match insert(i) {
+            Some((n, dev)) => device(d, v, n, dev, x, y + 9., cw, h - 18.),
+            None => module_card(d, v, i, x, y + 9., cw, h - 18.),
         }
         if chosen == Some(i) {
             d.rect(x + 2., y + 4., cw - 4., 2., 1., hue(v, v.selected));

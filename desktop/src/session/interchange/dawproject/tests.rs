@@ -656,6 +656,59 @@ fn a_rich_project_returns_exactly() -> Result<()> {
     Ok(())
 }
 
+/// A project at another rate returns with it, and so do the frames of what was
+/// recorded there. All else is written as the project keeps it.
+#[test]
+fn a_project_at_another_rate_returns_with_the_frames_that_it_has() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for own in Rate::ALL {
+        let wav = dir.path().join("Tone.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: own.hz(),
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut to = hound::WavWriter::create(&wav, spec)?;
+        let tone = |i: u32| (i * i % 1_009) as f32 / 2_018.;
+        (0..40_001).try_for_each(|i| to.write_sample(tone(i)))?;
+        to.finalize()?;
+        let mut s = rich()?;
+        s.run_at(own);
+        let (new, _) = decode::tracks(&wav, Default::default(), own, &Default::default())?;
+        s.tracks.extend(new);
+        let mut rates = vec![];
+        let back = round(&s, dir.path(), |all| {
+            let files = all.iter().filter(|e| e.0.ends_with(".wav"));
+            let hz = |b: &[u8]| u32::from_le_bytes([b[24], b[25], b[26], b[27]]);
+            rates.extend(files.map(|e| hz(&e.1)));
+        })?;
+        let b = &back.session;
+        assert_eq!(b.chosen, own);
+        same(&s, b);
+        let one = |r: &u32| *r == own.hz();
+        assert!(rates.iter().filter(|r| one(r)).count() == 1 || own == Rate::FILE, "{rates:?}");
+        assert!(rates.iter().all(|r| one(r) || *r == RATE), "{rates:?}");
+        // What notes play is worked out anew.
+        let sound = |t: &&Track| t.lane.sequence.is_none();
+        for (x, y) in s.tracks.iter().filter(sound).zip(b.tracks.iter().filter(sound)) {
+            let all = |t: &Track| -> Result<Vec<f32>> {
+                let mut out = vec![0.; own.long(t.media.frames) as usize * 2];
+                t.media.reader_at(own)?.read(0, &mut out)?;
+                Ok(out)
+            };
+            assert!(x.media.frames != y.media.frames || all(x)? == all(y)?, "{}", x.lane.name);
+        }
+        let last = b.tracks.last().context("no tracks")?;
+        // As far as the timeline has whole frames for it.
+        let n = (own.long(last.media.frames) as usize).min(40_001);
+        let mut got = vec![0.; n * 2];
+        last.media.reader_at(own)?.read(0, &mut got)?;
+        assert!((0..n * 2).all(|i| got[i] == tone(i as u32 / 2)), "{}", own.name());
+    }
+    Ok(())
+}
+
 #[test]
 fn everything_only_trackcraft_knows_returns_exactly() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -1841,7 +1894,7 @@ fn write_a_sample() -> Result<()> {
         &mut Report::default(),
     )
 }
-/// Cues, sides of the crossfader, comments, follow actions and all that is
+/// Cues, sides of the crossfader, comments, next actions and all that is
 /// deactivated.
 fn remarked() -> Result<Session> {
     use follow::{Follow, Then};

@@ -792,7 +792,9 @@ impl Studio {
         let desk = &self.carried;
         self.status = match &shown.trace {
             None if shown.all.is_empty() => NOBODY.into(),
-            None => say("No event curves yet   •   A chooses a setting for one").into(),
+            // Without the keys here, A is a key of the notes or events.
+            None if desk.focus => say("No event curves yet   •   A chooses a setting for one").into(),
+            None => say("No event curves yet   •   The button Add chooses a setting for one").into(),
             Some(t) => {
                 let (name, _) = self.carried_name(&t.to, &t.label);
                 let at = shown.list.iter().position(|p| *p == t.to).unwrap_or(0) + 1;

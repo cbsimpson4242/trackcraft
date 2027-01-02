@@ -9,7 +9,7 @@
 //!
 //! A plug-in's latency is rounded up to whole ticks like that of any device.
 use super::{
-    kit::whole,
+    kit::{on, whole},
     link::Cue,
     overheard::Over,
     *,
@@ -77,8 +77,8 @@ pub(super) fn valid(m: &Module) -> bool {
 }
 
 /// One plug-in of the rack.
-struct Slot {
-    id: u16,
+pub(super) struct Slot {
+    pub id: u16,
     host: Host,
     /// Fills its latency up to a whole tick.
     pad: Wait,
@@ -92,6 +92,35 @@ struct Slot {
     hears: bool,
     /// The timeline frame and the tempo section it expects next.
     next: Option<(u64, u64)>,
+}
+impl Slot {
+    /// Whether it has the same curves as another one.
+    pub fn like(&mut self, other: &mut Self) -> bool {
+        let mut same = self.ears == other.ears;
+        let mut left = 0i64;
+        self.host.visit(&mut |new| {
+            let mut found = false;
+            other.host.visit(&mut |l| found |= l.param == new.param);
+            same &= found;
+            left += 1;
+        });
+        other.host.visit(&mut |_| left -= 1);
+        same && left == 0
+    }
+    /// Go on with the running plug-in of another one, and the own curves.
+    pub fn go_on(&mut self, old: &mut Self) {
+        std::mem::swap(&mut self.host, &mut old.host);
+        std::mem::swap(&mut self.pad, &mut old.pad);
+        std::mem::swap(&mut self.next, &mut old.next);
+        self.host.visit(&mut |l| {
+            old.host.visit(&mut |new| {
+                if new.param == l.param {
+                    follow(new, [&mut *l]);
+                    std::mem::swap(new, l);
+                }
+            });
+        });
+    }
 }
 /// One tick, or the part of it that lies in this block.
 #[derive(Clone, Copy)]
@@ -111,7 +140,7 @@ pub(super) struct Moment {
 }
 /// What the plug-ins of a rack need besides what every device has.
 pub(super) struct Desk {
-    slots: Vec<Slot>,
+    pub slots: Vec<Slot>,
     moments: Vec<Moment>,
     /// Tempo sections that came by lately.
     sections: Vec<Section>,
@@ -139,7 +168,7 @@ impl Desk {
             );
             let has = host.has().clone();
             let late = has.latency as usize;
-            plugin.note(has);
+            plugin.note_at(has, rate);
             slots.push(Slot {
                 id,
                 hears: plugin.has().hears,
@@ -234,14 +263,16 @@ fn lags(list: &[Module], mut lag: usize, rate: Rate, f: &mut dyn FnMut(u16, usiz
                 lags(std::slice::from_ref(l), lag, rate, f);
             }
         } else {
-            m.chains.iter().for_each(|c| lags(c, lag + own, rate, f));
+            for (n, c) in m.chains.iter().enumerate() {
+                lags(c, rounds::lag(m, n, lag + own, rate), rate, f);
+            }
         }
         lag += m.latency_at(rate);
     }
 }
 
 impl Proc {
-    fn hosts(&self) -> bool {
+    pub(super) fn hosts(&self) -> bool {
         matches!(self.dsp, Dsp::Plugin) || self.inner.iter().flatten().any(Self::hosts)
     }
     /// What `run` does behind the device itself, for the frames of one tick.
@@ -253,7 +284,10 @@ impl Proc {
             (Some(over), Dsp::Plugin) if self.kind == Kind::Plugin => over.share(),
             _ => 0.,
         };
-        if self.kind.mixes() && (from < 1. || to < 1.) {
+        if self.kind == Kind::Convolver && on(self.to[impulse::KEEP]) {
+            // It was given no more than its part, which is added to the rest.
+            buf.iter_mut().zip(&*dry).for_each(|(y, x)| *y += x);
+        } else if self.kind.mixes() && (from < 1. || to < 1.) {
             let frames = buf.chunks_exact_mut(2).zip(dry.chunks_exact(2));
             for (i, (f, d)) in frames.enumerate() {
                 let mix = from + (to - from) * ((at + i + 1) as f32 / TICK as f32);
@@ -571,12 +605,33 @@ impl Rack {
         let desk = self.hosted.iter_mut();
         desk.flat_map(|d| d.slots.iter_mut().map(|s| &mut s.host))
     }
+    /// Go on with everything that is under way in another rack of the same
+    /// devices, where nothing is heard again beforehand. False if it is another
+    /// one.
+    pub(in crate::audio) fn go_on(&mut self, old: &mut Self) -> bool {
+        let same = self.made.is_some() && self.made == old.made && self.delay() == old.delay();
+        let done = same && self.ears().eq(old.ears()) && self.resume(old);
+        if done {
+            self.notes.go_on();
+        }
+        done
+    }
     /// Go on with what waits for its key in the rack that this one takes the
     /// place of. A rack that is not held back by a key is ahead and hears the
     /// last moments again. False if what waits is of no use here, so that there
     /// is nothing until as much has come in anew.
     pub(in crate::audio) fn take_over(&mut self, old: &mut Self) -> bool {
-        if self.ahead() > 0 || self.delay() == 0 {
+        if self.ahead() > 0 {
+            self.resume_ahead(old);
+            return true;
+        }
+        if self.delay() == 0 {
+            let repeats = self.made.as_ref().is_some_and(|p| p.repeats());
+            if repeats && self.made == old.made && self.rate == old.rate && self.resume(old) {
+                self.notes.go_on();
+            } else {
+                self.keep_rounds(old);
+            }
             return true;
         }
         let same = (self.held.frames(), self.latency) == (old.held.frames(), old.latency)
@@ -592,6 +647,7 @@ impl Rack {
             self.held.adopt(&mut old.held, 0);
             std::mem::swap(&mut self.key, &mut old.key);
             self.adopt_ears(old);
+            self.keep_rounds(old);
         }
         same
     }

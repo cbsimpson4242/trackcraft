@@ -241,12 +241,21 @@ impl Ears {
 impl Ears {
     /// The renderer leaves a block of whoever is wanted. `stem` finds what a
     /// strip plays.
-    pub(super) fn hear<'a>(&self, n: usize, stem: impl Fn(At) -> Option<&'a [f32]>) {
+    /// Whoever is not `here` is heard by another renderer.
+    pub(super) fn hear<'a>(
+        &self,
+        n: usize,
+        here: impl Fn(At) -> bool,
+        stem: impl Fn(At) -> Option<&'a [f32]>,
+    ) {
         let Some(rings) = self.room.rings.get() else {
             return;
         };
         for (c, ring) in self.room.cells.iter().zip(rings) {
             let code = c.at.load(Relaxed);
+            if At::of(code).is_some_and(|at| !here(at)) {
+                continue;
+            }
             if ring.of.load(Relaxed) != code {
                 ring.from.store(ring.head.load(Relaxed), Relaxed);
                 ring.of.store(code, Release);
@@ -268,7 +277,7 @@ mod tests {
     impl Ears {
         /// Every strip that is wanted plays this.
         fn play(&self, mix: &[Frame]) {
-            self.hear(mix.len(), |_| Some(mix.as_flattened()));
+            self.hear(mix.len(), |_| true, |_| Some(mix.as_flattened()));
             self.listen();
         }
     }
@@ -332,7 +341,7 @@ mod tests {
             let (mut made, mut heard) = (0., 0.);
             for (k, b) in blocks.iter().enumerate() {
                 let begin = std::time::Instant::now();
-                out.hear(b.len(), |_| Some(b.as_flattened()));
+                out.hear(b.len(), |_| true, |_| Some(b.as_flattened()));
                 made += begin.elapsed().as_secs_f64();
                 if k % 4 == 3 {
                     let begin = std::time::Instant::now();

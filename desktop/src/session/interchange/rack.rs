@@ -129,7 +129,7 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Owner::Track(i) => s.tracks.get(i).map(|t| &t.lane),
         _ => None,
     };
-    let mut all = automation::list(s, owner);
+    let mut all = automation::every(s, owner);
     if let (Unit::Room, Some(_)) = (unit, lane) {
         return vec![Param::Room];
     }
@@ -155,6 +155,8 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Param::Modulator { kind, param, .. } => *param as usize >= kind.known_settings(),
         _ => false,
     };
+    let (behind, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::last);
+    let (newer, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::newer);
     let (fresh, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::fresh);
     let (end, all): (Vec<_>, Vec<_>) = all.into_iter().partition(latest);
     let (last, all): (Vec<_>, Vec<_>) = all.into_iter().partition(newest);
@@ -163,6 +165,8 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
     all.extend(last);
     all.extend(end);
     all.extend(fresh);
+    all.extend(newer);
+    all.extend(behind);
     all
 }
 
@@ -584,6 +588,39 @@ mod tests {
         Ok(count)
     }
 
+    #[test]
+    fn what_came_in_the_last_rounds_is_counted_last() -> Result<()> {
+        use sound::Kind::*;
+        let kinds = [Echo, Chorus, DelayPlus, Flanger, FourTap, Phaser, Gain, Tremolo];
+        let s = with(&kinds, &[])?;
+        let owner = Owner::Track(0);
+        let all: Vec<_> = params(&s, owner, Unit::Sound)
+            .iter()
+            .filter_map(|p| match p {
+                Param::Module { kind, param, .. } => {
+                    Some((*kind, kind.specs()[*param as usize].name))
+                }
+                _ => None,
+            })
+            .collect();
+        let end = [
+            (DelayPlus, "Blur"),
+            (FourTap, "Blur"),
+            (Echo, "In time"),
+            (Chorus, "Sync"),
+            (Chorus, "Beats"),
+            (Chorus, "Phase"),
+            (DelayPlus, "In time"),
+            (Flanger, "Sync"),
+            (Flanger, "Beats"),
+            (Flanger, "Phase"),
+            (FourTap, "In time"),
+            (Phaser, "Phase"),
+            (Tremolo, "Phase"),
+        ];
+        assert!(all.ends_with(&end), "{all:?}");
+        Ok(())
+    }
     #[test]
     fn every_setting_of_every_sound_device_can_be_modulated_and_exchanged() -> Result<()> {
         let mut count = 0;

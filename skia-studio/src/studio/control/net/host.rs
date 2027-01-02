@@ -177,6 +177,8 @@ const KINDS: &[&str] = &[
     "Modulators",
     "Drawn curves",
     "Curve window",
+    "Wavetables",
+    "Wavetable window",
     "Device graph",
     "Devices tab",
     "Tools",
@@ -233,16 +235,20 @@ pub fn allowed(id: &str) -> bool {
         "track.new",
         "track.save-default",
         "launcher.set.edits",
+        "launcher.set.clock",
         // A key may be an input that nobody hears until then.
         "source.hear",
     ];
     // The pictures in the curve window are files of the library, chosen as in
     // the browser. Enter uses the one with the focus.
     let pictures = ["shape.choose", "board.add", "board.pictures", "board.sort"];
+    // The same of the wavetable window. What it makes out of clips and
+    // expressions takes the place of a whole table, which is for whoever sees it.
+    let pictures = [&pictures[..], &["table.choose", "bench."]].concat();
     kind && !matches!(c.run, commands::Run::Control(..))
-        && !files.iter().any(|f| id.contains(f))
-        && !blind.iter().any(|b| id.starts_with(b))
-        && !pictures.iter().any(|p| id.starts_with(p))
+        && !files.iter().any(|f| c.id.contains(f))
+        && !blind.iter().any(|b| c.id.starts_with(b))
+        && !pictures.iter().any(|p| c.id.starts_with(p))
 }
 
 impl Net {
@@ -769,6 +775,7 @@ impl Studio {
         done
     }
     fn net_message(&mut self, from: SocketAddr, m: Message, at: Instant) {
+        self.stirs();
         let i = self.net_client(from, at);
         let values: Vec<Value> = m.args.iter().map(Arg::value).collect();
         let line = format!("{from}   {shown}", shown = shown(&m.address, &values));
@@ -848,6 +855,11 @@ impl Studio {
             return vec![trouble(format!("There is no {whose}"))];
         };
         let all = self.addresses(owner);
+        // Names of what older projects had are understood, and told only where
+        // something has it.
+        let known = auto::list(&self.now.session, owner);
+        let told = |p: &Param| !crate::session::older::is_old(p) || known.contains(p);
+        let all: Vec<_> = all.iter().filter(|x| told(&x.1)).collect();
         let mut out = vec![];
         for (address, param) in all.iter().take(ANSWERS - 1) {
             let name = auto::info(&self.now.session, owner, param).map(|i| i.name);

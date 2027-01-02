@@ -14,18 +14,28 @@ use super::{
     plugins::{State, Store},
 };
 use crate::audio::exact::Exact;
-use crate::session::{decode, Session};
-use crate::lang::{Context};
+use crate::{
+    lang::{say, Context},
+    session::Session,
+};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     f64::consts::TAU,
-    path::Path,
     sync::{Arc, Mutex},
 };
 
 mod cut;
-pub use cut::{cut, CYCLES};
+mod files;
+pub mod formula;
+pub mod sheet;
+pub mod supply;
+#[cfg(test)]
+pub use cut::LOWEST;
+pub use cut::{cut, spectra, CYCLES};
+#[cfg(test)]
+pub use files::import;
+pub use files::{load, Layout};
 
 /// Most cycles of a table.
 pub const MOST: usize = 256;
@@ -34,44 +44,12 @@ pub const SHORTEST: usize = 16;
 pub const LONGEST: usize = 8192;
 /// Most samples of all cycles together.
 const ROOM: usize = MOST * 2048;
+/// Most bytes that one takes to be played: 256 cycles with 512 harmonics each,
+/// once as they are and once with their phases brought together.
+#[cfg(test)]
+pub const HEAVY: usize = 75 << 20;
 /// Harmonics that are kept of a cycle.
 pub const RICH: usize = 512;
-/// Lengths that files of cycles usually have.
-pub const USUAL: [usize; 2] = [2048, 256];
-
-/// Where one cycle of a file ends and the next begins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Layout {
-    /// Cycles of so many samples.
-    Row(usize),
-    /// The whole file is one.
-    Single,
-}
-impl Layout {
-    /// What a file most likely is. Rows of 2048 can be rows of 256 as well.
-    /// They are if each part of 256 is much like the next one.
-    pub fn guess(pcm: &[f32]) -> Self {
-        let samples = pcm.len();
-        let fits = |n: &&usize| samples >= **n && samples.is_multiple_of(**n);
-        match USUAL.iter().find(fits) {
-            Some(2048) if alike(pcm, 256) > 0.85 => Self::Row(256),
-            Some(n) => Self::Row(*n),
-            None if samples <= LONGEST => Self::Single,
-            None => Self::Row(USUAL[0]),
-        }
-    }
-}
-
-/// How much sound is like itself so many samples later, up to 1.
-fn alike(pcm: &[f32], lag: usize) -> f64 {
-    let (mut same, mut all) = (0f64, 1e-12f64);
-    for (a, b) in pcm.iter().zip(&pcm[lag.min(pcm.len())..]) {
-        same += (*a * *b) as f64;
-        all += (*a * *a + *b * *b) as f64 / 2.;
-    }
-    same / all
-}
-
 /// The cycles of one table.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,6 +96,12 @@ impl Own {
             size: size as u16,
             data: State::new(&bytes),
         })
+    }
+    /// The same with its cycles lost, as in a file that is damaged.
+    #[cfg(test)]
+    pub fn broken(mut self) -> Self {
+        self.data = State::new(&[0]);
+        self
     }
     /// Samples in one cycle.
     pub fn size(&self) -> usize {
@@ -202,37 +186,6 @@ pub fn harmonics(cycle: &[f32]) -> Harmonics {
         (s[h], c[h]) = (s[h] * 2. / n as f64, c[h] * 2. / n as f64);
     }
     (s, c)
-}
-
-/// The samples of a file as they are, both sides together, at its own rate.
-pub fn read(path: &Path) -> Result<(Vec<f32>, u32)> {
-    const LONG: usize = 1 << 24;
-    let source = decode::open(path)?;
-    let mut source = source.context("Wavetables come from WAV, AIFF or FLAC files")?;
-    let (channels, rate) = (source.info().channels.max(1), source.info().rate);
-    let (mut out, mut part) = (vec![], vec![]);
-    while source.read(&mut part)? > 0 {
-        let sides = channels.min(2);
-        let frames = part.chunks_exact(channels);
-        out.extend(frames.map(|f| f[..sides].iter().sum::<f32>() / sides as f32));
-        part.clear();
-        ensure!(out.len() <= LONG, "This file is too long for a wavetable");
-    }
-    Ok((out, rate))
-}
-/// Make a table of a file. Without a layout the file tells which it is.
-pub fn import(path: &Path, layout: Option<Layout>) -> Result<Own> {
-    let (pcm, _) = read(path)?;
-    ensure!(pcm.len() >= SHORTEST, "This file is too short for a cycle");
-    let size = match layout.unwrap_or_else(|| Layout::guess(&pcm)) {
-        Layout::Row(n) => n,
-        Layout::Single => {
-            let n = pcm.len();
-            ensure!(n <= LONGEST, "One cycle has {LONGEST} samples at most", LONGEST);
-            n
-        }
-    };
-    Own::new(&decode::stem(path), &pcm, size)
 }
 
 /// Cycles that were seen already, for tables with the same ones to share.
@@ -321,5 +274,7 @@ pub fn restore(store: &Store, w: &mut Own) {
     store.take(&mut w.data);
 }
 
+#[cfg(test)]
+pub(crate) mod made_tests;
 #[cfg(test)]
 mod tests;

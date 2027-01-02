@@ -42,8 +42,13 @@ impl Serialize for Module {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         let specs = self.kind.specs();
         let mut count = self.params.len();
-        while count > self.kind.first()
-            && specs.get(count - 1).map(|s| s.default) == Some(self.params[count - 1])
+        // See `rounds.rs`: what this one is worth unsaid depends on the loop.
+        let unsaid = rounds::unsaid(self.kind, &self.chains);
+        let worth = |at: usize| match unsaid {
+            Some((n, v)) if n == at => Some(v),
+            _ => specs.get(at).map(|s| s.default),
+        };
+        while count > self.kind.first() && worth(count - 1) == Some(self.params[count - 1])
         {
             count -= 1;
         }
@@ -107,7 +112,11 @@ impl From<Stored> for Module {
         let mut params = s.params;
         // Fewer than there were from the start are an error, and stay one.
         if (s.kind.first()..specs.len()).contains(&params.len()) {
+            let unsaid = rounds::unsaid(s.kind, &s.chains);
             params.extend(specs[params.len()..].iter().map(|x| x.default));
+            if let Some((at, v)) = unsaid {
+                params[at] = v;
+            }
         }
         let (first, all) = (catalog::first_parts(s.kind), s.kind.parts().len());
         let mut chains = s.chains;

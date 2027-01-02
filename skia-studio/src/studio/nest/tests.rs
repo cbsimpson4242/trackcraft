@@ -11,7 +11,7 @@ use crate::{
     audio::{
         automation::{self as auto, Owner},
         instruments,
-        sound::{Kind as Sound, Patch},
+        sound::{self, Kind as Sound, Patch},
     },
     paint,
     session::{
@@ -21,6 +21,9 @@ use crate::{
     workspace,
 };
 use skia_safe::surfaces;
+
+#[path = "tests/loops.rs"]
+mod loops;
 
 fn draw(a: &mut Studio, w: f32, h: f32) -> Result<()> {
     a.tick()?;
@@ -426,6 +429,49 @@ fn a_device_moved_between_levels_keeps_its_curve_and_name() -> Result<()> {
     };
     let points = auto::points(&a.now.session, track, &p.clone().under(moved.way));
     assert_eq!(points.map(|p| p.len()), Some(2));
+    Ok(())
+}
+/// The list of containers opens only where there is one that takes what is
+/// chosen, and then all of it can be used.
+#[test]
+fn whatever_offers_containers_goes_into_them() -> Result<()> {
+    let mut a = studio()?;
+    a.nest_add(New::Notes(Note::Layers), Where::Behind)?;
+    a.nest_add(New::Notes(Note::Transpose), Where::Inside)?;
+    a.tree_go(Way::default(), Item::Instrument);
+    a.nest_add(New::Rig(Rig::Layers), Where::Around)?;
+    a.nest_add(New::Module(Sound::Corners), Where::Behind)?;
+    a.nest_add(New::Module(Sound::Layers), Where::Inside)?;
+    a.nest_add(New::Module(Sound::Drive), Where::Inside)?;
+    a.arrange_change("Patch", |s| {
+        s.tracks[0].lane.modular = crate::audio::modular::Patch::preset(2);
+        Ok(())
+    })?;
+    let rows = a.tree();
+    assert!(rows.len() > 10, "{:?}", list(&a));
+    let mut refused = vec![];
+    for row in rows {
+        a.tree_go(row.way, row.item);
+        if let Err(e) = a.nest_list(Where::Around) {
+            let i = commands::registry().find("tree.wrap").context("a command")?;
+            let why = a.blocked_in(i, &[commands::Context::Tree]);
+            assert_eq!(why, Some(format!("{e}").as_str()), "{}", row.name);
+            refused.push(row.name);
+            continue;
+        }
+        a.desk.palette = None;
+        let offers = a.nest_offers();
+        assert!(!offers.is_empty(), "nothing for {}", row.name);
+        for new in offers {
+            a.tree_go(row.way, row.item);
+            let done = a.nest_add(new, Where::Around);
+            done.with_context(|| format!("{} into {new:?}", row.name))?;
+            undo_all(&mut a, 1)?;
+        }
+    }
+    for name in ["Bottom left", "Top right", "Patch", "Layer 1"] {
+        assert!(refused.iter().any(|r| r == name), "{name} of {refused:?}");
+    }
     Ok(())
 }
 #[test]
@@ -1267,5 +1313,30 @@ fn a_value_goes_to_all_layers_in_one_step() -> Result<()> {
     assert!(told.contains("not in a layer"), "{told}");
     // Messages from outside cannot do it, as little as other edits of devices.
     assert!(!crate::studio::control::net::host::allowed("nest.value-layers"));
+    Ok(())
+}
+
+/// The cards stand as the signal goes, which is the order of the list beside
+/// them: an insert plays behind every device of the sound.
+#[test]
+fn cards_stand_in_the_order_of_the_signal() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    let devices = &mut a.now.session.tracks[0].lane.sound;
+    devices.enabled = true;
+    devices.insert(None, sound::Module::new(Sound::Compressor))?;
+    a.tidy();
+    a.action(Action::Tab(Tab::Devices))?;
+    a.tick()?;
+    draw(&mut a, 1440., 900.)?;
+    let left = |a: &Studio, what: Action| {
+        let all = a.hits.iter().filter(|h| h.action == what);
+        all.map(|h| h.x).reduce(f32::min).expect("its card")
+    };
+    let card = left(&a, Action::Device(device::Part::Open(0)));
+    let inserts: Vec<f32> = (0..3).map(|i| left(&a, Action::ToggleFx(i))).collect();
+    assert!(card < inserts[0] && inserts.is_sorted(), "{card} {inserts:?}");
+    let rows = a.tree();
+    let at = |f: fn(&Item) -> bool| rows.iter().position(|r| f(&r.item)).unwrap();
+    assert!(at(|i| matches!(i, Item::Module(_))) < at(|i| matches!(i, Item::Insert(0))));
     Ok(())
 }

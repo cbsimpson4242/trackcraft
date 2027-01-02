@@ -6,7 +6,9 @@ use crate::{
     session::{expression::Lane, key::note_name, PPQ},
     studio::{
         clips::Title,
-        roll::{deck::LANES, level, plural, tools::Act, Area, Frame, Key, Part, Roll, Way, Zone},
+        roll::{deck::LANES, level, plural,
+            tools::{Act, Tool as Pick},
+            Area, Frame, Key, Part, Roll, Way, Zone},
     },
 };
 
@@ -1031,8 +1033,17 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
             d.text(15., mid, 9., &label, ink_on(face));
         } else {
             let spare = if f.drums { 18. } else { 6. };
-            let label = fit(d, &label, 9., w - spare);
-            d.right(12. + w - spare + 3., mid, 9., &label, ink_on(face));
+            // The names in a kit are told apart by their first words, which
+            // would be all that is left of them.
+            let short = drums.then(|| brief(d, &label, w - spare));
+            let (short, size) = short.filter(|s| !s.0.is_empty()).unwrap_or_default();
+            let own = track.is_some_and(|t| drums && of_a_sound(t, key as u8));
+            let (label, size) = match (short.is_empty(), own) {
+                (false, _) => (short, size),
+                (_, true) => (note_name(key as u8, tonal), 9.),
+                _ => (fit(d, &label, 9., w - spare), 9.),
+            };
+            d.right(12. + w - spare + 3., mid, size, &label, ink_on(face));
         }
     }
     layers::names(d, v, f, (12., w));
@@ -1044,6 +1055,35 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
         }
     }
     d.restore();
+}
+
+/// Whether the name of a row is that of the sound on its pad, which nobody has
+/// given it.
+fn of_a_sound(t: &Track, key: u8) -> bool {
+    let patch = t.lane.sequence.as_ref().and_then(|s| s.patch.as_ref());
+    let pad = patch.and_then(|p| Some((p, p.pad_of(key)?)));
+    pad.is_some_and(|(p, i)| p.pads.get(i).is_none_or(|p| p.name.is_empty()))
+}
+/// The name of a sound beside its row: whole, or with the first letters of all
+/// words but the last. Empty if there is no room for that either.
+fn brief(d: &Draw<'_>, name: &str, room: f32) -> (String, f32) {
+    let mut words: Vec<&str> = name.split(' ').collect();
+    let last = words.pop().unwrap_or_default();
+    let mut short = String::new();
+    for w in words {
+        let all = w.chars().count() < 3;
+        short.extend(w.chars().take(if all { 2 } else { 1 }));
+        short.push(' ');
+    }
+    short += last;
+    for text in [name, &short] {
+        for size in [9., 8.5, 8., 7.5] {
+            if d.measure(own(text), size) <= room {
+                return (text.into(), size);
+            }
+        }
+    }
+    (String::new(), 9.)
 }
 
 fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
@@ -1223,7 +1263,8 @@ fn pane(
         lines.push((
             "Plays",
             match kind {
-                _ if collected(t).is_some() => collected(t).unwrap_or_default().into(),
+                _ if t.lane.mute_keys() => say("No instrument").into(),
+                _ if collected(t).is_some() => collected(t).unwrap_or_default(),
                 Instrument::Synth | Instrument::Patch => told!("{voice} synth", voice = lang::choice(&t.lane.voice)),
                 Instrument::Drums => say("Drum kit").into(),
                 Instrument::Sampler => say("Sampler").into(),
@@ -1274,8 +1315,16 @@ fn pane(
         d.center(x + half / 2., y + kh / 2., 11., &label, ink);
         d.hit(a, x, y, half, kh);
     };
-    let tool = if roll.select { "Select" } else { "Draw" };
-    control(Key::Tool, x, 0., Own(&told!("Tool {tool}", tool)), roll.select);
+    // With another tool in hand, which the button below names, this one goes
+    // back to what it says.
+    let plain = roll.tools.tool == Pick::Plain;
+    let tool = match (plain, roll.select) {
+        (true, true) => "Tool Select",
+        (true, false) => "Tool Draw",
+        (false, true) => "To select",
+        (false, false) => "To draw",
+    };
+    control(Key::Tool, x, 0., Word(tool), plain && roll.select);
     let step = crate::session::ranges::Step::Beats(roll.grid as f64 / PPQ as f64);
     let grid = match roll.grid {
         BAR => say("Bar").into(),
@@ -1338,9 +1387,6 @@ pub(super) fn key_list(
     (close, ids): (Action, [&str; 2]),
     (x, w, y, h): (f32, f32, f32, f32),
 ) {
-    let title = &title.said();
-    let columns = if w >= 1150. { 4 } else { 3 };
-    let count = all.len().div_ceil(columns);
     d.bezel(x + 12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
     d.bold(x + 24., y + 18., 11., title, TEXT);
     let map = &v.desk.map;
@@ -1349,15 +1395,50 @@ pub(super) fn key_list(
         k => told!("{replace} closes this list", replace = k.replace(", ", " or ")),
     };
     d.right(x + w - 24., y + 18., 11., &leave, MID);
-    let row = ((h - 40.) / count as f32).min(22.);
-    let size = if row >= 14. { 11. } else { 10. };
-    let cw = (w - 48.) / columns as f32;
     let keys: Vec<_> = all.iter().map(|(ids, _)| map.labels(ids)).collect();
-    for (c, (keys, rows)) in keys.chunks(count).zip(all.chunks(count)).enumerate() {
-        let x = x + 24. + c as f32 * cw;
-        // Each column is as wide as its own keys need.
-        let widest = keys.iter().map(|k| d.measure(k, size)).fold(60., f32::max);
-        let lead = widest.min(cw * 0.55) + 10.;
+    let room = w - 48.;
+    // So many columns: how many lines each has, how high those are, how large
+    // the text, and what the keys and what the words of each need, with a gap
+    // after both. A line without keys has all of its column.
+    let plan = |columns: usize| {
+        let count = all.len().div_ceil(columns);
+        let row = ((h - 40.) / count as f32).min(22.);
+        let size = if row >= 14. { 11. } else { 10. };
+        let wide = |t: &str| d.measure(own(t), size) + 10.;
+        let columns = keys.chunks(count).zip(all.chunks(count));
+        let needs = columns.map(|(keys, rows)| {
+            let lead = keys.iter().map(|k| wide(k)).fold(70., f32::max);
+            let need = |(ids, label): &Line| match ids.is_empty() {
+                true => wide(say(label)) - lead,
+                false => wide(say(label)),
+            };
+            (lead, rows.iter().map(need).fold(0., f32::max))
+        });
+        (count, row, size, needs.collect::<Vec<(f32, f32)>>())
+    };
+    let sum = |needs: &[(f32, f32)]| needs.iter().map(|(a, b)| a + b).sum::<f32>();
+    // As many as there is room for, unless the lines get too low.
+    let most = if w >= 1150. { 4 } else { 3 };
+    let fewer = (1..=most).rev().map(plan);
+    let best = fewer.take_while(|p| p.1 >= 12.).find(|p| sum(&p.3) <= room);
+    let (count, row, size, needs) = best.unwrap_or_else(|| plan(most));
+    let columns = needs.len() as f32;
+    let even = room / columns;
+    // Columns are as wide as each other if everything fits into them, and else
+    // as wide as they need to be.
+    let spare = match needs.iter().all(|(a, b)| a + b <= even) {
+        true => None,
+        false => Some((room - sum(&needs)) / columns),
+    };
+    let mut left = x + 24.;
+    for ((keys, rows), (lead, words)) in keys.chunks(count).zip(all.chunks(count)).zip(needs) {
+        // Keys that somebody chose can be longer than there is room for.
+        let cw = spare.map_or(even, |s| match s >= 0. {
+            true => lead + words + s,
+            false => even,
+        });
+        let lead = lead.min((cw - words).max(cw * 0.55));
+        let x = left;
         for (n, (keys, (ids, label))) in keys.iter().zip(rows).enumerate() {
             let cy = y + 30. + (n as f32 + 0.5) * row;
             if ids.is_empty() {
@@ -1370,9 +1451,10 @@ pub(super) fn key_list(
                 k => (fit(d, own(k), size, lead - 8.), TEXT),
             };
             d.text(x, cy, size, &keys, ink);
-            let label = fit(d, label, size, cw - lead - 10.);
+            let label = fit(d, label, size, cw - lead - 8.);
             d.text(x + lead, cy, size, &label, MID);
         }
+        left += cw;
     }
     d.hit(close, x + 12., y + 6., w - 24., h - 12.);
 }
@@ -1412,6 +1494,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         }
         Part::Grid => match (roll.focus(), roll.point) {
             (Some(n), _) => told!("{tell}: drag, or right-click to delete", tell = tell(n)),
+            // The line above the notes says what another tool does.
+            (_, Some((tick, key))) if roll.tools.tool != Pick::Plain && !roll.mods.ctrl => {
+                told!("{note} at {place}", note = name(key, tick), place = roll.meters.place(tick))
+            }
             (_, Some((tick, key))) => {
                 let verb = if roll.select { "select" } else { "draw" };
                 told!(
@@ -1423,6 +1509,9 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             }
             _ => String::new(),
         },
+        Part::Velocity if roll.count() > 1 => {
+            told!("Drag for the {n} selected notes, or Esc for all", n = roll.count())
+        }
         Part::Velocity => say("Drag a bar, or drag across bars for a ramp").into(),
         Part::Release => say("How fast keys come up. Drag a bar, or drag across bars").into(),
         Part::Panel => say("Note tools").into(),

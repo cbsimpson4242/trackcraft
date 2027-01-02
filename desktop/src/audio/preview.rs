@@ -294,7 +294,7 @@ impl Drop for Booth {
 /// that they are right while its tempo or meter changes.
 fn beat(c: &Clock) -> (u64, [u64; BEATS], u64) {
     let played = c.performed();
-    let from = played.max(c.start) + if played < c.start { 0 } else { c.own().u64() / AHEAD };
+    let from = played.max(c.start) + if played < c.start { 0 } else { Rate::FILE.u64() / AHEAD };
     let next = |from| line_after(&c.sections, c.lap, from, Quantum::Quarter);
     let mut at = match played < c.start {
         // The song is still being counted in.
@@ -322,14 +322,19 @@ fn render(
     stop: &AtomicBool,
     enter: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let mut graph = Graph::new(&show.session, show.from, false)?;
-    let own = show.session.rate;
+    let s = show.session.at_own();
+    let own = s.rate;
+    let mut graph = Graph::new(&s, own.long(show.from), false)?;
+    // What is stretched is made as it goes. Nobody here waits for a deadline, so
+    // all of it is as it should be.
+    graph.play_live(&Default::default())?;
+    let frames = own.long(show.from + show.frames) - own.long(show.from);
     let mut convert = Resampler::new(own.hz(), rate);
     let end = own.long(2400);
     let room = convert.as_ref().map_or(BLOCK, |r| r.most(BLOCK));
     let mut enter = Some(enter);
     let mut buf = [[0.; 2]; BLOCK];
-    let mut left = show.frames;
+    let mut left = frames;
     loop {
         if stop.load(Relaxed) || tx.is_abandoned() {
             return Ok(());
@@ -342,7 +347,7 @@ fn render(
         // It is cut off gently.
         for (i, f) in buf[..n].iter_mut().enumerate() {
             let rest = left - i as u64;
-            if rest < end && show.frames > end {
+            if rest < end && frames > end {
                 *f = f.map(|x| x * rest as f32 / end as f32);
             }
         }

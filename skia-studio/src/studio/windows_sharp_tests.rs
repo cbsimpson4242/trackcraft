@@ -5,6 +5,10 @@
 use super::*;
 use crate::{
     paint::audit,
+    session::{
+        elastic::Edit,
+        stretch::{Mode, Style},
+    },
     studio::{
         display_page::tests::known,
         sharp_tests::{colours, dimmed, quiet, soft, Picture},
@@ -109,8 +113,25 @@ fn listening(a: &mut Studio) -> Result<()> {
     a.now.track = 0;
     a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
 }
+/// The launcher with every setting in use, and this page of them.
+fn launching(a: &mut Studio, page: usize) -> Result<()> {
+    use crate::session::launcher::After;
+    a.now.track = 0;
+    a.now.clip = 0;
+    run(a, "launcher.pin")?;
+    a.now.session.edit_slot(0, 0, |c| {
+        c.set_cue(|q| (q.next, q.chance) = (Some(After::Random), 50))
+    })?;
+    a.now.session.launcher.take_bars = 16;
+    a.now.session.launcher.rounds = session::takes::rounds::Rounds::Count(16);
+    a.prefs.set.edits = settings::Edits::Round;
+    a.live.capture = true;
+    run(a, "go.launcher")?;
+    a.live.leaf = page;
+    Ok(())
+}
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 50] = [
+pub const SHOWN: [(&str, Way); 75] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -157,6 +178,30 @@ pub const SHOWN: [(&str, Way); 50] = [
         ensure!(a.stretch_shown(), "No stretch page: {}", a.status);
         Ok(())
     }),
+    ("a curve of a stretch setting", |a| {
+        a.now.track = 0;
+        a.now.clip = 0;
+        let fit = [Edit::Mode(Mode::Hits), Edit::Length(36_000)];
+        for edit in fit {
+            a.now.session.elastic(0, 0, edit)?;
+        }
+        run(a, "go.notes")?;
+        a.arrange.focus = false;
+        run(a, "audio.events")?;
+        seen(a);
+        run(a, "stretch.page")?;
+        // Past the modes to the first of their settings.
+        for _ in 0..30 {
+            if run(a, "stretch.curve").is_ok() {
+                ensure!(a.events_shown(), "No curve: {}", a.status);
+                return Ok(());
+            }
+            run(a, "stretch.down")?;
+        }
+        anyhow::bail!("No setting to mark: {}", a.status)
+    }),
+    ("a zone that is stretched", |a| stretched(a, true)),
+    ("a pad that is stretched", |a| stretched(a, false)),
     ("event curves", carrying),
     ("settings for curves", |a| {
         carrying(a)?;
@@ -188,6 +233,15 @@ pub const SHOWN: [(&str, Way); 50] = [
         run(a, "clips.pattern")
     }),
     ("keys", |a| run(a, "go.keys")),
+    ("pads for fingers", |a| {
+        kit(a)?;
+        a.prefs.set.board = settings::Board::Kit;
+        run(a, "go.keys")
+    }),
+    ("last bank of pads", |a| {
+        kit(a)?;
+        a.open_instrument()
+    }),
     ("touch and pen", |a| run(a, "go.touch")),
     ("ring", |a| run(a, "touch.ring")),
     ("lanes", |a| {
@@ -240,6 +294,34 @@ pub const SHOWN: [(&str, Way); 50] = [
         drawn_curve(a)?;
         a.curves_key(curves::Key::Side)
     }),
+    ("texts and frames", |a| {
+        written(a)?;
+        run(a, "patch.fit")?;
+        run(a, "patch.next-mark")
+    }),
+    ("wavetable window", |a| wavetable(a, tables::Face::Wave)),
+    ("pictures of wavetables", |a| {
+        wavetable(a, tables::Face::Tables)
+    }),
+    ("instrument with further oscillators", |a| {
+        sounding(a, audio::instruments::Kind::Parts)?;
+        // The first page has the oscillator.
+        a.midi.inst.page = 0;
+        Ok(())
+    }),
+    ("expression for a wavetable", |a| {
+        wavetable(a, tables::Face::Wave)?;
+        run(a, "bench.formula")
+    }),
+    ("first steps above a tall panel", |a| {
+        a.now.session.tracks.clear();
+        a.tidy();
+        run(a, "view.edit")
+    }),
+    ("hits by their names", |a| {
+        kit(a)?;
+        run(a, "go.notes")
+    }),
     ("step rows", |a| steps(a, session::notefx::Kind::Rows)),
     ("strokes", |a| steps(a, session::notefx::Kind::Strum)),
     ("histograms", |a| {
@@ -264,7 +346,76 @@ pub const SHOWN: [(&str, Way); 50] = [
     ("help", |a| run(a, "help.manual")),
     ("browser", |a| keys(a, "Ctrl+B")),
     ("comment", |a| run(a, "comment.track")),
+    ("keys for notes", |a| run(a, "help.notes")),
+    ("keys for audio clips", |a| run(a, "help.audio")),
+    ("keys for curves", |a| run(a, "help.automation")),
+    ("keys for clips and scenes", |a| run(a, "help.launcher")),
+    ("launcher", |a| launching(a, 0)),
+    ("launcher, further settings", |a| launching(a, 1)),
+    ("launcher, last settings", |a| launching(a, 2)),
+    ("launcher, settings of a scene", |a| {
+        launching(a, 0)?;
+        run(a, "launcher.previous-track")
+    }),
+    ("launcher, a slot that records", |a| {
+        launching(a, 0)?;
+        run(a, "launcher.next")?;
+        run(a, "launcher.arm")
+    }),
+    ("keys for patches", |a| run(a, "help.patch")),
+    ("modules for a patch", |a| {
+        run(a, "go.patch")?;
+        seen(a);
+        run(a, "patch.add")
+    }),
+    ("keys for events", |a| {
+        seen(a);
+        run(a, "audio.events")?;
+        seen(a);
+        run(a, "events.help")
+    }),
+    ("keys for event curves", |a| {
+        carrying(a)?;
+        run(a, "curves.help")
+    }),
 ];
+/// The page for the stretch mode of a zone or of a pad.
+fn stretched(a: &mut Studio, zone: bool) -> Result<()> {
+    use crate::audio::instruments::{pad_place, Kind, Patch, Way, Zone};
+    let kind = if zone { Kind::Sampler } else { Kind::Drums };
+    let mut patch = Patch::new(kind);
+    let style = Some(Style {
+        mode: Mode::Cycle,
+        ..Style::fresh()
+    });
+    if zone {
+        let mut z = Zone::new("A long name of a recording".into(), 0, 48_000, 60);
+        (z.way, z.stretch, z.beats) = (Way::Stretched, style, 4.);
+        patch.zones.push(z);
+    } else {
+        // The sound that plays a recording.
+        let last = patch.kind.layout().param(pad_place(0, 0)).max;
+        patch.put(pad_place(0, 0), last);
+        let pad = patch.pad_mut(0);
+        pad.play(&[0], false);
+        (pad.stretch, pad.beats) = (style, 4.);
+    }
+    let mut seq = session::Sequence::new(120, 2);
+    seq.play_with(patch);
+    let bank = vec![session::bank::keep(&vec![0.; 96_000])?];
+    a.now.session.tracks[0] =
+        session::sequence::instrument_track("Notes".into(), seq, 0, bank)?;
+    a.now.track = 0;
+    a.open_instrument()?;
+    for _ in 0..12 {
+        seen(a);
+        if a.panel.tools.iter().any(|t| t.group == "Clip stretch") {
+            return Ok(());
+        }
+        a.midi_tool(0, 1)?;
+    }
+    anyhow::bail!("No page for it: {}", a.status)
+}
 /// The second of two events moves the volume of its track.
 fn carrying(a: &mut Studio) -> Result<()> {
     use crate::audio::automation::{Owner, Param};
@@ -309,6 +460,55 @@ fn steps(a: &mut Studio, kind: session::notefx::Kind) -> Result<()> {
     a.midi_effects_for_test([kind])?;
     run(a, "rows.open")
 }
+/// A drum machine with a sound on every pad, and its last bank chosen.
+fn kit(a: &mut Studio) -> Result<()> {
+    use crate::audio::instruments::{self, PADS};
+    let mut p = instruments::Patch::new(instruments::Kind::Drums);
+    (0..PADS).for_each(|i| p.dress(i, 1 + i % 20));
+    let mut seq = session::Sequence::new(120, 2);
+    seq.play_with(p);
+    a.now.session.tracks[0] =
+        session::sequence::instrument_track("Kit".into(), seq, 0, vec![])?;
+    a.now.track = 0;
+    a.midi.inst.pad = PADS - 1;
+    a.tidy();
+    Ok(())
+}
+/// A patch with modules, two texts and two frames.
+fn written(a: &mut Studio) -> Result<()> {
+    use crate::audio::modular::{Kind, Node, Patch, Region, Remark};
+    let mut p = Patch {
+        enabled: true,
+        ..Patch::default()
+    };
+    for (i, kind) in [Kind::Saw, Kind::Vca, Kind::Output].into_iter().enumerate() {
+        let mut n = Node::new(kind);
+        n.at = Some([i as i16 * 20, 12]);
+        p.add(n)?;
+    }
+    let text = |at, text: &str, large| Remark {
+        at,
+        text: text.into(),
+        large,
+    };
+    p.remarks = vec![
+        text([0, 0], "Strings", true),
+        text([24, 0], "Open it slowly\nin the second half", false),
+    ];
+    let frame = |at, title: &str, colour| Region {
+        at,
+        size: [18, 20],
+        colour,
+        title: title.into(),
+    };
+    p.regions = vec![frame([-1, 8], "Source", 1), frame([19, 8], "", 4)];
+    a.now.track = 0;
+    a.now.session.tracks[0].lane.modular = p;
+    run(a, "go.patch")?;
+    seen(a);
+    seen(a);
+    Ok(())
+}
 /// So many commands on the bar.
 fn pinned(a: &mut Studio, count: usize) -> Result<()> {
     let all = (0..commands::registry().list.len()).filter(|i| pins::fits(*i));
@@ -324,6 +524,40 @@ fn drawn_curve(a: &mut Studio) -> Result<()> {
     seen(a);
     run(a, "shape.edit")
 }
+/// The window for wavetables, over a modulator that reads one of its own.
+fn wavetable(a: &mut Studio, face: tables::Face) -> Result<()> {
+    use crate::audio::modulation::{Home, Kind, Modulator};
+    let l = &mut a.now.session.tracks[0].lane;
+    l.modulation.add(Modulator::new(Kind::Scan, Home::Track))?;
+    a.tidy();
+    a.now.track = 0;
+    a.action(Tab(Tab::Tools(modulation::PAGE)))?;
+    seen(a);
+    run(a, "table.edit")?;
+    seen(a);
+    ensure!(a.milling(), "No window: {}", a.status);
+    // A table of several cycles, with one of them marked.
+    let goal = a.tables_here().context("No focus")?;
+    let own = audio::wavetable::supply::own(40).context("No such table")?;
+    tables::own_set(&mut a.now.session, goal, Some(own.clone()))?;
+    a.tables_follow();
+    run(a, "bench.mark")?;
+    while a.desk.bench.as_ref().is_some_and(|b| b.face != face) {
+        run(a, "bench.next")?;
+    }
+    Ok(())
+}
+/// The page of an instrument of this kind.
+fn sounding(a: &mut Studio, kind: audio::instruments::Kind) -> Result<()> {
+    a.now.track = 1;
+    let notes = session::sequence::Sequence::new(120, 1);
+    let seq = a.now.session.tracks[1].lane.sequence.get_or_insert(notes);
+    seq.play_with(audio::instruments::Patch::new(kind));
+    a.tidy();
+    a.open_instrument()?;
+    seen(a);
+    Ok(())
+}
 #[test]
 pub(super) fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> {
     let mut wrong = vec![];
@@ -332,7 +566,10 @@ pub(super) fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> 
         for (name, open) in SHOWN {
             let mut a = made(profile, theme::Theme::Dark)?;
             a.window_pane(w, pane);
-            let above = ["curve", "pal", "proj", "help", "brow", "comm", "pic", "form", "ring"];
+            let above = [
+                "curve", "pal", "proj", "help", "brow", "comm", "pic", "form", "ring", "wavetable",
+                "expression",
+            ];
             let lies = if above.iter().any(|n| name.starts_with(n)) { OVER } else { " in " };
             let what = format!("{name}{lies}{profile:?}");
             open(&mut a).with_context(|| what.clone())?;

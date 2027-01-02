@@ -983,7 +983,7 @@ const EXCLUSIVE: usize = 1 << 16;
 /// One open hardware port. A small worker timestamps messages so a slow
 /// frame cannot shift recorded notes. Dropping this closes the port.
 pub struct MidiInput {
-    events: Receiver<(Instant, LiveMidi)>,
+    events: Receiver<(Instant, LiveMidi, bool)>,
     beats: Receiver<(Instant, Beat)>,
     /// Whole exclusive messages, with their first and last byte.
     system: Receiver<Vec<u8>>,
@@ -992,8 +992,18 @@ pub struct MidiInput {
     worker: Option<JoinHandle<()>>,
 }
 impl MidiInput {
+    /// One whose messages wait until somebody asks.
+    #[cfg(test)]
+    pub fn start(port: impl Read + Send + 'static) -> Result<Self> {
+        Self::heard(port, |_, _| false)
+    }
     /// `port` must never block. No data may read as WouldBlock or zero bytes.
-    pub fn start(mut port: impl Read + Send + 'static) -> Result<Self> {
+    /// `first` gets each message at once, on the thread that reads it, and says
+    /// whether it has made something of it.
+    pub fn heard(
+        mut port: impl Read + Send + 'static,
+        mut first: impl FnMut(Instant, LiveMidi) -> bool + Send + 'static,
+    ) -> Result<Self> {
         let (tx, events) = sync_channel(4096);
         let (pulse, beats) = sync_channel(4096);
         let (long, system) = sync_channel(64);
@@ -1035,7 +1045,8 @@ impl MidiInput {
                             for &b in &buf[..n] {
                                 let Some(m) = parser.feed(b) else { continue };
                                 for m in parser.ahead().into_iter().chain([m]) {
-                                    if tx.try_send((now, m)).is_err() {
+                                    let done = first(now, m);
+                                    if tx.try_send((now, m, done)).is_err() {
                                         full.store(true, Relaxed);
                                     }
                                 }
@@ -1058,7 +1069,9 @@ impl MidiInput {
             worker: Some(worker),
         })
     }
-    pub fn drain(&self) -> Vec<(Instant, LiveMidi)> {
+    /// Messages since the last call: when each came, and whether whoever heard
+    /// it first has made something of it.
+    pub fn drain(&self) -> Vec<(Instant, LiveMidi, bool)> {
         self.events.try_iter().take(4096).collect()
     }
     /// Transport messages of another device since the last call.

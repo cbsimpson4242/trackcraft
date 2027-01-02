@@ -4,7 +4,7 @@
 use super::*;
 use crate::session::launcher::sweeps::Rail;
 use crate::studio::launch::groups::{numbers, rows_of, Row};
-use crate::studio::launch::{Knob, Layout, Live, Now, Part};
+use crate::studio::launch::{Chip, Knob, Layout, Live, Now, Part};
 
 #[path = "launcher/comp.rs"]
 mod comp;
@@ -706,6 +706,28 @@ fn bars_of(
     }
 }
 
+/// How wide the settings of the project are in a row that has `each` for every
+/// one of them. One that needs more gets it from those that need less, by what
+/// they can say and not by what they say now: a click never moves them.
+fn widths(d: &Draw<'_>, chips: &[Chip], each: f32) -> Vec<f32> {
+    let need = |c: &Chip| {
+        let said = c.sayings().into_iter().map(|t| d.measure(&t, 10.));
+        said.fold(d.measure(c.label, 9.), f32::max).ceil() + 17.
+    };
+    let needs: Vec<f32> = chips.iter().map(need).collect();
+    let over: f32 = needs.iter().map(|n| (n - each).max(0.)).sum();
+    let spare: f32 = needs.iter().map(|n| (each - n).max(0.)).sum();
+    if over == 0. || spare == 0. {
+        return vec![each; chips.len()];
+    }
+    let (give, take) = ((over / spare).min(1.), (spare / over).min(1.));
+    let fit = |n: &f32| match *n > each {
+        true => each + (n - each) * take,
+        false => each - (each - n) * give,
+    };
+    needs.iter().map(fit).collect()
+}
+
 /// Settings of the focused slot or scene, then the project's own.
 fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
     let chips = &v.live.chips;
@@ -736,12 +758,16 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
         );
         put(d, part, x, y, w, h);
     }
+    let ours = widths(d, &chips[own..], w);
+    let mut ours_x = right;
     for (k, c) in chips.iter().enumerate() {
         if !c.global && !shown.contains(&k) {
             continue;
         }
         let (x, w) = if c.global {
-            (right + (k - own) as f32 * w, w)
+            let w = ours[k - own];
+            ours_x += w;
+            (ours_x - w, w)
         } else {
             (l.x + (k - shown.start) as f32 * each, each)
         };
@@ -843,6 +869,19 @@ fn carry(d: &mut Draw<'_>, at: (f32, f32), text: &str, hue: u32, w: f32) {
     d.text(x + 14., y + 11., 11., &text, TEXT);
 }
 
+/// What a right click on a full slot does. The settings of the chosen one are
+/// on show already.
+fn secondary(v: &View<'_>, rail: Rail, j: usize) -> &'static str {
+    let live = v.live;
+    let on = match rail {
+        Rail::Track(i) => !live.head && v.selected == i,
+        Rail::Bus(id) => live.bus == Some(id),
+    };
+    match on && live.slot == j && live.chip.is_none() {
+        true => "right-click to clear",
+        false => "right-click for settings",
+    }
+}
 /// Status line text for one part of the grid: what it does right now.
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let (s, live) = (v.session, v.live);
@@ -874,7 +913,8 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                     Some(turn) => told!("{is}{turn}, ", is, turn),
                     None => is,
                 };
-                told!("{is}{mode}, drag to move, right-click for settings", is, mode)
+                let more = secondary(v, Rail::Track(i), j);
+                told!("{is}{mode}, drag to move, {more}", is, mode, more)
             }
             (_, None) if live.armed(i) => lang::say("click to record").into(),
             (_, None) if pinnable(v, i) => lang::say("click to pin the selected clip").into(),
@@ -956,6 +996,9 @@ fn about(knob: Knob, live: &Live) -> &'static str {
         Knob::Curves => "Show the automation curves of this clip",
         Knob::Automate => "Put a clip of automation curves into this slot",
         Knob::Alone => "Launch only the automation of the folder, without its tracks",
+        Knob::TrackThen => "What clips of this track do at their end, unless they say it themselves",
+        Knob::Pads => "The keys 36 to 51 of a MIDI input launch the scenes",
+        Knob::Clock => "Follow the clock of a MIDI input. A right click sends the clock instead",
         Knob::Print => "Write the performance into the arrangement when it stops",
     }
 }

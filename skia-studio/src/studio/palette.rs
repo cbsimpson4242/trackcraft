@@ -312,7 +312,7 @@ impl Studio {
         let c = &registry().list[i];
         match c.run {
             Run::Control(s, group, label, _) if self.sheet() == Some(s) => {
-                let live = self.live.running && s != controls::Sheet::Launch;
+                let live = self.live.running;
                 live.then_some("Stop the performance first")
                     .or_else(|| self.capturing().then_some("Stop recording first"))
                     .or_else(|| self.missing(s, group, label))
@@ -741,6 +741,69 @@ impl Editor {
             Mode::ResetAll { .. } => vec!["Reset all", CANCEL],
             _ => vec![],
         }
+    }
+    /// What the box over the list says while it waits for a key or an answer.
+    pub fn question(&self, map: &keymap::Keymap) -> Option<(String, String)> {
+        let reg = registry();
+        let name = |i: usize| reg.list[i].name.text();
+        let choices = self.choices(map);
+        Some(match self.mode {
+            Mode::Browse => return None,
+            Mode::Capture { command, add } => (
+                told!("Press the new keys for {what}", what = name(command)),
+                if add {
+                    say("Its other keys stay. Esc cancels").to_string()
+                } else if map.keys(command).is_empty() {
+                    say("Hold Ctrl, Alt or Shift with another key if you like. Esc cancels").into()
+                } else {
+                    let old: Vec<_> = map.keys(command).iter().map(Chord::label).collect();
+                    told!("They replace {old}. Esc cancels", old = old.join(", "))
+                },
+            ),
+            Mode::Find => (
+                say("Press the keys to look up").into(),
+                say("The list then shows what they do on every page").into(),
+            ),
+            Mode::Ask {
+                command,
+                chord,
+                other,
+                ..
+            } => {
+                let place = match reg.list[command].context {
+                    Context::Global => String::new(),
+                    place => told!("{place}: ", place = place.name()),
+                };
+                match chord {
+                    Some(k) => {
+                        let old = map.keys(command).first();
+                        let swap = old
+                            .filter(|_| choices.len() == 3)
+                            .map_or(String::new(), |o| {
+                                told!("Swap keys gives {o} to the other. ", o)
+                            });
+                        (
+                            told!("{k} already runs {what}", k, what = name(other)),
+                            told!("{place}{swap}Use it here takes it from the other", place, swap),
+                        )
+                    }
+                    None => (
+                        told!("A default key of {what} is in use", what = name(command)),
+                        told!("{place}it runs {what} now", place, what = name(other)),
+                    ),
+                }
+            }
+            Mode::ResetAll { .. } => (
+                say("Reset every shortcut?").into(),
+                match map.changes() {
+                    _ if map.set().is_some() => {
+                        told!("The set {set_name} stays, and can be chosen again", set_name = map.set_name())
+                    }
+                    1 => say("The changed action goes back to its default keys").into(),
+                    n => told!("{n} changed actions go back to their default keys", n),
+                },
+            ),
+        })
     }
     pub fn answer(&mut self) -> Option<&mut usize> {
         match &mut self.mode {

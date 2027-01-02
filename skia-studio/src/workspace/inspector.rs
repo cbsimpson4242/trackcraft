@@ -158,10 +158,10 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             _ if collected(t).is_some() => {
                 let name = collected(t).unwrap_or_default();
                 // Abbreviations and names of the user stay as they are.
-                let own = t.lane.rigged().is_some_and(|r| !r.name.is_empty());
+                let own = t.lane.rigged().map_or(t.lane.instrument().is_some(), |r| !r.name.is_empty());
                 match own || name.starts_with("FM") || name.starts_with("XY") {
-                    true => name.into(),
-                    false => lang::lower(name),
+                    true => name,
+                    false => lang::lower(&name),
                 }
             }
             Some(Instrument::Patch) | None => say("audio").into(),

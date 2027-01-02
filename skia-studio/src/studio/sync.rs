@@ -340,6 +340,18 @@ impl Sync {
             }
         }
     }
+    /// Wait until the thread has sent all that belongs to the last block, which
+    /// has so many frames. It goes by the clock on the wall.
+    #[cfg(test)]
+    pub fn played(&self, block: usize) {
+        if self.enabled() {
+            let (tx, rx) = mpsc::channel();
+            self.order(Order::Reach(block as f64, tx));
+            // The thread ends when all its ports are gone.
+            let end = rx.recv_timeout(Duration::from_secs(20));
+            assert_ne!(end, Err(mpsc::RecvTimeoutError::Timeout), "it hangs");
+        }
+    }
     pub fn disconnect(&mut self) {
         // The worker stops the receiver and puts out its lights first.
         self.orders = None;

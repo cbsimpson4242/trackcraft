@@ -70,7 +70,7 @@ fn song(whole: &[Kind]) -> Result<Session> {
     s.set_bus_type(room, Some(Type::Effects))?;
     Ok(s)
 }
-pub(super) fn float() -> Options {
+pub(in crate::audio) fn float() -> Options {
     Options {
         spec: Spec {
             bits: 32,
@@ -99,7 +99,7 @@ fn go(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary
     Ok((files, told, off))
 }
 /// The same for what may be silent.
-pub(super) fn parts(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary, f32)> {
+pub(in crate::audio) fn parts(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary, f32)> {
     let dir = tempfile::tempdir()?;
     let progress = Progress::default();
     let told = render(s, &dir.path().join("a.stems"), opts, &progress)?;
@@ -327,18 +327,24 @@ fn devices_that_are_said_to_add_up_do() -> Result<()> {
 /// echoes and reverbs.
 #[test]
 fn devices_that_are_said_to_add_up_do_so_with_any_settings() -> Result<()> {
-    let mut seed = 77u64;
-    let mut roll = || {
-        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        (seed >> 40) as f32 / (1u64 << 24) as f32
+    let dice = |mut seed: u64| {
+        move || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 40) as f32 / (1u64 << 24) as f32
+        }
     };
+    let (mut roll, mut late) = (dice(77), dice(78));
     let mut wrong = vec![];
     for kind in Kind::ALL.into_iter().filter(|k| linear(*k)) {
         for round in 0..4 {
             let mut p = with(&[kind]);
             let m = &mut p.modules[0];
-            for (v, spec) in m.params.iter_mut().zip(kind.specs()) {
-                *v = spec.value(roll());
+            // Settings that came later have dice of their own, so that the rest
+            // stays as it was.
+            let known = crate::audio::graph_tests::known(kind);
+            for (k, (v, spec)) in m.params.iter_mut().zip(kind.specs()).enumerate() {
+                let share = if k < known { roll() } else { late() };
+                *v = spec.value(share);
             }
             if let Some((at, choice)) = unless(kind) {
                 if m.params[at].round() as usize == choice {

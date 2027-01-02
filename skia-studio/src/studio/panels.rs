@@ -3,8 +3,8 @@ use super::*;
 use crate::bridge::Tool;
 use std::{borrow::Cow, fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
-    "Session", "Takes", "Clip", "MIDI", lang::twice::LAUNCH_PAGE, "Mix", "Sound", "Help", "Time", "Grid", "Auto",
-    "Patch", "Mod", "Keys",
+    "Session", "Takes", "Clip", "MIDI", "Keys", "Inserts", "Sound", "Help", "Time", "Grid", "Auto",
+    "Patch", "Mod",
 ];
 /// `label` is a text of the program, or a `String` that names something of the
 /// user's.
@@ -216,7 +216,13 @@ impl Studio {
                 self.panel.last_copy = None;
                 return Err(e.context("No recovery copy was written"));
             }
-            if let Some((id, path)) = self.panel.writing.take().filter(|_| self.dirty()) {
+            let written = self.panel.writing.take();
+            self.keep.copies.extend(written.iter().map(|w| w.1.clone()));
+            if !self.dirty() {
+                // It was saved while the copy was being written.
+                self.copies_named();
+            }
+            if let Some((id, path)) = written.filter(|_| self.dirty()) {
                 self.journal_note(self.key, self.lost(path));
                 if id == self.now.id {
                     self.takes_settled(Some(self.key));
@@ -358,7 +364,7 @@ impl Studio {
             return;
         };
         if page == 9 {
-            self.grid_tidy();
+            self.grid_follow();
             self.live.chips = self.grid_chips();
         }
         self.panel.tools = if let Some(b) = &self.panel.browser {
@@ -554,7 +560,6 @@ impl Studio {
             6 => self.sound_tools(),
             5 if self.routes => self.routing_tools(),
             5 => self.mix_tools(),
-            4 => self.launch_tools(),
             7 => self.quick_tools(),
             modulation::PAGE => self.sway_tools(),
             _ => vec![],
@@ -575,6 +580,11 @@ impl Studio {
             _ => say("Auto").into(),
         }
     }
+    /// The rate of the device, where that is another than that of the project.
+    pub(super) fn converted(&self) -> Option<u32> {
+        let own = self.now.session.chosen.hz();
+        self.panel.output_rate.filter(|rate| *rate != own)
+    }
     /// Ask the output what it can do. Keeps a chosen rate only if it is there.
     fn check_rate(&mut self) -> Result<Vec<u32>> {
         self.panel.output_rate = None;
@@ -589,7 +599,7 @@ impl Studio {
     /// The next sample rate that the output offers.
     pub(super) fn rate_step(&mut self, d: i32) {
         // The cue may hold the device. It reopens at the new rate.
-        self.midi.idle_cue = None;
+        self.hand_close();
         let set = self.panel.io.rate;
         let known = self.check_rate();
         let all = audio::resample::RATES.to_vec();
@@ -602,12 +612,13 @@ impl Studio {
         };
         self.status = match known.and_then(|_| self.check_rate()) {
             Ok(_) => {
-                let actual = self.panel.output_rate.unwrap_or(RATE);
-                if actual == RATE {
-                    said!("{name} • device and timeline both at 48 kHz", name)
-                } else {
-                    let actual = audio::khz(actual);
-                    said!("{name} • device at {actual}, timeline at 48 kHz", name, actual)
+                let own = audio::khz(self.now.session.chosen.hz());
+                match self.converted() {
+                    None => said!("{name} • device and project both at {own}", name, own),
+                    Some(actual) => {
+                        let actual = audio::khz(actual);
+                        said!("{name} • device at {actual}, project at {own}", name, actual, own)
+                    }
                 }
             }
             Err(e) => said!("{name} • could not check the output: {e:#}", name, e),
@@ -634,7 +645,7 @@ impl Studio {
         *slot = next.checked_sub(1).map(|j| list[j].clone());
         self.status = slot.clone().unwrap_or(say("Default device").into()).into();
         if !input {
-            self.midi.idle_cue = None;
+            self.hand_close();
             let set = self.panel.io.rate;
             if self.check_rate().is_ok() && set != self.panel.io.rate {
                 self.status += &told!(" • no {what}, Rate set to Auto", what = audio::khz(set));
@@ -648,7 +659,7 @@ impl Studio {
         };
         ensure!(
             !self.live.running
-                || matches!(page, 4 | 7)
+                || page == 7
                 || self.engine_control(page, i)
                 || page == 0
                     && (self.prefs.page
@@ -748,9 +759,7 @@ impl Studio {
             (6, k) if self.hosted_open() => self.hosted_tool(k, d)?,
             (6, k) => self.sound_tool(k, d)?,
             (5, k) if self.routes => self.routing_tool(k, d)?,
-            (5, 0) if d < 0 => self.open_routing()?,
             (5, k) => self.mix_tool(k, d)?,
-            (4, k) => self.launch_tool(k, d)?,
             (0, 0) => self.new_session()?,
             (0, 1) => self.browse(home()?)?,
             (0, 2) if d < 0 => self.save_as()?,

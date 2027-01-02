@@ -541,6 +541,11 @@ impl Studio {
     pub fn undo_steps(&self) -> usize {
         self.undo.len()
     }
+    /// In which half of a second the playhead is.
+    #[cfg(test)]
+    pub fn half(&self) -> u64 {
+        self.cursor / (session::RATE as u64 / 2)
+    }
     /// Escape may not get here while something is outside.
     pub fn out_mute(&mut self) {
         self.out.mute = true;

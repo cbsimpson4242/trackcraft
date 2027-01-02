@@ -17,6 +17,7 @@ use super::{
     kernel::{Moment, State, Struck, Tag},
     kinds::{FEEDS, OUTS},
     round,
+    fine,
     rush::{self, Reach, Waves},
     voices::Seat,
     Home, Kind, Modulator, Modulators, Part, AMOUNT,
@@ -91,6 +92,8 @@ pub(super) struct Wire {
     /// It moves its target on every frame. Then only its amount is worked out
     /// on ticks.
     pub quick: Option<Reach>,
+    /// The same for a wave that is worked out for every frame.
+    pub fine: bool,
     /// It goes on around the ends of what it moves, which are so far apart.
     pub around: Option<f32>,
     route: u16,
@@ -106,6 +109,8 @@ pub(super) struct Target {
     pub wires: Vec<u16>,
     /// The same for those that move it on every frame.
     pub quick: Vec<u16>,
+    /// Those of `Plan::fine` that lead here.
+    pub fine: Vec<u16>,
     /// Those that go on around its ends, and how far apart these are.
     pub around: Vec<u16>,
     pub turn: f32,
@@ -132,6 +137,8 @@ pub struct Plan {
     values: usize,
     /// Routes that move the lines of a track on every frame.
     quick: Vec<u16>,
+    /// Waves that are worked out for every frame.
+    fine: Vec<fine::Fine>,
     lanes: usize,
     /// Somebody asks which note of a track one is.
     tagged: bool,
@@ -229,6 +236,7 @@ impl Plan {
             rest: vec![],
             values: 0,
             quick: vec![],
+            fine: vec![],
             lanes: 0,
             tagged: false,
         };
@@ -317,6 +325,16 @@ impl Plan {
                             .flatten()
                             .map(|i| round::turn(&i.scale));
                         let quick = quick.filter(|_| around.is_none());
+                        let traced = fine::of(lane, m, r);
+                        if let Some(down) = traced {
+                            out.fine.push(fine::Fine {
+                                wire: out.wires.len() as u16,
+                                unit: from,
+                                lane: out.lanes as u16,
+                                down,
+                            });
+                            out.lanes += 1;
+                        }
                         out.wires.push(Wire {
                             from,
                             output: r.output,
@@ -324,6 +342,7 @@ impl Plan {
                             wires: vec![],
                             noted: false,
                             quick,
+                            fine: traced.is_some(),
                             around,
                             route: r.id,
                         });
@@ -393,6 +412,7 @@ impl Plan {
                                     param,
                                     wires: vec![],
                                     quick: vec![],
+                                    fine: vec![],
                                     around: vec![],
                                     turn: 1.,
                                     seat: None,
@@ -401,6 +421,11 @@ impl Plan {
                             });
                             let t = &mut out.targets[at];
                             t.turn = around.unwrap_or(t.turn);
+                            if out.wires[w as usize].fine {
+                                let at = out.fine.iter().position(|f| f.wire == w);
+                                t.fine.extend(at.map(|i| i as u16));
+                                continue;
+                            }
                             match (quick, around) {
                                 (true, _) => &mut t.quick,
                                 (_, Some(_)) => &mut t.around,
@@ -552,6 +577,11 @@ impl Plan {
             Some((unit.lane? as usize, first + at))
         });
         all.collect()
+    }
+    /// The lanes with waves for a target, and which of them turn it down.
+    fn fine_of(&self, target: usize) -> Arc<[(usize, bool)]> {
+        let all = self.targets[target].fine.iter();
+        all.map(|i| &self.fine[*i as usize]).map(|f| (f.lane as usize, f.down)).collect()
     }
     /// Where the sum of the routes of a target is that go on around its ends,
     /// among the early values too, and how far apart these are.
@@ -705,9 +735,9 @@ impl Cells {
                         a += self.gives[*x as usize];
                     }
                     let amount = a.clamp(0., 1.) * 2. - 1.;
-                    self.gives[n as usize] = match w.quick {
-                        Some(_) => amount,
-                        None => self.outs[plan.value(w.from, w.output)] * amount,
+                    self.gives[n as usize] = match w.quick.is_some() || w.fine {
+                        true => amount,
+                        false => self.outs[plan.value(w.from, w.output)] * amount,
                     };
                 }
             }
@@ -840,6 +870,8 @@ pub struct Sway {
     slot: Option<usize>,
     /// Sounds that move it on every frame, each with the place of its amount.
     quick: Option<Arc<[(usize, usize)]>>,
+    /// Waves that are there for every frame.
+    fine: Option<Arc<[(usize, bool)]>>,
     around: Option<Round>,
     /// The tick that was read last, with the values around it.
     near: (i64, f32, f32),
@@ -847,7 +879,14 @@ pub struct Sway {
 impl Sway {
     /// Sounds move it on every frame.
     pub fn rushes(&self) -> bool {
-        self.quick.is_some()
+        self.quick.is_some() || self.fine.is_some()
+    }
+    /// What waves leave of a level that they turn down.
+    #[inline]
+    pub fn left(&self, frame: i64) -> f32 {
+        let Some(all) = &self.fine else { return 1. };
+        let down = all.iter().filter(|f| f.1);
+        down.map(|f| 1. + self.tide.waves.at(f.0, frame)).product()
     }
     pub fn at(&self, frame: i64) -> f32 {
         let slow = self.slot.map_or(0., |slot| self.tide.at(slot, frame));
@@ -883,11 +922,13 @@ impl Sway {
     }
     #[inline]
     fn rush(&self, frame: i64) -> f32 {
-        let Some(all) = &self.quick else { return 0. };
+        let waves = self.fine.iter().flat_map(|f| f.iter()).filter(|f| !f.1);
+        let waves = waves.map(|f| self.tide.waves.at(f.0, frame)).sum::<f32>();
+        let Some(all) = &self.quick else { return waves };
         let one = |&(lane, slot): &(usize, usize)| {
             self.tide.waves.at(lane, frame) * self.tide.at(slot, frame)
         };
-        all.iter().map(one).sum()
+        all.iter().map(one).sum::<f32>() + waves
     }
     /// The same for frames that are read one after another.
     #[inline]
@@ -902,9 +943,9 @@ impl Sway {
         }
         let (_, a, b) = self.near;
         let slow = a + (b - a) * (frame.rem_euclid(TICK as i64) + 1) as f32 / TICK as f32;
-        match self.quick {
-            Some(_) => slow + self.rush(frame),
-            None => slow,
+        match self.rushes() {
+            true => slow + self.rush(frame),
+            false => slow,
         }
     }
 }
@@ -1006,6 +1047,8 @@ pub struct Engine {
     /// Settings on their way to where a hand has put them: place, goal and
     /// ticks left.
     glides: Vec<(usize, f32, u32)>,
+    /// Those of `Plan::fine`.
+    amounts: Vec<fine::Amount>,
     ears: Vec<(u16, Listener)>,
     /// Knobs of the project that some of its units read, by their curves.
     knobs: Vec<(u16, Line)>,
@@ -1076,7 +1119,7 @@ impl Engine {
         let mut modules: Vec<(u16, Arc<Ear>)> = vec![];
         let mut ears = vec![];
         // One that hears the sound itself hears it where others hear its peaks.
-        let waves = plan.lanes > 0;
+        let waves = plan.units.iter().any(|u| u.lane.is_some());
         // A follower may take out what is too low or too high.
         let sides = plan.units.iter().any(|u| u.kind == Kind::Follower);
         let ear = || Arc::new(Ear::made(waves, sides));
@@ -1152,12 +1195,13 @@ impl Engine {
             tide: Arc::new(Tide::new(&plan, 0)),
             knobs,
             songs,
-            end: s.end().max(1) as f64,
+            end: s.course().max(1) as f64,
             fill: s.play.fill,
             roll: Roll::new(),
             counted: false,
             cells: Cells::new(&plan),
             glides: Vec::with_capacity(plan.rest.len()),
+            amounts: vec![Default::default(); plan.fine.len()],
             plan: Arc::new(plan),
             lines,
             ears,
@@ -1210,12 +1254,14 @@ impl Engine {
         let at = plan.targets.iter().position(|t| t.param == line.param);
         let slot = plan.slot(&line.param);
         let quick = at.map(|at| plan.quick_of(at)).filter(|q| !q.is_empty());
+        let fine = at.map(|at| plan.fine_of(at)).filter(|f| !f.is_empty());
         let around = at.and_then(|at| plan.round_of(at));
-        let some = slot.is_some() || quick.is_some() || around.is_some();
+        let some = slot.is_some() || quick.is_some() || fine.is_some() || around.is_some();
         line.sway = some.then(|| Sway {
             tide: self.tide.clone(),
             slot,
             quick,
+            fine,
             around,
             near: (i64::MIN, 0., 0.),
         });
@@ -1364,6 +1410,18 @@ impl Engine {
             let mut all = was.units.iter();
             Some(all.find(|o| o.id == new.id)?.lane? as usize)
         });
+        let of = |p: &Plan, f: &fine::Fine| {
+            let (unit, wire) = (&p.units[f.unit as usize], &p.wires[f.wire as usize]);
+            (unit.id, wire.route, f.down)
+        };
+        for (n, f) in plan.fine.iter().enumerate() {
+            let mut before = was.fine.iter();
+            if let Some(m) = before.position(|o| of(&was, o) == of(&plan, f)) {
+                let lanes = (f.lane as usize, was.fine[m].lane as usize);
+                self.tide.waves.lend(&past.waves, lanes);
+                self.amounts[n] = old.amounts[m];
+            }
+        }
         self.roll = old.roll;
         (self.at, self.next, self.held) = (old.at, old.next, old.held);
         (self.key, self.touch, self.lifts) = (old.key, old.touch, old.lifts);
@@ -1372,6 +1430,31 @@ impl Engine {
         self.scope = self.scope.take().or(old.scope.take());
         if let (Some(new), Some(old)) = (&mut self.choir, &old.choir) {
             new.follow(old);
+        }
+    }
+    /// What was worked out up to frame `was` of the performance belongs ahead of
+    /// frame `now` from here on. Of what came before, the last values are kept.
+    pub fn move_on(&mut self, was: u64, now: u64) {
+        let anew = crate::audio::live::carry::Anew { was, now };
+        self.at = anew.at(self.at);
+        self.next = self.next.map(|x| anew.at(x));
+        let (tide, step) = (&self.tide, TICK as i64);
+        let last = tide.last.load(Relaxed);
+        let tick = (last * step + now as i64 - was as i64).div_euclid(step);
+        for (i, x) in tide.moments[tide.place(last)].iter().enumerate() {
+            tide.moments[tide.place(tick)][i].store(x.load(Relaxed), Relaxed);
+        }
+        for i in 0..tide.width {
+            tide.put(tick, i, tide.get(last, i));
+        }
+        tide.first.store(tick, Relaxed);
+        tide.last.store(tick, Relaxed);
+        // Whoever looks further back finds these values, too.
+        tide.since.store(i64::MIN, Relaxed);
+        if self.plan.lanes > 0 {
+            // A level that is turned down stays so.
+            let fine = &self.plan.fine;
+            tide.waves.stand(now as i64, |lane| fine.iter().any(|f| f.lane as usize == lane));
         }
     }
     fn glide(&mut self, at: usize, from: f32) {
@@ -1520,6 +1603,29 @@ impl Engine {
         }
         if self.plan.lanes > 0 {
             waves.done(at as i64 + (to - from) as i64);
+        }
+    }
+    /// Write down waves that are worked out for every frame, from the last tick
+    /// on.
+    fn trace(&mut self, (from, to): (usize, usize), begin: u64, shift: u64, section: &Section) {
+        let plan = self.plan.clone();
+        for (f, amount) in plan.fine.iter().zip(&self.amounts) {
+            let u = &plan.units[f.unit as usize];
+            self.cells.settle(&plan, f.unit as usize);
+            let p = &self.cells.plain[u.first..u.first + u.count];
+            let state = &self.cells.states[f.unit as usize];
+            let fade = state.faded(p[8]);
+            let low = if p[6] >= 0.5 { 0. } else { -1. };
+            let place = plan.settings.len() + f.wire as usize;
+            let mut line = self.lines.iter_mut().find(|l| l.0 == place);
+            for frame in begin + from as u64..begin + to as u64 {
+                let song = frame.wrapping_sub(shift);
+                let part = (frame % TICK + 1) as f32 / TICK as f32;
+                let curve = line.as_mut().map(|l| l.1.at(song));
+                let wave = state.trace(p, &moment(section, song), u.seed);
+                let kept = fine::kept(amount.at(part, curve) * fade, wave, low, f.down);
+                self.tide.waves.put(f.lane as usize, frame as i64, kept);
+            }
         }
     }
     /// The performance is about to be worked out from this frame on, starting
@@ -1680,6 +1786,7 @@ impl Engine {
                 break;
             }
             let to = (tick - begin) as usize;
+            self.trace((heard, to), begin, shift, section);
             self.listen(heard, to, begin + heard as u64);
             heard = to;
             let now = moment(tick);
@@ -1687,6 +1794,7 @@ impl Engine {
             self.look(tick, shift, &now, fresh && tick == start);
             tick = (tick / TICK + 1) * TICK;
         }
+        self.trace((heard, frames), begin, shift, section);
         self.listen(heard, frames, begin + heard as u64);
         if let Some(c) = &mut self.choir {
             c.done(moment(end).beat);
@@ -1728,6 +1836,12 @@ impl Engine {
         self.cells
             .work(&plan, &plan.order, now, dt, self.since + dt);
         (self.at, self.since) = (frame, 0.);
+        for (f, amount) in plan.fine.iter().zip(&mut self.amounts) {
+            let more = plan.wires[f.wire as usize].wires.iter();
+            let more = more.map(|w| self.cells.gives[*w as usize]).sum();
+            let base = self.cells.bases[plan.settings.len() + f.wire as usize];
+            amount.step(base, more, first);
+        }
         let tick = (frame / TICK) as i64;
         self.write(tick, now);
         if first {

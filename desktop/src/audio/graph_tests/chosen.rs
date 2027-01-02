@@ -8,7 +8,8 @@ use super::{
 };
 use crate::audio::{
     plugins::{studio_tests::studio, tests::setup},
-    wavetable::Own,
+    curves::{Dot, Drawing, Line},
+    wavetable::{supply, Own},
 };
 use instruments::{Kind as I, Patch};
 use std::collections::BTreeSet;
@@ -37,7 +38,9 @@ fn synth(d: &mut Dice, kind: I, turn: usize) -> Result<Patch> {
     let layout = kind.layout();
     for i in 0..layout.len() {
         let id = layout.id(i);
-        let some = kind == I::Parts || kind.added(&id);
+        // What came later has dice of its own, and the rest stays as it was.
+        let fresh = id == "waves.moves" || further(&id);
+        let some = !fresh && (kind == I::Parts || kind.added(&id));
         if some && !id.starts_with("out.") && d.one(3) {
             p.put(i, layout.param(i).plain(d.real()));
         }
@@ -65,7 +68,39 @@ fn synth(d: &mut Dice, kind: I, turn: usize) -> Result<Patch> {
     if kind == I::Parts {
         p.waves[1] = None;
     }
+    further_still(&mut p, turn)?;
     Ok(p)
+}
+fn further(id: &str) -> bool {
+    instruments::FURTHER.contains(&id.split('.').next().unwrap_or_default())
+}
+/// Supplied tables, smooth moves of their position, and the oscillators that
+/// take the place of the first seven, every other time.
+fn further_still(p: &mut Patch, turn: usize) -> Result<()> {
+    let d = &mut Dice::new(9_300 + turn as u64);
+    for w in p.waves.iter_mut().flatten() {
+        if d.one(2) {
+            *w = supply::own(d.of(supply::ALL.len())).context("a table")?.clone();
+        }
+    }
+    p.set("waves.moves", d.of(2) as f32);
+    if p.kind != I::Parts || turn.is_multiple_of(2) {
+        return Ok(());
+    }
+    let layout = p.kind.layout();
+    for i in (0..layout.len()).filter(|i| further(&layout.id(*i))) {
+        if d.one(2) {
+            p.put(i, layout.param(i).plain(d.real()));
+        }
+    }
+    p.set("more.type", (1 + turn / 2 % 3) as f32);
+    let mut at = 0.;
+    let points = (0..3 + d.of(30)).map(|_| {
+        at += d.real() as f64 * 0.03;
+        Dot::new(at, d.real() as f64 * 2. - 1., [Line::Straight, Line::Hold][d.of(2)])
+    });
+    p.drawn = Some(Drawing::new(true, points.collect()).closed()?);
+    Ok(())
 }
 pub(in crate::audio) fn song_of(n: usize) -> Result<Session> {
     let mut s = song(820 + n as u64)?;
@@ -121,9 +156,6 @@ pub(in crate::audio) fn song_of(n: usize) -> Result<Session> {
         s.tracks.push(t);
     }
     s.settle_plugins();
-    let groups = s.tracks.iter().map(|t| usize::from(t.lane.group)).max();
-    let groups = groups.unwrap_or(0).max(s.extra_groups.len());
-    s.extra_groups.resize(groups, 1.);
     for k in 0..=MORE {
         let owner = Owner::Track(first + k);
         let mut some = curves(d, &s, owner, 6);
@@ -167,6 +199,8 @@ fn chosen_parts_tables_and_stacks_are_the_same_on_any_number_of_threads() -> Res
                 "filter_form.type",
                 "amp_form.type",
                 "pair.how",
+                "more.type",
+                "waves.moves",
             ] {
                 seen.extend(p.get(id).map(|v| format!("{id} {v}")));
             }
@@ -179,8 +213,9 @@ fn chosen_parts_tables_and_stacks_are_the_same_on_any_number_of_threads() -> Res
         }
     }
     assert!(heard > 0);
-    // Seven oscillators and filters, four envelopes twice, eight ways to pair.
-    let all = 7 + 7 + 4 + 4 + 8 + 1;
+    // Seven oscillators and filters, four envelopes twice, eight ways to pair,
+    // three further oscillators or none, and two ways for a position to move.
+    let all = 7 + 7 + 4 + 4 + 8 + 1 + 4 + 2;
     assert!(seen.len() >= all, "{seen:?}");
     Ok(())
 }

@@ -74,6 +74,8 @@ pub struct Goods {
     pub name: String,
     /// Of the track as the mixer counts, from one. Zero for a preset.
     pub number: usize,
+    /// That of the project, for audio.
+    rate: Rate,
     body: Body,
 }
 const BLOCK: usize = 1 << 14;
@@ -85,6 +87,7 @@ impl Goods {
             track: String::new(),
             name: name.into(),
             number: 0,
+            rate: Rate::FILE,
             body: Body::Preset(Box::new(Preset::new(About::named(name), content)?)),
         })
     }
@@ -98,7 +101,9 @@ impl Goods {
     /// Frames of audio, which is what takes time.
     pub fn frames(&self) -> u64 {
         match &self.body {
-            Body::Plain(_, (a, b)) | Body::Mixed(_, _, (a, b)) => b - a,
+            Body::Plain(_, (a, b)) | Body::Mixed(_, _, (a, b)) => {
+                self.rate.long(*b) - self.rate.long(*a)
+            }
             _ => 0,
         }
     }
@@ -108,7 +113,7 @@ impl Goods {
             Body::Bytes(b) => Some(b.len() as u64),
             Body::Preset(_) => None,
             _ => {
-                let head = wave::head(self.frames()).ok()?;
+                let head = wave::head_at(self.rate, self.frames()).ok()?;
                 Some(head.len() as u64 + self.frames() * 8)
             }
         }
@@ -122,15 +127,20 @@ impl Goods {
             Body::Plain(media, span) => (media, None, *span),
             Body::Mixed(media, clips, span) => (media, Some(clips), *span),
         };
-        let mut reader = media.reader()?;
-        out.write_all(&wave::head(to - from)?)?;
+        let clips = clips.map(|all| match self.rate {
+            Rate::FILE => all.clone(),
+            rate => cast::clips_at(all, rate),
+        });
+        let (from, to) = (self.rate.long(from), self.rate.long(to));
+        let mut reader = media.reader_at(self.rate)?;
+        out.write_all(&wave::head_at(self.rate, to - from)?)?;
         let mut block = vec![0f32; BLOCK * 2];
         let mut scratch = block.clone();
         let mut bytes = Vec::with_capacity(BLOCK * 8);
         for a in (from..to).step_by(BLOCK) {
             let b = to.min(a + BLOCK as u64);
             let block = &mut block[..(b - a) as usize * 2];
-            match clips {
+            match &clips {
                 None => reader.read(a, block)?,
                 Some(clips) => {
                     block.fill(0.);
@@ -248,6 +258,7 @@ impl Session {
             track: t.lane.name.clone(),
             name,
             number: index + 1,
+            rate: self.chosen,
             body,
         })
     }
@@ -331,6 +342,17 @@ impl Session {
         new.start = begin;
         t.lane.clips = vec![new];
         self.midi(one, (begin + take.start, begin + take.end()), shape)
+    }
+    /// The file holds notes, and plug-ins of their track change them in a way
+    /// that is not in it.
+    pub fn leaves_plugins_out(&self, piece: &Piece, shape: Shape) -> bool {
+        let of = |i: usize| self.tracks.get(i).map(|t| &t.lane);
+        let (track, notes) = match piece {
+            Piece::Clip(i, p) | Piece::Take(i, p, _) => (*i, of(*i).is_some_and(|l| l.keys_at(*p))),
+            Piece::Track(i, k) | Piece::Span(i, _, k) => (*i, *k == Kind::Notes),
+            Piece::Slice { track, .. } => (*track, false),
+        };
+        shape.effects && notes && of(track).is_some_and(|l| l.changed_by_plugins())
     }
     /// The notes of a project with one track between two frames.
     fn midi(&self, mut one: Session, (from, to): (u64, u64), shape: Shape) -> Result<Body> {

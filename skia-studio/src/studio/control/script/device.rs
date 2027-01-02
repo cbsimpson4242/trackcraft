@@ -3,7 +3,7 @@
 //! value is in bytes.
 use crate::lang::{own, say};
 use super::{
-    super::{mapping, mcu, profile::Send},
+    super::{mapping, motors, profile::Send},
     lang::{Colors, Kind, Shade, Shows},
     Value,
 };
@@ -211,7 +211,7 @@ pub fn nearest(colors: &Colors, rgb: u32) -> Option<&Shade> {
 }
 /// Letters as every display can show them.
 pub fn codes(text: &str, width: usize) -> Vec<u8> {
-    let mut out: Vec<u8> = text.chars().take(width).map(mcu::plain).collect();
+    let mut out: Vec<u8> = text.chars().take(width).map(motors::plain).collect();
     out.resize(width, b' ');
     out
 }

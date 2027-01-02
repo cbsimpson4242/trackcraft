@@ -399,6 +399,7 @@ impl Studio {
             return Ok(());
         }
         let beats = self.midi_beats();
+        self.beats_stir(&beats);
         self.follow_beats(beats)
     }
     pub(in crate::studio) fn follow_beats(&mut self, beats: Vec<(Instant, Beat)>) -> Result<()> {
@@ -468,8 +469,8 @@ impl Studio {
         if !self.now.session.one_tempo() || (bpm.f64() - own.f64()).abs() < 0.025 {
             return Ok(false);
         }
-        if self.live.running {
-            // A change of tempo would end what is being played.
+        if self.live.running && self.tempo_bound().is_some() {
+            // What is being kept of a performance has one tempo.
             self.status = said!("External clock at {bpm} BPM, project at {own}", bpm, own);
             return Ok(false);
         }

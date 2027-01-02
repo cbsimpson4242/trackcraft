@@ -292,7 +292,7 @@ impl Studio {
                     });
                 }
             }
-            reels.push(line.record(&keep, &lanes)?);
+            reels.push(line.record(&keep, &lanes, self.now.session.chosen)?);
         }
         let mut outside = 0;
         for (&(i, ..), input) in slots.iter().zip(&inputs) {
@@ -627,6 +627,7 @@ impl Studio {
         if take.device {
             let line = self.tape.line_ref().context("The input was lost")?;
             take.watch.look(&clock, line, now);
+            take.watch.lag(line, take.output);
             ensure!(!line.failed(), "Input interrupted while recording a slot");
         }
         ensure!(

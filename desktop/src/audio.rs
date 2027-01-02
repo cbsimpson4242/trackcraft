@@ -6,7 +6,7 @@
 //! rate before it is queued, and takes are converted by their writers, so the
 //! callbacks carry device frames. Only software monitoring converts inside a
 //! callback, from the input's rate straight to the output's.
-use crate::session::{self, rest, rig::Way, tempo, Bpm, Fx, Rate, Session, MAX_FRAMES};
+use crate::session::{self, launcher::road::Road, rest, rig::Way, tempo, Bpm, Fx, Rate, Session, MAX_FRAMES};
 use crate::lang::Context;
 use anyhow::Result;
 use cpal::{
@@ -65,6 +65,8 @@ mod note_tools_tests;
 #[cfg(test)]
 mod repeat_tests;
 #[cfg(test)]
+mod rates_tests;
+#[cfg(test)]
 pub(crate) mod same_tests;
 #[cfg(test)]
 pub(crate) mod size_tests;
@@ -77,6 +79,8 @@ mod reshape_tests;
 #[cfg(test)]
 mod shaped_tests;
 #[cfg(test)]
+pub(crate) mod older_tests;
+#[cfg(test)]
 pub(crate) mod stage_tests;
 #[cfg(test)]
 mod tail_tests;
@@ -85,6 +89,8 @@ mod tempo_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
+mod stretch_live_tests;
+#[cfg(test)]
 mod warp_tests;
 
 pub(crate) mod before;
@@ -92,6 +98,7 @@ pub mod audition;
 pub mod automation;
 pub mod bounce;
 mod aside;
+mod carry;
 mod cells;
 pub mod click;
 mod crew;
@@ -101,6 +108,8 @@ pub mod exact;
 mod graph;
 mod guests;
 mod handover;
+mod live;
+pub(crate) use live::pages;
 pub mod hosted;
 pub mod instruments;
 pub mod io;
@@ -136,10 +145,15 @@ mod stems;
 pub mod takes;
 pub mod trim;
 pub mod typed;
+pub mod warm;
 pub mod wavetable;
 pub use deck::Launch;
 pub use handover::{Begin, BLEND};
 pub use hosted::Sent;
+pub use live::{
+    board::{number as track_number, Board, Ear},
+    urgent::granted as device_granted,
+};
 pub use performance::automation as curve_value;
 use resample::{elapsed, Resampler, RATES};
 /// The tests hear the engine at the rate of files.
@@ -209,6 +223,8 @@ struct Source {
     next: Option<i64>,
     played: Option<u64>,
     lapped: bool,
+    /// The notes of a hand go on from this frame over a jump.
+    moved_on: Option<u64>,
     sections: Arc<[session::Section]>,
     /// Position in the graph's `groups`.
     group: usize,
@@ -236,6 +252,10 @@ struct Source {
     outside: Option<Box<[Frame; BLOCK]>>,
     /// Deactivated, and never read.
     asleep: bool,
+    /// Only its place: another graph plays it, see `live`.
+    away: bool,
+    /// Reads ahead for the source that is in its place there.
+    scout: Option<Box<live::change::Scout>>,
     /// The instrument is deactivated: notes go on to whoever takes them, and
     /// make no sound of their own.
     hollow: bool,
@@ -250,6 +270,7 @@ struct Source {
     /// Notes that a replacer found, for it to play right away, and how late
     /// they are.
     given: Vec<session::notefx::Told>,
+    moved: Vec<live::hands::Moved>,
     base: usize,
     prompt: bool,
     /// Where its voltages wait for the mix.
@@ -260,6 +281,9 @@ struct Source {
     cut: rig::Cut,
     /// Without any length: how it begins where it goes on at another moment.
     soft: sound::Wait,
+    /// What a hand plays here goes on from a graph before this one, and its
+    /// strip has yet to do so.
+    handed: bool,
 }
 
 impl Source {
@@ -296,9 +320,9 @@ impl Source {
         let lane = &t.lane;
         let media = t
             .media
-            .reader()
+            .reader_at(s.rate)
             .with_context(|| told!("Source changed: {name}", name = lane.name))?;
-        let tape = t.tape.as_ref().filter(|_| !inner).map(|m| m.reader());
+        let tape = t.tape.as_ref().filter(|_| !inner).map(|m| m.reader_at(s.rate));
         let tape = tape.transpose().context("The audio of a track with notes has changed")?;
         // Only the track's own instrument has outputs for other tracks.
         let further = if inner { 0 } else { s.outs_of(i) };
@@ -394,6 +418,7 @@ impl Source {
             next: None,
             played: None,
             lapped: false,
+            moved_on: None,
             deck: deck::Deck::new(i, s, when.0, when.1, map.clone()),
             sections: map.clone(),
             group: 0,
@@ -413,13 +438,17 @@ impl Source {
             rig,
             guests: guests::Guest::all(s, i, when, map)?,
             raw: None,
-            given: Vec::with_capacity(BLOCK),
+            away: false,
+            scout: None,
+            given: Vec::with_capacity(live::hands::room(BLOCK)),
+            moved: Vec::with_capacity(if live::hands::Open::now() { live::hands::MOVES } else { 0 }),
             base: 0,
             prompt: false,
             hubs: vec![],
             gauges: vec![],
             cut: rig::Cut::default(),
             soft: sound::Wait::default(),
+            handed: false,
         }))
     }
     /// Everything that follows the song does so with the sound that is there:
@@ -584,6 +613,8 @@ pub struct Graph {
     crane: Option<io::bay::Crane>,
     /// Frames of the last step.
     stepped: usize,
+    /// It is one part of a project, and meets the other one here.
+    joint: Option<Box<live::Joint>>,
 }
 
 /// A numbered group's sum over one block, and what it does to ducked tracks.
@@ -808,14 +839,41 @@ impl Graph {
         s: &Session,
         start: u64,
         cycle: bool,
-        (lead, spare): (usize, usize),
+        ahead: (usize, usize),
+    ) -> Result<Self> {
+        Self::open_at(s, start, cycle, ahead, false)
+    }
+    /// The same, which may begin `past` the arrangement where launched clips go
+    /// on there.
+    fn open_at(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        ahead: (usize, usize),
+        past: bool,
     ) -> Result<Self> {
         hosted::neighbours(s);
+        Self::cut(s, start, cycle, ahead, past, None)
+    }
+    /// The same for one part of a project.
+    fn cut(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        (lead, spare): (usize, usize),
+        past: bool,
+        part: Option<&live::Part>,
+    ) -> Result<Self> {
         let mut marks = rest::Marks::of(s);
         before::mark(s, &mut marks);
         let s = &*s.awake();
+        let _begun = plugins::begin::Begun::at(s, start);
         let end = s.end();
-        ensure!(start < end, "Move the cursor inside the arrangement");
+        let tail = hosted::longest(s, cycle);
+        let own = part.map(|p| p.split.part(s, p.side));
+        let s = own.as_ref().unwrap_or(s);
+        ensure!(start < end || past, "Move the cursor inside the arrangement");
+        let reach = end.max(start + 1);
         s.check_posts()?;
         allow_open_files();
         // Tracks outside the groups share the first entry without reading it.
@@ -827,7 +885,7 @@ impl Graph {
             .collect();
         numbers.sort_unstable();
         numbers.dedup();
-        let mut cursor = Transport::new(0..end as i64).unwrap();
+        let mut cursor = Transport::new(0..reach as i64).unwrap();
         cursor.seek(start as i64).unwrap();
         if cycle {
             let (from, to) = s.cycle_range();
@@ -838,6 +896,7 @@ impl Graph {
         let map: Arc<[session::Section]> = s.sections().into();
         let movers = movers::all(s, start, cycle, &map);
         for (i, t) in s.tracks.iter().enumerate() {
+            let _hands = live::hands::Open::enter(part.is_some_and(|p| p.plays(i)));
             let lane = &t.lane;
             let owner = automation::Owner::Track(i);
             let mut lines = automation::lines(s, owner);
@@ -942,11 +1001,13 @@ impl Graph {
         let fed = |s: &Source| s.feed.is_some();
         // So is a strip with a stem type, for the trim of that type.
         let wanted = lead + spare > 0 || s.typed() || sources.iter().any(|s| tied(s) || fed(s));
-        let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
+        let mut router = routing::Router::wanted(s, s.bpm, wanted, part)?;
         let mut ahead = Default::default();
         if let Some(router) = &mut router {
             router.prepare(&mut mixer);
             router.spare = spare;
+            router.exact = part.is_some_and(|p| p.side == live::Side::Live);
+            router.floor = part.map_or(vec![], |p| p.floor.clone());
             ahead = router.line_up(&mut sources, lead);
         }
         sources.iter_mut().for_each(Source::settle);
@@ -960,9 +1021,8 @@ impl Graph {
             let host = host + s.tardiness();
             marks.pace(i, [s.rack.delay(), s.rack.ahead(), host]);
         }
-        let tail = hosted::longest(s, cycle);
         if tail > 0 {
-            cursor = Transport::new(0..(end + tail) as i64).unwrap();
+            cursor = Transport::new(0..reach.max(end + tail) as i64).unwrap();
             cursor.seek(start as i64).unwrap();
         }
         for (i, t) in s.tracks.iter().enumerate() {
@@ -997,6 +1057,7 @@ impl Graph {
             tail,
             crane: None,
             stepped: 0,
+            joint: None,
         };
         graph.plug_in();
         graph.limit += tail;
@@ -1007,7 +1068,7 @@ impl Graph {
 
     /// Render one block at the cursor. `block` lines it up with the song.
     fn step(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
-        if self.pool.is_some() {
+        if self.pool.is_some() || self.joint.is_some() {
             return self.spread(out);
         }
         self.open_end();
@@ -1022,7 +1083,7 @@ impl Graph {
         let costs = self.costs.as_deref();
         let sources = &mut self.sources;
         // Past the end the sources and buses run on until nothing is under way.
-        let mut beyond = self.ahead.run_on(&mut self.cursor);
+        let mut beyond = self.ahead.run_on(&mut self.cursor, BLOCK);
         let cursor = beyond.as_mut().map_or(&mut self.cursor, |b| &mut b.0);
         let clock = cursor.clone();
         let pcm = self
@@ -1184,9 +1245,13 @@ pub struct AudioConfig {
     /// keeps its duration.
     pub buffer: u32,
     pub channels: u16,
-    /// Device rate in Hz. Zero prefers 48 kHz, then the best rate on offer.
+    /// Device rate in Hz. Zero prefers that of the project, then the best rate
+    /// on offer.
     #[serde(default)]
     pub rate: u32,
+    /// The rate of the project, which is no setting of the device.
+    #[serde(skip)]
+    pub near: Rate,
     /// How the device is reached.
     #[serde(default, skip_serializing_if = "io::Kind::is_direct")]
     pub system: io::Kind,
@@ -1272,17 +1337,28 @@ fn find_any(
 fn offers(r: &SupportedStreamConfigRange, rate: u32) -> bool {
     (r.min_sample_rate().0..=r.max_sample_rate().0).contains(&rate)
 }
+/// The rates of devices in the order in which a project at some rate asks for
+/// them: its own and whole multiples of that first, then whatever keeps all of
+/// its bandwidth, and at last those that give up something at the top.
+fn best(own: Rate) -> [u32; 6] {
+    let own = own.hz();
+    let mut all = RATES;
+    all.sort_by_key(|&rate| match rate {
+        _ if rate < own => (2, own - rate),
+        _ if rate % own == 0 => (0, rate),
+        _ => (1, rate),
+    });
+    all
+}
 /// The rate to open and the layout to open it with.
 fn negotiate(
     input: bool,
     options: &[SupportedStreamConfigRange],
-    rate: u32,
+    (rate, near): (u32, Rate),
 ) -> Result<(u32, &SupportedStreamConfigRange)> {
-    // Whole multiples of the timeline first, then whatever keeps all of its
-    // bandwidth. 44.1 kHz is last because it gives up the top octave's edge.
-    const BEST: [u32; 6] = [48_000, 96_000, 192_000, 88_200, 176_400, 44_100];
     let wanted = [rate];
-    let order = if rate == 0 { &BEST[..] } else { &wanted[..] };
+    let best = best(near);
+    let order = if rate == 0 { &best[..] } else { &wanted[..] };
     order
         .iter()
         .find_map(|&rate| {
@@ -1306,11 +1382,13 @@ fn negotiate(
 pub struct Offer {
     input: bool,
     options: Vec<SupportedStreamConfigRange>,
+    near: Rate,
 }
 impl Offer {
     pub fn of(input: bool, config: &AudioConfig) -> Result<Self> {
         let (_, options) = find(input, config)?;
-        Ok(Self { input, options })
+        let near = config.near;
+        Ok(Self { input, options, near })
     }
     pub fn rates(&self) -> Vec<u32> {
         let offered = |rate: &u32| self.options.iter().any(|r| offers(r, *rate));
@@ -1318,13 +1396,13 @@ impl Offer {
     }
     /// The rate a stream would open with for this setting.
     pub fn negotiate(&self, rate: u32) -> Result<u32> {
-        negotiate(self.input, &self.options, rate).map(|x| x.0)
+        negotiate(self.input, &self.options, (rate, self.near)).map(|x| x.0)
     }
 }
 #[allow(dead_code)] // Only Classic opens a device for each stream.
 fn device(input: bool, config: &AudioConfig) -> Result<(Device, StreamConfig, SampleFormat)> {
     let (d, options) = find(input, config)?;
-    let (rate, range) = negotiate(input, &options, config.rate)?;
+    let (rate, range) = negotiate(input, &options, (config.rate, config.near))?;
     let (stream, format) = settle(range, rate, config);
     Ok((d, stream, format))
 }
@@ -1361,11 +1439,17 @@ struct Speaker {
     cue: usize,
     /// Tells hardware returns where silence took the place of the queue.
     holes: Vec<io::rig::Holes>,
+    /// Frames of it that are late when it begins.
+    late: usize,
     /// It has to begin at some moment, and others may follow it.
     gate: Option<handover::Gate>,
     relay: Option<Box<handover::Relay>>,
     /// Goes with the device, not with the playback.
     counter: pulse::Counter,
+    /// What makes the last of the mix here, while something is played live.
+    front: Option<Box<live::front::Front>>,
+    /// Where it comes from if something begins to be live later.
+    fronts: Option<Consumer<Box<live::front::Front>>>,
 }
 impl Speaker {
     /// `width` strands lie side by side in the queue.
@@ -1380,10 +1464,24 @@ impl Speaker {
             drained: false,
             cue: 0,
             holes: vec![],
+            late: 0,
             gate: None,
             relay: None,
             counter: Default::default(),
+            front: None,
+            fronts: None,
         }
+    }
+    /// Work out what is missing for the next `left` frames, if that is done
+    /// here. The first of them is frame `sat` of the device.
+    fn make(&mut self, speed: f64, left: usize, sat: u64) {
+        let Some(front) = &mut self.front else { return };
+        let wanted = match self.convert {
+            Some(_) => 1,
+            None => self.steer.wants(speed),
+        };
+        let width = self.steer.width();
+        while self.rx.slots() < wanted * width && front.make(left.max(wanted), sat) {}
     }
     /// The next frame of every strand, and how many of the mix it moves on by.
     fn pull(&mut self, speed: f64, out: &mut [Frame]) -> Option<usize> {
@@ -1442,15 +1540,22 @@ impl Speaker {
         stats.pulse.set(total, at);
         self.attend(total);
         let speed = self.speed();
+        if self.front.is_none() {
+            self.front = self.fronts.as_mut().and_then(|f| f.pop().ok());
+        }
+        if let Some(front) = &mut self.front {
+            front.call(frames, sat, at);
+        }
         let width = self.steer.width();
         let mut strands = [[0f32; 2]; io::wiring::STRANDS];
         let (mut n, mut moved, mut dry) = (0, 0, false);
         let mut peak = 0f32;
-        for _ in 0..frames {
+        for i in 0..frames {
             strands[..=width].fill([0.; 2]);
             let now = total + moved as u64;
             // What arrives in the middle of a block that ran dry is for the next.
             if !dry {
+                self.make(speed, frames - i, sat + i as u64);
                 match self.pull(speed, &mut strands[..width]) {
                     Some(by) => (n, moved) = (n + 1, moved + by),
                     None => dry = true,
@@ -1474,6 +1579,9 @@ impl Speaker {
             }
             self.drained = true;
             return false;
+        }
+        if self.front.as_ref().is_some_and(|f| f.ended()) {
+            stats.finished.store(true, Relaxed);
         }
         // Everything after a gap is heard so much later.
         stats.moved(sat + frames as u64);
@@ -1520,6 +1628,7 @@ impl Speaker {
         Ok(d.build_output_stream(
             c,
             move |data: &mut [T], info| {
+                live::urgent::serves();
                 let t = info.timestamp();
                 if let Some(late) = t.playback.duration_since(&t.callback) {
                     let late = (late.as_secs_f64() * rate).round() as u32;
@@ -1539,6 +1648,10 @@ enum Update {
     Touch(automation::Owner, automation::Param, Option<f32>),
     /// Another graph. The last part is known once the old one has faded out.
     Replace(Box<Graph>, Box<Session>, Option<rest::Turning>),
+    /// The same in two parts, of which one is played live.
+    Parts(Box<live::worker::Parts>),
+    /// The song stops, and what is played live sounds on.
+    Rest,
     Live(performance::Command),
     Patch(usize, Way, patching::Change),
     Strip(usize, Controls),
@@ -1570,8 +1683,8 @@ enum Update {
 pub struct Playback {
     /// Device rate. `stats` counts frames of it.
     rate: u32,
-    /// The rate of the engine, at which the timeline and the performance are
-    /// counted here.
+    /// The rate of the engine. What it counts in frames of its own is told in
+    /// those of the project, see `Gauge`.
     own: Rate,
     pub cue: audition::Cue,
     /// What is listened to while the song plays.
@@ -1597,8 +1710,12 @@ pub struct Playback {
     changes: mpsc::Sender<Update>,
     start: u64,
     end: u64,
-    /// Timeline frames of the count-in before `start`.
+    /// The frame of the engine where it begins, and those of the count-in
+    /// before it.
+    first: u64,
     intro: u64,
+    /// What the sounds that are still being written go by.
+    haste: session::stretch::Haste,
     cycle: bool,
     /// What repeats while `cycle` is set.
     range: (u64, u64),
@@ -1612,6 +1729,15 @@ pub struct Playback {
     /// of all is told.
     hand: Option<handover::Hand>,
     origin: Option<Arc<Stats>>,
+    /// Converts audio ahead of it.
+    warm: std::cell::RefCell<Option<warm::Warm>>,
+    /// Where notes by hand go in, while tracks are played live.
+    keys: live::board::Line,
+    /// Those tracks, and what other graphs have to keep of these.
+    live: std::cell::RefCell<Vec<u16>>,
+    hold: std::cell::RefCell<live::change::Hold>,
+    /// What is late is left out behind them.
+    lean: bool,
 }
 impl Playback {
     #[allow(dead_code)] // Only Classic plays without a shared device.
@@ -1681,6 +1807,7 @@ impl Playback {
         roll: takes::Roll,
         mut desk: io::desk::Desk,
     ) -> Result<(Self, Speaker)> {
+        let stand = roll.stand;
         let first = if cycle && start >= s.cycle_range().1 {
             s.cycle_range().0
         } else {
@@ -1688,8 +1815,8 @@ impl Playback {
         };
         let takes::Roll {
             intro,
-            mut taps,
-            mut mix,
+            taps,
+            mix,
             notes,
             phones: mut setup,
             click: beating,
@@ -1697,9 +1824,13 @@ impl Playback {
             style,
             begin,
             among,
+            live: played,
+            tenant: shared_by,
+            lean,
+            carried,
             ..
         } = roll;
-        let tenant = plugins::live::fresh();
+        let tenant = shared_by.unwrap_or_else(plugins::live::fresh);
         let on_stage = plugins::live::Stage::enter(tenant);
         // Whatever takes longer joins in when it is ready.
         let _loaded = hosted::load(&s.awake());
@@ -1707,45 +1838,69 @@ impl Playback {
         // Gear cannot be asked to play sooner once it plays, so a plug-in that
         // gets later under it needs time that is there already.
         let shifts = desk.bound() && !s.awake().seats().is_empty();
-        // The engine still runs at the rate of files, whatever a project says.
-        let own = s.rate;
-        let s = &*s.at_rate(own);
+        // From here on everything is for the engine, at its own rate.
+        let (project, own) = (s, s.chosen);
+        let map: Arc<[session::Section]> = project.sections().into();
+        let warm = warm::Warm::new(project, first).into();
+        let cast = project.at_own();
+        let s = &*cast;
+        let road = Road::of(s, cycle, &map);
+        let from = first;
+        let (start, first, intro) = (road.gauge.own(start), road.gauge.own(first), own.long(intro));
         let spare = if shifts { io::bay::SPARE * own.fold() } else { 0 };
-        let mut graph = Graph::leading(s, start, cycle, (0, spare))?;
+        let past = carried.is_some();
+        let (mut graph, mut front) = match played.is_empty() || desk.bound() {
+            true => (Graph::open_at(s, start, cycle, (0, spare), past)?, None),
+            false => {
+                let hold = live::change::Hold {
+                    past,
+                    ..Default::default()
+                };
+                let s = match lean {
+                    true => s.without_late(&played, &hold)?,
+                    false => std::borrow::Cow::Borrowed(s),
+                };
+                let [rest, live] = Graph::parted(&s, start, cycle, &played, &hold)?;
+                (rest, Some(live))
+            }
+        };
+        // The live part plays what the rest makes of such sound.
+        let haste = session::stretch::Haste::default();
+        graph.play_live(&haste)?;
         drop((on_stage, bay));
-        let lead = graph.lead();
-        graph.seed(s.launcher.seed);
+        let lead = front.as_ref().unwrap_or(&graph).lead();
+        let both = front.iter_mut().chain([&mut graph]);
+        both.for_each(|g| g.seed(s.launcher.seed));
         // Hardware needs the time that the mix is behind, before the start.
         let (wait, whole) = desk.begin(&mut graph, intro);
-        let mut strands = desk.strands(rate);
+        let strands = desk.strands(rate);
         setup.apart = strands.apart();
         let width = desk.feeds.len();
-        let mut convert = Resampler::new(own.hz(), rate);
-        let room = convert.as_ref().map_or(BLOCK, |r| r.most(BLOCK)) * width;
         let queue = desk.room(rate, buffer) * width;
-        let (mut tx, rx) = RingBuffer::new(queue);
+        let (tx, rx) = RingBuffer::new(queue);
         let stats = desk.stats.clone();
         let health = stats.clone();
         let (events, news) = mpsc::channel();
         let (tell, feedback) = mpsc::channel();
-        let board = Arc::new(performance::Board::default());
+        let board = Arc::new(performance::Board::new(road));
         board.recording.store(notes, Relaxed);
         let shared = board.clone();
         match among.zip(opening) {
             Some((rows, (_, slot))) => graph.open_among(rows, slot, &events),
             None => graph.open_with(opening, &events),
         }
+        if let Some(carried) = &carried {
+            graph.carry_on(carried, &(&events).into());
+        }
         let patches = patching::Bench::default();
-        patches.connect(&mut graph.sources);
-        let (crew, mut meter) = crew::Crew::hire(&mut graph);
+        let both = front.iter_mut().chain([&mut graph]);
+        both.for_each(|g| patches.connect(&mut g.sources));
+        let (crew, mut meter, hand) = crew::Crew::hire(&mut graph);
         let (changes, updates) = mpsc::channel();
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
-        let meters = peaks.clone();
         let routing = Arc::new(routing::Meters::new(s.tracks.len(), s.routing.buses.len()));
-        let routes = routing.clone();
         let levels = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len(), own));
-        let mut tap = levels::Tap::new(levels.clone(), own);
         let scope = Arc::new(modulation::Scope::default());
         let shown = scope.clone();
         graph.show(&shown);
@@ -1755,31 +1910,149 @@ impl Playback {
         // What is told later is too late for all that is made beforehand.
         (click.on, heard.beat) = (beating, beat);
         click.dress(style);
+        let tail = live::tail::Tail {
+            tx,
+            convert: Resampler::new(own.hz(), rate),
+            strands,
+            click,
+            heard,
+            mix,
+            ears: live::tail::Ears {
+                own,
+                gauge: *board.gauge(),
+                taps,
+                peaks: peaks.clone(),
+                routes: routing.clone(),
+                levels: levels::Tap::new(levels.clone(), own),
+                made: first,
+            },
+            hand,
+        };
+        let room = tail.block();
+        let hold = live::change::Hold::of(&graph, front.as_ref().unwrap_or(&graph));
+        let live_now = front.as_ref().map(|g| g.held(s));
+        let hold = live::change::Hold {
+            live: live_now.unwrap_or_default(),
+            ..hold
+        };
+        let (struck, keys) = RingBuffer::new(live::front::KEYS);
+        let line = live::board::Line::default();
+        let (mut fronts, arriving) = RingBuffer::new(1);
+        let (apart, mut front) = match front {
+            Some(graph) => {
+                line.set(live::front::Keys(struck));
+                let open = |g: &mut Graph, tx: &live::report::Report| {
+                    match among.zip(opening) {
+                        Some((rows, (_, slot))) => g.open_among(rows, slot, tx),
+                        None => g.open_with(opening, tx),
+                    }
+                    if let Some(carried) = &carried {
+                        g.carry_on(carried, tx);
+                    }
+                };
+                let media = (Arc::new(s.clone()), &played[..]);
+                let (apart, front) =
+                    live::worker::join(graph, media, tail, (rate, whole), keys, None, !stand, open);
+                (Ok(apart), Some(front))
+            }
+            None => (Err(tail), None),
+        };
         // The name is what the check of the system looks for.
         let named = thread::Builder::new().name("playback".into());
+        let pressed = haste.clone();
         let worker = named.spawn(move || -> Result<()> {
             let mut _media = Box::new(snapshot);
+            let mut tail = match apart {
+                Ok(apart) => {
+                    let rest = live::worker::Rest {
+                        graph,
+                        media: Arc::from(_media),
+                        apart,
+                        meter,
+                        board: shared,
+                        updates,
+                        events,
+                        fresh: news,
+                        tell,
+                        ready: Some(ready),
+                        next: None,
+                        watched: vec![],
+                        looked: vec![],
+                        shown,
+                        idle: stand,
+                        haste: pressed,
+                        made: 0,
+                    };
+                    return rest.run();
+                }
+                Err(tail) => tail,
+            };
             let mut buf = [[0.; 2]; BLOCK];
             let mut startup = Some(ready);
             let mut watched = routing::Watched::new();
             let mut looked = routing::Looked::new();
-            // Performance frame of the next one that is handed on, and what is
-            // left of the count-in.
-            let (mut made, mut counting) = (first, whole);
+            // What is left of the count-in.
+            let mut counting = whole;
             // A graph that takes over once this one has faded out where the two
             // differ.
             let mut next: Option<(Box<Graph>, Box<Session>, rest::Turning)> = None;
-            while !tx.is_abandoned() && !shared.halted.load(Relaxed) {
-                if tx.slots() < room {
+            // The same where a part of it is played live from then on.
+            let mut parted: Option<(Box<live::worker::Parts>, rest::Turning)> = None;
+            while !tail.tx.is_abandoned() && !shared.halted.load(Relaxed) {
+                if tail.tx.slots() < room {
                     thread::sleep(Duration::from_millis(1));
                     continue;
                 }
                 if counting <= wait && graph.wanting() {
-                    let low = queue - tx.slots() < io::bay::LOW * speed(rate) * width;
+                    let low = queue - tail.tx.slots() < io::bay::LOW * speed(rate) * width;
                     if !low && !health.failed.load(Relaxed) {
                         thread::sleep(Duration::from_micros(500));
                         continue;
                     }
+                }
+                if let Some((mut parts, turning)) = parted.take() {
+                    parts.open(&mut graph, &turning)?;
+                    let live::worker::Parts {
+                        rest,
+                        live: graph,
+                        media,
+                        played,
+                        keys,
+                    } = *parts;
+                    let Some(keys) = keys else {
+                        bail!("Nothing can be played into this mix");
+                    };
+                    let (apart, front) = live::worker::join(
+                        *graph,
+                        (media.clone(), &played),
+                        tail,
+                        (rate, counting),
+                        keys,
+                        Some(turning),
+                        true,
+                        |_, _| {},
+                    );
+                    let _ = fronts.push(Box::new(front));
+                    let rest = live::worker::Rest {
+                        graph: rest,
+                        media,
+                        apart,
+                        meter,
+                        board: shared,
+                        updates,
+                        events,
+                        fresh: news,
+                        tell,
+                        ready: None,
+                        next: None,
+                        watched,
+                        looked,
+                        shown,
+                        idle: false,
+                        haste: pressed,
+                        made: 0,
+                    };
+                    return rest.run();
                 }
                 loop {
                     let msg = match next.take() {
@@ -1792,24 +2065,6 @@ impl Playback {
                         },
                     };
                     match msg {
-                        Update::Line(owner, param, data) => {
-                            let mut data = Some(data);
-                            graph.line(owner, &param, |l| {
-                                if let Some(data) = data.take() {
-                                    l.set_for(&param, data);
-                                }
-                            });
-                        }
-                        Update::Touch(owner, param, v) => {
-                            graph.line(owner, &param, |l| l.touch_for(&param, v));
-                        }
-                        Update::Strip(i, v) => {
-                            graph.set_controls(i, v);
-                        }
-                        Update::Live(command) => graph.command(command, &events),
-                        Update::Patch(track, way, change) => graph.patch(track, way, change),
-                        Update::Master(v) => graph.master = v,
-                        Update::Sound(place, way, changes) => graph.set_sound(place, way, &changes),
                         Update::Crew(pool) => meter.swap(&mut graph, pool),
                         Update::Watch(all) => {
                             graph.watch(&all);
@@ -1819,16 +2074,21 @@ impl Playback {
                             graph.look(&all);
                             looked = all;
                         }
-                        Update::Click(on) => click.on = on,
-                        Update::Beat(beat) => heard.beat = beat,
-                        Update::Dress(style) => click.dress(style),
-                        Update::Cue(tracks, buses) => graph.listen_to(&tracks, &buses),
-                        Update::Desk(rests) => graph.desk.rest(rests),
-                        Update::Trims(rests) => graph.desk.trims.rest(&rests),
-                        Update::Tweak(owner, param, v) => graph.tweak(owner, &param, v),
-                        Update::Taps(new) => taps = new,
-                        Update::Mix(new) => mix = new,
-                        Update::Midi(track, message) => graph.midi(track, message),
+                        Update::Click(on) => tail.click.on = on,
+                        Update::Beat(beat) => tail.heard.beat = beat,
+                        Update::Dress(style) => tail.click.dress(style),
+                        Update::Taps(new) => tail.ears.taps = new,
+                        Update::Mix(new) => tail.mix = new,
+                        Update::Parts(mut parts) => {
+                            let turning = parts.close(&mut graph);
+                            for g in [&mut parts.rest, &mut parts.live] {
+                                g.watch(&watched);
+                                g.look(&looked);
+                                g.show(&shown);
+                            }
+                            parted = Some((parts, turning));
+                            break;
+                        }
                         Update::Replace(mut replacement, media, faded) => {
                             let turning = match faded {
                                 Some(turning) => turning,
@@ -1869,6 +2129,7 @@ impl Playback {
                                 _media = media;
                             }
                         }
+                        other => graph.heed(other, &events),
                     }
                 }
                 let count = counting > 0;
@@ -1878,12 +2139,16 @@ impl Playback {
                         graph.prime()?;
                     }
                     let most = apart.unwrap_or(counting).min(BLOCK as u64) as usize;
-                    let n = click.count(made, counting, &mut buf[..most]);
+                    let n = tail.click.count(tail.ears.made, counting, &mut buf[..most]);
                     // The hardware has begun, but nobody counts yet.
                     let early = counting.saturating_sub(intro).min(n as u64);
                     buf[..early as usize].fill([0.; 2]);
                     n
                 } else {
+                    // What is made before anything is heard may take its time.
+                    if startup.is_none() {
+                        pressed.live(queue - tail.tx.slots() < queue / 3);
+                    }
                     meter.block(&mut graph, &mut buf, startup.is_none())?
                 };
                 shared.publish(&graph, &news, &tell);
@@ -1891,65 +2156,27 @@ impl Playback {
                 shared.collect_heard(&mut graph);
                 if count {
                     counting -= n as u64;
-                    heard.count(&graph, &mut buf[..n]);
+                    tail.count(&mut graph, &mut buf[..n]);
                 } else {
-                    for tap in taps.iter_mut().chain(&mut mix) {
-                        tap.hear(&graph, made, &buf[..n]);
-                    }
-                    heard.beats(&click, made, &mut buf[..n]);
+                    tail.hear(&mut graph, &mut buf[..n]);
                 }
-                if n > 0 && !count {
-                    for (i, peak) in meters.iter().enumerate() {
-                        peak.fetch_max(graph.track_peak(i).to_bits(), Relaxed);
+                tail.send(&buf[..n]);
+                let over = n < BLOCK && !count;
+                // The filter still holds the last moments of the song.
+                while over && tail.convert.is_some() {
+                    while tail.tx.slots() < width && !tail.tx.is_abandoned() {
+                        thread::sleep(Duration::from_millis(1));
                     }
-                    routes.publish(graph.router.as_ref(), own);
-                    tap.hear(&graph.mixer, graph.router.as_ref(), &buf[..n]);
-                    tap.out.within.hear(&mut graph.sources, n, own);
-                    graph.desk.trims.hear(graph.router.as_ref(), &tap.out.types);
-                }
-                if !count {
-                    strands.fold(&graph, &mut buf[..n]);
-                    heard.finish(&graph, &click, made, &mut buf[..n]);
-                    made += n as u64;
-                }
-                // Whatever is not the mix joins here, or goes beside it.
-                strands.gather(&mut graph, count, &heard, n);
-                match &mut convert {
-                    Some(convert) => {
-                        for (i, &frame) in buf[..n].iter().enumerate() {
-                            convert.push(frame);
-                            strands.push(i);
-                            while let Some(frame) = convert.pull() {
-                                tx.push(frame).expect("reserved block");
-                                strands.pull(|x| tx.push(x).expect("reserved block"));
-                            }
-                        }
-                        // The filter still holds the last moments of the song.
-                        if n < BLOCK && !count {
-                            while let Some(frame) = convert.flush() {
-                                while tx.slots() < width && !tx.is_abandoned() {
-                                    thread::sleep(Duration::from_millis(1));
-                                }
-                                let _ = tx.push(frame);
-                                strands.flush(|x| {
-                                    let _ = tx.push(x);
-                                });
-                            }
-                        }
-                    }
-                    None => {
-                        for (i, &frame) in buf[..n].iter().enumerate() {
-                            tx.push(frame).expect("reserved block");
-                            strands.each(i, |x| tx.push(x).expect("reserved block"));
-                        }
+                    if !tail.flush() {
+                        break;
                     }
                 }
-                if tx.slots() <= queue / 2 || n < BLOCK {
+                if tail.tx.slots() <= queue / 2 || n < BLOCK {
                     if let Some(r) = startup.take() {
                         let _ = r.send(());
                     }
                 }
-                if n < BLOCK && !count {
+                if over {
                     break;
                 }
             }
@@ -1969,51 +2196,87 @@ impl Playback {
             routing,
             levels,
             scope,
-            sections: s.sections(),
+            sections: map.to_vec(),
             board,
-            slots: s
+            slots: project
                 .tracks
                 .iter()
                 .map(|t| performance::filled_slots(&t.lane))
                 .collect::<Vec<_>>()
                 .into(),
-            rows: movers::rows(s).into(),
-            bpm: s.bpm,
+            rows: movers::rows(project).into(),
+            bpm: project.bpm,
             stream: None,
             plug: None,
             desk,
             stats,
             worker: Some(worker),
             changes,
-            start: first,
-            end: s.end(),
+            start: from,
+            end: project.end(),
+            first,
             intro: whole,
             cycle,
-            range: s.cycle_range(),
+            haste,
+            range: project.cycle_range(),
             lead: lead.into(),
             crew,
             tenant,
             hand: None,
             origin: None,
+            warm,
+            keys: line,
+            hold: hold.into(),
+            lean,
+            live: live::board::numbers(s, &played).into(),
         };
-        if primed.recv_timeout(Duration::from_secs(3)).is_err() {
+        // A song at a high rate has as much more to work out first.
+        let patience = Duration::from_secs(3 * own.fold() as u64);
+        let until = std::time::Instant::now() + patience;
+        let mut ready = primed.recv_timeout(patience).is_ok();
+        if let Some(front) = front.as_mut().filter(|_| shared_by.is_some()) {
+            // Its plug-ins are still played by the one before.
+            front.wait();
+        }
+        if let Some(front) = front.as_mut().filter(|_| ready && shared_by.is_none()) {
+            // The live part catches up with what is late in it.
+            while !front.warm() && ready {
+                ready = std::time::Instant::now() < until;
+                thread::sleep(Duration::from_micros(200));
+            }
+        }
+        if !ready {
             drop(rx);
             p.stop()?;
             bail!("Could not prime playback");
         }
         let mut speaker = Speaker::new(rx, p.stats.clone(), width);
-        speaker.steer.at(s.rate);
+        speaker.steer.at(own);
         speaker.keys = Some(keys);
         speaker.guest = Some(port);
         speaker.gate = begin.map(handover::Gate::new);
+        speaker.front = front.map(Box::new);
+        speaker.fronts = Some(arriving);
         Ok((p, speaker))
     }
     /// Replace a prepared render graph on the next block without reopening the device.
     pub fn replace_graph(&self, s: &Session, cycle: bool) -> Result<bool> {
+        self.replace_live(s, cycle, &self.played(s))
+    }
+    /// Which tracks of this project are played live here.
+    pub fn played(&self, s: &Session) -> Vec<usize> {
+        let (all, live) = (0..s.tracks.len(), self.live.borrow());
+        let mine = |i: &usize| live.contains(&live::board::number(s, *i));
+        all.filter(mine).collect()
+    }
+    /// The same while these tracks are played live. What was live before stays
+    /// so until the song is started again.
+    pub fn replace_live(&self, s: &Session, cycle: bool, played: &[usize]) -> Result<bool> {
         if self.done()
             || self.cycle != cycle
             || self.range != s.cycle_range()
             || self.end != s.end()
+            || self.own != s.chosen
             || self.bpm != s.bpm
             || self.sections != s.sections()
             || self.slots.borrow().len() != s.tracks.len()
@@ -2021,9 +2284,26 @@ impl Playback {
         {
             return Ok(false);
         }
+        *self.warm.borrow_mut() = warm::Warm::new(s, self.position());
         let on_stage = plugins::live::Stage::enter(self.tenant);
         let bay = self.desk.enter();
-        let next = Graph::leading(&s.at_rate(s.rate), 0, cycle, (self.lead.get(), 0))?;
+        // Both ways are made from the copy at the rate of the engine.
+        let cast = s.at_own();
+        let apart = self.keys.open() || !played.is_empty() && !self.desk.bound();
+        let (mut next, mut parts) = match apart {
+            true => {
+                let (rest, live) = self.parts(&cast, cycle, played)?;
+                (live, Some(rest))
+            }
+            false => {
+                let next = Graph::leading(&cast, 0, cycle, (self.lead.get(), 0))?;
+                *self.hold.borrow_mut() = live::change::Hold::of(&next, &next);
+                (next, None)
+            }
+        };
+        let reads = parts.as_mut().unwrap_or(&mut next);
+        reads.play_live(&self.haste)?;
+        self.prepare_graph(reads)?;
         drop((on_stage, bay));
         if self.desk.bound() && next.lead() != self.lead.get() {
             // The hardware is that far ahead already.
@@ -2039,10 +2319,12 @@ impl Playback {
         *self.slots.borrow_mut() = filled.collect();
         *self.rows.borrow_mut() = movers::rows(s);
         *self.feedback.banked.borrow_mut() = (0..s.tracks.len()).collect();
-        Ok(self
-            .changes
-            .send(Update::Replace(Box::new(next), Box::new(s.clone()), None))
-            .is_ok())
+        let cast = cast.into_owned();
+        let update = match parts {
+            Some(rest) => self.parted(cast, [rest, next], played),
+            None => Update::Replace(Box::new(next), Box::new(cast), None),
+        };
+        Ok(self.changes.send(update).is_ok())
     }
     /// Send the points of one curve without preparing a new graph. The curve
     /// must have been there when the graph was made, if only without points.
@@ -2051,7 +2333,7 @@ impl Playback {
         // What is not listened to is sent without points. That is known without
         // a copy of the project that leaves them out.
         let data = match s.reads(owner, param) {
-            true => automation::Data::of(&s.woken(), owner, param),
+            true => automation::Data::of(&s.woken(), owner, param).at_rate(self.own),
             false => automation::Data::off(s, owner, param),
         };
         let _ = self.changes.send(Update::Line(owner, param.clone(), data));
@@ -2125,7 +2407,8 @@ impl Playback {
     /// Performance frames that have been played, from where it began.
     fn begun(&self) -> u64 {
         let played = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
-        self.start + played.saturating_sub(self.intro)
+        let at = self.first + played.saturating_sub(self.intro);
+        self.board.gauge().back(at)
     }
     /// Play this much faster than written, or slower, to stay with another
     /// clock. It is reached little by little and is too small to be heard.
@@ -2136,12 +2419,12 @@ impl Playback {
     /// Timeline frames of the count-in that are still to come.
     pub fn counting(&self) -> u64 {
         let played = elapsed(self.stats.frames.load(Relaxed), self.rate, self.own.hz());
-        self.intro.saturating_sub(played)
+        self.own.back(self.intro.saturating_sub(played))
     }
     /// Timeline frames between a frame leaving the program and being heard, as
     /// the device tells.
     pub fn latency(&self) -> f64 {
-        self.stats.late.load(Relaxed) as f64 * self.own.f64() / self.rate as f64
+        self.stats.late.load(Relaxed) as f64 * Rate::FILE.f64() / self.rate as f64
     }
     /// Record parts of the mix from the next block on, or stop doing so.
     pub fn record_from(&self, taps: Vec<takes::Tap>) {
@@ -2180,15 +2463,20 @@ impl Playback {
             self.stats.underruns.load(Relaxed),
         )
     }
-    pub fn stop(&mut self) -> Result<()> {
-        self.stream.take();
-        self.plug.take();
+    /// The song stops here. What is played live sounds on, until another
+    /// playback takes over from this one.
+    pub fn rest(&mut self) -> Result<()> {
         self.board.halted.store(true, Relaxed);
         if let Some(w) = self.worker.take() {
             w.join().map_err(|_| anyhow!("Playback worker failed"))??;
         }
         ensure!(!self.broken(), "Audio output interrupted");
         Ok(())
+    }
+    pub fn stop(&mut self) -> Result<()> {
+        self.stream.take();
+        self.plug.take();
+        self.rest()
     }
 }
 impl Drop for Playback {

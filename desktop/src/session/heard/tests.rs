@@ -350,3 +350,56 @@ fn copied_devices_find_their_sources_in_another_project() -> Result<()> {
     assert_eq!(told(&there, 2), now);
     Ok(())
 }
+
+/// What stands in the loop of a delay listens like everything else: it finds
+/// its source in another project by name, and is without one where there is none.
+#[test]
+fn a_loop_takes_its_sources_along() -> Result<()> {
+    let mut s = song(&["Kick", "Bass"])?;
+    let kick = routing::track_key(&mut s, 0)?;
+    let mut ear = Module::new(Kind::Receiver);
+    ear.tap = Tap::at(kick);
+    let mut p = Plugin::default();
+    p.listen_to(0, Some(before(kick)));
+    let mut delay = Module::new(Kind::PingPong);
+    *delay.room(0).unwrap() = vec![ear, Module::host(p), keyed(Tap::at(kick).unwrap())];
+    let l = &mut s.tracks[1].lane;
+    l.sound.enabled = true;
+    l.sound.insert(None, delay)?;
+    routing::check(&s)?;
+    let all = told(&s, 1);
+    assert_eq!(all, ["Kick", "Kick", "Kick before"]);
+
+    // By a preset and by copying, to where the source is and to where it is not.
+    let rack = s.rack(BASS, Which::All)?;
+    let (_, content) = through(&Content::Rack(kind_of(&rack, Which::All), Box::new(rack)));
+    let Content::Rack(_, rack) = &content else {
+        panic!()
+    };
+    let ids = [s.tracks[1].lane.sound.modules[0].id];
+    for (names, lost) in [
+        (["Lead", "Kick", "Target"], vec![]),
+        (["Lead", "Choir", "Target"], vec!["the source Kick"]),
+    ] {
+        let want = if lost.is_empty() { all.clone() } else { vec![] };
+        let mut there = elsewhere(&names)?;
+        let done = there.put_rack(Owner::Track(2), rack, Put::After(None))?;
+        assert_eq!(done.lost, lost);
+        let heard = |s: &Session| -> Vec<String> {
+            told(s, 2).into_iter().filter(|x| x != "Nothing").collect()
+        };
+        assert_eq!(heard(&there), want);
+        let l = &s.tracks[1].lane;
+        let mut parcel = Parcel::of_modules(&l.sound, &l.modulation, &ids)?;
+        parcel.name_sources(&s);
+        let mut there = elsewhere(&names)?;
+        assert_eq!(parcel.abroad(&mut there)?, lost);
+        let (mut sound, mut more) = (Patch::default(), Default::default());
+        let spot = crate::audio::sound::nest::Spot { home: None, at: 0 };
+        parcel.put_sound(&mut sound, &mut more, spot)?;
+        sound.enabled = true;
+        there.tracks[2].lane.sound = sound;
+        assert_eq!(heard(&there), want);
+    }
+    Ok(())
+}

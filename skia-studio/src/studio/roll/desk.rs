@@ -137,7 +137,7 @@ pub static ITEMS: &[Item] = &[
     item(3, A::Snap(Pull::Nearest), 1, Do, "tools.snap-key", &["S"], "Snap to nearest", "Snap notes to key", "Move notes outside the key to its nearest note"),
     item(3, A::Snap(Pull::Up), 1, Do, "tools.snap-key-up", &["Shift+S"], "Snap up", "Snap notes up to key", "Move notes outside the key up to its next note"),
     item(3, A::Snap(Pull::Down), 1, Do, "tools.snap-key-down", &["Alt+S"], "Snap down", "Snap notes down to key", "Move notes outside the key down to its next note"),
-    item(3, A::Invert, 1, Do, "tools.invert", &["T"], "Invert pitch", "Invert notes", "Turn the selected notes upside down, by steps of the key if they stay in it"),
+    item(3, A::Invert, 1, Do, "tools.invert", &["T"], "Invert pitch", "Invert notes", "Turn the selected notes upside down, by steps of the key while Stay in key is on"),
     item(3, A::Reverse, 1, Do, "tools.reverse", &["Alt+R"], "Reverse time", "Reverse notes", "Play the selected notes from last to first"),
     item(3, A::Mirror, 1, Do, "tools.mirror", &["Shift+T"], "Mirror both", "Mirror notes", "Turn the selected notes around in time and pitch"),
     item(3, A::Correct, 1, Value, "tools.correct", &["Shift+L"], "Correct playing", "Correct live notes to key", "Bring notes from keyboards into the key as they are played and recorded"),

@@ -420,11 +420,7 @@ impl Track {
         let r = l.rig.as_mut().context("There is no container here")?;
         ensure!(
             r.cells.len() < *r.kind.room().end(),
-            match r.kind {
-                Kind::Chain => "This container holds one instrument. Wrap it in layers for more",
-                Kind::Corners => "This container has its four corners already",
-                _ => FULL,
-            }
+            r.kind.full()
         );
         let pad = match r.kind {
             Kind::Pads => {

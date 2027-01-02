@@ -24,6 +24,8 @@ pub(super) struct Job {
     handle: JoinHandle<Result<Written>>,
     progress: Arc<Progress>,
     pub then: Then,
+    /// Note plug-ins do something to the notes that no file has.
+    apart: bool,
     doing: String,
     /// The last progress shown, so that newer messages are left alone.
     status: String,
@@ -128,12 +130,20 @@ impl Studio {
             "" => USUAL,
             text => text,
         };
+        let shape = self.shape_out();
+        let apart = freight.session.as_ref().is_some_and(|s| {
+            let pieces = freight.items.iter().filter_map(|i| match i {
+                Item::Piece(p) => Some(p),
+                _ => None,
+            });
+            pieces.into_iter().any(|p| s.leaves_plugins_out(p, shape))
+        });
         let doing = match freight.items.len() {
             1 => told!("Writing {name}", name = freight.name),
             n => told!("Writing {count}", count = count(n, "file")),
         };
         let work = Work {
-            shape: self.shape_out(),
+            shape,
             scheme: Scheme::read(names)?,
             facts: self.facts_out(),
             dirs: self.folders_out(),
@@ -153,6 +163,7 @@ impl Studio {
             handle,
             progress,
             then,
+            apart,
             status: doing.clone(),
             doing,
         });
@@ -219,9 +230,15 @@ impl Studio {
                 self.folder_show(dir.to_owned())?;
             }
         }
-        if let Some(why) = w.failed.first() {
-            let all = count(n + failed, "file");
-            let missing = told!("   •   {failed} of {all} could not be written: {why}", failed, all, why);
+        let missing = match w.failed.first() {
+            Some(why) => {
+                let all = count(n + failed, "file");
+                Some(told!("   •   {failed} of {all} could not be written: {why}", failed, all, why))
+            }
+            None if j.apart => Some(say("   •   Without what note plug-ins do").into()),
+            None => None,
+        };
+        if let Some(missing) = missing {
             match j.then {
                 // It is said once the display system has the others.
                 Then::Copy => self.out.missing = missing,

@@ -80,11 +80,7 @@ fn wet(kind: Kind) -> usize {
 }
 /// What only a container or its places can get wrong.
 pub(super) fn valid(m: &Module) -> bool {
-    let round = slots(m.kind).len() == 2;
-    let looped = m.chains.first().filter(|_| round);
     m.name.chars().count() <= 80
-        // What goes round again cannot wait for the end of a block.
-        && looped.is_none_or(|c| !c.iter().any(Module::hosts))
 }
 impl Module {
     /// What to call layer `i`: the name it was given, or its number.
@@ -147,6 +143,7 @@ impl Module {
         if !self.kind.slots().is_empty() && self.chains.iter().all(Vec::is_empty) {
             self.chains.clear();
         }
+        self.rest_loop();
     }
     /// A layer around some devices.
     pub fn layer(devices: Vec<Module>) -> Self {
@@ -252,6 +249,16 @@ impl Patch {
         let at = self.chain(home)?.iter().position(|m| m.id == id)?;
         Some(Spot { home, at })
     }
+    /// Loops that were emptied keep their time again.
+    pub(super) fn rest_loops(&mut self) {
+        fn walk(list: &mut [Module]) {
+            for m in list {
+                m.chains.iter_mut().for_each(|c| walk(c));
+                m.rest_loop();
+            }
+        }
+        walk(&mut self.modules);
+    }
     fn tidy(&mut self) {
         fn walk(list: &mut [Module]) {
             for m in list {
@@ -265,14 +272,6 @@ impl Patch {
         ensure!(self.len() <= MAX_MODULES, FULL);
         let deepest = self.modules.iter().map(Module::depth).max().unwrap_or(0);
         ensure!(deepest < MAX_DEPTH, DEEP);
-        fn loops(list: &[Module]) -> bool {
-            list.iter()
-                .any(|m| !valid(m) || m.chains.iter().any(|c| loops(c)))
-        }
-        ensure!(
-            !loops(&self.modules),
-            "Plug-ins, receivers and hardware work in blocks, which are longer than the feedback of an echo"
-        );
         Ok(())
     }
     /// Put devices at a place, with addresses that nothing else has. Returns
@@ -441,8 +440,8 @@ pub(super) fn slowest(m: &Module, rate: Rate) -> usize {
         return layers.map(|l| l.latency_at(rate)).max().unwrap_or(0);
     }
     if !slots(m.kind).is_empty() {
-        // Repeats that go through something slow come that much later, as the
-        // echo itself does not know of it.
+        // What stands in a loop makes nothing late but the next round, and that
+        // only in older projects; see `rounds.rs`.
         return m.chains.get(wet(m.kind)).map_or(0, |c| latency(c, rate));
     }
     m.chains.iter().map(|c| latency(c, rate)).max().unwrap_or(0)
@@ -453,8 +452,11 @@ pub(super) fn inner(m: &Module, routes: &[Route], lag: usize, rate: Rate) -> Vec
         return vec![layers.map(|l| Proc::new(l, routes, lag, rate)).collect()];
     }
     let lag = lag + catalog::latency(m.kind, &m.params, rate);
-    let chains = m.chains.iter();
-    chains.map(|c| Proc::chain(c, routes, lag, rate)).collect()
+    let chains = m.chains.iter().enumerate();
+    let chain = |(n, c): (usize, &Vec<Module>)| {
+        Proc::chain(c, routes, rounds::lag(m, n, lag, rate), rate)
+    };
+    chains.map(chain).collect()
 }
 
 /// A gain that goes from one place to another in a straight line, and begins
@@ -776,6 +778,23 @@ impl Proc {
         let mut inner = std::mem::take(&mut self.inner);
         let behind = wet(self.kind);
         let (round, wet) = inner.split_at_mut(behind);
+        let now = Ramp {
+            from: &self.from,
+            to: &self.to,
+            at,
+            rate: self.rate,
+        };
+        if let Some(trips) = self.dsp.trips() {
+            trips.send(&now, buf);
+            let round = round.iter_mut().flatten();
+            round.for_each(|p| p.run(trips.under_way(), at, cue));
+            trips.give(buf);
+            for p in wet.iter_mut().flatten() {
+                p.run(buf, at, cue);
+            }
+            self.inner = inner;
+            return;
+        }
         match round.first_mut().filter(|c| !c.is_empty()) {
             Some(chain) => {
                 let mut around = |b: &mut [f32]| chain.iter_mut().for_each(|p| p.run(b, at, cue));
@@ -958,6 +977,9 @@ impl hosted::Scene<'_> {
             ear.write(buf);
         }
         let behind = wet(p.kind);
+        if behind > 0 && p.inner[0].iter().any(Proc::hosts) {
+            return self.rounds(p, buf, dry, depth);
+        }
         let mut wet = std::mem::take(&mut p.inner[behind]);
         let mut ramps = [([0f32; 2], 0usize); crate::audio::BLOCK / TICK + 2];
         for (i, ramp) in ramps.iter_mut().enumerate().take(self.moments()) {
@@ -979,6 +1001,57 @@ impl hosted::Scene<'_> {
         }
         (p.from[0], p.to[0]) = last;
         done
+    }
+    /// The same for a delay with a plug-in in its loop.
+    fn rounds(
+        &mut self,
+        p: &mut Proc,
+        buf: &mut [f32],
+        dry: &mut [f32],
+        depth: usize,
+    ) -> Result<()> {
+        // Both chains get their ticks when it is their turn.
+        let mut inner = std::mem::take(&mut p.inner);
+        let mut ramps = [([0f32; 2], 0usize); crate::audio::BLOCK / TICK + 2];
+        for (i, ramp) in ramps.iter_mut().enumerate().take(self.moments()) {
+            let m = self.moment(i);
+            self.tick(p, &m);
+            let at = Self::phase(&m);
+            *ramp = ([p.from[0], p.to[0]], at);
+            let now = Ramp {
+                from: &p.from,
+                to: &p.to,
+                at,
+                rate: p.rate,
+            };
+            if let Some(trips) = p.dsp.trips() {
+                trips.send(&now, &buf[self.part(i)]);
+            }
+        }
+        let mut done = Ok(());
+        if let Some(trips) = p.dsp.trips() {
+            done = self.chain(&mut inner[0], trips.under_way(), depth + 1);
+            trips.give(buf);
+        }
+        let done = done.and_then(|_| self.chain(&mut inner[1], buf, depth + 1));
+        p.inner = inner;
+        let last = (p.from[0], p.to[0]);
+        for (i, ([a, b], phase)) in ramps.into_iter().enumerate().take(self.moments()) {
+            (p.from[0], p.to[0]) = (a, b);
+            let part = self.part(i);
+            p.blend(&mut buf[part.clone()], &mut dry[part], phase);
+        }
+        (p.from[0], p.to[0]) = last;
+        done
+    }
+}
+impl Dsp {
+    fn trips(&mut self) -> Option<&mut dyn rounds::Trips> {
+        match self {
+            Dsp::Fx(fx) => fx.trips(),
+            Dsp::Device(device) => device.trips(),
+            _ => None,
+        }
     }
 }
 impl Proc {

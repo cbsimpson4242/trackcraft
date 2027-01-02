@@ -2426,12 +2426,16 @@ impl Session {
             Some("The chains of its container play live")
         } else if notes && crate::audio::instruments::follows_key(l) {
             Some("Its partials follow the key of the project")
+        } else if self.chosen != Rate::FILE {
+            Some("Its instrument plays at the rate of the project")
         } else if t.sequence().is_ok_and(|q| Plan::used(self, t, &q)) {
             Some("Its note effects, operators or groove play live")
         } else if crate::audio::automation::moves(l) {
             Some("Its instrument automation plays live")
         } else if l.sound.follows() && notes {
             Some("Its devices follow its notes")
+        } else if t.gear_plays(self.rate) {
+            Some("Hardware plays its notes")
         } else {
             None
         }
@@ -2471,7 +2475,9 @@ impl Plan {
     fn used(s: &Session, t: &Track, seq: &Sequence) -> bool {
         let lean = || Lean::new(s.play.groove, Lilt::of(s).as_ref(), 1.);
         let groove = !seq.straight && lean().is_some();
-        seq.fx.active()
+        // Written audio is at the rate of files.
+        s.chosen != Rate::FILE
+            || seq.fx.active()
             || seq.notes.iter().any(|n| !n.ops.is_default())
             // Written audio has thrown them once.
             || seq.notes.iter().any(|n| n.expression.curves.random())
@@ -2485,6 +2491,10 @@ impl Plan {
             || t.flows()
             // The audio of a clip ends with it.
             || t.lane.all_clips().any(Clip::rings)
+    }
+    /// How the tempo runs under it.
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
     }
     pub(crate) fn new(seq: &Sequence, swing: u8, play: Play, sections: Arc<[Section]>) -> Self {
         Self::leaning(seq, swing, (play, None), sections)

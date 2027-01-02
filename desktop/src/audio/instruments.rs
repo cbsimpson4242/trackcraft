@@ -17,14 +17,15 @@
 //! the size of a block changes nothing.
 use super::{
     automation::{self, Place},
-    modular::dsp::Table,
+    curves::{places, Drawing},
+    modular::{dsp::Table, part, Kind as Module, Node},
     wavetable::Own as Waves,
 };
 use crate::audio::exact::Exact;
 #[cfg(test)]
 use crate::session::RATE;
 use crate::session::{
-    self, control::Book, rate::Rate, sequence::Sequence, tempo, Bpm, Section,
+    self, control::Book, rate::Rate, sequence::Sequence, stretch::Style, tempo, Bpm, Section,
 };
 use crate::lang::Context;
 use anyhow::Result;
@@ -57,18 +58,20 @@ mod presets;
 mod sampler;
 mod score;
 mod single;
+pub mod stretched;
 mod voices;
 mod worth;
 pub mod zones;
 pub use drums::{
-    knob_at, place as pad_place, ACCENT, CHOKING, ENGINES, KNOBS, LATER, LATEST, MODEL, MUTE, PADS,
-    PAD_SIZE, SAMPLE, SOLO,
+    key_of as pad_key, knob_at, pad_of as key_pad, place as pad_place, ACCENT, CHOKING, ENGINES,
+    KNOBS, KNOWN, LATER, LATEST, MODEL, MUTE, PADS, PAD_SIZE, SAMPLE, SOLO,
 };
 pub use groups::COUNT as GROUP_COUNT;
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
 pub use parts::{
-    draw as parts_picture, shows, unfold, STACKED, TABLED,
+    draw as parts_picture, shows, unfold, FURTHER,
+    STACKED, TABLED,
 };
 #[cfg(test)]
 pub use parts::Unfolded;
@@ -125,18 +128,27 @@ impl Kind {
         static ALL: [OnceLock<Layout>; 9] = [const { OnceLock::new() }; 9];
         ALL[self as usize].get_or_init(|| {
             let all = match self {
+                // It has them in the midst of its pads.
+                Self::Drums => return drums::layout(),
                 Self::Polysynth => Layout::new(analog::POLYSYNTH),
                 Self::Wavetable => Layout::new(analog::WAVETABLE),
                 Self::Fm => Layout::new(operators::FM),
                 Self::Phase => Layout::new(operators::PHASE),
                 Self::Organ => Layout::new(organ::GROUPS),
                 Self::Sampler => Layout::new(sampler::GROUPS),
-                Self::Drums => drums::layout(),
                 Self::Drum => Layout::new(single::GROUPS),
                 Self::Parts => Layout::new(parts::GROUPS),
             };
             all.common()
         })
+    }
+    /// How many settings a new patch keeps. Pads of a kit behind those take
+    /// room once they hold something.
+    fn least(self) -> usize {
+        match self {
+            Self::Drums => drums::size(0),
+            _ => self.layout().len(),
+        }
     }
     /// Whether a setting came after the others. Files that count the settings
     /// of a device have it at the end, so that older files stay readable.
@@ -149,7 +161,7 @@ impl Kind {
             Self::Drums => layout
                 .find(id)
                 .and_then(drums::spot)
-                .is_some_and(|(_, i)| i >= drums::FIRST),
+                .is_some_and(|(pad, i)| pad >= KNOWN || i >= drums::FIRST),
             Self::Sampler => {
                 let first = &layout.groups()[..sampler::FIRST];
                 let group = id.split('.').next().unwrap_or_default();
@@ -169,6 +181,11 @@ impl Kind {
         self.last_round(id)
             || group == "stack"
             || paired && (group == "waves" || deeper::GROUPS.contains(&group))
+            || self == Self::Parts && FURTHER.contains(&group)
+    }
+    /// Whether it has an oscillator whose cycle is drawn.
+    pub fn draws(self) -> bool {
+        self == Self::Parts
     }
     /// The settings that choose a wavetable. Each oscillator can have one of
     /// the user's own instead.
@@ -212,8 +229,21 @@ pub struct Pad {
     /// They are drawn by chance instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random: bool,
+    /// Its samples are stretched as clips are, at any tuning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<Style>,
+    /// They last so many quarter notes then, or as long as they are.
+    #[serde(default, skip_serializing_if = "timeless")]
+    pub beats: f32,
+}
+fn timeless(beats: &f32) -> bool {
+    *beats == 0.
 }
 impl Pad {
+    /// What a file may say of its stretching.
+    fn valid(&self) -> bool {
+        self.stretch.is_none_or(|s| s.sounds_in_voices()) && (0. ..=100_000.).contains(&self.beats)
+    }
     /// The most samples of one pad.
     pub const VARIANTS: usize = 64;
     /// Its samples, the first one first.
@@ -240,6 +270,8 @@ pub struct Patch {
     pub pads: Vec<Pad>,
     /// Wavetables of the user's own, by oscillator.
     pub waves: [Option<Waves>; 2],
+    /// One cycle of its drawn wave, where that is not the one to begin with.
+    pub drawn: Option<Drawing>,
     /// Pages of remote controls, where they are not the usual ones.
     pub remotes: Book,
 }
@@ -258,6 +290,8 @@ struct Stored {
     pads: Vec<Pad>,
     #[serde(default, skip_serializing_if = "waveless")]
     waves: [Option<Waves>; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    drawn: Option<Drawing>,
     #[serde(default, skip_serializing_if = "Book::is_empty")]
     remotes: Book,
 }
@@ -267,9 +301,9 @@ fn waveless(x: &[Option<Waves>; 2]) -> bool {
 impl From<Patch> for Stored {
     fn from(p: Patch) -> Self {
         let layout = p.kind.layout();
-        let values = (0..layout.len())
-            .filter(|&i| p.values[i] != layout.param(i).default)
-            .map(|i| (layout.id(i), p.values[i]))
+        let values = (0..p.values.len())
+            .filter(|&i| p.at(i) != layout.param(i).default)
+            .map(|i| (layout.id(i), p.at(i)))
             .collect();
         Self {
             kind: p.kind,
@@ -278,6 +312,7 @@ impl From<Patch> for Stored {
             zones: p.zones,
             pads: p.pads,
             waves: p.waves,
+            drawn: p.drawn,
             remotes: p.remotes,
         }
     }
@@ -293,10 +328,12 @@ impl TryFrom<Stored> for Patch {
                 s.kind.layout().param(i).holds(value),
                 "Instrument parameter {id} is out of range",
                 id);
-            p.values[i] = value;
+            p.write(i, value);
         }
         (p.name, p.zones, p.pads) = (s.name, s.zones, s.pads);
-        (p.remotes, p.waves) = (s.remotes, s.waves);
+        (p.remotes, p.waves, p.drawn) = (s.remotes, s.waves, s.drawn);
+        ensure!(p.drawn.is_none() || p.kind.draws(), "This instrument draws no wave");
+        p.drawn.as_ref().map_or(Ok(()), |d| d.check())?;
         let tables = p.kind.tables().len();
         let own = p.waves.iter().enumerate();
         ensure!(
@@ -310,7 +347,7 @@ impl TryFrom<Stored> for Patch {
                 && p.zones.len() <= MAX_ZONES
                 && p.zones.iter().all(Zone::valid)
                 && p.pads.len() <= PADS
-                && p.pads.iter().all(|x| x.name.chars().count() <= 80),
+                && p.pads.iter().all(|x| x.name.chars().count() <= 80 && x.valid()),
             "Bad instrument settings"
         );
         Ok(p)
@@ -322,27 +359,75 @@ impl Patch {
         Self {
             kind,
             name: String::new(),
-            values: (0..layout.len()).map(|i| layout.param(i).default).collect(),
+            values: (0..kind.least()).map(|i| layout.param(i).default).collect(),
             zones: vec![],
             pads: vec![],
             waves: [None, None],
+            drawn: None,
             remotes: Book::default(),
         }
     }
+    /// Whether it plays its drawn wave as it is set now.
+    pub fn draws(&self) -> bool {
+        self.kind.draws() && self.get("more.type") == Some(parts::DRAWN)
+    }
+    /// The module of the canvas that plays its drawn wave.
+    pub fn drawn_node(&self) -> Option<Node> {
+        let mut node = self.kind.draws().then(|| Node::new(Module::DrawnWave))?;
+        if let Some(d) = &self.drawn {
+            places::to_node(&mut node, d).ok()?;
+        }
+        Some(node)
+    }
+    /// The same as it is played at this rate.
+    fn drawn_wave(&self, rate: Rate) -> Option<Vec<f32>> {
+        self.drawn_node().map(|n| part::drawn(&n, rate))
+    }
+    /// All that are kept here. A kit has none for pads at the end that hold
+    /// nothing.
     pub fn values(&self) -> &[f32] {
         &self.values
     }
+    /// Those that are not kept here, for pads at the end that hold nothing,
+    /// are where they are in a new patch.
     pub fn at(&self, i: usize) -> f32 {
-        self.values.get(i).copied().unwrap_or(0.)
+        let own = self.values.get(i).copied();
+        let layout = self.kind.layout();
+        own.unwrap_or_else(|| match i < layout.len() {
+            true => layout.param(i).default,
+            false => 0.,
+        })
     }
     /// Keeps the value inside the range of the parameter.
     pub fn put(&mut self, i: usize, value: f32) {
-        if let Some(x) = self.values.get_mut(i) {
-            *x = self.kind.layout().param(i).fit(value);
+        let layout = self.kind.layout();
+        if i < layout.len() {
+            self.write(i, layout.param(i).fit(value));
+        }
+    }
+    fn write(&mut self, i: usize, value: f32) {
+        let layout = self.kind.layout();
+        if i >= self.values.len() {
+            if value == layout.param(i).default {
+                return;
+            }
+            let pads = drums::spot(i).map_or(0, |(pad, _)| pad + 1);
+            let more = self.values.len()..drums::size(pads);
+            self.values.extend(more.map(|i| layout.param(i).default));
+        }
+        self.values[i] = value;
+        // A pad at the end that is as it was takes no room again.
+        while i >= self.kind.least() && self.values.len() > self.kind.least() {
+            let from = self.values.len() - drums::PAD_SIZE;
+            let all = self.values[from..].iter().enumerate();
+            if !all.into_iter().all(|(k, v)| *v == layout.param(from + k).default) {
+                break;
+            }
+            self.values.truncate(from);
         }
     }
     pub fn get(&self, id: &str) -> Option<f32> {
-        self.kind.layout().find(id).map(|i| self.values[i])
+        self.kind.layout().find(id).map(|i| self.at(i))
     }
     /// False if there is no such parameter.
     pub fn set(&mut self, id: &str, value: f32) -> bool {
@@ -360,7 +445,7 @@ impl Patch {
         let layout = self.kind.layout();
         let mut all = 0..layout.len();
         let at = all.find(|&i| layout.param(i).name == "Bend range")?;
-        Some(self.values[at])
+        Some(self.at(at))
     }
     pub fn pad(&self, i: usize) -> Pad {
         self.pads.get(i).cloned().unwrap_or_default()
@@ -389,8 +474,11 @@ impl Patch {
     }
     /// The pad a key plays.
     pub fn pad_of(&self, key: u8) -> Option<usize> {
-        let i = key.checked_sub(self.base())? as usize;
-        (self.kind == Kind::Drums && i < PADS).then_some(i)
+        (self.kind == Kind::Drums).then(|| drums::pad_of(self.base(), key))
+    }
+    /// The key that plays a pad.
+    pub fn key_of(&self, pad: usize) -> u8 {
+        drums::key_of(self.base(), pad)
     }
     /// The drum voice on a pad, or zero.
     pub fn pad_model(&self, i: usize) -> usize {
@@ -531,6 +619,8 @@ pub struct Program {
     waves: Vec<Wave>,
     /// Wavetables of the user's own, by oscillator.
     tables: [Option<Arc<Table>>; 2],
+    /// Its drawn wave as it is played.
+    drawn: Option<Vec<f32>>,
     set: Set,
 }
 /// How the tempo runs under voices while it changes.
@@ -560,10 +650,20 @@ impl Program {
         bpm: impl Into<Bpm>,
         rate: Rate,
     ) -> Result<Self> {
+        Self::for_song(patch, waves, seed, (bpm.into(), &[]), rate)
+    }
+    /// The same for a song whose tempo changes.
+    pub fn for_song(
+        patch: &Patch,
+        waves: Vec<Wave>,
+        seed: u32,
+        (bpm, map): (Bpm, &[Section]),
+        rate: Rate,
+    ) -> Result<Self> {
         let frames: Vec<_> = waves.iter().map(|w| w.len() as u64 / 2).collect();
         ensure!(patch.fits(&frames), "Missing sample for this instrument");
         dsp::tables();
-        let (values, bpm) = (patch.values.clone(), bpm.into().f32());
+        let (values, bpm) = (patch.values.clone(), bpm.f32());
         let set = match patch.kind {
             Kind::Polysynth => Set::Analog(analog::Set::new(false)),
             Kind::Wavetable => Set::Analog(analog::Set::new(true)),
@@ -571,7 +671,7 @@ impl Program {
             Kind::Phase => Set::Operators(operators::Set::new(true)),
             Kind::Organ => Set::Organ(Default::default()),
             Kind::Sampler => Set::Sampler(sampler::Set::new(&patch.zones)),
-            Kind::Drums => Set::Drums(Box::new(drums::Set::new(&patch.pads))),
+            Kind::Drums => Set::Drums(Box::new(drums::Set::new(&patch.pads, values.len()))),
             Kind::Drum => Set::Single(Default::default()),
             Kind::Parts => {
                 parts::prepare();
@@ -587,12 +687,19 @@ impl Program {
             pulse: None,
             waves,
             tables: [0, 1].map(|i| patch.waves[i].as_ref().and_then(Waves::table)),
+            drawn: patch.drawn_wave(rate),
             set,
         };
         out.refresh();
         let stack = out.stack();
-        if let Set::Sampler(s) = &mut out.set {
-            s.prepare(stack);
+        let tempos = stretched::tempos(bpm, map);
+        match &mut out.set {
+            Set::Sampler(s) => {
+                s.stretch(&out.waves, &tempos)?;
+                s.prepare(stack);
+            }
+            Set::Drums(s) => s.stretch(&out.waves, &tempos)?,
+            _ => {}
         }
         Ok(out)
     }
@@ -612,6 +719,7 @@ impl Program {
             pulse: None,
             waves: vec![source],
             tables: [None, None],
+            drawn: None,
             set: Set::Classic(Box::new(classic::Set::new(seq, voice, rate))),
         }
     }
@@ -675,7 +783,7 @@ impl Program {
     }
     /// Pads of the drum machine that have chains of their own. They are silent
     /// here, but still choke the others.
-    pub(in crate::audio) fn chain(&mut self, pads: u64) {
+    pub(in crate::audio) fn chain(&mut self, pads: u128) {
         if let Set::Drums(s) = &mut self.set {
             s.chained = pads;
         }
@@ -704,6 +812,8 @@ impl Program {
         for (spot, norm) in all {
             match spot {
                 Spot::Value(i) => {
+                    // Somebody has to say beforehand that it moves.
+                    debug_assert!(i < self.values.len(), "no room for {i}");
                     let value = kind.layout().param(i).plain(norm);
                     if let Some(x) = self.values.get_mut(i).filter(|x| **x != value) {
                         (*x, moved) = (value, true);
@@ -735,7 +845,11 @@ impl Program {
     /// Where a setting is, in its own unit.
     pub(crate) fn at(&self, spot: Spot) -> f32 {
         match (spot, &self.set) {
-            (Spot::Value(i), _) => self.values.get(i).copied().unwrap_or(0.),
+            (Spot::Value(i), _) => {
+                let all = self.kind.map(Kind::layout).filter(|l| i < l.len());
+                let own = self.values.get(i).copied();
+                own.unwrap_or_else(|| all.map_or(0., |l| l.param(i).default))
+            }
             (Spot::Zone(i, place), Set::Sampler(s)) => s.zones.get(i).map_or(0., |z| match place {
                 Place::Tune => z.cents.into(),
                 Place::Gain => z.gain,
@@ -796,7 +910,10 @@ impl Program {
     /// Whether every setting is the other's, apart from some.
     pub(crate) fn near(&self, other: &Self, but: impl Fn(usize) -> bool) -> bool {
         let mut all = self.values.iter().zip(&other.values).enumerate();
-        all.all(|(i, (a, b))| a == b || but(i))
+        // One of them may have more pads at the end.
+        let (a, b) = (self.values.len(), other.values.len());
+        let same = |i: usize| self.at(Spot::Value(i)) == other.at(Spot::Value(i));
+        all.all(|(i, (a, b))| a == b || but(i)) && (a.min(b)..a.max(b)).all(|i| same(i) || but(i))
     }
     /// Take the settings of another program of the same kind, with some of
     /// them elsewhere, 0 to 1 of their range. `next` is room to work in.
@@ -820,6 +937,7 @@ impl Program {
         for (spot, norm) in moved {
             match spot {
                 Spot::Value(i) => {
+                    debug_assert!(i < next.len(), "no room for {i}");
                     if let Some(x) = next.get_mut(i) {
                         *x = kind.layout().param(i).plain(norm);
                     }
@@ -843,6 +961,7 @@ impl Program {
     pub(crate) fn make_room(&mut self, moved: &[Spot]) {
         let layout = match self.kind {
             Some(Kind::Sampler) => Kind::Sampler.layout(),
+            Some(Kind::Drums) => return self.reach(moved),
             _ => return,
         };
         let counts = ["voice.count", "more.layers", "stack.voices"];
@@ -860,10 +979,28 @@ impl Program {
             own.take_room(wide);
         }
     }
+    /// Have room for the pads at the end of a kit whose settings move.
+    fn reach(&mut self, moved: &[Spot]) {
+        let pads = moved.iter().filter_map(|s| match s {
+            Spot::Value(i) => Some(drums::spot(*i)?.0 + 1),
+            Spot::Zone(..) => None,
+        });
+        let size = drums::size(pads.max().unwrap_or(0));
+        let Set::Drums(set) = &mut self.set else { return };
+        if size > self.values.len() {
+            let layout = Kind::Drums.layout();
+            let more = self.values.len()..size;
+            self.values.extend(more.map(|i| layout.param(i).default));
+            set.grow(size);
+            self.refresh();
+        }
+    }
     /// Go on after a program whose voices still sound under this one.
     pub(crate) fn succeed(&mut self, old: &mut Self) {
-        if let (Set::Sampler(new), Set::Sampler(old)) = (&mut self.set, &mut old.set) {
-            new.succeed(old);
+        match (&mut self.set, &mut old.set) {
+            (Set::Sampler(new), Set::Sampler(old)) => new.succeed(old),
+            (Set::Drums(new), Set::Drums(old)) => new.succeed(old),
+            _ => {}
         }
     }
     /// Play samples so many semitones lower, for finding out how long they can
@@ -881,6 +1018,11 @@ impl Program {
         if self.kind == Some(Kind::Parts) {
             return self.longest_of_types(dials);
         }
+        if self.kind == Some(Kind::Drums) && dials.iter().any(|d| !self.holds(*d)) {
+            let mut wide = self.clone();
+            wide.reach(dials);
+            return wide.longest(dials);
+        }
         // Any one of them may lengthen it, at either end of its range.
         let all = [0., 1.].map(|end| {
             let mut p = self.clone();
@@ -895,6 +1037,9 @@ impl Program {
             })
         });
         all.into_iter().chain(each).fold(self.tail(), u64::max)
+    }
+    fn holds(&self, spot: Spot) -> bool {
+        !matches!(spot, Spot::Value(i) if i >= self.values.len())
     }
     /// The same where a type that moves decides which of the others count.
     fn longest_of_types(&self, dials: &[Spot]) -> u64 {
@@ -931,7 +1076,10 @@ impl Program {
     }
     /// Voices that each note starts, as it is set.
     fn stack(&self) -> usize {
-        let last = self.kind.and(self.values.last());
+        let last = match self.kind {
+            Some(Kind::Drums) => self.values.get(drums::STACKED),
+            kind => kind.and(self.values.last()),
+        };
         last.map_or(1, |x| *x as usize).clamp(1, MAX_STACK)
     }
     fn rules(&self) -> voices::Rules {
@@ -1037,7 +1185,7 @@ pub fn room(p: &Patch) -> (usize, usize) {
 #[cfg(test)]
 pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)> + '_ {
     let layout = patch.kind.layout();
-    (0..layout.len()).map(move |i| (layout.id(i), layout.param(i), patch.values[i]))
+    (0..layout.len()).map(move |i| (layout.id(i), layout.param(i), patch.at(i)))
 }
 
 type Index = HashMap<String, usize>;
@@ -1058,6 +1206,8 @@ mod percussion_tests;
 mod stack_tests;
 #[cfg(test)]
 mod steady_tests;
+#[cfg(test)]
+mod stretched_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

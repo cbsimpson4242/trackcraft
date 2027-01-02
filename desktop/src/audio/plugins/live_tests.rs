@@ -2,6 +2,7 @@
 //! Hosted plug-ins while the song plays: what they tell, what they are told, and
 //! what goes on when one of them fails.
 use super::{
+    latency_tests::tones,
     live::{self, Instance, Job, Status, Word},
     studio_tests::{close, notes, put, set, song, studio, track},
     tests::setup,
@@ -9,8 +10,9 @@ use super::{
 };
 use crate::{
     audio::{simulated::Output as Speakers, tests::render, Playback, RATE},
-    session::Session,
+    session::{Rate, Session},
 };
+use std::sync::atomic::Ordering::Relaxed;
 
 pub(super) const LONG: Duration = Duration::from_secs(30);
 /// Play this many blocks of a device and return the left channel.
@@ -247,11 +249,18 @@ fn a_late_block_is_skipped_and_the_plugin_kept() -> Result<()> {
         assert!(Instant::now() < end);
     }
     i.hurry(1000);
-    thread::sleep(Duration::from_millis(400));
-    let before = i.misses.load(std::sync::atomic::Ordering::Relaxed);
+    // It has done the late one at some time, and is asked again from then on.
+    let misses = || i.misses.load(std::sync::atomic::Ordering::Relaxed);
+    let end = Instant::now() + LONG;
+    let mut before = u64::MAX;
+    while before != misses() {
+        assert!(Instant::now() < end);
+        before = misses();
+        hear(&mut out, 1);
+    }
     hear(&mut out, 40);
     assert_eq!(i.status(), Status::Running);
-    assert!(i.misses.load(std::sync::atomic::Ordering::Relaxed) <= before + 1);
+    assert_eq!(misses(), before);
     assert!(i.load() > 0.);
     Ok(())
 }
@@ -271,8 +280,8 @@ fn a_plugin_that_does_not_open_leaves_its_track_alone() -> Result<()> {
     Ok(())
 }
 
-/// The mix always runs at 48 kHz, and the device's rate is made from it. The
-/// fixture refuses any other rate and longer blocks.
+/// The mix runs at the rate of the project, and the device's rate is made from
+/// it. The fixture refuses any other rate and longer blocks.
 #[test]
 fn plugins_run_at_the_rate_of_the_engine_on_any_device() -> Result<()> {
     let _dir = setup();
@@ -292,6 +301,71 @@ fn plugins_run_at_the_rate_of_the_engine_on_any_device() -> Result<()> {
             "{rate}: {} for {want}",
             pcm[at]
         );
+    }
+    Ok(())
+}
+
+/// Another rate prepares them again, in processes of their own and inside of
+/// the program. The number of frames that this one is late stays, which is
+/// another time then.
+#[test]
+fn another_rate_prepares_every_plugin_again() -> Result<()> {
+    let _dir = setup();
+    for apart in [Apart::Own, Apart::Inside] {
+        Rules::set_all(apart)?;
+        let (mut s, _) = tones()?;
+        let mut bare = s.clone();
+        let seat = put(&mut s, track(0), &studio("late"))?;
+        set(&mut s, seat, 0, 3_000.);
+        for rate in [3, 0, 1].map(|i| Rate::ALL[i]) {
+            s.run_at(rate);
+            let what = format!("{apart:?} {}", rate.name());
+            let first = Playback::simulated(&s, 0, false, rate.hz())?;
+            let i = live::find(plugin(&s, seat).uid()).context("not running")?;
+            assert!(i.ready(Instant::now() + LONG), "{what}: {:?}", i.status());
+            assert_eq!((i.rate(), i.latency()), (rate, 3_000), "{what}");
+            let has = i.has();
+            s.plugin_mut(seat).unwrap().note_at(has, rate);
+            assert_eq!(plugin(&s, seat).latency(rate), 3_000, "{what}");
+            let turns = i.turns.load(Relaxed);
+            assert!(turns <= 1, "{what}: {turns}");
+            // What is heard is not to depend on how busy the computer is.
+            i.hurry(2000);
+            drop(first);
+            // In step with the tracks beside it, and as it is exported.
+            let (_play, mut out) = Playback::simulated(&s, 0, false, rate.hz())?;
+            let i = live::find(plugin(&s, seat).uid()).context("not running")?;
+            assert!(i.ready(Instant::now() + LONG));
+            let got = hear(&mut out, 40);
+            // Nothing of it was for another rate in between.
+            assert_eq!(i.turns.swap(0, Relaxed), turns, "{what}");
+            bare.run_at(rate);
+            let want = left(&render(&s.at_own())?);
+            // It was prepared just now, and may still fade in from that.
+            let faded = rate.of(256);
+            close(&want[faded..got.len()], &got[faded..], 1e-5);
+            let want = left(&render(&bare.at_own())?);
+            close(&want[4_000..got.len()], &got[4_000..], 1e-5);
+        }
+    }
+    Ok(())
+}
+/// Whoever is not made for a rate says so, the rest goes on, and it is back as
+/// soon as the project is.
+#[test]
+fn a_plugin_that_refuses_a_rate_says_so_and_comes_back() -> Result<()> {
+    let _dir = setup();
+    let mut s = song(1, 60_000)?;
+    let seat = put(&mut s, track(0), &studio("place"))?;
+    for (k, refused) in [(1, false), (3, true), (1, false)] {
+        s.run_at(Rate::ALL[k]);
+        let (_play, mut out) = Playback::simulated(&s, 0, false, s.chosen.hz())?;
+        let i = live::find(plugin(&s, seat).uid()).context("not running")?;
+        assert_eq!(i.ready(Instant::now() + LONG), !refused, "{:?}", i.status());
+        if let Status::Failed(why) = i.status() {
+            assert!(why.contains("cannot run at 96 kHz"), "{why}");
+        }
+        assert!(!hear(&mut out, 4).is_empty());
     }
     Ok(())
 }

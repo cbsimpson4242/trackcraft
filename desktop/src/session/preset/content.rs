@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a preset holds: devices, a whole track, a clip, the notes of a drum
-//! clip, or the shape of a curve.
+//! clip, the shape of a curve, or a wavetable.
 use crate::lang::own;
 use super::{
+    super::stretch::Progress,
     rack::{similar, Freight},
     whole::Whole,
     wire, *,
@@ -10,8 +11,9 @@ use super::{
 use crate::audio::{
     automation::{self, Curve, Owner, Point, Shape},
     curves::Drawing,
-    instruments::PADS,
+    instruments::{key_pad, pad_key, PADS},
     routing::{Key, Output},
+    wavetable::Own,
 };
 
 type Tree = Map<String, Value>;
@@ -78,6 +80,7 @@ pub enum Content {
     Pattern(Pattern),
     Curve(Drawn),
     Shape(Drawing),
+    Table(Own),
 }
 /// Where a clip goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +169,14 @@ impl ClipSound {
     /// these need, and with its loop and its curves. Its takes stay behind, and
     /// what it plays of them comes along. It is linked to nothing.
     pub fn of(s: &Session, track: usize, c: &Clip) -> Result<Self> {
+        Self::taken(s, track, c, false)
+    }
+    /// The same for a session that is only heard, see `Session::hear_clip`. It
+    /// shares the audio of the track, with what is still being written.
+    pub fn to_hear(s: &Session, track: usize, c: &Clip) -> Result<Self> {
+        Self::taken(s, track, c, true)
+    }
+    fn taken(s: &Session, track: usize, c: &Clip, hear: bool) -> Result<Self> {
         let t = s.tracks.get(track).context("Select a clip")?;
         ensure!(!c.is_blank() && c.len > 0, "Select a clip");
         if let Some(why) = s.played(t).filter(|_| !t.takes_notes()) {
@@ -192,6 +203,18 @@ impl ClipSound {
         clip.takes = None;
         clip.audio = false;
         let own = t.media_of(c);
+        // On a track with notes it would be copied as a whole further on.
+        if hear && !t.takes_notes() {
+            clip.start = 0;
+            return Ok(Self {
+                clip,
+                slot,
+                swing: 0,
+                bpm: s.bpm_at(c.start),
+                matter: Matter::Audio(own.clone()),
+                rack,
+            });
+        }
         let mut used = vec![];
         clip.pieces().iter().for_each(|e| wanted(e, &mut used));
         used.iter_mut().for_each(|r| r.1 = r.1.min(own.frames));
@@ -379,11 +402,11 @@ impl Pattern {
         // One round of what repeats, and nothing that the clip does not show.
         let (from, to) = t.played(&own, &c).context("Select a clip with notes")?;
         let part = own.part(from, to);
-        let notes = part.iter().filter_map(|n| {
-            let key = n.key.checked_sub(base)?;
-            (usize::from(key) < PADS).then_some(Note { key, ..*n })
-        });
-        let notes: Vec<Note> = notes.collect();
+        let pad = |n: &Note| Note {
+            key: key_pad(base, n.key) as u8,
+            ..*n
+        };
+        let notes: Vec<Note> = part.iter().map(pad).collect();
         ensure!(!notes.is_empty(), "This clip plays no pads");
         Ok(Self {
             bars: (to - from).div_ceil(BAR),
@@ -393,11 +416,11 @@ impl Pattern {
     }
     /// The same notes for a kit whose first pad is on this key.
     pub fn played(&self, base: u8) -> Vec<Note> {
-        let up = |n: &Note| {
-            let key = n.key.checked_add(base).filter(|k| *k < 128)?;
-            Some(Note { key, ..*n })
+        let up = |n: &Note| Note {
+            key: pad_key(base, n.key.into()),
+            ..*n
         };
-        self.notes.iter().filter_map(up).collect()
+        self.notes.iter().map(up).collect()
     }
 }
 /// The key of the first pad.
@@ -462,6 +485,16 @@ pub fn picture(d: &Drawing) -> Vec<u8> {
     all.map(|v| (v * 255.).round() as u8).collect()
 }
 
+/// The same of a wavetable: the cycle in its middle.
+pub fn cycle_picture(w: &Own) -> Vec<u8> {
+    let all = w.cycle(w.cycles() / 2);
+    let peak = all.iter().fold(1e-6f32, |a, x| a.max(x.abs()));
+    let at = |i: usize| all.get(i * all.len().saturating_sub(1) / (PICTURE - 1));
+    (0..PICTURE)
+        .map(|i| ((at(i).map_or(0., |x| x / peak) + 1.) * 127.5).round() as u8)
+        .collect()
+}
+
 fn tree(x: &impl Serialize) -> Result<Tree> {
     match serde_json::to_value(x)? {
         Value::Object(map) => Ok(map),
@@ -500,6 +533,7 @@ impl Content {
             Self::Pattern(_) => Kind::Pattern,
             Self::Curve(_) => Kind::Curve,
             Self::Shape(_) => Kind::Shape,
+            Self::Table(_) => Kind::Table,
         }
     }
     pub fn rack(&self) -> Option<&Rack> {
@@ -563,6 +597,7 @@ impl Content {
             Self::Curve(d) => out.beats = d.beats,
             Self::Whole(w) => out = w.facts(),
             Self::Shape(d) => out.picture = picture(d),
+            Self::Table(w) => out.picture = cycle_picture(w),
             _ => {}
         }
         out
@@ -603,6 +638,7 @@ impl Content {
             Self::Whole(w) => w.tree(),
             Self::Curve(d) => tree(d)?,
             Self::Shape(d) => tree(d)?,
+            Self::Table(w) => tree(w)?,
         })
     }
     pub(super) fn read(
@@ -745,6 +781,11 @@ impl Content {
                 d.check()?;
                 Self::Shape(d)
             }
+            Kind::Table => {
+                let w: Own = wire::read(Value::Object(std::mem::take(&mut map)), unknown)?;
+                ensure!(w.valid() && w.cycles() > 0, "The cycles of this wavetable are damaged");
+                Self::Table(w)
+            }
             kind => {
                 let rack = Rack::read(&mut map, freight, unknown)?;
                 ensure!(!rack.is_empty(), "This preset is empty");
@@ -848,6 +889,23 @@ impl Session {
     /// along with the devices it had. Returns its track, and its number there
     /// unless it is in a slot.
     pub fn put_clip(&mut self, c: &ClipSound, to: Spot) -> Result<(usize, Option<usize>, Done)> {
+        self.place_clip(c, to, false)
+    }
+    /// The same in a session that is only heard and never kept. Its audio is not
+    /// copied, and what is stretched to the tempo here is written while it plays.
+    pub fn hear_clip(&mut self, c: &ClipSound, to: Spot) -> Result<(usize, Option<usize>, Done)> {
+        self.place_clip(c, to, true)
+    }
+    fn place_clip(
+        &mut self,
+        c: &ClipSound,
+        to: Spot,
+        hear: bool,
+    ) -> Result<(usize, Option<usize>, Done)> {
+        let progress = &match hear {
+            true => Progress::later(),
+            false => Progress::default(),
+        };
         let from = c.track(c.name().into())?;
         let (track, at) = match to {
             Spot::Song(track, at) => (track, at),
@@ -903,10 +961,18 @@ impl Session {
             _ => own.clone(),
         };
         let bpm = self.pace();
-        let mut clip = self.tracks[track].lay(&from, &own, bpm)?;
+        let t = &mut self.tracks[track];
+        let bare = !t.takes_notes() && t.lane.all_clips().all(Clip::is_blank);
+        let mut clip = match hear && bare && !from.takes_notes() {
+            true => {
+                t.media = from.media.clone();
+                own.unprinted()
+            }
+            false => t.lay(&from, &own, bpm)?,
+        };
         clip.start = at;
         // Curves find the settings they move on this track.
-        let known = automation::list(self, Owner::Track(track));
+        let known = automation::every(self, Owner::Track(track));
         let mut curves: Vec<Curve> = vec![];
         for mut x in std::mem::take(&mut clip.curves) {
             let there = match fresh {
@@ -928,14 +994,15 @@ impl Session {
                 l.clips.retain(|c| !c.is_blank());
                 l.clips.push(clip);
                 let at = l.clips.len() - 1;
-                self.refit_here(track, at)?;
-                self.refit_events(track, &Default::default())?;
+                self.refit_here(track, at, progress)?;
+                self.refit_events(track, progress)?;
                 Some(at)
             }
             Spot::Slot(_, slot) => {
                 // It is worked on as if it lay in the arrangement.
                 self.tracks[track].lane.clips.push(clip);
-                let done = self.refit_here(track, self.tracks[track].lane.clips.len() - 1);
+                let last = self.tracks[track].lane.clips.len() - 1;
+                let done = self.refit_here(track, last, progress);
                 let clip = self.tracks[track]
                     .lane
                     .clips

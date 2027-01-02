@@ -348,6 +348,42 @@ impl Studio {
             Some(_) => self.sway_locked(false),
         }
     }
+    /// Let the chosen route only turn its level down, or move it both ways.
+    pub(in crate::studio) fn sway_down(&mut self) -> Result<()> {
+        if let Some(why) = self.sway_down_refusal() {
+            bail!(why);
+        }
+        let route = self.sway_route().context("This route is gone")?;
+        let id = self.sway_id().context(NONE)?;
+        let mut on = false;
+        self.sway_edit(|all| {
+            let m = all.get_mut(id).context(NONE)?;
+            let r = m.routes.iter_mut().find(|r| r.id == route);
+            let r = r.context("This route is gone")?;
+            r.down = !r.down;
+            on = r.down;
+            Ok(())
+        })?;
+        self.status = match on {
+            true => "The top of the wave is the level as it is, and the bottom takes the amount away",
+            false => "The wave moves the level up and down",
+        }
+        .into();
+        Ok(())
+    }
+    pub(in crate::studio) fn sway_down_refusal(&self) -> Option<&'static str> {
+        let Some(m) = self.sway_chosen() else {
+            return Some(NONE);
+        };
+        let route = self.sway_route().and_then(|id| m.route(id));
+        match route {
+            None => Some("Assign it to a knob first"),
+            Some(r) if !model::fine::meets(m.kind, &r.to) => {
+                Some("Only an LFO on the gain or volume of a track turns down")
+            }
+            Some(_) => self.sway_locked(false),
+        }
+    }
 
     /// Add one of a kind that was asked for by name.
     pub(in crate::studio) fn sway_new(&mut self, kind: Kind) -> Result<()> {
@@ -712,7 +748,7 @@ impl Studio {
             return;
         }
         if auto::write(&mut self.now.session, Owner::PROJECT, &to, v).is_ok() {
-            if let Some(play) = &self.play {
+            if let Some(play) = self.handplay.sounding(&self.play) {
                 play.tweak_modulator(Owner::PROJECT, &to, v);
             }
         }

@@ -1328,7 +1328,16 @@ impl Studio {
         if c.begun {
             // A press right after a drag is not a double click.
             self.browser.pressed = None;
-            let goal = self.drop_target(x, y);
+            // A wavetable or a sound goes to what reads one below the pointer.
+            let item = self.browser.carry.as_ref().map(|c| c.item.clone());
+            let sound = item.is_some_and(|i| {
+                i.what == What::Sample || i.sort() == Some(session::preset::Kind::Table)
+            });
+            let wave = sound.then(|| self.waves_under(x, y)).flatten();
+            let goal = match wave {
+                Some((goal, hit)) => Some((Target::Wave(goal), hit)),
+                None => self.drop_target(x, y),
+            };
             if let Some(c) = &mut self.browser.carry {
                 c.goal = goal;
             }

@@ -5,7 +5,8 @@
 //! is the same for any number of threads. Tracks then report it like any other
 //! launch, which is how a recorded performance has it as well.
 use super::{
-    deck::{draw, Launch},
+    deck::draw,
+    live::report::Report,
     *,
 };
 use session::{
@@ -20,13 +21,16 @@ pub(super) struct Scenes {
     /// Room to list the scenes with something in them.
     filled: Vec<usize>,
 }
+#[derive(Clone)]
 struct Running {
     scene: usize,
     /// Performance frame it began on.
     at: u64,
     /// When something follows it.
     due: Option<u64>,
-    tx: mpsc::Sender<Launch>,
+    /// It began in a playback before this one, where everybody heard of it.
+    on: bool,
+    tx: Report,
 }
 pub(super) fn follows(s: &Session) -> Vec<Option<Follow>> {
     s.launcher.scenes.iter().map(|x| x.follow).collect()
@@ -45,8 +49,42 @@ impl Scenes {
     }
     /// The scene that was launched last, and the frame it begins on.
     pub fn latest(&self) -> Option<(i64, u16)> {
-        let run = self.running.as_ref()?;
+        let run = self.running.as_ref().filter(|run| !run.on)?;
         Some((run.at as i64, run.scene as u16))
+    }
+    /// The one that runs as one number, for other threads.
+    pub fn told(&self) -> u64 {
+        let run = self.running.as_ref();
+        run.map_or(0, |run| (run.at << 16 | run.scene as u64) + 1)
+    }
+    pub fn heard(told: u64) -> Option<(usize, u64)> {
+        let x = told.checked_sub(1)?;
+        Some((x as usize & 0xFFFF, x >> 16))
+    }
+    /// Go on with one that began at `at` in the playback before.
+    pub fn resume(
+        &mut self,
+        (scene, at): (usize, u64),
+        old: &deck::Before,
+        deck: &deck::Deck,
+        tx: &Report,
+    ) {
+        let bars = self.follow(scene).map(|f| f.bars);
+        let due = bars.map(|bars| {
+            let due = session::follow::after(old.map, old.lap, at, bars, 0).max(at + 1);
+            let due = match deck.quantum {
+                Quantum::Off => due,
+                q => session::launcher::rounds::line_after(old.map, old.lap, due - 1, q),
+            };
+            deck.near_line(old.frame(due, deck).0, deck.quantum)
+        });
+        self.running = Some(Running {
+            scene,
+            at: deck.begin,
+            due,
+            on: true,
+            tx: tx.clone(),
+        });
     }
     /// Nothing follows any more.
     pub fn end(&mut self) {
@@ -70,16 +108,17 @@ impl Scenes {
         scene: usize,
         at: u64,
         deck: Option<&deck::Deck>,
-        tx: &mpsc::Sender<Launch>,
+        tx: &Report,
     ) {
         self.running = Some(Running {
             scene,
             at,
             due: deck.and_then(|d| self.due(scene, at, d)),
+            on: false,
             tx: tx.clone(),
         });
     }
-    /// Other follow actions, from now on. One whose time has passed already
+    /// Other next actions, from now on. One whose time has passed already
     /// comes at the end of another while.
     pub fn change(&mut self, follows: Vec<Option<Follow>>, deck: Option<&deck::Deck>, now: u64) {
         let Some(mut run) = self.running.take() else {
@@ -103,10 +142,18 @@ impl Scenes {
         self.running = Some(run);
     }
     /// Go on from another graph with the scene that plays.
-    pub fn adopt(&mut self, old: &mut Self, deck: Option<&deck::Deck>, now: u64) {
-        let new = std::mem::replace(&mut self.follows, std::mem::take(&mut old.follows));
-        (self.seed, self.running) = (old.seed, old.running.take());
+    pub fn adopt(&mut self, old: &Self, deck: Option<&deck::Deck>, now: u64) {
+        let new = std::mem::replace(&mut self.follows, old.follows.clone());
+        (self.seed, self.running) = (old.seed, old.running.clone());
         self.change(new, deck, now);
+    }
+}
+impl Scenes {
+    /// What follows is told here from now on.
+    pub fn tell_to(&mut self, report: &Report) {
+        if let Some(r) = &mut self.running {
+            r.tx = report.clone();
+        }
     }
 }
 impl Graph {
@@ -154,7 +201,7 @@ impl Graph {
                     None => deck.launched(),
                 };
                 // What was launched by hand for then or later comes first.
-                if there && !deck.claimed(due) && due < MAX_FRAMES {
+                if there && !deck.claimed(due) && due < deck.road.gauge.rate().most() {
                     deck.report = Some(run.tx.clone());
                     deck.plan(slot, slot.is_none(), due);
                 }

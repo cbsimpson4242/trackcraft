@@ -106,6 +106,8 @@ pub(super) struct Fade<'a> {
     at: &'a mut usize,
     most: usize,
     moved: usize,
+    /// The frame of the device that is next.
+    sat: u64,
 }
 impl Fade<'_> {
     /// Under the next frame of every strand.
@@ -118,6 +120,8 @@ impl Fade<'_> {
         *self.at += 1;
         let mut old = [[0.; 2]; io::wiring::STRANDS];
         let speed = self.old.speed();
+        self.old.make(speed, self.most - *self.at + 1, self.sat);
+        self.sat += 1;
         if let Some(by) = self.old.pull(speed, &mut old[..new.len()]) {
             self.moved += by;
         }
@@ -238,13 +242,14 @@ impl Speaker {
             }
             if let Some((old, done)) = relay.old.as_mut().filter(|o| o.1 < most) {
                 to = to.min(from + most - *done);
+                let sat = sat + from as u64;
                 let fade = Fade {
                     old,
                     at: done,
                     most,
                     moved: 0,
+                    sat,
                 };
-                let sat = sat + from as u64;
                 dry |= self.sound(to - from, later(from), sat, Some(fade), each);
                 from = to;
                 continue;
@@ -277,8 +282,11 @@ impl Speaker {
                     if let Some(guest) = &mut next.guest {
                         guest.recount(was, is);
                     }
+                    let late = std::mem::take(&mut next.late);
+                    let joined = self.join_live(&mut next);
                     std::mem::swap(self, &mut *next);
-                    relay.old = Some((next, 0));
+                    relay.old = Some((next, if joined { most } else { 0 }));
+                    self.skip(late, sat + from as u64);
                 }
                 continue;
             }
@@ -287,6 +295,36 @@ impl Speaker {
             from = to;
         }
         dry
+    }
+    /// Go on with the live part of the one before, if this is made for that.
+    fn join_live(&mut self, next: &mut Self) -> bool {
+        let Some(front) = next.front.as_mut().filter(|f| f.joins()) else {
+            return false;
+        };
+        let Some(old) = self.front.take() else {
+            return false;
+        };
+        front.follow(old, &mut self.rx);
+        if self.steer.width() == next.steer.width() {
+            std::mem::swap(&mut self.steer, &mut next.steer);
+        }
+        true
+    }
+    /// Work out so many frames that nobody hears any more.
+    fn skip(&mut self, frames: usize, sat: u64) {
+        let (speed, width) = (self.speed(), self.steer.width());
+        let mut strands = [[0f32; 2]; io::wiring::STRANDS];
+        let mut moved = 0;
+        for i in 0..frames {
+            self.make(speed, frames - i, sat);
+            match self.pull(speed, &mut strands[..width]) {
+                Some(by) => moved += by,
+                None => break,
+            }
+        }
+        if moved > 0 {
+            self.stats.advance(moved, 0.);
+        }
     }
     /// Leave out what should have been heard already by frame `sat` of the
     /// device, of `late` frames since the beginning. False as long as not all
@@ -338,7 +376,18 @@ impl Speaker {
         sat: u64,
     ) -> Option<usize> {
         let (left, at) = match (&mut self.gate, played) {
-            (Some(gate), Some(played)) => gate.left(at, rate, played, 0),
+            (Some(gate), Some(played)) => match gate.begin {
+                Begin::With(_) => gate.left(at, rate, played, 0),
+                Begin::At(due) => {
+                    // The device has been running for long.
+                    let late = self.stats.late.load(Relaxed);
+                    let heard = at + Duration::from_secs_f64(late as f64 / rate as f64);
+                    let ahead = due.saturating_duration_since(heard).as_secs_f64();
+                    let behind = heard.saturating_duration_since(due).as_secs_f64();
+                    (((ahead - behind) * rate as f64).round() as i64, at)
+                }
+                Begin::After(_) => (0, at),
+            },
             _ => (0, at),
         };
         self.ready(left, at, rate, frames, sat)
@@ -355,6 +404,12 @@ impl Speaker {
             let ahead = Duration::from_secs_f64(left as f64 / rate as f64);
             self.stats.pulse.set(0, at + ahead);
             return Some(left as usize).filter(|n| *n < frames);
+        }
+        if self.front.is_some() {
+            // It is made in the callback, so that is where it catches up.
+            (self.late, self.gate) = (-left as usize, None);
+            self.stats.pulse.set(-left as u64, at);
+            return Some(0);
         }
         self.drop_late(-left as usize, at, sat).then_some(0)
     }
@@ -374,7 +429,8 @@ impl Playback {
     /// The device frame of this playback that is current with a performance
     /// frame, which may not have been reached.
     fn device_frame(&self, count: f64) -> u64 {
-        let frames = count - self.start as f64 + self.intro as f64;
+        let count = self.board.gauge().own_at(count);
+        let frames = count - self.first as f64 + self.intro as f64;
         (frames.max(0.) * self.rate as f64 / self.own.f64()).round() as u64
     }
     /// Another playback of `s`, that goes on in place of this one when this
@@ -393,25 +449,70 @@ impl Playback {
         roll: takes::Roll,
         count: f64,
     ) -> Result<Option<Self>> {
-        let Some(hand) = self.hand.as_ref().filter(|h| !h.to.is_full()) else {
+        self.go_over(s, start, cycle, opening, roll, Some(count))
+    }
+    /// The same as soon as it is ready, or when `roll` says so. This is how the
+    /// song starts and stops while something is played live: that sounds on.
+    pub fn change_over(
+        &mut self,
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        opening: performance::Opening,
+        roll: takes::Roll,
+    ) -> Result<Option<Self>> {
+        self.go_over(s, start, cycle, opening, roll, None)
+    }
+    /// Another playback of this project can go on in place of this one. What
+    /// sounds cannot go on at another rate.
+    pub fn hands_on(&self, s: &Session) -> bool {
+        let free = self.hand.as_ref().is_some_and(|h| !h.to.is_full());
+        let fits = self.own == s.chosen && self.desk.fits(s);
+        free && (!self.done() || self.lives()) && !self.desk.bound() && fits
+    }
+    /// Something is played live here.
+    pub fn lives(&self) -> bool {
+        self.keys.open()
+    }
+    /// Hardware takes part in this song.
+    pub fn bound(&self) -> bool {
+        self.desk.bound()
+    }
+    fn go_over(
+        &mut self,
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        opening: performance::Opening,
+        roll: takes::Roll,
+        count: Option<f64>,
+    ) -> Result<Option<Self>> {
+        let Some(hand) = self.hand.as_ref().filter(|_| self.hands_on(s)) else {
             return Ok(None);
         };
-        if self.done() {
-            return Ok(None);
-        }
         // Hardware is in step with the queue that it began with, and other
         // connectors need another queue.
         let Some(desk) = self.desk.twin(s) else {
             return Ok(None);
         };
-        let roll = takes::Roll {
-            begin: None,
-            ..roll
-        };
+        let mut roll = roll;
+        if count.is_some() {
+            roll.begin = None;
+        }
+        roll.carried = count.and_then(|count| self.carried(count, roll.slip));
+        // What is played live in both sounds on.
+        let on = self.lives() && !roll.live.is_empty() && !desk.bound();
+        roll.tenant = on.then_some(self.tenant);
         let (rate, buffer) = (self.rate, hand.buffer);
         let (mut p, mut speaker) =
             Self::prime_on(s, start, cycle, rate, buffer, opening, roll, desk)?;
-        speaker.gate = Some(Gate::new(Begin::With(self.device_frame(count))));
+        if let Some(count) = count {
+            speaker.gate = Some(Gate::new(Begin::With(self.device_frame(count))));
+        }
+        if on {
+            // Keys go where they went, whoever plays them.
+            p.keys = self.keys.clone();
+        }
         speaker
             .stats
             .late

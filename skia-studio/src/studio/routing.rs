@@ -271,7 +271,7 @@ impl Studio {
         let bus = at.map(|i| &r.buses[i]);
         let name = |b: Option<&Bus>| b.map_or(say("None").to_string(), |b| b.name.clone());
         let none = || say("None").to_string();
-        let meters = self.play.as_ref().map(|p| p.routing());
+        let meters = self.handplay.sounding(&self.play).map(|p| p.routing());
         let level = |i: usize| {
             meters.map_or("—".to_string(), |m| {
                 let [l, r, _] = m.bus(i);
@@ -391,6 +391,7 @@ impl Studio {
                             say(match d.mode {
                                 Mode::Compress => "Compress",
                                 Mode::Gate => "Gate",
+                                Mode::Duck => "Duck",
                             })
                             .into()
                         }),
@@ -399,7 +400,10 @@ impl Studio {
                     tool(
                         "Response",
                         "Threshold",
-                        show(&|d| told!("{threshold_db:.0} dB", threshold_db = d.threshold_db)),
+                        show(&|d| match d.mode {
+                            Mode::Duck => say("None").into(),
+                            _ => told!("{threshold_db:.0} dB", threshold_db = d.threshold_db),
+                        }),
                         false,
                     ),
                     tool(
@@ -686,7 +690,11 @@ impl Studio {
                         6 => v.pre = !v.pre,
                         7 => {
                             v.mode = match v.mode {
-                                Mode::Compress => Mode::Gate,
+                                Mode::Compress if d > 0 => Mode::Gate,
+                                Mode::Gate if d > 0 => Mode::Duck,
+                                Mode::Duck if d > 0 => Mode::Compress,
+                                Mode::Compress => Mode::Duck,
+                                Mode::Duck => Mode::Gate,
                                 Mode::Gate => Mode::Compress,
                             }
                         }

@@ -47,6 +47,15 @@ enum Node {
     Group(u16),
 }
 
+/// The rate and the length of the file for a part of some audio. Where the
+/// project has the very frames of a recording at its own rate, those go out, and
+/// otherwise the ones that it keeps.
+fn form(s: &Session, m: &Media, (from, len): (u64, u64)) -> (Rate, u64) {
+    let whole = (from, len) == (0, m.frames);
+    let own = m.original_at(s.chosen).filter(|_| whole);
+    own.map_or((Rate::FILE, len), |n| (s.chosen, n))
+}
+
 struct Export<'a> {
     s: &'a Session,
     clock: Clock,
@@ -101,7 +110,7 @@ pub fn write(
     let files = e.files;
     let exact = serde_json::to_vec(&e.exact)?;
     let size = |i: &Item| match i {
-        Item::Audio(_, _, len) => len * 8,
+        Item::Audio(m, from, len) => form(s, m, (*from, *len)).1 * 8,
         Item::Bytes(b) => b.len() as u64,
     };
     progress.begin(files.iter().map(|f| size(&f.1)).sum());
@@ -117,10 +126,12 @@ pub fn write(
                     progress.step(b.len() as u64)?;
                 }
                 Item::Audio(m, from, len) => {
-                    let head = media::header(*len)?;
+                    // Only what is whole has another rate, and begins at zero.
+                    let (rate, len) = form(s, m, (*from, *len));
+                    let head = wave::head_at(rate, len)?;
                     zip.stored(name, head.len() as u64 + len * 8, |put| {
                         put(&head)?;
-                        super::super::frames(m, *from, *len, progress, put)
+                        super::super::frames_at(m, rate, (*from, len), progress, put)
                     })?;
                 }
             }
@@ -1387,7 +1398,7 @@ impl<'a> Export<'a> {
         self.xml
             .attr("timeUnit", "seconds")
             .attr("channels", 2)
-            .attr("sampleRate", RATE)
+            .attr("sampleRate", form(self.s, m, (0, m.frames)).0.hz())
             .number("duration", m.frames as f64 / RATE as f64);
         self.xml.start("File").attr("path", file).end();
         self.xml.end();

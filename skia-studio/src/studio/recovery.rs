@@ -251,6 +251,7 @@ impl Studio {
         // Saving goes to the project's own file again, not to the copy.
         next.file = lost.file.clone();
         next.keep.disk = lost.version;
+        next.keep.copies.push(lost.copy.clone());
         next.saved = u64::MAX;
         next.panel.copied(next.now.id);
         self.tab_open(next)?;

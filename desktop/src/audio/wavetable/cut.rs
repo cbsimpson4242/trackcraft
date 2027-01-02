@@ -9,7 +9,7 @@ use crate::session::{
 };
 
 /// Samples of a cycle that is made here.
-const SIZE: usize = 2048;
+const SIZE: usize = sheet::SIZE;
 /// Sound that the pitch of one place is found in, in frames.
 const NEAR: usize = 8192;
 /// Periods that one place is measured over. A period more or less would do
@@ -56,7 +56,7 @@ pub fn cut(name: &str, frames: &[f32], count: usize) -> Result<(Own, f64)> {
         let middle = middle.clamp(wide / 2., (len - wide / 2.).max(wide / 2.));
         let mut h = measure(&mono, middle, wide, period);
         turn(&mut h, last.as_ref());
-        pcm.extend(cycle(&h));
+        pcm.extend(sheet::cycle(&h, SIZE));
         last = Some(h);
     }
     Ok((Own::new(name, &pcm, SIZE)?, key))
@@ -122,12 +122,64 @@ fn turn(now: &mut Harmonics, last: Option<&Harmonics>) {
         (now.0[h], now.1[h]) = (s * cos - c * sin, c * cos + s * sin);
     }
 }
-/// One cycle of these harmonics.
-fn cycle((s, c): &Harmonics) -> Vec<f32> {
-    let (mut re, mut im) = (vec![0.; SIZE], vec![0.; SIZE]);
-    for h in 1..s.len().min(SIZE / 2) {
-        (re[h], im[h]) = (c[h], -s[h]);
+/// What the first harmonic of a table stands for that is made of spectra. The
+/// table sounds like the recording when it is played at this pitch.
+pub const LOWEST: f64 = 55.;
+
+/// A table from the spectrum around `count` places of interleaved stereo
+/// frames, for sounds without one pitch. Each harmonic gets the power that the
+/// sound has around its multiple of `LOWEST`. Its phase says nothing about the
+/// sound: it is random, and the same in every cycle, so that none cancel.
+pub fn spectra(name: &str, frames: &[f32], count: usize) -> Result<Own> {
+    ensure!(frames.iter().all(|x| x.is_finite()), "Damaged audio");
+    let mono: Vec<f64> = frames
+        .chunks_exact(2)
+        .map(|f| (f[0] + f[1]) as f64 * 0.5)
+        .collect();
+    let len = mono.len();
+    ensure!(
+        len >= NEAR / 2,
+        "This part is too short. {what} frames are the least",
+        what = NEAR / 2
+    );
+    let count = count.clamp(1, MOST).min((len / 64).max(1));
+    let window: Vec<f64> = (0..NEAR)
+        .map(|i| 0.5 - 0.5 * (TAU * (i as f64 + 0.5) / NEAR as f64).xcos())
+        .collect();
+    let turns = dsp::Turns::new(NEAR, -1.);
+    let bin = RATE as f64 / NEAR as f64;
+    let top = RICH.min((RATE as f64 / 2. / LOWEST) as usize);
+    let phase: Vec<(f64, f64)> = (0..=top)
+        .map(|h| (TAU * f64::from(dsp::random(17, h as u64)) * 0.5).xsin_cos())
+        .collect();
+    let mut all = Vec::with_capacity(count);
+    for i in 0..count {
+        let middle = (i as f64 + 0.5) / count as f64 * len as f64;
+        let from = middle as isize - NEAR as isize / 2;
+        let from = from.min(len as isize - NEAR as isize).max(0) as usize;
+        let mut re = vec![0.; NEAR];
+        for (y, (x, w)) in re.iter_mut().zip(mono[from..].iter().zip(&window)) {
+            *y = x * w;
+        }
+        let mut im = vec![0.; NEAR];
+        turns.run(&mut re, &mut im);
+        let mut power = vec![0f64; top + 1];
+        for k in 1..NEAR / 2 {
+            // What lies between two harmonics goes to both.
+            let at = k as f64 * bin / LOWEST;
+            let h = at.floor();
+            let here = re[k] * re[k] + im[k] * im[k];
+            for (h, share) in [(h as usize, 1. - (at - h)), (h as usize + 1, at - h)] {
+                if (1..=top).contains(&h) {
+                    power[h] += here * share;
+                }
+            }
+        }
+        let level = |h: usize| power[h].sqrt();
+        let parts: Harmonics = (0..=top)
+            .map(|h| (level(h) * phase[h].1, level(h) * phase[h].0))
+            .unzip();
+        all.extend(sheet::cycle(&parts, SIZE));
     }
-    dsp::fft(&mut re, &mut im, 1.);
-    re.iter().map(|x| *x as f32).collect()
+    Own::new(name, &all, SIZE)
 }

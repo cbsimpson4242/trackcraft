@@ -258,7 +258,7 @@ fn import(s: &Session, files: &[PathBuf], set: Settings, shared: &Shared) -> Res
                 }
             })
         } else if set.row {
-            let file = decode::decode(path, Layout::Mix, progress);
+            let file = decode::decode_for(path, Layout::Mix, s.chosen, progress);
             file.map(|f| row.push((decode::stem(path), f)))
         } else {
             sound(s, path, set, shared, &mut out)
@@ -296,7 +296,7 @@ fn loops(file: &decode::Decoded) -> bool {
     file.info.hint.beats.is_some() && file.beats().is_some()
 }
 fn sound(s: &Session, path: &Path, set: Settings, shared: &Shared, out: &mut Added) -> Result<()> {
-    let (mut tracks, file) = decode::tracks(path, set.layout, &shared.progress)?;
+    let (mut tracks, file) = decode::tracks(path, set.layout, s.chosen, &shared.progress)?;
     if let Some(beats) = file.beats() {
         let follow = set.follow && loops(&file);
         for t in &mut tracks {
@@ -317,11 +317,12 @@ fn sound(s: &Session, path: &Path, set: Settings, shared: &Shared, out: &mut Add
             channels = info.channels
         ));
     }
-    if info.rate != RATE {
+    if info.rate != s.chosen.hz() {
         out.report.kept(told!(
-            "{short}: converted from {rate} Hz to 48 kHz",
+            "{short}: converted from {rate} Hz to {own}",
             short = short(path),
-            rate = info.rate
+            rate = info.rate,
+            own = own(&s.chosen.name())
         ));
     }
     out.tracks.extend(tracks);
@@ -1108,7 +1109,8 @@ impl Studio {
                 "Projects",
                 "Results",
                 x.last.as_ref().map_or(say("None yet").into(), |l| {
-                    let rough = l.1.count(Fate::Approximated) + l.1.count(Fate::Dropped);
+                    let noted = [Fate::Approximated, Fate::Dropped, Fate::Stayed];
+                    let rough: usize = noted.iter().map(|f| l.1.count(*f)).sum();
                     match rough {
                         0 => say("All kept").into(),
                         n => arrange::count(n, "note"),

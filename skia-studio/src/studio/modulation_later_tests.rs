@@ -354,7 +354,7 @@ fn settings_on_cards_take_modulators_on_the_devices_tab() -> Result<()> {
     a.tree_enter()?;
     for _ in 0..8 {
         a.tree_move(1, false)?;
-        if a.chosen_card() == Some(3) {
+        if a.chosen_card() == Some(0) {
             break;
         }
     }
@@ -407,6 +407,7 @@ fn a_button_that_puts_a_setting_back_is_no_knob() -> Result<()> {
     let s = &mut a.now.session.tracks[0].lane.sound;
     s.enabled = true;
     s.insert(None, Module::new(Device_::Compressor))?;
+    a.sound.page = 0;
     a.action(Action::Tab(Tab::Tools(6)))?;
     fresh(&mut a);
     a.sway_add(Kind::Macro)?;

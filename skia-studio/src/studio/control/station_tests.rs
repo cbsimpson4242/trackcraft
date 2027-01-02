@@ -39,10 +39,16 @@ fn write(r: &Rig, file: &str, text: &str) -> Result<()> {
     std::fs::create_dir_all(&dir)?;
     Ok(std::fs::write(dir.join(file), text)?)
 }
-/// Let the program look at the folder and go on.
+/// Let the program look at the folder, which it does now and then, and go on.
 fn look(r: &mut Rig) -> Result<()> {
-    std::thread::sleep(Duration::from_millis(950));
-    r.tick()
+    let last = r.control.stations.looked;
+    let end = Instant::now() + Duration::from_secs(20);
+    while r.control.stations.looked == last {
+        assert!(Instant::now() < end, "it never looks");
+        std::thread::sleep(Duration::from_millis(5));
+        r.tick()?;
+    }
+    Ok(())
 }
 /// A program with a script of the user's own on its one device.
 pub(super) fn own(a: Studio, text: &str) -> Result<Rig> {
@@ -126,6 +132,47 @@ fn eight_knobs_move_the_device_in_focus() -> Result<()> {
 }
 
 #[test]
+fn a_knob_that_its_script_gives_away_is_learned_as_a_user_knob() -> Result<()> {
+    for surface in [false, true] {
+        let mut r = shipped(Studio::new(None)?, ":knobs")?;
+        r.control.ports.setup_mut("dev").roles.surface = surface;
+        // On the remote pages it is a control like any other.
+        r.learn(Owner::Track(0), Param::Balance, 1)?;
+        r.send(&[0xb0, 20, 0, 0xb0, 20, 90])?;
+        let from = |r: &Rig| r.now.session.mappings.last().map(|m| m.from.port.clone());
+        assert_eq!(from(&r).as_deref(), Some("dev"));
+        r.a.now.session.mappings.clear();
+
+        r.control.ports.setup_mut("dev").roles.surface = surface;
+        r.station_set(0, "turns", &script::Value::text("User knobs"));
+        r.tick()?;
+        r.learn(Owner::Track(0), Param::Balance, 1)?;
+        r.send(&[0xb0, 22, 0, 0xb0, 22, 90])?;
+        assert_eq!(from(&r).as_deref(), Some(user::PORT), "{}", r.status);
+        let signal = r.now.session.mappings.last().map(|m| m.from.signal);
+        assert_eq!(signal, Some(session::control::Signal::Cc(3)), "the third one");
+        // It moves that, and its ring goes along with whatever else does.
+        r.send(&[0xb0, 22, 127, 0xb0, 22, 0])?;
+        near(at(&r, 0, &Param::Balance), 0.);
+        r.back();
+        r.param_moved(Owner::Track(0), Param::Balance, 1.)?;
+        r.tick()?;
+        assert_eq!(last(&r.back(), 0xb0, 22), Some(127));
+        // Back on the remote pages it is nobody's knob.
+        r.station_set(0, "turns", &script::Value::text("Remote pages"));
+        r.tick()?;
+        r.send(&[0xb0, 22, 127, 0xb0, 22, 0])?;
+        near(at(&r, 0, &Param::Balance), 1.);
+        // A button of the same script still is a control of its own.
+        r.learn(Owner::Track(0), Param::Mute, 1)?;
+        r.send(&[0xb0, 29, 127])?;
+        assert_eq!(from(&r).as_deref(), Some("dev"));
+        fine(&r);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
     let mut a = wide()?;
     let bus = audio::routing::Bus {
@@ -147,7 +194,7 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
         has(&first, b"\xf0\x00\x00\x66\x14\x12\x00Prism  \xf7"),
         "{first:x?}"
     );
-    let raw = (mcu::position(0.29) * 16383.).round() as u16;
+    let raw = (motors::position(0.29) * 16383.).round() as u16;
     assert!(has(&first, &[0xe0, (raw & 127) as u8, (raw >> 7) as u8]));
     assert_eq!(last(&first, 0x90, 24), Some(127));
     assert_eq!(last(&first, 0x90, 25), Some(0));
@@ -161,7 +208,7 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
 
     // A finger on fader 2 goes to the unity mark. Its motor is off meanwhile.
     r.send(&[0x90, 0x69, 127, 0xe1, 0x7f, 0x5f])?;
-    near(level(&r, 1), mcu::volume(12287. / 16383.));
+    near(level(&r, 1), motors::volume(12287. / 16383.));
     r.tick()?;
     let back = r.back();
     assert!(!back.contains(&0xe1), "the motor is off: {back:x?}");
@@ -171,7 +218,7 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
     r.back();
     r.action(Undo)?;
     r.tick()?;
-    let raw = (mcu::position(level(&r, 1)) * 16383.).round() as u16;
+    let raw = (motors::position(level(&r, 1)) * 16383.).round() as u16;
     let back = r.back();
     assert!(
         has(&back, &[0xe1, (raw & 127) as u8, (raw >> 7) as u8]),
@@ -251,15 +298,17 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
         (Some(127), Some(0))
     );
     r.run(RATE as usize + 4_800)?;
-    std::thread::sleep(Duration::from_millis(40));
-    r.tick()?;
-    let back = r.back();
-    // Two beats in: the digit of the beat, with its point.
-    assert!(has(&back, &[0xb0, 0x45, b'3' | 0x40]), "{back:x?}");
-    assert!(
-        back.windows(2).any(|w| w[0] == 0xd0 && w[1] & 15 > 0),
-        "meters"
-    );
+    // Two beats in: the digit of the beat, with its point, and meters. They are
+    // told now and then.
+    let digit = |b: &[u8]| has(b, &[0xb0, 0x45, b'3' | 0x40]);
+    let meter = |b: &[u8]| b.windows(2).any(|w| w[0] == 0xd0 && w[1] & 15 > 0);
+    let (end, mut back) = (Instant::now() + Duration::from_secs(20), vec![]);
+    while !(digit(&back) && meter(&back)) {
+        assert!(Instant::now() < end, "{back:x?}");
+        std::thread::sleep(Duration::from_millis(5));
+        r.tick()?;
+        back.extend(r.back());
+    }
     r.send(&[0x90, 93, 127, 0x90, 93, 0])?;
     assert!(r.play.is_none() && r.cursor == 0);
     r.send(&[
@@ -282,7 +331,7 @@ fn a_mixer_with_motor_faders_goes_through_a_session() -> Result<()> {
     ];
     r.back();
     r.send(&ask)?;
-    let answer = mcu::Surface::answer(&ask).unwrap();
+    let answer = motors::Surface::answer(&ask).unwrap();
     let back = r.back();
     assert!(has(&back, &answer), "{answer:x?} in {back:x?}");
     fine(&r);
@@ -997,7 +1046,7 @@ fn another_project_takes_over_without_stuck_keys_or_fingers() -> Result<()> {
         std::thread::sleep(Duration::from_millis(1));
     }
     let later = r.control_messages();
-    let up = |m: &(Instant, LiveMidi, usize)| matches!(m.1, LiveMidi::Off { key: 60, .. });
+    let up = |m: &(Instant, LiveMidi, usize, bool)| matches!(m.1, LiveMidi::Off { key: 60, .. });
     assert!(off.iter().chain(&later).any(up), "{off:?} {later:?}");
     // The new one is moved, and the old one is as it was.
     let t = Studio::new(None)?.now.session.tracks[0].clone();
@@ -1045,6 +1094,7 @@ fn a_script_moves_things_when_a_learned_control_would() -> Result<()> {
         let rest = at(r, 0, &Param::Balance);
         // A message that waited for a tenth of a second.
         let h = Heard {
+            struck: false,
             at: Instant::now() - Duration::from_millis(100),
             slot: r.control.ports.slot_of("dev").unwrap(),
             message: LiveMidi::Control {

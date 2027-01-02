@@ -6,10 +6,9 @@
 use super::*;
 use session::{
     launcher::{
+        road::Road,
         rounds::{quarters, Count, Wait, Ways},
-        Lap,
     },
-    Section,
 };
 use std::sync::Arc;
 
@@ -29,13 +28,12 @@ pub(super) struct Turn {
 /// The time that playback runs in. It stays the same until it stops.
 #[derive(Default)]
 pub(super) struct Ground {
-    map: Vec<Section>,
-    lap: Option<Lap>,
+    road: Road,
 }
 impl Ground {
     /// The place on the timeline of a performance frame.
     pub fn timeline(&self, frame: u64) -> u64 {
-        self.lap.map_or(frame, |lap| lap.timeline(frame))
+        self.road.lap.map_or(frame, |lap| lap.timeline(frame))
     }
 }
 impl Turn {
@@ -49,9 +47,10 @@ impl Turn {
                 from: e.from,
                 passed: 0,
                 since: e.frame,
+                before: e.on.map_or(0, |on| on.before),
             },
             open: e.open,
-            due: None,
+            due: e.on.and_then(|on| on.due),
             gone: 0,
         }
     }
@@ -67,8 +66,7 @@ impl Turn {
 impl Live {
     fn ways<'a>(ground: &'a Ground, base: &Session, track: usize) -> Ways<'a> {
         Ways {
-            map: &ground.map,
-            lap: ground.lap,
+            road: &ground.road,
             quantum: base.launch_quantum(),
             follow: sweeps::follow_of(base, track),
         }
@@ -80,6 +78,10 @@ impl Live {
             return;
         };
         let mut t = Turn::of(e, slot, clip);
+        if e.on.is_some() {
+            self.turns.insert(e.track, t);
+            return;
+        }
         // Other notes since the start of a round. The plays are counted on.
         let on = old.as_ref().filter(|old| {
             let bounds = |t: &Turn| (t.slot, t.clip.offset, t.clip.len);
@@ -113,13 +115,12 @@ impl Live {
     }
     /// The time that this playback runs in.
     pub(super) fn ground_on(&mut self, play: &Playback) {
-        if !self.ground.map.is_empty() {
+        if !self.ground.road.map.is_empty() {
             return;
         }
         if let Some(s) = &self.base {
             self.ground = Ground {
-                map: s.sections(),
-                lap: play.lap(),
+                road: Road::plain(s.sections().into(), play.lap()),
             };
         }
     }
@@ -162,8 +163,11 @@ impl Live {
         for (&i, t) in &mut self.turns {
             // A chance may have been missed more than once while nothing was
             // drawn, but not forever.
+            // What is announced for the next frame is still to come.
+            let coming = self.announced.iter().any(|e| e.track == i && e.frame == self.now);
             for _ in 0..64 {
-                let Some(due) = t.due.filter(|due| *due <= self.now) else {
+                let gone = |due: &u64| *due < self.now || *due == self.now && !coming;
+                let Some(due) = t.due.filter(gone) else {
                     break;
                 };
                 let ways = Self::ways(&self.ground, base, i);
@@ -171,6 +175,18 @@ impl Live {
                 t.gone = 0;
             }
         }
+    }
+    /// Another playback goes on with all that plays, at another tempo.
+    pub(in crate::studio) fn turn_over(&mut self, play: &Playback, s: &Session) {
+        self.turns_end();
+        self.heard.clear();
+        self.left_at.clear();
+        self.base = Some(s.clone());
+        self.listen(play);
+        for e in play.resumed() {
+            self.hear(e);
+        }
+        self.announced = play.queued();
     }
     pub(super) fn turns_end(&mut self) {
         self.turns.clear();
@@ -222,11 +238,11 @@ impl Live {
             Now::Queued | Now::Stopping => self.waiting(track)?.frame,
             _ => return None,
         };
-        if self.ground.map.is_empty() {
+        if self.ground.road.map.is_empty() {
             return None;
         }
         let g = &self.ground;
-        Some(quarters(&g.map, g.lap, self.now, at.max(self.now)))
+        Some(quarters(&g.road.map, g.road.lap, self.now, at.max(self.now)))
     }
     /// The slot that a track is on: the one that plays, or else the one that
     /// waits or records. Music comes before automation.
@@ -247,8 +263,8 @@ impl Live {
     pub fn beats(&self, track: usize, slot: usize) -> Option<(u64, u64)> {
         let left = self.until(track, slot)?;
         let g = &self.ground;
-        let at = g.lap.map_or(self.now, |lap| lap.timeline(self.now));
-        let s = session::tempo::at(&g.map, at);
+        let at = g.road.lap.map_or(self.now, |lap| lap.timeline(self.now));
+        let s = session::tempo::at(&g.road.map, at);
         // A frame is as close to a beat as rounding leaves anything.
         let beats = (left / s.unit() - 1e-3).ceil().max(0.) as u64;
         Some((beats, u64::from(s.meter.max(1))))
@@ -307,11 +323,11 @@ impl Live {
             _ => return None,
         };
         let g = &self.ground;
-        if g.map.is_empty() {
+        if g.road.map.is_empty() {
             return None;
         }
-        let at = g.lap.map_or(at, |lap| lap.timeline(at));
-        let (bar, beat, _) = session::tempo::at(&g.map, at).spell(at);
+        let at = g.road.lap.map_or(at, |lap| lap.timeline(at));
+        let (bar, beat, _) = session::tempo::at(&g.road.map, at).spell(at);
         Some(match beat {
             1 => told!("{word} bar {bar}", word, bar),
             _ => told!("{word} bar {bar}, beat {beat}", word, bar, beat),

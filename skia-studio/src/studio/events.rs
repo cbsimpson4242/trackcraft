@@ -7,7 +7,8 @@
 //! An edit runs away from the window like those of the audio editor, on the
 //! same queue. While a key is held or the pointer drags, the project shows
 //! what comes out, and one undo step is made in the end.
-use super::*;
+use super::{bounce::After, *};
+use crate::session::bounce::Tail;
 use crate::{
     audio::automation::{self, Param, Point, Shape},
     session::{
@@ -58,17 +59,11 @@ pub enum Lane {
     Pan,
     Pitch,
     Formant,
+    /// A setting of the stretch mode.
+    Setting(stretch::Setting),
     Onsets,
 }
 impl Lane {
-    const ALL: [Self; 6] = [
-        Self::Events,
-        Self::Gain,
-        Self::Pan,
-        Self::Pitch,
-        Self::Formant,
-        Self::Onsets,
-    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Events => "Events",
@@ -76,6 +71,7 @@ impl Lane {
             Self::Pan => "Pan",
             Self::Pitch => "Pitch",
             Self::Formant => "Formants",
+            Self::Setting(s) => s.lane_name(),
             Self::Onsets => "Onsets",
         }
     }
@@ -91,6 +87,7 @@ impl Lane {
             Self::Pan => clip::pan_name((v * 2. - 1.) as f32),
             Self::Pitch => told!("{what:+.2} st", what = (v * 2. - 1.) * GLIDE / 100.),
             Self::Formant => told!("{what:+.2} st", what = (v * 2. - 1.) * THROAT / 100.),
+            Self::Setting(s) => s.at(v as f32),
             _ => String::new(),
         }
     }
@@ -319,6 +316,11 @@ pub struct Events {
     shown: Option<(usize, Place)>,
 }
 impl Events {
+    /// Draw this over the events.
+    pub(super) fn show(&mut self, lane: Lane) {
+        self.lane = lane;
+        (self.point, self.mark) = (None, None);
+    }
     pub fn is_picked(&self, k: usize) -> bool {
         self.picks.binary_search(&k).is_ok()
     }
@@ -374,7 +376,7 @@ pub fn points(e: &Audio, lane: Lane) -> Vec<(f64, Point)> {
         let zero = e.start as f64 - e.offset as f64;
         all.iter().map(|p| (zero + p.at as f64, *p)).collect()
     };
-    let deep = |f: fn(&Warp) -> &[Point]| {
+    let deep = |f: &dyn Fn(&Warp) -> &[Point]| {
         let Some(w) = &e.elastic else { return vec![] };
         let at = |p: &Point| {
             let seen = w.seen([p.at].into_iter())[0];
@@ -387,8 +389,12 @@ pub fn points(e: &Audio, lane: Lane) -> Vec<(f64, Point)> {
     match lane {
         Lane::Gain => own(Param::Gain),
         Lane::Pan => own(Param::Pan),
-        Lane::Pitch => deep(Warp::glide),
-        Lane::Formant => deep(Warp::throat),
+        Lane::Pitch => deep(&Warp::glide),
+        Lane::Formant => deep(&Warp::throat),
+        Lane::Setting(s) => match (s.curve(), &e.elastic) {
+            (Some(c), Some(w)) if s.is_in(w) => deep(&|w| w.curve(c)),
+            _ => vec![],
+        },
         _ => vec![],
     }
 }
@@ -410,6 +416,7 @@ fn curve_op(lane: Lane, points: Vec<Point>) -> Op {
         Lane::Gain => Op::Curve(Param::Gain, points),
         Lane::Pan => Op::Curve(Param::Pan, points),
         Lane::Pitch => Op::Warp(vec![Edit::Glide(points)]),
+        Lane::Setting(s) => Op::Warp(s.curve().map(|c| Edit::Curve(c, points)).into_iter().collect()),
         _ => Op::Warp(vec![Edit::Throat(points)]),
     }
 }
@@ -481,6 +488,9 @@ impl Studio {
         self.inspector.focus = false;
         self.events.slot = None;
         self.events.focus = true;
+        if self.notes_here() {
+            return self.print_for(After::Stays, Tail::Silent, Self::events_enter);
+        }
         self.events_tidy();
         if self.events_clip().is_some_and(|c| c.reel.is_none()) {
             // It gets its first event, which changes nothing that is heard.
@@ -502,8 +512,11 @@ impl Studio {
         }
         let t = self.now.session.tracks.get(self.now.track);
         let c = t.and_then(|t| Some((t, t.lane.clips.get(self.now.clip)?)));
-        let sound = c.is_some_and(|(t, c)| !t.keys(c) && !c.is_blank());
-        (!sound).then_some("Select a clip of sound first")
+        match c {
+            Some((t, c)) if t.keys(c) => self.notes_refusal(),
+            Some((_, c)) if !c.is_blank() => None,
+            _ => Some("Select a clip that plays something first"),
+        }
     }
     /// Ask for a name for the chosen events.
     pub(super) fn events_name(&mut self) -> Result<()> {
@@ -715,7 +728,7 @@ impl Studio {
 
     /// Which events an edit is about: the chosen ones, or the one under the
     /// cursor, or all where the edit makes sense for that.
-    fn events_picked(&self, s: &Scene, all: bool) -> Result<Vec<usize>> {
+    pub(super) fn events_picked(&self, s: &Scene, all: bool) -> Result<Vec<usize>> {
         if !self.events.picks.is_empty() {
             return Ok(self.events.picks.clone());
         }
@@ -974,7 +987,10 @@ impl Studio {
             }
         }
         let Ok(s) = self.events_scene() else {
-            return Some("Select an audio clip first");
+            return Some(match self.notes_here() {
+                true => "This clip has notes. Give keys to events bounces them first",
+                false => "Select an audio clip first",
+            });
         };
         let own = &self.events;
         let n = own.picks.len();
@@ -994,6 +1010,7 @@ impl Studio {
             Key::Add if !own.lane.curved() && own.lane != Lane::Onsets => {
                 Some("Show a curve or the onsets first")
             }
+            Key::Add if self.events_lacks(&s).is_some() => self.events_lacks(&s),
             Key::Split if !events.iter().any(inside) => Some("Move the cursor inside an event"),
             Key::Join if n < 2 => Some("Choose two or more events"),
             Key::Even | Key::Shuffle if n < 2 => Some("Choose two or more events"),
@@ -1208,6 +1225,7 @@ impl Studio {
                     (Lane::Pitch, false) => 0.5 * 100. / GLIDE as f32,
                     (Lane::Pitch, true) => 0.05 * 100. / GLIDE as f32,
                     (Lane::Formant, false) => 0.5 * 100. / THROAT as f32,
+                    (Lane::Setting(s), fine) => s.rung(fine),
                     (_, false) => 0.025,
                     _ => 0.0025,
                 };
@@ -1236,7 +1254,11 @@ impl Studio {
             self.events_more(step)?;
             (self.events.picks, self.events.point) = (picks, point);
         } else {
-            self.events.later = Some((step, "Tuning"));
+            let doing = match lane {
+                Lane::Setting(_) => "Stretching",
+                _ => "Tuning",
+            };
+            self.events.later = Some((step, doing));
             self.events.draft = Some(Draft {
                 event,
                 lane,
@@ -1463,9 +1485,10 @@ impl Studio {
                 }
             }
             Key::Lane(d) => {
-                let now = Lane::ALL.iter().position(|l| *l == self.events.lane);
+                let all = self.events_lanes(&s);
+                let now = all.iter().position(|l| *l == self.events.lane);
                 let next = now.unwrap_or(0) as i32 + turn(d);
-                self.events.lane = Lane::ALL[next.rem_euclid(Lane::ALL.len() as i32) as usize];
+                self.events.lane = all[next.rem_euclid(all.len() as i32) as usize];
                 (self.events.point, self.events.mark) = (None, None);
                 self.status = match self.events.lane {
                     Lane::Events => say("Drags move events and their edges").into(),
@@ -1700,6 +1723,7 @@ impl Studio {
                 };
                 let done = match lane {
                     Lane::Events => say("Played at its own speed and pitch again").to_string(),
+                    Lane::Setting(_) => told!("{lane} has no curve any more", lane = lane.name()),
                     lane => told!("{lane} are as they were found", lane = lane.name()),
                 };
                 self.events.point = None;
@@ -1789,6 +1813,10 @@ impl Studio {
         change: Option<(Option<usize>, f32)>,
     ) -> Result<Vec<Point>> {
         let (e, lane) = (&s.events()[event], self.events.lane);
+        let map = self.now.session.warp_of(e)?;
+        if let Lane::Setting(what) = lane {
+            ensure!(what.is_in(&map), what.needs());
+        }
         let mut all = match &self.events.draft {
             Some(d) if d.event == event && d.lane == lane => d.points.clone(),
             _ => raw_points(e, lane),
@@ -1797,7 +1825,7 @@ impl Studio {
         let (moved, value) = match change {
             Some((moved, value)) => (moved, value),
             // Without a change of what is heard.
-            None => (None, automation::value(&all, frame).unwrap_or(0.5)),
+            None => (None, automation::value(&all, frame).unwrap_or(lane.rest(&map))),
         };
         let mut shape = Shape::Linear;
         if let Some(i) = moved.filter(|i| *i < all.len()) {

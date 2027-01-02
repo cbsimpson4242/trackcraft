@@ -66,7 +66,12 @@ impl Mix {
     }
     /// Frames that were lost so far, and how often that happened.
     pub fn lost(&self) -> (u64, u64) {
-        self.reel.lost()
+        let (frames, times) = self.reel.lost();
+        (self.own().back(frames), times)
+    }
+    /// The rate of the engine, and so that of the file.
+    fn own(&self) -> Rate {
+        self.reel.files[0].tape.rate()
     }
     /// The file has reached the size that its format allows.
     pub fn full(&self) -> bool {
@@ -211,6 +216,7 @@ mod tests {
             point: Point::Strip,
             returns: false,
             alone: false,
+            trim: None,
             cuts: vec![cut],
         });
         let bounced = |s: &Session| -> Result<Vec<f32>> {
@@ -363,19 +369,20 @@ mod tests {
             out.play(512, Instant::now());
         }
         p.stop()?;
-        while mix.written() < 40_000 {
-            thread::sleep(Duration::from_millis(2));
-        }
-        // As if the program had died now: the header knows nothing yet.
-        let copy = dir.path().join("left.wav");
-        thread::sleep(Duration::from_millis(50));
-        fs::copy(mix.path(), &copy)?;
+        // As if the program had died now: the header knows nothing yet. Nobody
+        // has stopped the recording, which writes out by itself what it has.
         let entry = journal::Entry {
             name: "Master".into(),
-            file: copy,
+            file: dir.path().join("left.wav"),
             place: 0,
         };
-        assert_eq!(journal::read(&entry)?.media.frames, 40_000);
+        let mut there = 0;
+        crate::audio::tests::wait("it keeps the sound to itself", || {
+            fs::copy(mix.path(), &entry.file).unwrap();
+            there = journal::read(&entry).map_or(0, |t| t.media.frames);
+            there >= 40_000
+        });
+        assert_eq!(there, 40_000);
         for want in ["A-b 1.wav", "A-b 2.wav"] {
             let path = unused(dir.path(), "A/b", "wav")?;
             assert!(path.ends_with(want));

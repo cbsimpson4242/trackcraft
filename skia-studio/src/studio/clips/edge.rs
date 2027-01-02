@@ -168,7 +168,7 @@ impl Studio {
         if let &[one] = &sound[..] {
             (self.now.track, self.now.clip) = one;
             let again = move |a: &mut Self| a.clips_stretch(clips, at, left, by);
-            if self.print_first(again)? {
+            if self.print_first(bounce::After::Stays, session::bounce::Tail::None, again)? {
                 return Ok(());
             }
         }

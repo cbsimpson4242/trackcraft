@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Drum machine: four banks of sixteen pads. Each plays a sample or one of
+//! Drum machine: eight banks of sixteen pads, one for every note. Each plays a sample or one of
 //! the drum synths here, a sound of the older fixed kit, or one of the drum
 //! voices in `percussion.rs`.
 use super::{
@@ -8,12 +8,17 @@ use super::{
     },
     params::*,
     percussion::{self, Hit, Strike},
-    sampler::{pace, Reel, Tape},
+    sampler::{pace, Reel, Tape, Zone},
+    motion::{Lease, Pool},
     single::{punch, stress},
+    stretched,
     voices::{Layer, Mods, Sound as Voice, Start, LAYERS},
     Group, Layout, Pad, Program, Wave,
 };
-use crate::session::rate::Rate;
+use crate::session::{
+    rate::Rate,
+    stretch::{voice::Kit, Style},
+};
 use crate::audio::exact::Exact;
 use crate::{
     audio::modulation::rush::{runs, Rushes},
@@ -21,7 +26,12 @@ use crate::{
 };
 use std::{array::from_fn, borrow::Cow, sync::Arc};
 
-pub const PADS: usize = 64;
+/// One for every note. The keys above the first one come first, and those below
+/// it after them.
+pub const PADS: usize = 128;
+/// Kits had this many first. What lies behind takes room only as far as some
+/// pad there holds something.
+pub const KNOWN: usize = 64;
 /// What a pad can play. Projects keep the position in this list.
 pub const ENGINES: &[&str] = &[
     "Empty", "Sample", "Kick", "Snare", "Hat", "Clap", "Tom", "Cowbell", "Cymbal", "Perc",
@@ -96,11 +106,26 @@ const KIT: &[Param] = &[
 ];
 /// Parameters of one pad, for pages that show one at a time.
 pub fn place(pad: usize, i: usize) -> usize {
-    KIT.len() + pad * PAD.len() + i
+    let before = if pad < KNOWN { 0 } else { STACK.len() };
+    KIT.len() + pad * PAD.len() + before + i
+}
+/// Where the settings of every instrument stand: behind the pads that were here
+/// first.
+pub const STACKED: usize = KIT.len() + KNOWN * PAD_SIZE;
+/// How many settings there are up to the end of so many pads.
+pub fn size(pads: usize) -> usize {
+    place(pads.clamp(KNOWN, PADS), 0)
+}
+/// The pads that so many settings are for.
+fn pads_in(size: usize) -> usize {
+    size.saturating_sub(KIT.len() + STACK.len()) / PAD.len()
 }
 /// The pad a parameter belongs to, and its position among those of a pad.
 pub fn spot(i: usize) -> Option<(usize, usize)> {
-    let i = i.checked_sub(KIT.len())?;
+    let i = match i {
+        STACKED.. => i.checked_sub(STACKED + STACK.len())? + KNOWN * PAD.len(),
+        _ => i.checked_sub(KIT.len())?,
+    };
     Some((i / PAD.len(), i % PAD.len()))
 }
 /// Which of the knobs a parameter of a pad is. The last two came later.
@@ -117,12 +142,24 @@ pub fn layout() -> Layout {
         title: Cow::Borrowed("Kit"),
         params: KIT,
     }];
-    groups.extend((1..=PADS).map(|i| Group {
+    let pad = |i| Group {
         prefix: Cow::Owned(format!("pad{i:02}")),
         title: Cow::Owned(format!("Pad {i}")),
         params: PAD,
-    }));
+    };
+    groups.extend((1..=KNOWN).map(pad));
+    groups.push(Layout::stack());
+    groups.extend((KNOWN + 1..=PADS).map(pad));
     Layout::of(groups)
+}
+
+/// The pad that a key plays in a kit that begins at `base`.
+pub fn pad_of(base: u8, key: u8) -> usize {
+    (usize::from(key) + PADS - usize::from(base)) % PADS
+}
+/// The key that plays a pad.
+pub fn key_of(base: u8, pad: usize) -> u8 {
+    ((usize::from(base) + pad) % PADS) as u8
 }
 
 #[derive(Clone, Copy, Default)]
@@ -158,41 +195,111 @@ pub struct Set {
     rate: Rate,
     base: u8,
     pub soft: bool,
-    samples: [Option<u16>; PADS],
+    samples: Box<[Option<u16>]>,
     /// More samples of each pad, and whether they are drawn by chance.
     variants: Arc<[(Vec<u16>, bool)]>,
     /// Pads that are deactivated.
-    off: [bool; PADS],
-    pads: [Settings; PADS],
+    off: Box<[bool]>,
+    /// As far as they hold something.
+    pads: Box<[Settings]>,
     /// Those that something else plays.
-    pub chained: u64,
+    pub chained: u128,
+    /// How pads are stretched, and for how many quarter notes.
+    styles: Arc<[(Option<Style>, f32)]>,
+    /// What the samples of each of them are made from, and the room for it.
+    kits: Arc<[Vec<Arc<Kit>>]>,
+    pool: Option<Arc<Pool>>,
+    bpm: f32,
 }
 impl Set {
     pub fn outlet(&self, pad: usize) -> [f32; 2] {
         let x = self.pads.get(pad).filter(|x| x.open);
         x.map_or([0.; 2], |x| x.gain)
     }
-    pub fn new(pads: &[Pad]) -> Self {
+    /// For as many pads as there are settings for.
+    pub fn new(pads: &[Pad], settings: usize) -> Self {
+        let count = pads_in(settings);
         Self {
             rate: Rate::default(),
             base: 36,
             soft: false,
-            samples: from_fn(|i| pads.get(i).and_then(|p| p.sample)),
+            samples: pads.iter().take(count).map(|p| p.sample).collect(),
             variants: match pads.iter().any(|p| !p.variants.is_empty()) {
                 true => (pads.iter().map(|p| (p.variants.clone(), p.random))).collect(),
                 false => Arc::new([]),
             },
-            off: from_fn(|i| pads.get(i).is_some_and(|p| p.off)),
-            pads: [Settings::default(); PADS],
+            off: pads.iter().take(count).map(|p| p.off).collect(),
+            pads: vec![Settings::default(); count].into(),
             chained: 0,
+            styles: match pads.iter().any(|p| p.stretch.is_some()) {
+                true => pads.iter().take(count).map(|p| (p.stretch, p.beats)).collect(),
+                false => Arc::new([]),
+            },
+            kits: Arc::new([]),
+            pool: None,
+            bpm: 120.,
         }
+    }
+    /// Work out what pads sound like that are stretched as clips are, at these
+    /// tempos.
+    pub fn stretch(&mut self, waves: &[Wave], tempos: &[f32]) -> anyhow::Result<()> {
+        let mut all = vec![];
+        for (i, (style, beats)) in self.styles.iter().enumerate() {
+            let (mut own, x) = (vec![], &self.pads[i]);
+            if let Some(style) = style.filter(|_| x.engine == SAMPLE && x.strike.model == 0) {
+                for wave in (0..=self.more(i)).filter_map(|k| self.wave(waves, i, k)) {
+                    if wave.is_empty() {
+                        own.clear();
+                        break;
+                    }
+                    let z = Zone {
+                        beats: *beats,
+                        ..Zone::new(String::new(), 0, wave.len() as u64 / 2, 0)
+                    };
+                    let keys = std::iter::once(0);
+                    own.push(stretched::kit(&z, style, wave, (x.tune, keys), tempos)?);
+                }
+            }
+            all.push(own);
+        }
+        let kits: Vec<_> = all.iter().flatten().cloned().collect();
+        if !kits.is_empty() {
+            self.pool = Some(Pool::of_clips(stretched::players(&kits), kits.into()));
+        }
+        self.kits = all.into();
+        Ok(())
+    }
+    fn kit(&self, pad: usize, take: usize) -> Option<&Arc<Kit>> {
+        self.kits.get(pad)?.get(take)
+    }
+    /// How much longer than its sample a stretched pad is to be.
+    fn ratio(&self, waves: &[Wave], pad: usize, take: usize) -> f64 {
+        let beats = self.styles.get(pad).map_or(0., |s| s.1);
+        match self.wave(waves, pad, take).filter(|_| beats > 0.) {
+            Some(w) => stretched::ratio(beats, self.bpm, w.len() as u64 / 2),
+            None => 1.,
+        }
+    }
+    /// Go on after a kit whose voices still sound.
+    pub fn succeed(&mut self, old: &mut Self) {
+        Pool::hand(&mut self.pool, &mut old.pool);
+    }
+    /// Have room for the pads of more settings.
+    pub fn grow(&mut self, settings: usize) {
+        let mut pads = std::mem::take(&mut self.pads).into_vec();
+        pads.resize(pads_in(settings).max(pads.len()), Settings::default());
+        self.pads = pads.into();
     }
     pub fn read(&mut self, r: &mut Reader) {
         self.rate = r.rate();
+        self.bpm = r.bpm();
         self.base = r.raw() as u8;
         self.soft = r.index() == 1;
         let level = r.gain();
-        for pad in &mut self.pads {
+        for (i, pad) in self.pads.iter_mut().enumerate() {
+            if i == KNOWN {
+                STACK.iter().for_each(|_| _ = r.raw());
+            }
             pad.engine = r.index();
             pad.tune = r.raw();
             pad.decay = r.raw();
@@ -213,7 +320,7 @@ impl Set {
             pad.solo = r.index() == 1;
             pad.strike.model = percussion::chosen(pad.strike.model, r.index(), r.index());
         }
-        for (pad, off) in self.pads.iter_mut().zip(self.off) {
+        for (pad, off) in self.pads.iter_mut().zip(&self.off) {
             pad.open &= !off;
             pad.solo &= !off;
         }
@@ -226,7 +333,7 @@ impl Set {
     }
     fn wave<'a>(&self, waves: &'a [Wave], pad: usize, take: usize) -> Option<&'a Wave> {
         let sample = match take {
-            0 => self.samples[pad]?,
+            0 => (*self.samples.get(pad)?)?,
             n => *self.variants.get(pad)?.0.get(n - 1)?,
         };
         waves.get(sample as usize)
@@ -265,7 +372,11 @@ impl Set {
                 let all = self.wave(waves, pad, take).map_or(0, |w| w.len() / 2);
                 let speed = ((s.tune + lowest.min(0.) - 2.) / 12.).xexp2();
                 let speed = speed * pace(rate) as f32;
-                let all = all as f32 * (1. - s.start) / speed + rate.of(REACH) as f32;
+                let mut all = all as f32 * (1. - s.start) / speed + rate.of(REACH) as f32;
+                if let Some(kit) = self.kit(pad, take) {
+                    let most = stretched::length(kit, (s.tune, lowest - 2.), rate).unwrap_or(0);
+                    all = most as f32 * (1. - s.start) + rate.of(REACH) as f32;
+                }
                 if s.decay >= WHOLE {
                     all
                 } else {
@@ -286,18 +397,17 @@ impl Set {
         lowest: f32,
         out: &mut [Layer; LAYERS],
     ) -> usize {
-        let Some(pad) = key.checked_sub(self.base).map(usize::from) else {
-            return 0;
-        };
-        let sounds = pad < PADS && self.pads[pad].open && self.chained >> pad & 1 == 0;
+        let pad = pad_of(self.base, key);
+        let open = self.pads.get(pad).is_some_and(|p| p.open);
+        let sounds = open && self.chained >> pad & 1 == 0;
         let take = match sounds {
             true => self.take(pad, turn, draw),
             false => 0,
         };
-        let most = if pad < PADS && self.pads[pad].open && self.chained >> pad & 1 != 0 {
+        let most = if open && self.chained >> pad & 1 != 0 {
             // Only to choke the others of its group.
             TICK as u64
-        } else if pad < PADS && self.pads[pad].open {
+        } else if open {
             self.length(waves, pad, take, lowest)
         } else {
             0
@@ -312,12 +422,13 @@ impl Set {
             choked_by: self.pads[pad].choke,
             once: true,
             most,
+            heavy: self.kit(pad, take).map_or(0, |k| k.weight()),
             ..Layer::default()
         };
         1
     }
     pub fn tail(&self, waves: &[Wave]) -> u64 {
-        let all = (0..PADS).flat_map(|i| (0..=self.more(i)).map(move |k| (i, k)));
+        let all = (0..self.pads.len()).flat_map(|i| (0..=self.more(i)).map(move |k| (i, k)));
         let all = all.map(|(i, k)| self.length(waves, i, k, 0.));
         all.max().unwrap_or(0)
     }
@@ -346,6 +457,8 @@ pub struct Sound {
     sweep: f32,
     filter: Filter,
     tape: Tape,
+    /// Plays the sample instead where that is stretched.
+    desk: Option<Lease>,
     level: f32,
     pressure: f32,
     /// A drum voice, if the pad has one.
@@ -365,7 +478,7 @@ impl Sound {
 impl Voice for Sound {
     type Set = Set;
     fn new(set: &Set, p: &Program, s: &Start) -> Self {
-        let pad = s.layer as usize % PADS;
+        let pad = s.layer as usize % set.pads.len();
         let x = &set.pads[pad];
         let accent = punch(s.velocity, x.accent);
         let (c, rate) = (x.knobs[2], p.rate);
@@ -382,7 +495,14 @@ impl Voice for Sound {
             _ => [long; 3],
         };
         let mut tape = Tape::default();
-        if x.engine == SAMPLE {
+        let mut desk = None;
+        if let (Some(kit), Some(pool)) = (set.kit(pad, s.part as usize), &set.pool) {
+            let ratio = set.ratio(&p.waves, pad, s.part as usize);
+            let mut own = pool.lease();
+            own.begin_clip(kit, (x.tune * 100., ratio), x.start.min(0.99));
+            own.look_clip(x.tune, ratio, rate);
+            desk = Some(own);
+        } else if x.engine == SAMPLE {
             let all = set.wave(&p.waves, pad, s.part as usize).map_or(0, |w| w.len() / 2);
             tape.at = (all as f32 * x.start.min(0.99)).floor() as f64;
         }
@@ -405,6 +525,7 @@ impl Voice for Sound {
             sweep: 1.,
             filter: Filter::new(rate),
             tape,
+            desk,
             level: match set.chained >> pad & 1 {
                 0 => lerp(1., s.velocity, x.velocity) * stress(accent).0,
                 _ => 0.,
@@ -422,6 +543,9 @@ impl Voice for Sound {
         self.pitch = m.pitch - m.key as f32 + x.tune;
         self.base = self.pitch;
         self.pressure = 1. + m.pressure;
+        if let Some(desk) = &mut self.desk {
+            desk.look_clip(self.pitch, 1., p.rate);
+        }
         let bright = m.timbre * 2. + stress(self.punch).1;
         self.open = [self.open[1], f32::from(x.open)];
         self.frame = 0;
@@ -490,7 +614,11 @@ impl Sound {
         };
         match x.engine {
             SAMPLE => {
-                if let Some(wave) = set.wave(&p.waves, self.pad, self.take) {
+                if let Some(desk) = &mut self.desk {
+                    let by = self.pitch - self.base;
+                    let rush = if by == 0. { 1. } else { (by as f64 / 12.).xexp2() };
+                    desk.play_clip(rush, out);
+                } else if let Some(wave) = set.wave(&p.waves, self.pad, self.take) {
                     let reel = Reel {
                         start: 0,
                         end: wave.len() as u64 / 2,

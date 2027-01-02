@@ -23,7 +23,6 @@ use crate::{
     },
     session::{
         heard::{self, Listens},
-        self,
         bank::Bank,
         control::Goal,
         notefx::{self, nest::DEEP},
@@ -677,7 +676,7 @@ impl Session {
         );
         ensure!(
             here.cells.len() < *Kind::Pads.room().end(),
-            session::rig::FULL
+            Kind::Pads.full()
         );
         rig.cells.push(cell);
         merge(&mut t.bank, &own, &mut rig);

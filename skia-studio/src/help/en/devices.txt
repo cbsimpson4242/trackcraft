@@ -36,6 +36,7 @@ order: 50
 = Character: Plain keeps each repeat clear. Soft cloud and Long cloud dissolve it, a little more on every round, while the first repeat still comes in time.
 = Blur: More ways to dissolve the repeats, each in the place of what Character does. Haze is a cloud that wavers. Droplets scatters small echoes around each repeat. Coil lets the bass come after the treble, as a long spring does. Smoke gets duller and drifts from side to side. Glimmer adds an octave above to every round.
 = Loop boost: Adds to the feedback until the echoes grow by themselves and sing on. A limiter inside the loop keeps them at a safe level.
+= In time: With devices in Feedback, keeps every repeat as far from the last one as Time says: what the devices need is taken out of the time. Off, each round comes that much later, as in projects of older versions, unless a plug-in is among them. Without devices there it does nothing.
 
 # device.Gain
 see: device.Tool, device.Stereo, device.Limiter
@@ -134,7 +135,7 @@ Choose the routing on the card, then select a chain and add devices to it.
 see: device.Flanger, device.Rotary, device.DelayPlus
 Adds up to four slightly delayed copies whose pitch wavers. One voice then sounds like several, and thin sounds become wide.
 = Mix
-= Rate: Speed of the wavering.
+= Rate: Speed of the wavering while Sync is off.
 = Depth: How far the copies waver in pitch.
 = Delay: Distance of the copies from the original. Short is close and hollow, long is loose.
 = Voices: Number of copies. A value between two numbers fades the last one in.
@@ -142,12 +143,15 @@ Adds up to four slightly delayed copies whose pitch wavers. One voice then sound
 = Character: Modern is clear, with up to four voices. Ensemble has three voices close by that tremble like a string machine. Vintage has one dull voice that moves against the other side. Drift has four voices that wander without a pattern, spread to both sides.
 = Sweep: Wave moves the voices up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end.
 = Position: Where the voices stand while Sweep is Held, between both ends of what Depth allows.
+= Sync: On, one cycle lasts as long as Beats says and keeps to the song.
+= Beats: Length of one cycle in beats while Sync is on. It uses the nearest note value, dotted and triplet ones among them.
+= Phase: Where a cycle begins while Sync is on. Song counts from the start of the song, so every pass is the same. Bar begins again at every bar line, also where a bar is no whole number of cycles. Free starts where the song is and then only turns, so a new tempo or note value never makes it jump.
 
 # device.Flanger
 see: device.Phaser, device.Chorus, device.Comb
 Mixes the sound with a copy that is only a few thousandths of a second late and moves. This cuts a row of notches that sweeps through the spectrum.
 = Mix
-= Rate: Speed of the sweep.
+= Rate: Speed of the sweep while Sync is off.
 = Depth: How far the sweep reaches.
 = Delay: Shortest distance of the copy. Shorter values put the notches higher.
 = Feedback: Sends the copy round again, which sharpens the effect. Below zero it turns the wave over and gives a hollow tone.
@@ -155,6 +159,9 @@ Mixes the sound with a copy that is only a few thousandths of a second late and 
 = Character: Studio moves evenly around the delay. Through zero passes a second copy that stands still, so all comes together for a moment; raise Mix to the top for it. Jet reaches far and sends its feedback to the other side. Glass is short and bright, moves quickly up and slowly down, and keeps the bass out of its feedback.
 = Sweep: Wave moves the notches up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end. Depth does not matter then, and Mix at 50% makes them clearest.
 = Position: Where the notches stand while Sweep is Held, between both ends of what Depth allows.
+= Sync: On, one cycle lasts as long as Beats says and keeps to the song.
+= Beats: Length of one cycle in beats while Sync is on. It uses the nearest note value, dotted and triplet ones among them.
+= Phase: Where a cycle begins while Sync is on. Song counts from the start of the song, so every pass is the same. Bar begins again at every bar line, also where a bar is no whole number of cycles. Free starts where the song is and then only turns, so a new tempo or note value never makes it jump.
 
 # device.Phaser
 see: device.Flanger, device.Tremolo
@@ -162,7 +169,7 @@ Turns the phase of the sound in several stages and mixes it with the original. T
 = Mix
 = Rate: Speed of the movement while Sync is off.
 = Sync: On, one cycle lasts as long as Beats says and keeps to the song.
-= Beats: Length of one cycle in beats while Sync is on. It uses the nearest note value.
+= Beats: Length of one cycle in beats while Sync is on. It uses the nearest note value, dotted and triplet ones among them.
 = Centre: The middle the notches move around.
 = Depth: How far they move from it.
 = Stages: Number of phase stages. Two stages make one notch. Odd numbers count as the even number next to them.
@@ -171,6 +178,7 @@ Turns the phase of the sound in several stages and mixes it with the original. T
 = Character: Even has as many equal stages as Stages says. Soft four has four stages near each other, moves in straight lines and rounds its feedback. Lamp has four stages far apart, brightens quickly and dims slowly. Deep twelve has twelve stages and the sharpest notches.
 = Sweep: Wave moves the notches up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end. Depth does not matter then, and Mix at 50% makes them clearest. Vowels turns the notches into the peaks of a voice that goes from oo over ah to ee; it sounds best with Mix at 50%.
 = Position: Where the notches stand while Sweep is Held, between both ends of what Depth allows.
+= Phase: Where a cycle begins while Sync is on. Song counts from the start of the song, so every pass is the same. Bar begins again at every bar line, also where a bar is no whole number of cycles. Free starts where the song is and then only turns, so a new tempo or note value never makes it jump.
 
 # device.Tremolo
 see: device.Phaser, modulator.Lfo
@@ -178,10 +186,11 @@ Moves the level up and down in a steady rhythm. Synced, the loudest point falls 
 = Mix
 = Rate: Speed while Sync is off.
 = Sync: On, one cycle lasts as long as Beats says and keeps to the song.
-= Beats: Length of one cycle in beats while Sync is on. It uses the nearest note value.
+= Beats: Length of one cycle in beats while Sync is on. It uses the nearest note value, dotted and triplet ones among them.
 = Depth: How far the level falls. At the top it falls to silence.
 = Shape: Bends the soft wave toward a square, so the sound is chopped rather than swelled.
 = Stereo: Moves the sides apart. At the top one side is loud while the other is quiet, so the sound wanders from side to side.
+= Phase: Where a cycle begins while Sync is on. Song counts from the start of the song, so every pass is the same. Bar begins again at every bar line, also where a bar is no whole number of cycles. Free starts where the song is and then only turns, so a new tempo or note value never makes it jump.
 
 # device.Echo
 see: device.DelayPlus, device.PingPong
@@ -195,6 +204,7 @@ Switch Sync on to hear the repeats in time, and take some bass out of them so th
 = Low cut: Takes bass out of the repeats, more with every round.
 = High cut: Takes treble out of the repeats, more with every round.
 = Ping-pong: Lets the repeats jump from side to side.
+= In time: With devices in Feedback, keeps every repeat as far from the last one as Time says: what the devices need is taken out of the time. Off, each round comes that much later, as in projects of older versions, unless a plug-in is among them. Without devices there it does nothing.
 
 # device.Stereo
 see: device.Tool, device.Places, device.Vector
@@ -443,7 +453,7 @@ Set the decay first, then the size, then balance Early and Tail. Longer pre-dela
 
 # device.Convolver
 see: device.ReverbPlus, device.Reverb, page.files
-Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Sixteen spaces are built in, and you can load your own.
+Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Seventeen spaces are built in, and you can load your own.
 Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file. A file with four channels is read as left to left, left to right, right to left and right to right.
 = Mix
 = Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded. Space offers more of them.
@@ -456,13 +466,14 @@ Choose File as the impulse and load a sound file on the device's page. The recor
 = Width: Spread of the reverb. Zero is mono.
 = Low cut: Takes bass out of the reverb.
 = High cut: Takes treble out of the reverb.
-= Gain: Level of the reverb alone. Every impulse is first brought to the same loudness.
+= Gain: Level of the reverb alone. Every impulse but First room is first brought to the same loudness.
 = Paths: How the sides of the sound reach the sides of the space. Two keeps left on the left and right on the right. Four also sends each side to the other one, as a real room does, and takes twice the work. Auto uses four when the loaded file has them.
 = Tune: Plays the impulse higher and shorter or lower and longer, in semitones. It adds to Stretch.
 = Fade in: Lets the space swell from nothing over this part of its length.
 = Fade bend: Shape of what Fade does. Above zero the space keeps its level first and falls late, below zero it falls at once.
 = Fade out: Rounds off this last part of the space, so that a short End does not cut hard.
-= Space: Eight more spaces, one of which takes the place of Impulse. Glass box is small and hard, Cellar low and dull. Stairwell and Tunnel are long and narrow, and their echoes come one behind the other. Cistern goes on for eight seconds. Forest has no walls, only trunks. Canyon answers late and from both sides. Cut hall stands still and is shut at once.
+= Space: Nine more spaces, one of which takes the place of Impulse. Glass box is small and hard, Cellar low and dull. Stairwell and Tunnel are long and narrow, and their echoes come one behind the other. Cistern goes on for eight seconds. Forest has no walls, only trunks. Canyon answers late and from both sides. Cut hall stands still and is shut at once. First room is the room that every track of older projects could send to, as loud as it was there.
+= Dry sound: Blended turns the sound down as Mix goes up. Kept leaves all of it as it is, and Mix says how much goes into the space, like the send to a bus does.
 
 # device.DelayPlus
 share: delay
@@ -1179,23 +1190,23 @@ A plug-in is only loaded after you have approved it. If it stops working, the pr
 
 # insert.Filter
 title: Filter insert
-see: page.devices, page.mix, device.Lowpass
+see: page.devices, page.inserts, device.Lowpass
 A small low-pass filter: it takes away what lies above the cutoff, by 12 dB for every octave.
-Add it with “Filter” on the second sheet of the [page.mix|Mix page]. For other shapes and a resonance of your own, use one of the filters of the [page.sound|Sound page].
+Add it with “Filter” on the [page.inserts|Inserts page]. For other shapes and a resonance of your own, use one of the filters of the [page.sound|Sound page].
 = Cutoff: Where the treble begins to fade. Turn it down for a darker and softer sound; fully up, almost everything passes.
 
 # insert.Drive
 title: Drive insert
-see: page.devices, page.mix, device.Drive
+see: page.devices, page.inserts, device.Drive
 Rounds off the peaks of the sound, which adds overtones and makes it denser. The graph shows what comes out for every level that goes in.
-It is added on the second sheet of the [page.mix|Mix page], as the other inserts are. It has one knob and no tone control, so put a filter behind it where the result is too bright.
+It is added on the [page.inserts|Inserts page], as the other inserts are. It has one knob and no tone control, so put a filter behind it where the result is too bright.
 = Drive: How far the sound is raised before its peaks are rounded. A little warms it, a lot distorts it.
 
 # insert.Delay
 title: Delay insert
-see: page.devices, page.mix, device.DelayPlus
+see: page.devices, page.inserts, device.DelayPlus
 A plain echo that keeps to the tempo of the song. Each repeat comes back quieter than the one before.
-The bars in the graph are the echoes, with time in beats from left to right. The Mix page adds this insert at the end of the chain.
+The bars in the graph are the echoes, with time in beats from left to right. The Inserts page adds this insert at the end of the chain.
 = Time: Beats between one echo and the next. 0.5 is an eighth note, and 0.75 a dotted eighth.
 = Feedback: How much of each echo goes round again. More of it makes the row of repeats longer; it can never grow louder.
 = Mix: Balance between the sound itself and its echoes. A quarter is plenty for most parts.

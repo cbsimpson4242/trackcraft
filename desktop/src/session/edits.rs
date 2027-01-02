@@ -137,17 +137,24 @@ impl Session {
             }
             "Crossfade" => {
                 let clips = &mut self.tracks[track].lane.clips;
-                let (j, next) = clips
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, n)| {
-                        n.audio == c.audio && n.start > c.start && n.start + 1 < c.end() && n.end() >= c.end()
-                    })
-                    .min_by_key(|(_, n)| n.start)
-                    .context("Overlap the end with a later clip on this lane")?;
-                let overlap = c.end() - next.start;
-                clips[j].fade_in = Some((next.offset, next.offset + overlap));
-                clips[clip].fade_out = Some((c.offset + c.len - overlap, c.offset + c.len));
+                // The one that begins inside of another and goes on behind it.
+                let over = |a: &Clip, b: &Clip| {
+                    a.audio == b.audio && b.start > a.start && b.start + 1 < a.end() && b.end() >= a.end()
+                };
+                let later = (0..clips.len()).filter(|j| over(&c, &clips[*j]));
+                let later = later.min_by_key(|j| clips[*j].start).map(|j| (clip, j));
+                let before = (0..clips.len()).filter(|j| over(&clips[*j], &c));
+                let before = before.max_by_key(|j| clips[*j].end()).map(|j| (j, clip));
+                ensure!(
+                    later.or(before).is_some(),
+                    "Overlap this clip with another one on this lane"
+                );
+                for (a, b) in later.into_iter().chain(before) {
+                    let overlap = clips[a].end() - clips[b].start;
+                    let (from, to) = (clips[b].offset, clips[a].offset + clips[a].len);
+                    clips[b].fade_in = Some((from, from + overlap));
+                    clips[a].fade_out = Some((to - overlap, to));
+                }
             }
             _ => bail!("Unknown edit"),
         }
@@ -178,7 +185,7 @@ pub enum Cut {
 /// Most pieces one cut may make.
 pub const MAX_SLICES: usize = 8192;
 /// Closest cuts: 10 ms.
-const NEAR: u64 = 480;
+pub(super) const NEAR: u64 = 480;
 
 /// Leave out cuts that are too close to each other or to the edges of a clip.
 fn apart(at: &mut Vec<u64>, c: &Clip) {
@@ -332,25 +339,11 @@ impl Session {
     /// A drum machine track with one pad per slice, and notes that replay the
     /// clip through a copy of the track's devices. Its clip keeps the automation
     /// of what both tracks have: gain and pan ahead of the devices, and those.
-    /// The rest stays with the original. More slices than the drum machine has
-    /// pads go to the sampler, a key each.
+    /// The rest stays with the original.
     pub fn slice_pads(&self, track: usize, clip: usize, cuts: &[u64]) -> Result<Track> {
         let slices = self.slices(track, clip, cuts)?;
-        let count = slices.edges.len() - 1;
-        let mut patch = if count <= instruments::PADS {
-            Patch::new(Kind::Drums)
-        } else {
-            Patch::new(Kind::Sampler).with(&[
-                ("play.level", 0.),
-                ("filter.cutoff", 20_000.),
-                ("filter.track", 0.),
-                ("filter.envelope", 0.),
-                ("filter.resonance", 0.),
-                ("amp_env.attack", 0.),
-                ("amp_env.velocity", 100.),
-                ("voice.count", 64.),
-            ])
-        };
+        let mut patch = Patch::new(Kind::Drums);
+        patch.set("kit.base", slices.root.into());
         let mut bank = vec![];
         for (i, w) in slices.edges.windows(2).enumerate() {
             let (from, to) = (w[0], (w[1] + SEAM).min(slices.len));
@@ -367,27 +360,14 @@ impl Session {
                 }
             }
             part.resize(part.len() + 2 * SEAM as usize, 0.);
-            let name = told!("Slice {number}", number = i + 1);
-            if patch.kind == Kind::Drums {
-                for (k, value) in [(0, instruments::SAMPLE as f32), (2, 10_000.), (4, 0.)] {
-                    patch.put(instruments::pad_place(i, k), value);
-                }
-                let sample = Some(i as u16);
-                *patch.pad_mut(i) = Pad {
-                    name,
-                    sample,
-                    ..Pad::default()
-                };
-            } else {
-                let key = slices.root + i as u8;
-                let frames = part.len() as u64 / 2;
-                patch.zones.push(Zone {
-                    low: key,
-                    high: key,
-                    once: true,
-                    ..Zone::new(name, i as u16, frames, key)
-                });
+            for (k, value) in [(0, instruments::SAMPLE as f32), (2, 10_000.), (4, 0.)] {
+                patch.put(instruments::pad_place(i, k), value);
             }
+            *patch.pad_mut(i) = Pad {
+                name: told!("Slice {number}", number = i + 1),
+                sample: Some(i as u16),
+                ..Pad::default()
+            };
             bank.push(bank::keep(&part)?);
         }
         let mut seq = slices.seq.clone();
@@ -432,8 +412,19 @@ impl Session {
     }
     /// A wavetable from what a clip sounds like, and the pitch it was cut at.
     pub fn clip_waves(&self, track: usize, clip: usize, count: usize) -> Result<(Own, f64)> {
+        let (name, sound) = self.clip_sound(track, clip)?;
+        wavetable::cut(&name, &sound, count)
+    }
+    /// The same for a clip without a pitch: each cycle is the spectrum at its
+    /// place.
+    pub fn clip_spectra(&self, track: usize, clip: usize, count: usize) -> Result<Own> {
+        let (name, sound) = self.clip_sound(track, clip)?;
+        wavetable::spectra(&name, &sound, count)
+    }
+    /// What a clip or its marked region sounds like, and the name of its track.
+    fn clip_sound(&self, track: usize, clip: usize) -> Result<(String, Vec<f32>)> {
         if let Some((s, Place::Clip(clip))) = self.aside(track, Place::Clip(clip))? {
-            return s.clip_waves(track, clip, count);
+            return s.clip_sound(track, clip);
         }
         self.written(track)?;
         let t = self.tracks.get(track).context("Select a clip")?;
@@ -446,7 +437,7 @@ impl Session {
         let mut source = vec![0f32; c.len as usize * 2];
         let mut scratch = source.clone();
         c.mix(&mut t.media.reader()?, c.offset, &mut source, &mut scratch)?;
-        wavetable::cut(&t.lane.name, &source, count)
+        Ok((t.lane.name.clone(), source))
     }
     /// A track with a synth on such a table, and one note as long as the clip
     /// at the pitch it had.

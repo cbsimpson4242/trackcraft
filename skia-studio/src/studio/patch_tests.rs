@@ -630,6 +630,81 @@ fn keys_choose_move_copy_and_remove_nodes() {
     assert!(d.c.chosen.is_empty());
 }
 
+/// Every family can be seen and clicked, however low the canvas is, and the
+/// line above the modules says what the marked one does.
+#[test]
+fn every_family_of_modules_is_in_reach() -> Result<()> {
+    use crate::paint::marks::{self, Mark};
+    let mut d = Desk::new(Patch::default());
+    d.c.area.h = 250.;
+    d.key(Key::Add);
+    let at = |d: &Desk| d.c.popup.as_ref().map(|p| (p.family, p.side, p.shown())).unwrap();
+    for n in 1..=Family::ALL.len() {
+        d.key(Key::Family(1));
+        let (family, side, shown) = at(&d);
+        assert_eq!(family, Some(n - 1));
+        assert!((side..side + shown).contains(&n), "{n} of {side}");
+    }
+    let a = d.c.popup.as_ref().unwrap().area;
+    d.c.popup_wheel(a.x + 20., 20.);
+    assert_eq!(at(&d).1, 0);
+    d.c.popup_wheel(a.x + 20., -20.);
+    let (_, side, shown) = at(&d);
+    assert_eq!(side + shown, Family::ALL.len() + 1);
+    let head = d.c.popup.as_ref().unwrap().head();
+    for row in 0..shown {
+        let y = a.y + head + (row as f32 + 0.5) * Popup::LINE;
+        d.c.popup_press(a.x + 20., y);
+        assert_eq!(at(&d).0, (side + row).checked_sub(1));
+    }
+
+    let mut app = stage()?;
+    super::shell_tests::see(&mut app);
+    app.patch_key(Key::Add, false)?;
+    // Those with the most to say, and one that somebody looks for.
+    let mut all = Kind::ALL.to_vec();
+    all.sort_by_key(|k| std::cmp::Reverse(k.info().about.len()));
+    for k in all.into_iter().take(8).chain([Kind::Saw]) {
+        let p = app.patch.popup.as_mut().context("a list")?;
+        p.text.clear();
+        app.type_text(k.name())?;
+        let p = app.patch.popup.as_ref().context("a list")?;
+        let says = p.about().context("a module")?;
+        let edge = p.area.x + p.area.w - 8.;
+        marks::watch();
+        super::shell_tests::see(&mut app);
+        let fits = |m: &Mark| matches!(m, Mark::Text { text, ink, seen, .. } if text == says && ink.right <= seen.right.min(edge));
+        assert!(marks::taken().iter().any(fits), "{says}");
+    }
+
+    // Each name stands there in full, at the small scales as well.
+    app.patch.popup.as_mut().context("a list")?.text.clear();
+    for scale in crate::studio::settings::SCALES.into_iter().filter(|s| (75..=150).contains(s)) {
+        let scale = f32::from(scale) / 100.;
+        let (w, h) = (1440f32, 900f32);
+        let size = ((w * scale) as i32, (h * scale) as i32);
+        let mut surface = skia_safe::surfaces::raster_n32_premul(size).context("a picture")?;
+        surface.canvas().scale((scale, scale));
+        let mut seen = vec![];
+        for _ in 0..=Family::ALL.len() {
+            app.patch_key(Key::Family(1), false)?;
+            crate::paint::audit::begin();
+            let mut d = crate::paint::Draw {
+                canvas: surface.canvas(),
+                fonts: &super::shell_tests::fonts(),
+                hits: &mut vec![],
+                sx: scale,
+                sy: scale,
+            };
+            crate::workspace::draw(&mut d, &app.view(), w, h);
+            seen.extend(crate::paint::audit::end().into_iter().map(|t| t.0));
+        }
+        for f in Family::ALL {
+            assert!(seen.iter().any(|t| t == f.name()), "{scale}: {}", f.name());
+        }
+    }
+    Ok(())
+}
 #[test]
 fn lists_narrow_down_to_what_was_typed() {
     let mut d = Desk::new(Patch::default());
@@ -674,13 +749,13 @@ fn lists_narrow_down_to_what_was_typed() {
     d.key(Key::Pick(-100));
     assert_eq!(d.c.popup.as_ref().unwrap().pick, 0);
     // A click takes a line; beside the list it closes.
-    let a = d.c.popup.as_ref().unwrap().area;
+    let (a, head) = d.c.popup.as_ref().map(|p| (p.area, p.head())).unwrap();
     assert!(d
         .c
-        .popup_press(a.x + 180., a.y + Popup::HEAD + Popup::LINE * 2.5));
+        .popup_press(a.x + 180., a.y + head + Popup::LINE * 2.5));
     assert_eq!(d.c.popup.as_ref().unwrap().pick, 2);
     assert!(!d.c.popup_press(a.x + 180., a.y + 5.) && d.c.popup.is_some());
-    d.c.popup_wheel(-2.);
+    d.c.popup_wheel(a.x + 180., -2.);
     assert_eq!(d.c.popup.as_ref().unwrap().top, 6);
     assert!(!d.c.popup_press(a.x - 5., a.y) && d.c.popup.is_none());
 
@@ -770,7 +845,9 @@ fn settings_of_the_patch_and_macros_have_keys_too() {
                 change_setting(&mut p, k, d);
                 p.check().unwrap();
             }
-            assert!(setting(&p, k).len() <= 12);
+            for own in crate::session::Rate::ALL {
+                assert!(setting(&p, k, own).len() <= 12);
+            }
         }
     }
 }

@@ -100,6 +100,8 @@ pub enum What {
     CodeStart,
     /// How often the marked time comes again.
     Rounds,
+    /// An expression that a wavetable is made from.
+    Formula,
 }
 pub struct Entry {
     pub what: What,
@@ -165,6 +167,7 @@ impl Studio {
             What::KeySet(_) => keymap::sets::LONGEST,
             What::Allowed(_) => 400,
             What::OutNames => 160,
+            What::Formula => crate::audio::wavetable::formula::TEXT,
             _ => 80,
         };
         let adds = matches!(what, What::Field(f) if f.adds());
@@ -295,6 +298,7 @@ impl Studio {
             What::Strand(ask) => self.strand_typed(*ask, text),
             What::RemoteTags => self.remote_tag(text),
             What::Rounds => self.marked_repeat(text),
+            What::Formula => self.tables_typed(text),
         }
     }
 

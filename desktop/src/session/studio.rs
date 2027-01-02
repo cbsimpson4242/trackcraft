@@ -87,6 +87,11 @@ impl Lane {
             _ => Cow::Borrowed(c),
         })
     }
+    /// All that can be launched.
+    pub(super) fn launches(&self) -> Vec<Option<Clip>> {
+        let all = 0..self.slot_count();
+        all.map(|i| self.launched(i).map(Cow::into_owned)).collect()
+    }
     /// The clips that stand in for slots, for a track to keep as its own.
     pub(super) fn stand_ins(&self, count: usize) -> Vec<Option<Clip>> {
         let slots = 0..self.clips.len().min(count);

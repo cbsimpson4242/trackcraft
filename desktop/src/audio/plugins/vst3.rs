@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! VST3 host for Linux. Interface layouts follow Steinberg's public C API; on
+//! VST3 host for Linux. Interface layouts follow the public C API of the format; on
 //! Linux they are plain C vtables with big-endian interface ids.
 use super::{
     editor::{self, View},

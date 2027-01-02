@@ -237,6 +237,8 @@ pub enum Order {
     Fade(u32),
     /// End in so many frames, already faded by someone else.
     Stop(u32),
+    /// End now, and give back what it plays with before anything else begins.
+    Cut,
     Shape(Lane, Curve),
     Wheel(Lane, f32),
     /// Only modulators ask for it.
@@ -264,6 +266,7 @@ struct Held {
     fixed: bool,
     /// Group of zones whose settings it has.
     group: u8,
+    heavy: u8,
 }
 /// A key that is down, for sounds that start when it comes up.
 #[derive(Clone, Copy)]
@@ -307,6 +310,9 @@ pub struct Layer {
     pub ring: u64,
     /// That is its own, and the instrument's setting does not count.
     pub fixed: bool,
+    /// How many it counts as among those that take a lot to play, of which
+    /// there can be fewer.
+    pub heavy: u8,
 }
 
 pub struct Allocator {
@@ -538,6 +544,9 @@ impl Allocator {
                 if fit == 1 {
                     self.clear_for(e.at, 1, limit, sink);
                 }
+                if layer.heavy > 0 {
+                    self.clear_heavy(e.at, layer.heavy, sink);
+                }
                 if self.list.len() == POOL {
                     let gone = self.list.iter().position(|h| h.fading).unwrap_or(0);
                     sink(self.list.remove(gone).serial, Order::Fade(0));
@@ -558,6 +567,7 @@ impl Allocator {
                     ring: layer.ring,
                     fixed: layer.fixed,
                     group: layer.group,
+                    heavy: layer.heavy,
                 });
                 let seed = match copy {
                     0 => start.seed,
@@ -597,6 +607,36 @@ impl Allocator {
             for h in self.list.iter_mut().filter(|h| h.strike == strike) {
                 h.fade(at, long(self.rate, STEAL), sink);
             }
+        }
+    }
+    /// The same among voices that take a lot, for one more of them. There is room
+    /// for as many again that fade out. Where still more begin within that time,
+    /// the one that is nearest to its end stops at once.
+    fn clear_heavy(&mut self, at: u64, more: u8, sink: &mut impl FnMut(u64, Order)) {
+        let heavy = |h: &&mut Held| h.heavy > 0 && !h.fading;
+        let most = super::stretched::VOICES - more as usize;
+        let sum = |list: &mut Vec<Held>| -> usize {
+            list.iter_mut().filter(heavy).map(|h| h.heavy as usize).sum()
+        };
+        while sum(&mut self.list) > most {
+            let free = self.list.iter_mut().filter(heavy).find(|h| !h.down);
+            let fade = long(self.rate, STEAL);
+            match free {
+                Some(h) => h.fade(at, fade, sink),
+                None => match self.list.iter_mut().find(heavy) {
+                    Some(h) => h.fade(at, fade, sink),
+                    None => break,
+                },
+            }
+        }
+        let all = |list: &[Held]| list.iter().map(|h| h.heavy as usize).sum::<usize>();
+        while all(&self.list) + more as usize > 2 * super::stretched::VOICES {
+            let fading = self.list.iter().enumerate();
+            let fading = fading.filter(|(_, h)| h.heavy > 0 && h.fading);
+            let Some((i, _)) = fading.min_by_key(|(_, h)| h.until) else {
+                break;
+            };
+            sink(self.list.remove(i).serial, Order::Cut);
         }
     }
     /// A key has come up that something waited for.
@@ -1029,6 +1069,7 @@ impl Voice {
                 self.left = self.left.min(frames as u64);
             }
             Order::Stop(frames) => self.left = self.left.min(frames as u64),
+            Order::Cut => self.left = 0,
             Order::Shape(lane, c) => {
                 let ramp = &mut self.lanes[lane as usize];
                 ramp.head(c.to, (c.frames as f32).max(TICK as f32));
@@ -1368,6 +1409,10 @@ impl Host {
     pub(crate) fn unguided(&mut self) -> Option<Box<Guide>> {
         self.guide.take()
     }
+    /// The clock that events use is so far ahead of the performance from now on.
+    pub(crate) fn move_to(&mut self, ahead: i64) {
+        self.guide.iter_mut().for_each(|g| g.move_to(ahead));
+    }
     /// What comes next is at this frame of the clock that events use.
     pub(crate) fn place(&mut self, clock: u64) {
         if let Some(g) = &mut self.guide {
@@ -1410,6 +1455,10 @@ impl Host {
                     None => p,
                 };
                 v.order(p, &o);
+                if matches!(o, Order::Cut) {
+                    slots[i] = None;
+                    order.retain(|x| *x as usize != i);
+                }
             }
         });
         self.sweep();
