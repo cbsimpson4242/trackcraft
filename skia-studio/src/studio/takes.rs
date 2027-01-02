@@ -658,7 +658,8 @@ impl Studio {
             }
             Part::Mark(i, j, k) => {
                 self.lanes_pick(i, j, Some(k));
-                return self.lanes_mark(1);
+                // A click adds one, so there is nothing to ask.
+                return choices::by_steps(|| self.lanes_mark(1));
             }
             Part::Take(i, j, k) => (i, j, k),
         };

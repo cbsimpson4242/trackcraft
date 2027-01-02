@@ -399,7 +399,13 @@ fn the_focus_and_the_values_are_heard_while_keys_are_pressed() {
     s.run("go.settings");
     assert_eq!(s.press("Tab"), ["Look: Theme, spin button, Dark"]);
     assert_eq!(s.press("Tab"), ["Contrast, spin button, Normal"]);
-    assert_eq!(s.press("Enter"), ["Stronger"]);
+    // Enter asks, and the control has the focus again with what was taken.
+    let said = s.press("Enter");
+    assert!(said[0].starts_with("Choices for Contrast"), "{said:?}");
+    let said = s.press("Down");
+    assert!(said[0].starts_with("Stronger") && said[0].contains("2 of"), "{said:?}");
+    let said = s.press("Enter");
+    assert!(said.iter().any(|t| t == "Contrast, spin button, Stronger"), "{said:?}");
     assert_eq!(s.press("Shift+Enter"), ["Normal"]);
     // A knob with a unit.
     s.run("go.time");

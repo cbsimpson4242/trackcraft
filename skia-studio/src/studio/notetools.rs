@@ -105,7 +105,19 @@ impl Studio {
         self.editable()?;
         let Some(mut k) = self.key_here() else {
             // From no key, the first turn gives one.
-            return self.key_set(Some(ProjectKey::new(0, 0)));
+            let mut k = ProjectKey::new(0, 0);
+            match act {
+                Act::Root => {
+                    let name = |i: usize| choices::Row::new(k.letter(i as i32));
+                    k.root = choices::choose(None, 12, name, || Ok(0))? as u8;
+                }
+                Act::Scale => {
+                    let name = |i: usize| choices::Row::new(SCALES[i].name);
+                    k.scale = choices::choose(None, SCALES.len(), name, || Ok(0))? as u8;
+                }
+                _ => {}
+            }
+            return self.key_set(Some(k));
         };
         match act {
             Act::Root => {

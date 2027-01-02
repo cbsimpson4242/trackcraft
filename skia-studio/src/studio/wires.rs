@@ -1555,12 +1555,14 @@ impl Studio {
                 self.wires.leaf = choices::pick(leaf, d, pages, choices::leaf)?;
                 return Ok(());
             }
-            (_, "Missing outputs") => self.section_set(|s| {
-                s.lost = match s.lost {
-                    Lost::Master => Lost::Silence,
-                    Lost::Silence => Lost::Master,
-                }
-            }),
+            (_, "Missing outputs") => {
+                let silent = self.section().lost == Lost::Silence;
+                let lost = match choices::either(silent, ["Master", "Silent"])? {
+                    true => Lost::Silence,
+                    false => Lost::Master,
+                };
+                self.section_set(|s| s.lost = lost);
+            }
             _ => match self.wires.face {
                 Face::Device => return self.device_tool(&label, d),
                 Face::Set => return self.set_tool(group, &label, d),
@@ -1859,7 +1861,7 @@ impl Studio {
         }
         match label {
             "Side" => {
-                self.wires.input ^= true;
+                self.wires.input = choices::either(input, ["Outputs", "Inputs"])?;
                 (self.wires.at, self.wires.leaf) = (0, 0);
                 self.ask_channels(!input);
             }
@@ -1900,6 +1902,7 @@ impl Studio {
             _ => {
                 let p = ports.get(at).context("This device has no such ports")?;
                 let jack = p.jack;
+                choices::either(jack.width() == 1, ["Stereo", "Mono"])?;
                 let done = self.port_edit(input, (jack, count), |side, jack, count| {
                     if jack.width() == 1 {
                         return side.join(jack, count);

@@ -259,7 +259,9 @@ impl Setting {
         let style = w.style();
         let to = |x: i32, by: i32, (a, b): (i32, i32)| (x + d.signum() * by).clamp(a, b);
         Ok(match self {
-            Self::Formants => Edit::Formants(!style.formants),
+            Self::Formants => {
+                Edit::Formants(choices::either(style.formants, ["Move", "Held"])?)
+            }
             Self::Formant => {
                 let most = crate::session::elastic::MAX_FORMANT;
                 Edit::Formant(to(w.formant(), 100, (-most, most)))

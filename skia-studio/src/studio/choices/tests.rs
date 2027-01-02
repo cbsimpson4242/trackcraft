@@ -351,3 +351,38 @@ fn a_double_click_on_a_row_goes_through_its_list() -> Result<()> {
     assert_eq!(steps(&a), 0);
     Ok(())
 }
+
+/// A field of a dialog with several answers, by the keys that it has for itself.
+#[test]
+fn a_field_of_a_dialog_steps_and_lists() -> Result<()> {
+    let mut a = song(3)?;
+    a.perform(commands::index("track.new"))?;
+    let at = |a: &Studio| {
+        let f = a.desk.dialog.as_ref().unwrap();
+        f.picked(f.at)
+    };
+    let pick = |a: &Studio| {
+        let f = a.desk.dialog.as_ref().unwrap();
+        matches!(f.items[f.at].field, dialog::Field::Pick { .. })
+    };
+    while !pick(&a) {
+        key(&mut a, "Tab")?;
+    }
+    see(&mut a);
+    let first = at(&a);
+    key(&mut a, "Right")?;
+    let next = at(&a);
+    assert_ne!(next, first);
+    key(&mut a, "Left")?;
+    assert_eq!(at(&a), first);
+    a.type_text(" ")?;
+    assert_eq!(open(&a).now, Some(first));
+    see(&mut a);
+    key(&mut a, "Esc")?;
+    assert!(a.desk.choices.is_none() && a.desk.dialog.is_some());
+    a.type_text(" ")?;
+    go_on(&mut a)?;
+    assert_eq!(at(&a), next);
+    assert!(a.desk.dialog.is_some());
+    Ok(())
+}

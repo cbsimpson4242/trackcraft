@@ -69,6 +69,20 @@ pub fn keys(a: &mut Studio, all: &str) -> Result<()> {
     all.split_whitespace()
         .try_for_each(|k| key(a, &k.replace('_', " ")))
 }
+/// Take the next row that can be had of the list that a control has opened, if
+/// it has. That has to be what a step of the control comes to.
+pub fn go_on(a: &mut Studio) -> Result<()> {
+    let Some(c) = &a.desk.choices else {
+        return Ok(());
+    };
+    let n = c.rows.len();
+    let from = c.now.map_or(0, |i| i + 1);
+    let next = (from..from + n).map(|i| i % n).find(|i| c.rows[*i].why.is_none());
+    let next = next.context("Nothing can be taken")?;
+    let at = c.found.iter().position(|i| *i == next).context("It is not in view")?;
+    a.choices_go(at)?;
+    key(a, "Enter")
+}
 /// Hold modifiers for the next clicks and drags.
 pub fn hold(a: &mut Studio, held: &str) {
     a.modifiers(

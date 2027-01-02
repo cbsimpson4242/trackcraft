@@ -443,7 +443,7 @@ impl Studio {
             return self.open_instrument();
         }
         self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
-        self.status = "This instrument has no pages of its own   •   Enter takes the next one, Shift+Enter the one before".into();
+        self.status = "This instrument has no pages of its own   •   Enter lists the others, Shift+Enter takes the one before".into();
         Ok(())
     }
     pub fn open_instrument(&mut self) -> Result<()> {

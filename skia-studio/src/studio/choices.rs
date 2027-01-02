@@ -237,6 +237,11 @@ pub(super) fn switch(names: &[&str]) -> bool {
     matches!(names, ["Off", "On"] | ["On", "Off"])
 }
 
+/// One of two things that both have a name. `now` says whether it is the second.
+pub(super) fn either(now: bool, names: [&str; 2]) -> Result<bool> {
+    Ok(pick(now.into(), 1, 2, |i| names[i])? == 1)
+}
+
 // ------------------------------------------------------------ the open list
 
 /// A line of the list. Rows are counted in what the search has left.

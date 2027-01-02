@@ -190,7 +190,7 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Clip(_) => "The marks say that the level went over 0 decibels",
             M::Select(_) => "Chooses it, for the pages and the inspector",
             M::Fold(_) => "Hides or shows the strips in it",
-            M::Device(_) => "Takes the next one",
+            M::Device(_) => "Lists the others",
             M::Stems => "Shows one strip for each stem type, or for each track again",
             M::Auto(..) | M::View(_) => return None,
             _ => return None,

@@ -65,8 +65,9 @@ impl Studio {
             Deed::Act(Act::Press) => {
                 self.by_hand(choices::Hand::Keys, |a| a.access_press(&spot))
             }
-            Deed::Act(Act::Up) => self.access_step(&spot, 1),
-            Deed::Act(Act::Down) => self.access_step(&spot, -1),
+            // More and less are steps, also where they click the control.
+            Deed::Act(Act::Up) => choices::by_steps(|| self.access_step(&spot, 1)),
+            Deed::Act(Act::Down) => choices::by_steps(|| self.access_step(&spot, -1)),
             Deed::Focus => self.access_go(&spot),
             Deed::Set(v) => self.access_set(&spot, v),
             Deed::Write(new) => self.access_write(&spot, &whole(text)?, &new),

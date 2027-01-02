@@ -510,7 +510,9 @@ impl Studio {
                 self.enter(What::Listen, "Port for network control", port, note);
             }
             4 => {
-                self.net_change(|s| s.everywhere ^= true);
+                let now = self.control.net.set.everywhere;
+                let all = choices::either(now, ["This computer", "Any computer"])?;
+                self.net_change(|s| s.everywhere = all);
                 self.status = match self.control.net.set.everywhere {
                     true => "Every computer on your network can now move this program",
                     false => "Only programs on this computer can reach it",

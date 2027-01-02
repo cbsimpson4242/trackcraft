@@ -49,7 +49,7 @@ pub(super) fn describe(part: Part) -> &'static str {
             "Drag for the level, right-click takes it before or after the fader. Alt+click automates"
         }
         Part::More(..) => "Out of sight here. Click shows the next ones",
-        Part::AddSend(_) => "Send this strip to another bus",
+        Part::AddSend(_) => "Choose a bus that this strip, or every selected track, sends to",
         Part::Insert(..) => "Click opens it, drag moves it, right-click switches it",
         Part::Power(..) => "Turn this insert on or off. Shift+click deactivates it",
         Part::Fold(_) => "Fold or unfold this folder, or the layers or pads of this instrument",

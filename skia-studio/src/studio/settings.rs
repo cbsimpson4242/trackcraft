@@ -820,7 +820,10 @@ impl Studio {
                 let next = choices::turn(Rows::ALL, &now, d.signum(), |r| r.name())?;
                 return self.rows_preset(next);
             }
-            ("Displays", "Motion") => self.prefer(|s| s.less_motion = !s.less_motion),
+            ("Displays", "Motion") => {
+                let less = choices::either(self.prefs.set.less_motion, ["Full", "Less"])?;
+                self.prefer(|s| s.less_motion = less)
+            }
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
             (_, "Display system") => return self.open_display(),

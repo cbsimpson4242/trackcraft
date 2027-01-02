@@ -62,13 +62,14 @@ A row in gray cannot be taken now, and the line below it says why. A bus whose s
 ## Step by step
 Going on by one works as it always did, and the steps pass over what cannot be taken:
 - A right click, or <focus.lower>, goes one step back on most controls.
-- The arrows step where they change a value: in the mixer, in the inspector and in a dialog.
+- In the mixer Up and Down step, and Enter opens the list. In the inspector Right and Left step.
+- In a dialog Left and Right step, and the space bar opens the list.
 - The wheel steps where it turns the control below the pointer.
 - Knobs and buttons of controllers, scripts and the network step and never open a list.
 - Commands whose name begins with Next or Previous step.
 A switch that is only on or off changes over with every click, and a button does what it says. Neither has a list.
 ## Sends
-“Add send” lists the buses that the strip does not send to yet, with a new bus at the top. Where several tracks are selected and the strip is one of them, all of them get the same send, in one step to undo. An output of such a strip goes for all of them, too.
+<mixer.add-send>, or the plus below the sends of a strip, lists the buses that the strip does not send to yet, with a new bus at the top. Where several tracks are selected and the strip is one of them, all of them get the same send, in one step to undo. An output of such a strip goes for all of them, too.
 
 # panel.patterns
 title: Patterns

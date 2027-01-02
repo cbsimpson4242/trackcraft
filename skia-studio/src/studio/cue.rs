@@ -157,7 +157,7 @@ impl Studio {
     /// Whether late effects are played behind live tracks. It counts from the
     /// next start, and at once while the song stands and nothing is held.
     pub(super) fn late_step(&mut self) -> Result<()> {
-        self.phones.lean ^= true;
+        self.phones.lean = choices::either(self.phones.lean, ["Played", "Left out"])?;
         let what = match self.phones.lean {
             true => "Effects that are late are left out behind tracks that you play",
             false => "Effects that are late are played behind every track",

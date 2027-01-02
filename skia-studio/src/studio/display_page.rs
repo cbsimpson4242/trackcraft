@@ -412,9 +412,18 @@ impl Studio {
                 let all = Pointer::ALL;
                 self.prefer(|s| s.pointer = choices::value(&all, s.pointer, d.signum(), |p| p.name()))
             }
-            (MANNERS, "Desktop shortcuts") => self.prefer(|s| s.desktop_keys = !s.desktop_keys),
-            (MANNERS, "Plug-in windows") => self.prefer(|s| s.plugins_above = !s.plugins_above),
+            (MANNERS, "Desktop shortcuts") => {
+                let now = self.prefs.set.desktop_keys;
+                let taken = choices::either(now, ["Left alone", "Taken"])?;
+                self.prefer(|s| s.desktop_keys = taken)
+            }
+            (MANNERS, "Plug-in windows") => {
+                let now = self.prefs.set.plugins_above;
+                let above = choices::either(now, ["Like others", "Above"])?;
+                self.prefer(|s| s.plugins_above = above)
+            }
             (MANNERS, "Fewer displays") => {
+                choices::either(self.prefs.set.windows.fold, ["Keep", "Fold in"])?;
                 self.display_fold();
                 return Ok(());
             }

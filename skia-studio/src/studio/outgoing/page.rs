@@ -183,8 +183,14 @@ impl Studio {
             };
         }
         match k - Row::FIRST.len() {
-            0 => self.out_audio(),
-            1 => self.out_notes(),
+            0 => {
+                choices::either(self.wishes().printed, ["As recorded", "Printed"])?;
+                self.out_audio()
+            }
+            1 => {
+                choices::either(self.wishes().effects, ["As written", "As played"])?;
+                self.out_notes()
+            }
             2 => self.out_names_ask(),
             3 => self.out_cancel()?,
             4 => self.out_folder()?,

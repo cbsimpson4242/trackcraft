@@ -11,7 +11,7 @@ Leave some room below 0 dB on the master. A track that is too loud is better tur
 - “Stems” at the top of the master strip shows [guide.stems-view|one strip for each stem type] in place of all these, and goes back again.
 - The triangle on the strip of an instrument with [page.mixer-layers|layers or pads] shows a strip for each of them.
 - “Show” on the master strip opens a list of what else this mixer can show, such as [page.mixer-meters|tall meters], [page.mixer-devices|pictures of devices], [page.mixer-remotes|remote controls] or [page.mixer-lanes|automation lanes below the strips]. Each window chooses for itself and keeps its choice. <mixer.show> does the same.
-- <mixer.add-send> and “Add send” list the [panel.choices|buses] that the strip can send to, with a new one first. Where several tracks are selected, all of them go to the same one.
+- <mixer.add-send>, or the plus below the sends of a strip, lists the [panel.choices|buses] that the strip can send to, with a new one first. Where several tracks are selected, all of them go to the same one.
 - When a strip has more inserts or sends than there is room for, its last line counts those that are out of sight. Click it to see the next ones, or go through all of them with <mixer.next-part>.
 - The loudness of the mix is measured from the start of playback. It is what listeners notice, more than peaks.
 ! go.mixer
