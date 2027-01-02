@@ -241,7 +241,7 @@ fn devices_come_and_go_without_a_click() -> Result<()> {
 #[test]
 fn no_held_note_notices_another_way_of_playing() -> Result<()> {
     let mut seq = chord()?.sequence()?.clone();
-    let like = seq.notes[0].clone();
+    let like = seq.notes[0];
     // The edits come at the ticks 455 and 507.
     for (tick, len, key) in [(0, 430, 50), (10, 480, 57), (20, 500, 60), (470, 200, 62), (480, 15, 67), (520, 300, 50)] {
         seq.notes.push(Note { tick, len, key, ..like });
