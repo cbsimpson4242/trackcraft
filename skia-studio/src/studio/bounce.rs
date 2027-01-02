@@ -305,7 +305,7 @@ impl Studio {
             }
             From::Time => {
                 let range = self.arrange.range;
-                let range = range.context("Mark some time on the ruler first")?;
+                let range = range.context(commands::MARK)?;
                 let spots = match &self.arrange.lanes {
                     Some(tracks) => tracks.iter().copied().map(Spot::Track).collect(),
                     None if self.arrange.folder.is_some() || !self.arrange.tracks.is_empty() => {

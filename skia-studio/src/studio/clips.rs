@@ -311,7 +311,7 @@ impl Studio {
                 let range = self
                     .arrange
                     .range
-                    .context("Mark some time on the ruler first")?;
+                    .context(commands::MARK)?;
                 let lanes = self.arrange.lanes.clone();
                 let scene = self.arrange_change("New scene from marked time", |s| {
                     s.scene_from(range, lanes.as_deref(), &Progress::default())
@@ -343,7 +343,7 @@ impl Studio {
             Key::Draw => None,
             Key::ToScene => {
                 let marked = self.arrange.range.is_some();
-                (!marked).then_some("Mark some time on the ruler first")
+                (!marked).then_some(commands::MARK)
             }
             _ if none => Some("Select a clip first"),
             Key::Unlink => {
