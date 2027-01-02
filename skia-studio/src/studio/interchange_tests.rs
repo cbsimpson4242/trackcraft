@@ -249,7 +249,7 @@ fn the_page_changes_its_options_from_the_keyboard() -> Result<()> {
     let mut a = Studio::new(None)?;
     a.open_exchange()?;
     a.refresh_tools(740.);
-    assert_eq!(a.panel.tools.len(), 16);
+    assert_eq!(a.panel.tools.len(), 18);
     let values =
         |a: &Studio| -> Vec<String> { a.panel.tools.iter().map(|t| t.value.clone()).collect() };
     let before = values(&a);
@@ -466,10 +466,10 @@ fn the_page_and_its_results_work_in_every_layout() -> Result<()> {
             look(&mut a, (width, height));
             assert_eq!(a.sheet(), Some(controls::Sheet::Exchange));
             // All of it fits on one page, which the mixer makes room for.
-            assert_eq!(a.panel.tools.len(), 16, "{kind:?} {width}");
+            assert_eq!(a.panel.tools.len(), 18, "{kind:?} {width}");
             assert!(!a.layout.mixing());
             let seen = |k: usize| a.hits.iter().any(|h| h.action == Action::Tool(k));
-            assert!((0..16).all(seen), "{kind:?} {width}");
+            assert!((0..18).all(seen), "{kind:?} {width}");
             a.open_results()?;
             look(&mut a, (width, height));
             assert!(a.results().is_some() && a.panel.tools.len() == 4);
