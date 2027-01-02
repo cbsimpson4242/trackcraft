@@ -3,6 +3,15 @@
 //! somebody sets while a song plays is not heard as a click. They begin where
 //! they are first aimed at, so a mix in which nothing is set never moves one.
 
+/// How far a fade has got after this part of its time, 0 to 1. It sets out and
+/// arrives without a corner. A straight line has one at each end, as large as
+/// the sound at that frame over the frames of the fade, so whether it is heard
+/// would depend on where in its wave the sound is at that moment.
+#[inline]
+pub fn rounded(part: f32) -> f32 {
+    part * part * (3.0 - 2.0 * part)
+}
+
 /// Some gains that go together, with a place on their way for every frame. It
 /// does not depend on how many frames are made at once.
 #[derive(Clone, Copy, Debug, PartialEq)]

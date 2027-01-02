@@ -13,6 +13,7 @@ use super::{
     hosted::Slot,
     *,
 };
+use trackcraft_native::glide::rounded;
 
 /// Whether it has to go on even where plug-ins are beside it, as it repeats what
 /// it heard or runs free.
@@ -40,7 +41,7 @@ impl Brim {
     }
     fn gain(&self, i: usize) -> f32 {
         let [from, to] = self.gains;
-        from + (to - from) * (self.gone + i + 1).min(self.frames) as f32 / self.frames as f32
+        rounded(from + (to - from) * (self.gone + i + 1).min(self.frames) as f32 / self.frames as f32)
     }
     /// A device that comes hears what comes in from its first frame on, but
     /// softly, as an echo or a room would say a step again. `plain` is what it

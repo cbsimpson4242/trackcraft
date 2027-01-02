@@ -495,7 +495,7 @@ impl Front {
         if joint.window.silent(self.graph.now) {
             return true;
         }
-        let need = self.graph.now as i64 + joint.reach().1 + frames as i64;
+        let need = self.graph.now as i64 + joint.spans().1 + frames as i64;
         joint.window.end().is_some_and(|e| e as i64 >= need)
     }
     /// Take what has come from the rest, and give back what nobody reads any
@@ -509,7 +509,7 @@ impl Front {
         let Some(joint) = &mut self.graph.joint else {
             return;
         };
-        let back = now + joint.reach().0;
+        let back = now + joint.spans().0;
         while !self.ends.empty.is_full() {
             let Some(p) = joint.window.done(back) else {
                 break;
@@ -532,7 +532,13 @@ impl Front {
                 News::Now(Update::Mix(new)) => self.tail.mix = new,
                 News::Now(Update::Rest) => self.rest(),
                 News::Now(other) => self.heed(other),
-                News::At(at, due) => self.due.push_back((at, due)),
+                News::At(at, mut due) => {
+                    if let Due::Turn(next) = &mut due {
+                        let joints = self.graph.joint.as_mut().zip(next.graph.joint.as_mut());
+                        joints.into_iter().for_each(|(own, next)| own.widen(next));
+                    }
+                    self.due.push_back((at, due));
+                }
             }
         }
         let now = self.graph.now;
@@ -678,7 +684,7 @@ impl Front {
         let there = joint.window.end().unwrap_or(self.graph.now);
         let there = there as usize + self.ends.full.slots() * BLOCK;
         let wanted = (frames as f64 * self.ratio).ceil() as usize + BLOCK;
-        self.ends.full.is_abandoned() || there >= self.graph.now as usize + joint.reach().1 as usize + wanted
+        self.ends.full.is_abandoned() || there >= self.graph.now as usize + joint.spans().1 as usize + wanted
     }
     /// What was told of other tracks has come, and these are played.
     pub fn plays(&self, tracks: &[u16]) -> bool {

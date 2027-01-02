@@ -8,6 +8,7 @@
 use super::{shared::Ways, Router, BLOCK};
 use crate::audio::live::{parcel::Window, Part, Side};
 use std::sync::Arc;
+use trackcraft_native::glide::rounded;
 
 /// What one strand has in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +34,11 @@ struct Strand {
     what: What,
     /// How much later the rest has it than the live part wants it.
     skip: i64,
+    /// How much of that is the lead of the whole mix of the rest, for what comes
+    /// out of its last waits. A graph that is mixed in one part runs the frames
+    /// by which its lead gets longer where nobody hears them. The rest has them
+    /// in its parcels: behind a change, what follows comes so much later.
+    lead: i64,
 }
 /// All of them, in the order in which they lie in a parcel.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -59,6 +65,7 @@ impl Seam {
             strands.extend(all.into_iter().map(|g| Strand {
                 what: What::Gifts(g),
                 skip,
+                lead: 0,
             }));
         }
         for h in &part.heard {
@@ -75,9 +82,11 @@ impl Seam {
                     true => 0,
                     false => rest.nodes[h.node].waits.own as i64,
                 },
+                lead: 0,
             });
         }
-        let skip = rest.lead as i64 - live.lead as i64;
+        let lead = rest.lead as i64;
+        let skip = lead - live.lead as i64;
         let (mut first, mut all) = (true, Vec::<Vec<usize>>::new());
         for i in (0..live.nodes.len()).filter(|i| live.direct(*i)) {
             match has(away, i) {
@@ -90,10 +99,10 @@ impl Seam {
         all.extend(ports.filter(|i| has(away, *i)).map(|i| vec![i]));
         all.into_iter().for_each(|nodes| {
             let what = What::Stems(nodes);
-            strands.push(Strand { what, skip });
+            strands.push(Strand { what, skip, lead });
         });
         let what = What::Cue;
-        strands.push(Strand { what, skip });
+        strands.push(Strand { what, skip, lead });
         Self { strands }
     }
     pub fn len(&self) -> usize {
@@ -109,6 +118,12 @@ impl Seam {
             false => other.strands.iter().position(same),
         }
     }
+    /// The same in a parcel that was made for `other`, and how many frames more
+    /// than here it is behind in there.
+    fn find(&self, k: usize, other: &Self) -> (Option<usize>, i64) {
+        let j = self.place(k, other);
+        (j, j.map_or(0, |j| other.strands[j].lead - self.strands[k].lead))
+    }
     /// Room for what comes from the rest, in the router of the live part.
     pub fn furnish(&self, live: &mut Router) {
         for s in &self.strands {
@@ -120,6 +135,14 @@ impl Seam {
     /// How far the live part looks back and ahead of its own place.
     pub fn reach(&self) -> (i64, i64) {
         let all = self.strands.iter().map(|s| s.skip);
+        all.fold((0, 0), |(a, b), s| (a.min(s), b.max(s)))
+    }
+    /// The same in parcels that were made for `other`.
+    pub fn reach_in(self: &Arc<Self>, other: &Arc<Self>) -> (i64, i64) {
+        if Arc::ptr_eq(self, other) {
+            return self.reach();
+        }
+        let all = (0..self.len()).map(|k| self.strands[k].skip + self.find(k, other).1);
         all.fold((0, 0), |(a, b), s| (a.min(s), b.max(s)))
     }
 }
@@ -179,18 +202,21 @@ impl Router {
             let at = now + strand.skip;
             let to = self.taker(strand, ways, beat, &mut *cue);
             let place = |of: &Arc<Seam>| match Arc::ptr_eq(of, seam) {
-                true => Some(k),
-                false => seam.place(k, of),
+                true => (Some(k), 0),
+                false => seam.find(k, of),
             };
             from.read(place, at, to);
             // Where it goes on at another moment, the one fades into the other.
-            let was = old.and_then(|o| Some(now + o.strands[seam.place(k, o)?].skip));
+            let was = old.and_then(|o| {
+                let o = &o.strands[seam.place(k, o)?];
+                Some(now + o.skip + strand.lead - o.lead)
+            });
             if let Some(was) = was.filter(|was| *was != at) {
                 let mut before = [0.; WIDE];
                 from.read(place, was, &mut before[..len]);
                 let frames = to.chunks_exact_mut(2).zip(before.chunks_exact(2));
                 for (i, (to, before)) in frames.enumerate() {
-                    let x = (beat + i + 1) as f32 / BLOCK as f32;
+                    let x = rounded((beat + i + 1) as f32 / BLOCK as f32);
                     for (y, b) in to.iter_mut().zip(before) {
                         *y = b + (*y - b) * x;
                     }
@@ -248,7 +274,7 @@ impl Router {
         for (k, strand) in seam.strands.iter().enumerate() {
             let mut before = [0.; WIDE];
             let before = &mut before[..cue.len()];
-            from.read(|of| seam.place(k, of), at as i64 + strand.skip, before);
+            from.read(|of| seam.find(k, of), at as i64 + strand.skip, before);
             let to = self.taker(strand, ways, beat, &mut *cue);
             let frames = to.chunks_exact_mut(2).zip(before.chunks_exact(2));
             for (i, (to, before)) in frames.enumerate() {

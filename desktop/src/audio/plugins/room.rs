@@ -22,6 +22,7 @@ use std::{
         OnceLock,
     },
 };
+use trackcraft_native::glide::rounded;
 
 /// News kept while nobody asks for them, as in a process that is not live.
 const MOST: usize = 1 << 16;
@@ -192,13 +193,13 @@ impl Veil {
                 // Without a corner of its own, as this may come upon the end of
                 // another break, which has one there.
                 let past = (i + 1) as f32 / frames as f32;
-                let rest = 1. - past * past * (3. - 2. * past);
+                let rest = 1. - rounded(past);
                 (from[0] * rest, from[1] * rest, on(i) * rest)
             }
             CLOSED => (0., 0., 0.),
             _ => {
                 let past = gone.saturating_add(i as u32);
-                let part = |n: u32| (n as f32 / fade as f32).min(1.);
+                let part = |n: u32| rounded((n as f32 / fade as f32).min(1.));
                 let gain = past.checked_sub(hold).map_or(0., part);
                 (gain, 1. - part(past.saturating_add(1)), on(i))
             }

@@ -6,6 +6,7 @@ use crate::audio::{
     BLOCK,
 };
 use std::{collections::VecDeque, sync::Arc};
+use trackcraft_native::glide::rounded;
 
 /// One block of every strand.
 pub(in crate::audio) struct Parcel {
@@ -34,21 +35,24 @@ impl Parcel {
 /// The parcels around the place where the live part is.
 #[derive(Default)]
 pub(in crate::audio) struct Window {
-    all: VecDeque<Parcel>,
+    pub all: VecDeque<Parcel>,
     /// From this frame of the performance on the rest fades away.
     pub rests: Option<u64>,
     /// From this one on it comes in.
     pub rises: Option<u64>,
 }
 impl Window {
-    /// Go on with what another one holds.
+    /// Go on with what another one holds, in the room of whichever has more.
     pub fn take(&mut self, old: &mut Self) {
+        if self.all.capacity() < old.all.capacity() {
+            std::mem::swap(&mut self.all, &mut old.all);
+        }
         self.all.extend(old.all.drain(..));
     }
     /// How loud the rest is at a frame of the performance.
     #[inline]
     pub fn level(&self, at: u64) -> f32 {
-        let way = |from: u64| at.saturating_sub(from).min(BLOCK as u64) as f32 / BLOCK as f32;
+        let way = |from: u64| rounded(at.saturating_sub(from).min(BLOCK as u64) as f32 / BLOCK as f32);
         self.rises.map_or(1., way) * (1. - self.rests.map_or(0., way))
     }
     /// Nothing of the rest is heard any more.
@@ -88,18 +92,25 @@ impl Window {
         let over = (first.at + first.frames as u64) as i64 <= at;
         over.then(|| self.all.pop_front()).flatten()
     }
+    /// What the first and the last parcel were made for.
+    pub fn ends(&self) -> Option<[&Arc<Seam>; 2]> {
+        Some([&self.all.front()?.seam, &self.all.back()?.seam])
+    }
     /// The frames of a strand from `at` on. What is not there is silent. `place`
-    /// finds the strand among those of a parcel.
+    /// finds the strand among those of a parcel, and how many frames later than
+    /// at `at` it is there. What two parcels have is taken from the first one.
     pub fn read(
         &self,
-        place: impl Fn(&Arc<Seam>) -> Option<usize>,
+        place: impl Fn(&Arc<Seam>) -> (Option<usize>, i64),
         at: i64,
         to: &mut [f32],
     ) {
         let end = at + to.len() as i64 / 2;
         let mut done = at;
         for p in &self.all {
-            let (from, last) = (p.at as i64, p.at as i64 + p.frames as i64);
+            let (strand, later) = place(&p.seam);
+            let from = p.at as i64 - later;
+            let last = from + p.frames as i64;
             if last <= done {
                 continue;
             }
@@ -111,7 +122,7 @@ impl Window {
             let stop = last.min(end);
             let n = (stop - start) as usize * 2;
             let to = &mut to[(start - at) as usize * 2..][..n];
-            match place(&p.seam) {
+            match strand {
                 Some(strand) => {
                     let own = &p.pcm[strand * WIDE..][(start - from) as usize * 2..];
                     to.copy_from_slice(&own[..n]);
@@ -147,7 +158,7 @@ mod tests {
         for (from, n) in [(0, 700), (90, 20), (350, 60), (640, 30), (-20, 300)] {
             for strand in 0..2 {
                 let to = &mut buf[..n * 2];
-                w.read(|_| Some(strand), from, to);
+                w.read(|_| (Some(strand), 0), from, to);
                 for (i, x) in to.iter().enumerate() {
                     let at = from * 2 + i as i64;
                     let there = (200..1304).contains(&at);
