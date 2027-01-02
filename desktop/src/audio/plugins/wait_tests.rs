@@ -382,7 +382,12 @@ fn deaf(s: &Session, cores: usize) -> Result<()> {
     rest.iter().for_each(|i| i.hurry(1000));
     bad.hurry(100);
     hear(&mut out, 10);
-    assert_eq!(bad.misses.load(Relaxed), 0);
+    // `undisturbed` judges this as well, with plug-ins that start anew.
+    let early = bad.misses.load(Relaxed);
+    if early > 0 {
+        all.iter().for_each(|i| live::retire(i.uid()));
+        bail!("late {early} times while it still answered");
+    }
     // So long in the mix, and no longer than a block in the callback.
     bad.hurry(20);
     bad.held.0.store(0, Relaxed);
@@ -407,10 +412,13 @@ fn deaf(s: &Session, cores: usize) -> Result<()> {
     let sound = hear(&mut out, 20);
     rank::relax();
     assert!(sound.iter().any(|x| x.abs() > 0.01));
-    for i in rest {
-        assert_eq!((i.status(), i.misses.load(Relaxed)), (Status::Running, 0));
-    }
+    let others: Vec<_> = rest.iter().map(|i| (i.status(), i.misses.load(Relaxed))).collect();
+    let well = others.iter().all(|o| *o == (Status::Running, 0));
     live::retire(bad.uid());
+    if !well {
+        rest.iter().for_each(|i| live::retire(i.uid()));
+        bail!("the others: {others:?}");
+    }
     ensure!(held < block + Duration::from_millis(room), "held up for {held:?}");
     Ok(())
 }
