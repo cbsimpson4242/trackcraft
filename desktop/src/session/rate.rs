@@ -258,39 +258,6 @@ impl Grid {
     }
 }
 
-/// An amount for each frame that follows a setting. It is worked out again only
-/// where the setting moves, since that takes a power at every other rate.
-#[derive(Clone, Copy, Debug)]
-pub struct Kept {
-    from: f32,
-    made: f32,
-}
-impl Kept {
-    pub const fn new() -> Self {
-        Self { from: 0., made: 0. }
-    }
-    /// As `Rate::keep`.
-    pub fn keep(&mut self, rate: Rate, k: f32) -> f32 {
-        if rate == Rate::FILE {
-            return k;
-        }
-        if self.from != k {
-            (self.from, self.made) = (k, rate.keep(k));
-        }
-        self.made
-    }
-    /// As `Rate::ease`.
-    pub fn ease(&mut self, rate: Rate, k: f32) -> f32 {
-        if rate == Rate::FILE {
-            return k;
-        }
-        if self.from != k {
-            (self.from, self.made) = (k, rate.ease(k));
-        }
-        self.made
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

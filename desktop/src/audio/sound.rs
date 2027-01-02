@@ -17,7 +17,7 @@ use super::{
 use crate::audio::exact::Exact;
 #[cfg(test)]
 use crate::session::RATE;
-use crate::session::{Bpm, Kept, Rate, Section};
+use crate::session::{Bpm, Rate, Section};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

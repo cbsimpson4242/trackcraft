@@ -315,6 +315,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, (accent, own
                 restart: true,
                 fade: 0.,
                 beats: 0.,
+                fold: 1,
             };
             let layout = p.kind.layout();
             let show = |id: &str| {

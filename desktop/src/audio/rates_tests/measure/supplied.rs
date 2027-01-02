@@ -129,6 +129,10 @@ const SOUNDS: &[(&str, Room)] = &[
     // A delay and a cloud of them that lie between two frames.
     ("Ear trick", Room { band: 2., ..ROOM }),
     ("Falls to pieces", Room { band: 2., ..ROOM }),
+    // A knock of a few milliseconds of noise, which has a handful of numbers in
+    // a narrow band, and a tune that is thrown anew: even 96 of them differ.
+    ("Key click", Room { band: 2.5, ..ROOM }),
+    ("Second opinion", Room { band: 2.5, ..ROOM }),
     // Chance says when it repeats, and what.
     ("Stutter on demand", Room { level: 1., band: 6.5, ..ROOM }),
 ];
