@@ -476,7 +476,8 @@ fn bracket(d: &mut Draw<'_>, v: &View<'_>, (row, j): (usize, usize), at: (f32, f
     }
 }
 /// How a clip was launched that plays or waits, in signs: 2 for the second way,
-/// and what letting go of it does. Returns the room that it takes.
+/// and what letting go of it does. Returns the room that it takes. While it is
+/// held that comes before its name, which is there again afterwards.
 fn signs(d: &mut Draw<'_>, how: Option<ways::How>, l: f32, r: f32, y: f32, c: u32) -> f32 {
     let Some(how) = how else { return 0. };
     let mut x = r;
@@ -488,13 +489,14 @@ fn signs(d: &mut Draw<'_>, how: Option<ways::How>, l: f32, r: f32, y: f32, c: u3
             (_, Release::Next) => "next",
             (_, Release::Nothing) => "",
         };
-        let room = d.measure(word, 9.) + 5.;
-        if !word.is_empty() && x - l > room + 24. {
+        let room = d.measure(word, 9.) + 4.;
+        if !word.is_empty() && x - l >= room - 4. {
             d.right(x, y, 9., word, c);
             x -= room;
         }
     }
-    if how.second && x - l > 30. {
+    let least = if how.release.is_some() { 11. } else { 30. };
+    if how.second && x - l > least {
         // A figure in a frame is no number of a round.
         let (fx, fy, fw, fh) = d.snap(x - 10., y - 5.5, 10., 11.);
         frame_of(d, (fx, fy, fw, fh), c);
@@ -502,6 +504,10 @@ fn signs(d: &mut Draw<'_>, how: Option<ways::How>, l: f32, r: f32, y: f32, c: u3
         x -= 14.;
     }
     r - x
+}
+/// Whether there is no room left for the name of a clip that is held.
+fn taken_up(how: Option<ways::How>, room: f32) -> bool {
+    how.is_some_and(|h| h.release.is_some()) && room < 36.
 }
 fn frame_of(d: &mut Draw<'_>, (x, y, w, h): (f32, f32, f32, f32), c: u32) {
     let (ux, uy) = d.unit();
@@ -536,6 +542,11 @@ fn slot(
     let ring = |d: &mut Draw<'_>| {
         if focus && live.chip.is_none() || landing {
             outline(d, bounds, TEXT);
+            if matches!(now, Now::Playing | Now::Stopping) {
+                // On a bright clip that plays, a dark line beside it shows it.
+                let (bx, by) = (2. * ux, 2. * uy);
+                outline(d, (sx + bx, sy + by, sw - 2. * bx, sh - 2. * by), INK);
+            }
         } else if focus {
             // The settings have the keys. Mark what they belong to.
             corners(d, bounds, FAINT);
@@ -684,7 +695,8 @@ fn slot(
         // How far it is stands at the end of the line, where it never moves
         // whatever is written before it.
         let r = r - turn(d, live.told(i, j), l, r, y + 8.5, ink);
-        let r = r - signs(d, live.how(i, j), l, r, y + 8.5, ink);
+        let how = live.how(i, j);
+        let r = r - signs(d, how, l, r, y + 8.5, ink);
         let n = bars_long(v, c.len, c.start);
         let word = match now {
             Now::Queued => "Queued",
@@ -699,20 +711,22 @@ fn slot(
         } else {
             [format!("{n} bar{}", if n == "1" { "" } else { "s" }), n]
         };
-        let own = if c.linked() {
-            clips::link(d, l, y + 8.5, 9., ink, face)
-        } else {
-            0.
-        };
-        let kinds = c.curve_signs();
-        let own = match !kinds.is_empty() && r - l - own > 40. {
-            true => {
-                d.text(l + own, y + 8.5, 10., &kinds, ink);
-                own + d.measure(&kinds, 10.) + 4.
-            }
-            false => own,
-        };
-        say(d, &texts, l + own, y + 8.5, r - l - own, ink);
+        if !taken_up(how, r - l) {
+            let own = if c.linked() {
+                clips::link(d, l, y + 8.5, 9., ink, face)
+            } else {
+                0.
+            };
+            let kinds = c.curve_signs();
+            let own = match !kinds.is_empty() && r - l - own > 40. {
+                true => {
+                    d.text(l + own, y + 8.5, 10., &kinds, ink);
+                    own + d.measure(&kinds, 10.) + 4.
+                }
+                false => own,
+            };
+            say(d, &texts, l + own, y + 8.5, r - l - own, ink);
+        }
     }
     ring(d);
 }

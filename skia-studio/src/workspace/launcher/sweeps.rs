@@ -134,7 +134,11 @@ pub(super) fn cell(
     }
     if tall {
         let r = r - turn(d, live.told(row, j), l, r, y + 8.5, ink);
-        let r = r - super::signs(d, live.how(row, j), l, r, y + 8.5, ink);
+        let how = live.how(row, j);
+        let r = r - super::signs(d, how, l, r, y + 8.5, ink);
+        if super::taken_up(how, r - l) {
+            return;
+        }
         let word = match now {
             Now::Queued => "Queued",
             Now::Stopping => "Stopping",
