@@ -41,14 +41,14 @@ fn delay(kind: Kind, ms: f32, back: Vec<Module>) -> Module {
     m.chains = vec![back, vec![]];
     m
 }
-fn late(frames: f64) -> Module {
+pub(super) fn late(frames: f64) -> Module {
     let mut p = studio("late");
     p.set(1000, frames).unwrap();
     // It says so itself when it runs.
     p.has.latency = frames as u32;
     Module::host(p)
 }
-fn sound(devices: Vec<Module>) -> Patch {
+pub(super) fn sound(devices: Vec<Module>) -> Patch {
     let mut p = Patch {
         enabled: true,
         ..Patch::default()
@@ -60,7 +60,7 @@ fn sound(devices: Vec<Module>) -> Patch {
     p
 }
 /// One short sound at the start of a track that is silent for the rest.
-fn short(tracks: usize, frames: u64) -> Result<Session> {
+pub(super) fn short(tracks: usize, frames: u64) -> Result<Session> {
     let mut s = song(tracks, frames)?;
     for t in &mut s.tracks {
         t.lane.clips[0].len = 2000;

@@ -467,7 +467,14 @@ pub(crate) fn stuffed(d: &mut dyn FnMut(usize) -> usize, kind: sound::Kind, deep
             .max(m.kind.slots().len())
             .max(m.chains.len())
             .max(1);
-        m.chains = (0..count).map(|_| vec![one(d)]).collect();
+        // The loop of a reverb came later and has dice of its own, so that the
+        // rest of each song stays as it was.
+        let later = usize::from(sound::rounds::roams(kind));
+        m.chains = (later..count).map(|_| vec![one(d)]).collect();
+        if later > 0 {
+            let mut own = crate::audio::graph_tests::throws(24_000 + deep as u64);
+            m.chains.push(vec![one(&mut own)]);
+        }
     }
     m
 }

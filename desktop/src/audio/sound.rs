@@ -54,6 +54,7 @@ pub mod picture;
 pub mod pitch;
 pub mod place;
 pub mod presets;
+mod rooms;
 mod rotary;
 pub mod rounds;
 mod space;
@@ -966,9 +967,9 @@ impl Patch {
                         (1..=MAX_CHAINS).contains(&m.chains.len())
                             && (m.routing == Routing::Parallel || m.chains.len() == 2)
                     } else {
-                        let slots = m.kind.slots().len();
+                        let slots = nest::first_slots(m.kind)..=m.kind.slots().len();
                         let known = m.chains.len() == m.kind.parts().len()
-                            || slots > 0 && m.chains.len() == slots;
+                            || *slots.end() > 0 && slots.contains(&m.chains.len());
                         known && m.routing == Routing::Parallel
                     };
                     let fresh = ids.len() < MAX_MODULES && !ids.contains(&m.id);
@@ -1420,26 +1421,37 @@ struct Reverb {
     pre: Line,
     combs: [[Line; 8]; 2],
     alls: [[Line; 4]; 2],
+    /// With devices in its loop.
+    late: Option<Box<rooms::Combs>>,
+}
+const COMBS: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+/// How long one of these, or an allpass, is on a side.
+fn comb(n: usize, ch: usize, rate: Rate) -> usize {
+    rate.of((n + ch * 23) * 480 / 441)
 }
 impl Reverb {
     fn new(rate: Rate) -> Self {
-        let scale = |n: usize, ch: usize| Line::new(rate.of((n + ch * 23) * 480 / 441));
-        let combs = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+        let scale = |n: usize, ch: usize| Line::new(comb(n, ch, rate));
         let alls = [556, 441, 341, 225];
         Self {
             pre: Line::new(rate.usize() / 5 + 2),
-            combs: [0, 1].map(|ch| combs.map(|n| scale(n, ch))),
+            combs: [0, 1].map(|ch| COMBS.map(|n| scale(n, ch))),
             alls: [0, 1].map(|ch| alls.map(|n| scale(n, ch))),
+            late: None,
         }
     }
-    fn run(&mut self, x: f32, delay: f32, feedback: f32, damp: f32) -> [f32; 2] {
+    /// What comes in now, behind the pre-delay.
+    fn enter(&mut self, x: f32, delay: f32) -> f32 {
         let n = self.pre.data.len();
         let at = self.pre.at;
         self.pre.write(x);
         let whole = (delay as usize).min(n - 2);
         let a = self.pre.data[(at + n - whole) % n];
         let b = self.pre.data[(at + n - whole - 1) % n];
-        let x = a + (b - a) * (delay - whole as f32).clamp(0., 1.);
+        a + (b - a) * (delay - whole as f32).clamp(0., 1.)
+    }
+    fn run(&mut self, x: f32, delay: f32, feedback: f32, damp: f32) -> [f32; 2] {
+        let x = self.enter(x, delay);
         let mut out = [0.; 2];
         for (ch, y) in out.iter_mut().enumerate() {
             for c in &mut self.combs[ch] {
@@ -1503,6 +1515,10 @@ trait Device: Send {
     }
     /// For a delay that goes on from another one.
     fn echoes(&mut self) -> Option<&mut echoes::Echoes> {
+        None
+    }
+    /// For a reverb that does.
+    fn space(&mut self) -> Option<&mut space::Space> {
         None
     }
     /// Show levels that only the device knows.
@@ -1667,6 +1683,7 @@ impl Proc {
             match &mut p.dsp {
                 Dsp::Fx(fx) => fx.round_trip(trip),
                 Dsp::Device(device) => device.round_trip(trip),
+                Dsp::Reverb(verb) => verb.round_trip(trip),
                 _ => {}
             }
         }

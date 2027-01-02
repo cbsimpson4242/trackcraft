@@ -640,7 +640,7 @@ fn module_node(m: &sound::Module, freight: &mut Freight) -> Result<Node> {
         map.insert("hosted".into(), hosted_tree(p, freight)?);
     }
     let mut out = node("device", map);
-    for chain in &m.chains {
+    for chain in &m.chains[..m.places()] {
         let inside = chain.iter().map(|m| module_node(m, freight));
         out.inside.push(inside.collect::<Result<_>>()?);
     }
@@ -668,6 +668,10 @@ fn module(n: Node, freight: &Freight, unknown: &mut Vec<String>) -> Result<sound
     let usual = sound::Module::new(kind).chains;
     if m.chains.len() < usual.len() {
         m.chains.resize(usual.len(), vec![]);
+    }
+    // A place that the device got later.
+    if (1..kind.slots().len()).contains(&m.chains.len()) {
+        m.chains.resize(kind.slots().len(), vec![]);
     }
     Ok(m)
 }

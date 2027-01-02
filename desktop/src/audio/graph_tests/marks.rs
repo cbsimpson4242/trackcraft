@@ -12,6 +12,12 @@ use session::{
     stretch::{Mode, Style},
 };
 
+/// Dice of its own for whoever makes up something else.
+pub(in crate::audio) fn throws(seed: u64) -> impl FnMut(usize) -> usize {
+    let mut d = Dice::new(seed);
+    move |n| d.of(n)
+}
+
 /// Some zones of a sampler stretch as clips do, in one mode or another.
 pub(super) fn stretches(p: &mut instruments::Patch) {
     for (i, z) in p.zones.iter_mut().enumerate() {
@@ -114,7 +120,7 @@ pub(super) fn last(seed: u64, plain: bool, s: &mut Session) -> Result<()> {
     }
     loops(&mut Dice::new(seed + 21_000), s)?;
     waves(&mut Dice::new(seed + 22_000), s);
-    Ok(())
+    rooms(&mut Dice::new(seed + 23_000), s)
 }
 /// Waves that are worked out for every frame, have a length of their own or only
 /// turn down, and spaces that are added to the sound.
@@ -244,6 +250,33 @@ pub(super) fn loops(d: &mut Dice, s: &mut Session) -> Result<()> {
             }
             let last = p.modules[i].params.len() - 1;
             p.modules[i].params[last] = f32::from(!d.one(4));
+        }
+    }
+    Ok(())
+}
+
+/// Devices in the loops of most reverbs of a song, and of one that comes last
+/// on some track, in case there is none.
+fn rooms(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use sound::{rounds, Kind, Module};
+    let kinds: Vec<_> = Kind::ALL.into_iter().filter(|k| rounds::roams(*k)).collect();
+    let i = d.of(s.tracks.len());
+    let own = &mut s.tracks[i].lane.sound;
+    own.enabled = true;
+    own.insert(own.len().checked_sub(1), Module::new(d.pick(&kinds)))?;
+    let tracks = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
+    let buses = s.routing.buses.iter_mut().map(|b| &mut b.effects);
+    for p in tracks.chain(buses) {
+        for i in 0..p.modules.len() {
+            let (kind, id) = (p.modules[i].kind, p.modules[i].id);
+            let Some(place) = rounds::place(kind).filter(|_| rounds::roams(kind)) else {
+                continue;
+            };
+            let at = p.index_of(id).context("lost")?;
+            for _ in 0..d.of(3) {
+                let inside = [Kind::Lowpass, Kind::TwoWay, Kind::TruePeak, Kind::CompPlus];
+                p.nest(at, place, Module::new(d.pick(&inside)))?;
+            }
         }
     }
     Ok(())

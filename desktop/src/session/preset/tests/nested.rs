@@ -675,3 +675,33 @@ fn the_loop_of_a_delay_keeps_its_way() {
         }
     }
 }
+
+/// The place in the loop of a reverb came later. A preset that has nothing in it
+/// is written as before, and one of that time gets the place with its first use.
+#[test]
+fn the_loop_of_a_reverb_is_told_only_when_it_is_used() {
+    use audio::sound::rounds;
+    let all: Vec<Dev> = Dev::ALL.into_iter().filter(|k| rounds::roams(*k)).collect();
+    assert_eq!(all.len(), 2);
+    for kind in all {
+        let place = rounds::place(kind).unwrap();
+        for (wet, back, told) in [(true, false, 1), (true, true, 2), (false, true, 2)] {
+            let mut m = Module::new(kind);
+            if back {
+                m.room(place).unwrap().push(gain());
+            }
+            if wet {
+                m.room(0).unwrap().push(gain());
+            }
+            let s = alone(m);
+            let what = Which::Module(sound(&s).modules[0].id);
+            let new = moved(&s, what, with(tone(0.25)), kind.name());
+            assert_eq!(nameless(sound(&s)), nameless(sound(&new)), "{kind:?}");
+            let rack = s.rack(T, what).unwrap();
+            let content = Content::Rack(kind_of(&rack, what), Box::new(rack));
+            let map = content.tree(&mut Freight::default()).unwrap();
+            let inside = map["devices"][0]["inside"].as_array().unwrap();
+            assert_eq!(inside.len(), told, "{kind:?}");
+        }
+    }
+}

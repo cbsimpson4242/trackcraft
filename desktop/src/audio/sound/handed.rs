@@ -9,9 +9,10 @@
 //! All of this is worked out between two blocks, without memory of its own.
 use super::{hosted::Slot, *};
 
-/// Whether it has to go on, as it repeats what it heard or runs free.
+/// Whether it has to go on, as it repeats what it heard or runs free. A reverb
+/// without devices in its loop is heard again from some time before.
 fn goes_on(m: &Module) -> bool {
-    rounds::loops(m.kind) || fx::pace::free(m)
+    rounds::loops(m.kind) || fx::pace::free(m) || rounds::roams(m.kind) && m.held()
 }
 impl Patch {
     /// Whether anything in it has to go on.
@@ -66,7 +67,7 @@ impl Rack {
     fn keep_list(&mut self, old: &mut Self, list: &[Module], before: &Patch) {
         for m in list.iter().filter(|m| m.on) {
             let was = before.index_of(m.id).and_then(|i| before.module(i));
-            let was = was.filter(|w| goes_on(m) && w.kind == m.kind && w.on);
+            let was = was.filter(|w| (goes_on(m) || goes_on(w)) && w.kind == m.kind && w.on);
             if was.is_some_and(|was| self.keep(old, m, was)) {
                 continue;
             }
@@ -102,8 +103,11 @@ impl Rack {
             (Dsp::Device(new), Dsp::Device(old)) => {
                 if let (Some(new), Some(old)) = (new.echoes(), old.echoes()) {
                     new.go_on(old);
+                } else if let (Some(new), Some(old)) = (new.space(), old.space()) {
+                    new.go_on(old);
                 }
             }
+            (Dsp::Reverb(new), Dsp::Reverb(old)) => new.go_on(old),
             _ => return false,
         }
         new.kept = true;

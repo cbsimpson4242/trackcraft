@@ -106,6 +106,7 @@ Lower the threshold until the gain meter moves on the loud notes, then add make-
 see: device.ReverbPlus, device.Convolver
 A light reverb: it puts the sound into a room. It listens in mono and answers in stereo.
 Set Size first, then turn Mix up until you miss the room when it is gone. For long halls or real rooms take one of the larger reverbs below.
+Devices can stand in two places of it: Wet works on the reverb alone, and Loop on what goes round in the room, once in every round; see [guide.devices-inside|devices inside].
 = Mix
 = Size: How large the room feels. It sets how long the sound goes on.
 = Damping: How fast the treble dies away in the tail. More sounds softer, like a room full of curtains.
@@ -434,6 +435,7 @@ Put it at the end of the main bus and raise the input until the mix is as loud a
 see: device.Convolver, device.Reverb
 A full reverb with early reflections and a dense, slowly moving tail. The decay time holds at any size.
 Set the decay first, then the size, then balance Early and Tail. Longer pre-delay keeps the source in front.
+Devices can stand in two places of it: Wet works on the reverb alone, and Loop on what goes round in the room, once in every round, so that the tail changes the longer it lasts; see [guide.devices-inside|devices inside].
 = Mix
 = Pre-delay: Pause between the sound and its first reflection.
 = Size: Distance between the walls. It changes the color and the density, not the length. A change glides.
@@ -455,6 +457,7 @@ Set the decay first, then the size, then balance Early and Tail. Longer pre-dela
 see: device.ReverbPlus, device.Reverb, page.files
 Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Seventeen spaces are built in, and you can load your own.
 Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file. A file with four channels is read as left to left, left to right, right to left and right to right.
+Devices can stand behind its reverb, in the place called Wet. There is none for a loop, since an impulse holds the whole answer of a room and nothing goes round in here. For that take the [device.ReverbPlus|modulated reverb].
 = Mix
 = Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded. Space offers more of them.
 = Start: Cuts the beginning of the impulse away.

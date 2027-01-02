@@ -30,7 +30,7 @@ pub(super) mod chosen;
 mod deeper;
 #[path = "graph_tests/marks.rs"]
 mod marks;
-pub(super) use marks::known;
+pub(super) use marks::{known, throws};
 #[path = "graph_tests/steps.rs"]
 mod steps;
 #[path = "graph_tests/union.rs"]

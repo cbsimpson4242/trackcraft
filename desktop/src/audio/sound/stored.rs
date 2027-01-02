@@ -38,6 +38,19 @@ struct Written<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     tuning: &'a Option<volts::tuning::Tuning>,
 }
+impl Module {
+    /// How many of its chains a file holds: all but the places that a device got
+    /// later, for as long as there is nothing in them.
+    pub fn places(&self) -> usize {
+        let (mut all, first) = (self.chains.len(), nest::first_slots(self.kind));
+        if first < self.kind.slots().len() {
+            while all > first && self.chains[all - 1].is_empty() {
+                all -= 1;
+            }
+        }
+        all
+    }
+}
 impl Serialize for Module {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         let specs = self.kind.specs();
@@ -59,6 +72,9 @@ impl Serialize for Module {
             while chains > first && self.chains[chains - 1].is_empty() {
                 chains -= 1;
             }
+        }
+        if !self.kind.slots().is_empty() {
+            chains = self.places();
         }
         Written {
             id: self.id,
@@ -122,6 +138,10 @@ impl From<Stored> for Module {
         let mut chains = s.chains;
         if (first..all).contains(&chains.len()) {
             chains.resize_with(all, Vec::new);
+        }
+        let places = s.kind.slots().len();
+        if (1..places).contains(&chains.len()) {
+            chains.resize_with(places, Vec::new);
         }
         Self {
             id: s.id,

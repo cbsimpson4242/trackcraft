@@ -352,8 +352,8 @@ fn devices_that_are_said_to_add_up_do_so_with_any_settings() -> Result<()> {
                 }
             }
             let set = m.params.clone();
-            let last = kind.slots().len().wrapping_sub(1);
-            if let Some(chain) = m.room(last) {
+            let behind = kind.slots().iter().position(|s| *s == "Wet");
+            if let Some(chain) = behind.and_then(|n| m.room(n)) {
                 chain.push(Module {
                     id: 9,
                     ..Module::new(Kind::Eq)

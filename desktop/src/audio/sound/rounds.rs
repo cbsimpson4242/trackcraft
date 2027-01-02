@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Devices in the loop of a delay that keep the repeats on time.
+//! Devices in the loop of a delay that keep the repeats on time. Those in the
+//! loop of a reverb are in `rooms.rs`, which takes the same halves from here.
 //!
 //! What stands in the place called Feedback is met by every repeat once more.
 //! Devices need time, and plug-ins, receivers and hardware work on whole
@@ -29,17 +30,32 @@ const SPARE: usize = 4;
 /// What a loop is held to.
 pub const CEILING: f32 = 1.;
 
-/// Whether devices can stand in the loop of this kind.
-pub fn loops(kind: Kind) -> bool {
-    kind.slots().len() == 2
+/// Which of its places is in the loop of a device, for one that has a loop.
+pub fn place(kind: Kind) -> Option<usize> {
+    kind.slots().iter().position(|s| matches!(*s, "Feedback" | "Loop"))
 }
-/// Where the setting stands.
+/// Whether this is a delay with a loop that devices can stand in.
+pub fn loops(kind: Kind) -> bool {
+    timely(kind).is_some()
+}
+/// Whether this is a reverb with such a loop; see `rooms.rs`.
+pub fn roams(kind: Kind) -> bool {
+    place(kind).is_some() && !loops(kind)
+}
+/// What stands in its loop.
+fn inside(kind: Kind, chains: &[Vec<Module>]) -> &[Module] {
+    place(kind).and_then(|n| chains.get(n)).map_or(&[], |c| c)
+}
+/// Where the setting stands. Reverbs had nothing in their loops before it came,
+/// so they have none and always keep their time.
 pub(super) fn timely(kind: Kind) -> Option<usize> {
-    loops(kind).then(|| kind.specs().len() - 1)
+    let specs = kind.specs();
+    let last = specs.len().checked_sub(1)?;
+    (specs[last] == TIMELY).then_some(last)
 }
 /// What it is if a file does not say.
 pub(super) fn unsaid(kind: Kind, chains: &[Vec<Module>]) -> Option<(usize, f32)> {
-    let used = chains.first().is_some_and(|c| !c.is_empty());
+    let used = !inside(kind, chains).is_empty();
     timely(kind).map(|at| (at, f32::from(!used)))
 }
 /// The same by name, for presets. They have what is inside elsewhere.
@@ -49,12 +65,12 @@ pub fn unsaid_name(kind: Kind, used: bool) -> Option<(&'static str, f32)> {
 impl Module {
     /// Whether this is the setting "In time" and there is nothing to keep in it.
     pub(super) fn rests_in_time(&self, n: usize) -> bool {
-        let empty = || !self.chains.first().is_some_and(|c| c.iter().any(|m| m.on && !m.off));
+        let empty = || !inside(self.kind, &self.chains).iter().any(|m| m.on && !m.off);
         timely(self.kind) == Some(n) && empty()
     }
     /// A loop that has nothing in it any more is as it was from the start.
     pub(super) fn rest_loop(&mut self) {
-        if self.chains.first().is_none_or(Vec::is_empty) {
+        if inside(self.kind, &self.chains).is_empty() {
             if let Some(v) = timely(self.kind).and_then(|at| self.params.get_mut(at)) {
                 *v = 1.;
             }
@@ -62,7 +78,7 @@ impl Module {
     }
     /// The devices in its loop, if there are any and it keeps its time.
     fn in_time(&self) -> bool {
-        timely(self.kind).is_some_and(|at| self.params.get(at).is_some_and(|v| *v >= 0.5))
+        timely(self.kind).is_none_or(|at| self.params.get(at).is_some_and(|v| *v >= 0.5))
     }
     /// The loop has a limiter at its end.
     pub fn held(&self) -> bool {
@@ -76,6 +92,9 @@ impl Module {
     }
     /// That, if one of the times that are set is shorter.
     pub fn too_short(&self, bpm: f64, rate: Rate) -> Option<f64> {
+        if !loops(self.kind) {
+            return None;
+        }
         let least = self.least_round(rate)?;
         let times = echoes::times(self.kind, &self.params, bpm);
         let mut round = times.into_iter().enumerate();
@@ -101,8 +120,7 @@ impl Module {
 /// Whether the loop is gone through in two halves, and then whether a device in
 /// it works on whole blocks.
 fn in_halves(m: &Module) -> Option<bool> {
-    let chain = m.chains.first().filter(|_| loops(m.kind))?;
-    let mut on = chain.iter().filter(|m| m.on).peekable();
+    let mut on = inside(m.kind, &m.chains).iter().filter(|m| m.on).peekable();
     on.peek()?;
     let blocks = on.any(Module::hosts);
     (blocks || m.in_time()).then_some(blocks)
@@ -120,7 +138,7 @@ impl Trip {
     /// None if there is nothing in the loop, or if it is one of an older build.
     pub fn of(m: &Module, rate: Rate) -> Option<Self> {
         let blocks = in_halves(m)?;
-        let chain = m.chains.first().filter(|_| m.in_time());
+        let chain = Some(inside(m.kind, &m.chains)).filter(|_| m.in_time());
         Some(Self {
             early: chain.map_or(0, |c| latency(c, rate)),
             room: if blocks { crate::audio::BLOCK } else { TICK },
@@ -140,13 +158,13 @@ impl Trip {
 /// frames late. What goes round in a loop is that much ahead of its time as the
 /// devices take, as far as anything can be.
 pub(super) fn lag(m: &Module, n: usize, lag: usize, rate: Rate) -> usize {
-    match Trip::of(m, rate).filter(|_| n == 0) {
+    match Trip::of(m, rate).filter(|_| place(m.kind) == Some(n)) {
         Some(trip) => lag.saturating_sub(trip.early),
         None => lag,
     }
 }
 
-/// A delay whose loop is gone through in two halves.
+/// A delay or reverb whose loop is gone through in two halves.
 pub(super) trait Trips {
     /// What comes in for the frames of one tick, or of a part of it. They stay
     /// as they are until `give`.

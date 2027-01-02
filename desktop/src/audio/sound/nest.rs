@@ -70,13 +70,23 @@ pub(super) fn slots(kind: Kind) -> &'static [&'static str] {
         Kind::Echo | Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
             &["Feedback", "Wet"]
         }
-        Kind::Reverb | Kind::ReverbPlus | Kind::Convolver => &["Wet"],
+        // What came later stands at the end, as files go by the order.
+        Kind::Reverb | Kind::ReverbPlus => &["Wet", "Loop"],
+        Kind::Convolver => &["Wet"],
         _ => &[],
     }
 }
+/// Places the kind had from the start. Files leave later ones out while there
+/// is nothing in them.
+pub(super) fn first_slots(kind: Kind) -> usize {
+    match kind {
+        Kind::Reverb | Kind::ReverbPlus => 1,
+        kind => slots(kind).len(),
+    }
+}
 /// Which of the slots is behind the device.
-fn wet(kind: Kind) -> usize {
-    slots(kind).len().saturating_sub(1)
+fn wet(kind: Kind) -> Option<usize> {
+    slots(kind).iter().position(|s| *s == "Wet")
 }
 /// What only a container or its places can get wrong.
 pub(super) fn valid(m: &Module) -> bool {
@@ -133,8 +143,8 @@ impl Module {
     /// they are needed.
     pub fn room(&mut self, chain: usize) -> Option<&mut Vec<Module>> {
         let slots = self.kind.slots().len();
-        if self.chains.is_empty() && chain < slots {
-            self.chains = vec![vec![]; slots];
+        if self.chains.len() < slots && chain < slots {
+            self.chains.resize(slots, vec![]);
         }
         self.chains.get_mut(chain)
     }
@@ -442,7 +452,8 @@ pub(super) fn slowest(m: &Module, rate: Rate) -> usize {
     if !slots(m.kind).is_empty() {
         // What stands in a loop makes nothing late but the next round, and that
         // only in older projects; see `rounds.rs`.
-        return m.chains.get(wet(m.kind)).map_or(0, |c| latency(c, rate));
+        let behind = wet(m.kind).and_then(|n| m.chains.get(n));
+        return behind.map_or(0, |c| latency(c, rate));
     }
     m.chains.iter().map(|c| latency(c, rate)).max().unwrap_or(0)
 }
@@ -776,33 +787,26 @@ impl Proc {
     /// What `play` does for a device with something in its places.
     pub(super) fn slotted(&mut self, dry: &Buf, buf: &mut [f32], at: usize, cue: &Cue) {
         let mut inner = std::mem::take(&mut self.inner);
-        let behind = wet(self.kind);
-        let (round, wet) = inner.split_at_mut(behind);
         let now = Ramp {
             from: &self.from,
             to: &self.to,
             at,
             rate: self.rate,
         };
+        let round = rounds::place(self.kind).and_then(|n| inner.get_mut(n));
+        let mut round = round.filter(|c| !c.is_empty());
         if let Some(trips) = self.dsp.trips() {
             trips.send(&now, buf);
-            let round = round.iter_mut().flatten();
+            let round = round.iter_mut().flat_map(|c| c.iter_mut());
             round.for_each(|p| p.run(trips.under_way(), at, cue));
             trips.give(buf);
-            for p in wet.iter_mut().flatten() {
-                p.run(buf, at, cue);
-            }
-            self.inner = inner;
-            return;
+        } else if let Some(chain) = &mut round {
+            let mut around = |b: &mut [f32]| chain.iter_mut().for_each(|p| p.run(b, at, cue));
+            self.plain(dry, buf, at, cue, Some(&mut around));
+        } else {
+            self.plain(dry, buf, at, cue, None);
         }
-        match round.first_mut().filter(|c| !c.is_empty()) {
-            Some(chain) => {
-                let mut around = |b: &mut [f32]| chain.iter_mut().for_each(|p| p.run(b, at, cue));
-                self.plain(dry, buf, at, cue, Some(&mut around));
-            }
-            None => self.plain(dry, buf, at, cue, None),
-        }
-        for p in wet.iter_mut().flatten() {
+        for p in wet(self.kind).and_then(|n| inner.get_mut(n)).into_iter().flatten() {
             p.run(buf, at, cue);
         }
         self.inner = inner;
@@ -976,11 +980,12 @@ impl hosted::Scene<'_> {
         if let Some(ear) = &p.ear {
             ear.write(buf);
         }
-        let behind = wet(p.kind);
-        if behind > 0 && p.inner[0].iter().any(Proc::hosts) {
+        let round = rounds::place(p.kind).and_then(|n| p.inner.get(n));
+        if round.is_some_and(|c| c.iter().any(Proc::hosts)) {
             return self.rounds(p, buf, dry, depth);
         }
-        let mut wet = std::mem::take(&mut p.inner[behind]);
+        let behind = wet(p.kind).and_then(|n| p.inner.get_mut(n));
+        let mut behind = behind.map(std::mem::take).unwrap_or_default();
         let mut ramps = [([0f32; 2], 0usize); crate::audio::BLOCK / TICK + 2];
         for (i, ramp) in ramps.iter_mut().enumerate().take(self.moments()) {
             let m = self.moment(i);
@@ -991,8 +996,10 @@ impl hosted::Scene<'_> {
             come[..part.len()].copy_from_slice(&buf[part.clone()]);
             p.core(&come, &mut buf[part], Self::phase(&m), &self.cue(&m));
         }
-        let done = self.chain(&mut wet, buf, depth + 1);
-        p.inner[behind] = wet;
+        let done = self.chain(&mut behind, buf, depth + 1);
+        if let Some(list) = wet(p.kind).and_then(|n| p.inner.get_mut(n)) {
+            *list = behind;
+        }
         let last = (p.from[0], p.to[0]);
         for (i, ([a, b], phase)) in ramps.into_iter().enumerate().take(self.moments()) {
             (p.from[0], p.to[0]) = (a, b);
@@ -1002,7 +1009,7 @@ impl hosted::Scene<'_> {
         (p.from[0], p.to[0]) = last;
         done
     }
-    /// The same for a delay with a plug-in in its loop.
+    /// The same for a device with a plug-in in its loop.
     fn rounds(
         &mut self,
         p: &mut Proc,
@@ -1030,10 +1037,14 @@ impl hosted::Scene<'_> {
         }
         let mut done = Ok(());
         if let Some(trips) = p.dsp.trips() {
-            done = self.chain(&mut inner[0], trips.under_way(), depth + 1);
+            if let Some(round) = rounds::place(p.kind).and_then(|n| inner.get_mut(n)) {
+                done = self.chain(round, trips.under_way(), depth + 1);
+            }
             trips.give(buf);
         }
-        let done = done.and_then(|_| self.chain(&mut inner[1], buf, depth + 1));
+        if let Some(list) = wet(p.kind).and_then(|n| inner.get_mut(n)) {
+            done = done.and_then(|_| self.chain(list, buf, depth + 1));
+        }
         p.inner = inner;
         let last = (p.from[0], p.to[0]);
         for (i, ([a, b], phase)) in ramps.into_iter().enumerate().take(self.moments()) {
@@ -1050,6 +1061,7 @@ impl Dsp {
         match self {
             Dsp::Fx(fx) => fx.trips(),
             Dsp::Device(device) => device.trips(),
+            Dsp::Reverb(verb) => verb.trips(),
             _ => None,
         }
     }
