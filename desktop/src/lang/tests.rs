@@ -377,6 +377,17 @@ fn a_percent_sign_stands_where_the_language_has_it() {
         assert_eq!(holding(Some(t), x), all("80 %", "+2,5 %", "-3,5 %"));
     }
 }
+/// An optimized build keeps equal constants once. Then a button would say the
+/// other meaning of its word, and another one after the next change.
+#[test]
+fn a_word_with_two_meanings_is_never_taken_for_the_other() {
+    for ((place, word), plain) in twice::ALL.iter().zip(twice::PLAIN) {
+        assert_eq!(word, plain);
+        assert_ne!(word.as_ptr(), plain.as_ptr(), "{word} of {place}");
+    }
+    let both = || (say("Wrap").to_string(), say(twice::MATHS_WRAP).to_string());
+    assert_eq!(holding(Some(german()), both), ("Einpacken".into(), "Umbruch".into()));
+}
 #[test]
 fn made_up_languages_change_every_text() {
     for t in [made::long(), made::backwards()] {

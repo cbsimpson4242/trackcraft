@@ -7,21 +7,28 @@
 //! by where it lies in memory. So it can stand in a table of names, compares
 //! like the word itself, and is written to files like it. Its entry in the files
 //! of a language has the place at the end of its name: `lang.twice.folder@wave`.
+//! In memory the word lies behind the name of its place. Alone it would be the
+//! same bytes as the word with the other meaning, and an optimized build keeps
+//! equal constants only once.
 macro_rules! twice {
     ($($name:ident: $place:literal $word:literal;)+) => {
         $(pub const $name: &str = {
-            static BYTES: [u8; $word.len()] = bytes($word);
+            static BYTES: [u8; $place.len() + $word.len()] = bytes($place, $word);
             // SAFETY: they are the bytes of a text.
-            unsafe { std::str::from_utf8_unchecked(&BYTES) }
+            unsafe { std::str::from_utf8_unchecked(BYTES.split_at($place.len()).1) }
         };)+
         /// Every one of them with the place that it belongs to.
         pub const ALL: &[(&str, &str)] = &[$(($place, $name)),+];
+        /// The same words with their other meaning, as they stand in the code.
+        #[cfg(test)]
+        pub const PLAIN: &[&str] = &[$($word),+];
     };
 }
-const fn bytes<const N: usize>(text: &str) -> [u8; N] {
+const fn bytes<const N: usize>(place: &str, word: &str) -> [u8; N] {
     let (mut out, mut i) = ([0; N], 0);
+    let (place, word) = (place.as_bytes(), word.as_bytes());
     while i < N {
-        out[i] = text.as_bytes()[i];
+        out[i] = if i < place.len() { place[i] } else { word[i - place.len()] };
         i += 1;
     }
     out

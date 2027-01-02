@@ -598,7 +598,11 @@ impl Studio {
         let shown = (self.prefs.shown * 100.).round() as u16;
         match self.prefs.set.scale {
             0 => told!("Auto • {shown}%", shown),
-            n if shown + 1 < n => told!("{shown}% of {n}%", shown, n),
+            n if shown + 1 < n => {
+                let whole = told!("{shown}% of {n}%", shown, n);
+                lang::could_be(&whole, || told!("{shown}%", shown));
+                whole
+            }
             n => told!("{n}%", n),
         }
     }

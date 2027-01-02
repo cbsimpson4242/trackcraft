@@ -131,7 +131,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 82] = [
+pub const SHOWN: [(&str, Way); 83] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -237,6 +237,10 @@ pub const SHOWN: [(&str, Way); 82] = [
     ("settings for curves", |a| {
         carrying(a)?;
         run(a, "curves.choose")
+    }),
+    ("settings with a scale that has no room", |a| {
+        a.prefer(|s| s.scale = 200);
+        run(a, "go.settings")
     }),
     ("automation clips", |a| {
         use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
