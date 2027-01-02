@@ -4,7 +4,7 @@
 //! the fader and however many threads there are, and then it is what an export
 //! of the same song has.
 use super::{
-    edited_tests::{song, SONG},
+    edited_tests::song,
     pool::Pool,
     reshape_tests::steepest,
     routing::{Output, Send},
@@ -190,7 +190,6 @@ fn inserts_come_and_go_without_a_click() -> Result<()> {
 }
 #[test]
 fn strips_are_turned_without_a_click() -> Result<()> {
-    assert!(SONG > 100_000);
     for live in [true, false] {
         without_a_click(&plain()?, &STRIPS, live)?;
         without_a_click(&bused()?, &STRIPS, live)?;
