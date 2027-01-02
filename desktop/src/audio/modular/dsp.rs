@@ -157,15 +157,6 @@ pub fn ladder_out(mode: u8, [y0, y1, y2, y3, y4]: [f32; 5]) -> f32 {
 }
 /// Loop gain of a ladder at a resonance from 0 to 1. It sings just below one.
 pub const LADDER_LOOP: f32 = 4.2;
-/// Frames of delay that tune a comb with a one-pole filter in its loop to `f`
-/// cycles per frame. The filter holds the loop up a little, too.
-#[inline(always)]
-pub fn comb_delay(f: f32, damp: f32) -> f32 {
-    let w = std::f32::consts::TAU * f;
-    let q = 1. - damp;
-    let late = (q * w.xsin()).xatan2(1. - q * w.xcos()) / w;
-    1. / f - late
-}
 /// Fraction of a phase, never quite one.
 #[inline(always)]
 pub fn fract(x: f32) -> f32 {

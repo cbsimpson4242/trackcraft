@@ -4,6 +4,7 @@
 //! comb are those of the patch canvas.
 use super::{
     colour::{bend, crease, Block},
+    even::Dull,
     kit::{choice, on, Cell, Tape},
     over::Over,
     *,
@@ -412,10 +413,10 @@ struct Loop {
     dull: [f32; 2],
     late: [f32; 2],
     aim: [f32; 2],
-    damp: f32,
+    damp: Dull,
     fresh: bool,
     rate: Rate,
-    kept: Kept,
+    damping: f32,
     /// Share of the way to a new pitch with every frame.
     glide: f32,
 }
@@ -426,20 +427,23 @@ impl Loop {
             dull: [0.; 2],
             late: [0.; 2],
             aim: [0.; 2],
-            damp: 1.,
+            damp: Dull::new(1., rate),
             fresh: true,
             rate,
-            kept: Kept::new(),
+            damping: 0.,
             glide: rate.ease(0.004),
         }
     }
     fn tune(&mut self, hz: [f32; 2], damping: f32) {
-        self.damp = self.kept.ease(self.rate, 1. - 0.95 * damping);
+        if self.damping != damping {
+            self.damping = damping;
+            self.damp = Dull::new(1. - 0.95 * damping, self.rate);
+        }
         // One frame passes between reading and writing.
         let (own, most) = (self.rate.f32(), period(self.rate) as f32);
         self.aim = hz.map(|hz| {
             let f = (hz / own).clamp(20. / own, HIGHEST / own);
-            dsp::comb_delay(f, self.damp).clamp(3., most)
+            (1. / f - self.damp.late(f)).clamp(3., most)
         });
         if self.fresh {
             (self.late, self.fresh) = (self.aim, false);
@@ -456,8 +460,7 @@ impl Loop {
                 self.late[ch] = self.aim[ch];
             }
             let y = self.tape.read(self.late[ch], ch);
-            self.dull[ch] = flush(self.dull[ch] + (y - self.dull[ch]) * self.damp);
-            put[ch] = (x[ch] + back * self.dull[ch]).clamp(-64., 64.);
+            put[ch] = (x[ch] + back * self.damp.next(&mut self.dull[ch], y)).clamp(-64., 64.);
             out[0][ch] = put[ch];
             out[1][ch] = y;
         }
@@ -513,17 +516,14 @@ pub(super) fn comb_db(p: &[f32], hz: f64, rate: Rate) -> f64 {
 /// `back` and `ahead` are what goes back and forwards, `damp` the filter in the
 /// loop as it is at the rate of files.
 fn comb_gain(own: f64, hz: f64, [back, ahead, damp]: [f64; 3], rate: Rate) -> f64 {
-    let damp = rate.eased(damp);
+    let damp = Dull::new(damp as f32, rate);
     let rate = rate.f64();
     let w = std::f64::consts::TAU * hz / rate;
-    let late = dsp::comb_delay((own / rate) as f32, damp as f32) as f64;
+    let f = (own / rate) as f32;
+    let late = f64::from(1. / f - damp.late(f));
     let turn = |x: f64| ((w * x).xcos(), -(w * x).xsin());
     let (ec, es) = turn(late);
-    // The filter in the loop: damp / (1 - (1 - damp) / z).
-    let (zc, zs) = turn(1.);
-    let (dr, di) = (1. - (1. - damp) * zc, -(1. - damp) * zs);
-    let size = dr * dr + di * di;
-    let (fr, fi) = (damp * dr / size, -damp * di / size);
+    let (fr, fi) = damp.answer(w);
     let (lr, li) = (ec * fr - es * fi, ec * fi + es * fr);
     let top = (1. + ahead * ec).xhypot(ahead * es);
     let bottom = (1. - back * lr).xhypot(back * li);

@@ -673,7 +673,7 @@ impl Hit {
                     let body = self.modes[0].next(p);
                     let over = self.modes[1].next(p) * k[4] * 0.8;
                     let knock = p * wide as f32 * 0.35 * k[0];
-                    let grit = self.noise.white() * self.fall[1].next() * k[0] * 0.06;
+                    let grit = self.noise.white_too() * self.fall[1].next() * k[0] * 0.06;
                     *y = [body + over + knock + grit; 2];
                 }
                 self.filter[0].run(out);
@@ -732,7 +732,7 @@ impl Hit {
                 let ratio = between(0.7, 7., k[1]);
                 for y in out.iter_mut() {
                     let drawn = self.noise.draw();
-                    let hiss = drawn * self.noise.level();
+                    let hiss = self.noise.hiss(drawn);
                     let held = self.held.next(drawn);
                     let index = k[0] * k[0] * 2.2 * self.fall[2].next();
                     let by = (read(sine, self.phase[1]) + held * k[2] * 0.7) * index;
@@ -772,7 +772,7 @@ impl Hit {
                         true => self.fall[0].next() * lerp(0.15, 1., k[2]),
                         false => 0.,
                     };
-                    let (l, r) = (self.noise.white(), self.noise.white());
+                    let (l, r) = (self.noise.white(), self.noise.white_too());
                     let level = burst + tail;
                     *y = [l * level, lerp(l, r, k[5]) * level];
                 }
@@ -811,7 +811,7 @@ impl Hit {
                 self.bank(k[3], out);
                 let rise = rate.ms(between(0.5, 90., k[2]));
                 for (i, y) in out.iter_mut().enumerate() {
-                    let (a, b) = (self.noise.white(), self.noise.white());
+                    let (a, b) = (self.noise.white(), self.noise.white_too());
                     let hiss = [a, lerp(a, b, k[3])];
                     let up = 1. - (-(((at + i as u64) as f32) / rise)).xexp();
                     let (long, short) = (self.fall[0].next() * up, self.fall[2].next());
@@ -894,14 +894,13 @@ impl Hit {
                     t if t > rise + 5. * long => 0.,
                     t => (-6.907_755 * (t - rise) / long).xexp(),
                 };
-                let beads = Beads::new(lerp(0., 0.94, k[0]), rate);
+                let beads = Beads::new(lerp(0., 0.94, k[0]), rate.base());
                 for (i, y) in out.iter_mut().enumerate() {
                     let t = (at + i as u64) as f32;
                     let level = stroke(t) + k[5] * stroke(t - again);
-                    let (a, b) = (self.noise.draw(), self.noise.draw());
                     // Beads that hit now and then instead of all the time.
                     let bead = |x: f32| beads.of(x) * lerp(1., 2.4, k[0]);
-                    let (a, b) = (bead(a), bead(b));
+                    let (a, b) = (self.noise.hits(0, bead), self.noise.hits(1, bead));
                     *y = [a * level, lerp(a, b, k[4]) * level];
                 }
                 self.filter[0].run(out);
@@ -913,7 +912,7 @@ impl Hit {
                 let seldom = rate.seldom(0.985);
                 for (i, (y, skin)) in out.iter_mut().zip(side.iter_mut()).enumerate() {
                     let (a, drawn) = (self.noise.draw(), self.noise.draw());
-                    let hiss = drawn * self.noise.level();
+                    let hiss = self.noise.hiss(drawn);
                     let shake = self.fall[0].next();
                     // Jingles meet at random while it is shaken.
                     let hit = if a > seldom { shake * 0.5 } else { 0. };
@@ -984,7 +983,7 @@ impl Hit {
                         true => t / rise,
                         false => self.fall[0].next(),
                     };
-                    let (a, b) = (self.noise.white(), self.noise.white());
+                    let (a, b) = (self.noise.white(), self.noise.white_too());
                     *y = [a * level, lerp(a, b, k[3]) * level];
                 }
                 self.filter[0].run(out);

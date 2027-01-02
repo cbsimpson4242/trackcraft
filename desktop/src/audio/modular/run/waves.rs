@@ -292,10 +292,13 @@ impl Work<'_> {
             }
             Kind::Burst => {
                 let (c, p) = (&mut self.cells[io.slot], &self.p);
-                let dark = dsp::dull(1. - p[2] * 0.98, io.now.long());
+                let dark = self.fixed.damped.dull(1. - p[2] * 0.98);
                 let loud = io.now.rate.noise();
                 let length = p[1].round().max(1.);
-                let mut y = [0.; N];
+                let (mut y, mut drawn) = ([0.; N], [0.; N]);
+                if p[0] as u8 == 0 {
+                    io.now.noise(r.start, &mut drawn[r.clone()], seed);
+                }
                 for i in r {
                     if c.opened(x[0][0][i]) {
                         (c.n[0], c.level, c.phase) = (1, 0., 0.);
@@ -310,7 +313,7 @@ impl Work<'_> {
                     }
                     c.n[0] += 1;
                     let raw = match p[0] as u8 {
-                        0 => random(seed, io.now.tick(i)) * loud,
+                        0 => drawn[i] * loud,
                         1 => 1.,
                         _ => {
                             let y = dsp::sin(c.phase as f32);
@@ -320,12 +323,12 @@ impl Work<'_> {
                             y
                         }
                     };
-                    c.level = if c.n[0] == 2 {
-                        raw
-                    } else {
-                        c.level + (raw - c.level) * dark
+                    // It begins as if it had been there before.
+                    let now = match c.n[0] == 2 {
+                        true => dark.begin(&mut c.level, raw),
+                        false => dark.next(&mut c.level, raw),
                     };
-                    y[i] = c.level * (1. - p[3] * at);
+                    y[i] = now * (1. - p[3] * at);
                 }
                 level(io, out, &y, p[4], 1);
             }
