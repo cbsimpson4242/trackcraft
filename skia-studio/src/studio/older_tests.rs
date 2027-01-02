@@ -12,7 +12,11 @@ use super::{
     },
     *,
 };
-use crate::{bridge::Tab, session::interchange::Fate};
+use crate::{
+    audio::modulation::{Home, Kind, Modulator},
+    bridge::Tab,
+    session::interchange::Fate,
+};
 
 const GRID: Tab = Tab::Tools(9);
 
@@ -262,6 +266,35 @@ fn the_first_edit_of_an_older_part_brings_it_up_to_date() -> Result<()> {
 
 /// A page that shows the curve of an older setting shows that of its successor
 /// afterwards, and what plays has the new buses.
+/// Who wants to know what moves a sound is not told that nothing does.
+#[test]
+fn modulators_beside_a_sheet_turn_it_over() -> Result<()> {
+    let (mut a, bytes) = opened("sheets")?;
+    a.perform(index("go.sound"))?;
+    a.sound.page = 0;
+    see(&mut a);
+    assert!(a.sway_older() && a.sway_chips().is_empty());
+    let (i, _) = a.sound_tools().iter().enumerate().find(|(_, t)| t.label == "Modulate").unwrap();
+    // It goes to the one that was there and adds none.
+    a.adjust(i, 1)?;
+    see(&mut a);
+    assert!(!a.now.session.has_old_parts() && !a.sway_older());
+    assert_eq!(a.undo.len(), 1, "{}", a.status);
+    a.action(Undo)?;
+    assert!(saved(&a)? == bytes && a.sway_older());
+    // One more beside them brings the others to light, in the same step.
+    let base = a.now.clone();
+    let new = Modulator::new(Kind::Lfo, Home::Track);
+    a.now.session.tracks[0].lane.modulation.add(new)?;
+    a.commit(base);
+    a.rebuild()?;
+    assert!(!a.now.session.has_old_parts() && a.undo.len() == 1);
+    assert!(a.now.session.tracks[0].lane.modulation.list.len() > 1);
+    a.action(Undo)?;
+    assert!(saved(&a)? == bytes);
+    Ok(())
+}
+
 #[test]
 fn an_edit_of_an_older_curve_goes_on_with_its_successor() -> Result<()> {
     use audio::automation::{Owner, Param};

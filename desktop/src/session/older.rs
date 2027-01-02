@@ -296,6 +296,10 @@ impl Successor {
 }
 #[allow(dead_code)] // Only the default editor moves settings by these names.
 impl Session {
+    /// Whether a sound in this chain of a track or bus is moved by a sheet.
+    pub fn has_sheet(&self, owner: Owner, way: rig::Way) -> bool {
+        sheet::at(self, owner, way)
+    }
     /// Macros of a sound that a modulator stands in for now.
     pub fn older_macros(&self, owner: Owner) -> Vec<Param> {
         sheet::macros(self, owner)

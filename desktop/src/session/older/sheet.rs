@@ -114,11 +114,17 @@ fn sheets(s: &Session, owner: Owner) -> Vec<Way> {
 pub(in crate::session) fn uses(s: &Session, owner: Owner) -> bool {
     !sheets(s, owner).is_empty()
 }
-/// Everything about the sheets of a track or bus.
+/// The same for one chain. Asked for every picture, so it looks at no more.
+pub(super) fn at(s: &Session, owner: Owner, way: Way) -> bool {
+    sound_of(s, owner, way).is_some_and(has_sheet)
+}
+/// Everything about the sheets of a track or bus, with the modulators beside
+/// them: whoever changes those has to see what else moves the sound.
 pub(super) fn print(s: &Session, owner: Owner) -> impl PartialEq + '_ {
     let own = |way: Way| {
         let p = sound_of(s, owner, way)?;
-        Some((way, &p.routes, p.macros, p.lfos, p.follower, p.random))
+        let beside = modulation::all_in(s, owner, way).map(|all| &all.list);
+        Some((way, &p.routes, p.macros, p.lfos, p.follower, p.random, beside))
     };
     let curves = |list: Vec<&'_ Curve>| {
         let mine = list.into_iter().filter(|c| is_macro(&c.param));

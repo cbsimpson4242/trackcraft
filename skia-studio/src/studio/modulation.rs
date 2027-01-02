@@ -614,6 +614,10 @@ impl Studio {
     pub fn sway_begins(&self, first: usize) {
         self.sway.first.set(first);
     }
+    /// Something that only an older release shows moves the sound here.
+    pub fn sway_older(&self) -> bool {
+        self.sway_owner().is_some_and(|o| self.now.session.has_sheet(o, self.sway_way()))
+    }
     pub fn sway_chips(&self) -> Vec<Chip> {
         let Some(all) = self.sway_all() else {
             return vec![];

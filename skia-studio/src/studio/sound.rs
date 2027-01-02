@@ -664,6 +664,10 @@ impl Studio {
     /// moves yet, or take all of it away.
     fn sound_modulate(&mut self, d: i32) -> Result<()> {
         let to = self.sound_setting().context("Add a module first")?;
+        if self.now.session.has_sheet(self.sound_owner(), self.sound_way()) {
+            // What it has from an older release moves it as well.
+            self.renew_project()?;
+        }
         let (owner, way, movers) = (self.sound_owner(), self.sound_way(), self.sound_movers());
         if d < 0 {
             ensure!(!movers.is_empty(), "Nothing moves this setting");

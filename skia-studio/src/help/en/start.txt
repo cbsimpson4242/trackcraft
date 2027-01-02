@@ -166,6 +166,7 @@ Some pages did the same as a newer one and are gone. Your projects have lost not
 - “Route”, “Source”, “To module”, “To parameter” and “Depth”: the routes of a modulator, with “Moves” at “Gently”.
 - “Rate”, “Step” and “Seed”: “Rate” or “Length”, and “Fixed series”.
 - “Reset macros”: a right click on the value of each macro.
+- “Modulate” on the Sound page, and any change to the modulators beside such a sound, turns it over as well. Until then the row of modulators says that something older moves it.
 - Sounds and presets from before are turned into this when you use them. Their files stay as they are.
 ## Projects from before
 An older project opens, sounds and is saved as it was. As soon as you change one of these parts, all of them are turned into what stands here, in the same step, so that undo brings them back. <file.renew> does it at once. Curves, automation clips, controllers and pages of remote controls go along. A part that would sound different stays as it is. <file.results> lists what became of each, with the reason.
