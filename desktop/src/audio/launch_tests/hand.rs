@@ -288,3 +288,255 @@ fn threads_play_it_alike_and_the_print_is_what_was_heard() -> Result<()> {
     }
     Ok(())
 }
+
+// ---------------------------------------- notes, stretched audio, automation
+
+/// A tempo that slides from 120 to 90 over sixteen quarters from the eighth on.
+fn slide(s: &mut Session) -> Result<()> {
+    let point = |quarter: u64, bpm: u32, ramp: bool| session::tempo::Point {
+        at: quarter * session::tempo::QUARTER,
+        bpm: bpm.into(),
+        ramp,
+    };
+    let four = session::tempo::Meter {
+        at: 0,
+        over: 4,
+        under: 4,
+    };
+    let points = [point(0, 120, false), point(8, 120, true), point(24, 90, false)];
+    s.set_tempo_map(&points, &[four])
+}
+/// The frame of a quarter of the song.
+fn quarter(s: &Session, n: u64) -> u64 {
+    session::tempo::frame(&s.sections(), n as f64)
+}
+
+#[test]
+fn in_step_keeps_to_the_beat_while_the_tempo_slides() -> Result<()> {
+    let start = |c: &mut Cue| c.start = Some(Start::Step);
+    let mut s = session(120, 2_000_000, 100_000, vec![slot(2 * BEAT, start)])?;
+    slide(&mut s)?;
+    s.set_launch_quantum(Quantum::Quarter);
+    for asked in [1, 5, 13, 26] {
+        let mut rig = Rig::new(&s, 0, false)?;
+        rig.run(quarter(&s, asked) + 3_000)?;
+        rig.send(Command::Press(0, 0));
+        rig.run(quarter(&s, 34))?;
+        let at = rig.steps()[0].2;
+        assert!(at.abs_diff(quarter(&s, asked + 1)) <= 1, "{asked}: {at}");
+        // Whenever its round begins in the song, it begins as well.
+        for round in asked / 2 + 1..16 {
+            let at = quarter(&s, 2 * round) + BLEND + 8;
+            let k = BLEND + 8;
+            let near = (k - 4..=k + 4).any(|n| rig.at(at) == mark(n));
+            assert!(near, "asked {asked}, quarter {}: {}", 2 * round, rig.at(at));
+        }
+    }
+    Ok(())
+}
+
+/// Two performances of a song are the same from a frame on: one launched with
+/// the song, one on a later bar.
+fn later_is_the_same(s: &Session, settle: u64, bound: f32, what: &str) -> Result<()> {
+    let mut whole = Rig::new(s, 0, false)?;
+    whole.graph.open_with(Some((Some(0), 0)), &whole.tx.clone());
+    whole.run(9 * notes::FULL)?;
+    assert!(whole.heard.iter().any(|x| x.abs() > 0.01), "{what} is silent");
+    for asked in [1_000, 3 * notes::FULL + 30_000] {
+        let mut rig = Rig::new(s, 0, false)?;
+        rig.run(asked)?;
+        rig.send(Command::Press(0, 0));
+        rig.run(9 * notes::FULL)?;
+        let at = rig.steps()[0].2;
+        for n in at + settle..9 * notes::FULL {
+            let (x, y) = (rig.at(n), whole.at(n));
+            assert!((x - y).abs() <= bound, "{what} from {at}, frame {n}: {x} {y}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_and_stretched_audio_come_in_step_as_well() -> Result<()> {
+    // Three quarters of notes, so a bar never begins where the clip does.
+    let mut seq = session::Sequence::new(120, 1);
+    seq.notes = vec![notes::note(0, 48, 100), notes::note(480, 60, 100), notes::note(960, 67, 100)];
+    let keys = slot(3 * BEAT, |c| c.start = Some(Start::Step));
+    let mut s = notes::stage(vec![(seq, vec![keys])], 10)?;
+    s.tracks[0].lane.clips.iter_mut().for_each(|c| c.silent = true);
+    s.set_launch_quantum(Quantum::Quarter);
+    // A note that had begun before is not struck again.
+    later_is_the_same(&s, BEAT, 1e-5, "notes")?;
+
+    for mode in [session::stretch::Mode::Stretch, session::stretch::Mode::Slice, session::stretch::Mode::Raw] {
+        let mut s = session(120, 20 * BEAT, 4 * BEAT, vec![])?;
+        let mut own = s.tracks[0].lane.clips[0].clone();
+        (own.offset, own.len) = (20 * BEAT, 4 * BEAT);
+        let song = std::mem::replace(&mut s.tracks[0].lane.clips, vec![own]);
+        s.elastic(0, 0, session::elastic::Edit::Mode(mode))?;
+        s.elastic(0, 0, session::elastic::Edit::Length(3 * BEAT))?;
+        let mut c = s.tracks[0].lane.clips[0].clone();
+        c.set_cue(|c| c.start = Some(Start::Step));
+        s.tracks[0].lane.clips = song;
+        s.tracks[0].lane.slots = Some(vec![Some(c)]);
+        s.set_launch_quantum(Quantum::Quarter);
+        later_is_the_same(&s, BLEND, 0., &format!("{mode:?}"))?;
+    }
+    Ok(())
+}
+
+/// Six bars of the signal one half, whose gain a slot of automation moves.
+fn swept(start: Start) -> Result<Session> {
+    use crate::audio::automation::{Curve, Param, Point, Shape};
+    use session::{launcher::{Rail, Sweep}, tempo::QUARTER};
+    let mut t = track(1_200_000, |_| 0.5)?;
+    t.lane.volume = 1.;
+    let mut s = Session {
+        master: 1.,
+        tracks: vec![t],
+        ..Session::default()
+    };
+    s.set_launch_quantum(Quantum::Quarter);
+    let mut x = Sweep::new(3);
+    let point = |at, v, number| Point::new(at, v, Shape::Linear).ranged(0.1, number);
+    x.curves = vec![Curve {
+        param: Param::Gain,
+        label: String::new(),
+        points: vec![point(0, 0.2, 5), point(QUARTER, 0.7, 6), point(3 * QUARTER, 0.3, 7)],
+    }];
+    x.set_cue(|c| c.start = Some(start));
+    s.put_sweep(Rail::Track(0), 0, Some(x))?;
+    Ok(s)
+}
+#[test]
+fn automation_comes_in_step_with_the_dice_of_its_round() -> Result<()> {
+    let s = swept(Start::Step)?;
+    later_is_the_same(&s, 2_000, 2e-6, "automation")?;
+    // The print has it where it was heard, dice and all.
+    let mut rig = Rig::new(&s, 0, false)?;
+    rig.run(2 * BEAT + 100)?;
+    rig.send(Command::Press(0, 0));
+    rig.run(13 * BEAT)?;
+    let mut p = s.clone();
+    p.capture_laps(&rig.events(), 13 * BEAT, false)?;
+    let mix: Vec<f32> = render(&p)?.into_iter().step_by(2).collect();
+    for (n, x) in rig.heard[..13 * BEAT as usize].iter().enumerate() {
+        assert!((x - mix[n]).abs() < 2e-4, "frame {n}: {x} {}", mix[n]);
+    }
+    Ok(())
+}
+
+/// Put both ways of every slot of a song to chance.
+fn at_random(s: &mut Session, any: &mut impl FnMut(u64) -> u64) {
+    let mut one = |c: &mut Cue| {
+        c.start = (any(3) > 0).then(|| Start::ALL[any(4) as usize]);
+        c.release = (any(3) > 0).then(|| Release::ALL[any(4) as usize]);
+        c.other = Hand {
+            quantum: (any(2) == 0).then(|| Quantum::ALL[any(6) as usize]),
+            start: (any(3) > 0).then(|| Start::ALL[any(4) as usize]),
+            release: (any(3) > 0).then(|| Release::ALL[any(4) as usize]),
+        };
+        if any(5) == 0 {
+            c.mode = Mode::ALL[any(3) as usize];
+        }
+    };
+    for t in &mut s.tracks {
+        t.lane.slots.iter_mut().flatten().flatten().for_each(|c| c.set_cue(&mut one));
+    }
+}
+#[test]
+fn any_performance_by_hand_prints_what_was_heard_on_every_number_of_threads() -> Result<()> {
+    let quick = cfg!(debug_assertions);
+    for seed in 0..if quick { 8 } else { 40u64 } {
+        let mut n = 0;
+        let mut any = |most: u64| {
+            n += 1;
+            session::notefx::hash(seed + 91_000, n) % most
+        };
+        let mut s = notes::full_stage()?;
+        at_random(&mut s, &mut any);
+        match seed % 4 {
+            1 => s.timing(Marker {
+                frame: 150_001,
+                bpm: 97.into(),
+                meter: 3,
+            })?,
+            2 => slide(&mut s)?,
+            _ => {}
+        }
+        let cycle = any(2) == 1;
+        s.set_launch_quantum(Quantum::ALL[any(6) as usize]);
+        let (mut all, mut at) = (vec![], 0);
+        for _ in 0..16 {
+            at += any(80_000);
+            let (i, j) = (any(3) as usize, any(5) as usize);
+            let how = any(12);
+            let c = move || match how {
+                0 => Command::Halt(Some(i)),
+                1 => Command::Return(Some(i)),
+                2 => Command::Launch(None, Some(j)),
+                3 => Command::Second(None, j),
+                4..=7 => Command::Press(i, j),
+                _ => Command::Other(i, j),
+            };
+            all.push((at, Box::new(c) as Box<dyn Fn() -> Command>));
+            if how > 3 {
+                let gone = at + any(90_000);
+                all.push((gone, Box::new(move || Command::Release(i, j))));
+            }
+        }
+        all.sort_by_key(|x| x.0);
+        let play = |threads: usize| -> Result<Rig> {
+            let mut rig = Rig::new(&s, 0, cycle)?;
+            rig.graph.pool = Pool::offline(threads);
+            for (at, c) in &all {
+                rig.run(*at)?;
+                rig.send(c());
+            }
+            rig.run(at + 200_000)?;
+            Ok(rig)
+        };
+        let one = play(1)?;
+        let what = format!("seed {seed}, cycle {cycle}");
+        for threads in if quick { vec![4] } else { vec![2, 3, 4, 8] } {
+            let other = play(threads)?;
+            assert!(other.heard == one.heard, "{what}, {threads} threads");
+        }
+        let end = one.heard.len() as u64 - 700;
+        notes::assert_prints_within(&s, &one, end, cycle, &what, (BLEND, 2e-5))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn both_ways_and_letting_go_take_no_memory_on_the_audio_thread() -> Result<()> {
+    let mut s = two(|c| {
+        (c.start, c.release) = (Some(Start::Stopped), Some(Release::Next));
+        (c.next, c.plays) = (Some(After::Next), 9);
+        c.other.start = Some(Start::Step);
+        c.other.release = Some(Release::Back);
+    })?;
+    slide(&mut s)?;
+    let mut rig = Rig::new(&s, 0, false)?;
+    let mut out = [[0.; 2]; BLOCK];
+    for c in [Command::Press(0, 0), Command::Release(0, 0), Command::Other(0, 0)] {
+        rig.send(c);
+    }
+    (0..200).try_for_each(|_| rig.graph.block(&mut out).map(|_| ()))?;
+    let all = [
+        Command::Release(0, 0),
+        Command::Other(0, 0),
+        Command::Release(0, 0),
+        Command::Press(0, 0),
+        Command::Release(0, 0),
+    ];
+    for c in all {
+        rig.send(c);
+        let before = device_tests::allocated();
+        for _ in 0..1_500 {
+            rig.graph.block(&mut out)?;
+        }
+        assert_eq!(device_tests::allocated() - before, 0);
+    }
+    Ok(())
+}
