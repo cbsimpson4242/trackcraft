@@ -170,20 +170,19 @@ pub(super) struct Reel {
 /// What depends on the rate alone.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Fixed {
-    /// See `rough::leak`.
-    leak: f32,
+    pace: rough::Pace,
     /// See `filters::turns`.
     turns: filters::Turns,
 }
 impl Fixed {
     pub const FILE: Self = Self {
-        leak: rough::LEAK,
+        pace: rough::Pace::FILE,
         turns: filters::TURNS,
     };
     /// For work at so many times a rate.
     pub fn new(rate: Rate, times: usize) -> Self {
         Self {
-            leak: rough::leak(rate),
+            pace: rough::Pace::at(rate),
             turns: filters::turns(rate, times),
         }
     }
@@ -1265,7 +1264,7 @@ impl Work<'_> {
                         // By song position, or by the frame where a phase is
                         // all there is.
                         let at = if io.on & 1 != 0 {
-                            io.now.moment(i)
+                            io.now.draw(i)
                         } else {
                             count as u64
                         };
@@ -1801,7 +1800,7 @@ impl Work<'_> {
                     if new || !c.attack {
                         // Before the first trigger it shows a value, too.
                         c.attack = true;
-                        let v = (random(seed, io.now.moment(i)) + 1.) / 2.;
+                        let v = (random(seed, io.now.draw(i)) + 1.) / 2.;
                         let v = if p[2] >= 2. {
                             (v * p[2]).floor().min(p[2] - 1.) / (p[2] - 1.)
                         } else {
@@ -1846,7 +1845,7 @@ impl Work<'_> {
             Kind::Chance => {
                 for i in r {
                     if c.opened(x[0][0][i]) {
-                        let v = (random(seed, io.now.moment(i)) + 1.) / 2.;
+                        let v = (random(seed, io.now.draw(i)) + 1.) / 2.;
                         c.attack = v < p[0] + x[1][0][i];
                     }
                     out[0][i] = gate(c.gate && c.attack);

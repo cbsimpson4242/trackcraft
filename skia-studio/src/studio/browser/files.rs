@@ -100,11 +100,11 @@ mod tests {
         let song = a.now.session.clone();
         let files = dir.path().join("files");
         std::fs::create_dir_all(&files)?;
-        song.save(&files.join("Sunday.tcs"), false)?;
-        session::write_midi(&files.join("Sunday.mid"), 90, &[(0, 60, 100)])?;
+        song.save(&files.join("Wolkenbank.tcs"), false)?;
+        session::write_midi(&files.join("Wolkenbank.mid"), 90, &[(0, 60, 100)])?;
         a.folder_add(files.to_str().context("No text")?)?;
         a.browser_panel()?;
-        a.browser_type("sunday")?;
+        a.browser_type("wolkenbank")?;
         browser::tests::settle(&mut a)?;
         let mut heard = 0;
         for _ in 0..2 {

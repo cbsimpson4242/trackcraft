@@ -27,8 +27,13 @@ use std::{
 };
 
 /// What can change while a note sounds.
+///
+/// As wide as the numbers that it lies beside in a voice, so that no bytes behind
+/// it hold what was in the memory before. Compilers load them along with those
+/// numbers, and then they can pass for a sound that fades.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[repr(u32)]
 pub enum Lane {
     /// Cents, up to eight octaves either way.
     Pitch,

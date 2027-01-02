@@ -237,6 +237,8 @@ pub fn allowed(id: &str) -> bool {
         "launcher.set.clock",
         // A key may be an input that nobody hears until then.
         "source.hear",
+        // The same for the input of a track.
+        "midi.heard",
     ];
     // The pictures in the curve window are files of the library, chosen as in
     // the browser. Enter uses the one with the focus.

@@ -49,6 +49,7 @@ Ten columns that narrow the list: Collection, Kind, Category, Tag, Creator, Devi
 <browse.side> goes from the results to the columns and back, and <browse.left> and <browse.right> go from one column to the next. <browse.use> chooses the marked value, and chooses it again to let go of it. In the panel one column at a time takes the place of the results; the window shows them all.
 - Of several values in one column, one is enough: Bass and Pad shows both.
 - Tags are different. A result needs all the tags that you choose.
+- Instruments and sounds of patches that come with the program have a tag for how bright they are, dark, mellow or bright against others of their category, and one for what a held key does: short, fading, moving or still. Drum kits are dark, mellow or bright and dry, roomy or ringing. Effects are brighter, darker or moving where they make a sound so. These words were measured.
 - A rating shows results with at least that many stars.
 - Place tells your own library from other folders, the factory and what plug-ins offer.
 <browse.wipe> clears the search and all filters.
@@ -58,12 +59,14 @@ Ten columns that narrow the list: Collection, Kind, Category, Tag, Creator, Devi
 title: Hearing a result first
 see: page.browser, page.presets, page.audio-monitors, page.settings-library
 <browse.hear> plays the chosen result, and the same key stops it. With “Hear while choosing” on, every result plays as soon as you stay on it. The project is not changed by it.
-A sample or a clip is played as it is. A device, a preset of a plug-in too, is heard with the clip of the selected track that is nearest to the playhead, or with a few notes if there is none. Curves only move something else, so they are not heard; a drawn curve shows its picture instead. Of a MIDI file or a whole project the beginning is heard, for up to 30 seconds and without its plug-ins. A project can be long, so it is read only when you press the key, not while you choose. A preview lasts a minute at most. While the song plays, it begins on the next beat.
+A sample or a clip is played as it is. A device, a preset of a plug-in too, is heard with the clip of the selected track that is nearest to the playhead. If there is none, it plays a short phrase that fits its category: a low line for a bass, chords for a pad, a few strokes for a drum. A setting of the sampler brings no sample, so it is heard with a plain tone. A modulator moves the brightness of a plain tone. Curves only move something else, so they are not heard; a drawn curve shows its picture instead. Of a MIDI file or a whole project the beginning is heard, for up to 30 seconds and without its plug-ins. A project can be long, so it is read only when you press the key, not while you choose. A preview lasts a minute at most. While the song plays, it begins on the next beat.
 “Samples in tempo” stretches loops to the tempo of the song, for the preview and for use. A preview is stretched while it plays, so a loop is heard in tempo as soon as it is read, however long it is. Loops have a tempo in their description and are whole beats long; anything else stays as it is.
+## All results in turn
+<browse.all> plays everything that the filters leave, from the chosen result on and for 5 seconds each. Choose a category first, and you hear all its sounds one after the other. The result that plays is the chosen one, so <browse.use> takes it. The same key stops, and so does going to another result. Plug-ins, projects and curves are passed over. While you try results in place of a device it is off, since each one is already in the song there.
 ## Where it is heard
 Previews are not part of the mix. They are heard on the outputs that “Preview on” names on the [page.audio-monitors|monitors page], with the level, “Dim” and “Mono” that are set for the speakers or headphones there. They never get into an export, a stem or a recording of the master. During a [page.audio-hardware|real-time pass] there are no previews, as the hardware could hear them.
 <browse.louder> and <browse.quieter> set a level of their own for previews.
-! browse.hear browse.auto browse.fit browse.louder browse.quieter
+! browse.hear browse.all browse.auto browse.fit browse.louder browse.quieter
 
 # page.presets
 title: Trying other presets

@@ -354,6 +354,7 @@ impl Work<'_> {
                         }
                     }
                     Kind::DriveSvf => {
+                        let firm = io.now.rate.step(1.);
                         for i in r {
                             let k = 1.414 - 1.44 * (p[1] + third[i]).clamp(0., 1.);
                             let a = simper(g[i], k);
@@ -364,8 +365,8 @@ impl Work<'_> {
                                 let v1 = a[0] * s[0] + a[1] * v3;
                                 let v2 = s[1] + a[1] * s[0] + a[2] * v3;
                                 // Both states run into the rails, softly.
-                                s[0] = flush(tame(2. * v1 - s[0]));
-                                s[1] = flush(tame(2. * v2 - s[1]));
+                                s[0] = flush(rough::held(2. * v1 - s[0], firm));
+                                s[1] = flush(rough::held(2. * v2 - s[1], firm));
                                 out[ch][i] = v2;
                                 out[2 + ch][i] = v1;
                                 out[4 + ch][i] = x - k * v1 - v2;
@@ -445,6 +446,7 @@ impl Work<'_> {
                         // A second filter in the way back.
                         let nature = p[4] as u8;
                         let hz = corners(io, p[3], 2);
+                        let slow = io.now.rate.ease(0.002);
                         // Half of it rings, and all of it howls.
                         let back = 3.2 * p[2] * p[2].abs();
                         for i in r {
@@ -461,7 +463,7 @@ impl Work<'_> {
                                         let y = v + s[2];
                                         s[2] = flush(y + v);
                                         // Without a steady part to run away with.
-                                        s[3] = flush(s[3] + (y - s[3]) * 0.002);
+                                        s[3] = flush(s[3] + (y - s[3]) * slow);
                                         y - s[3]
                                     }
                                     1 => 0.25 * svf(&mut s[4..6], low, &inner).0,

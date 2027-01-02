@@ -552,6 +552,11 @@ impl Now {
     pub fn moment(&self, i: usize) -> u64 {
         self.frame.wrapping_add((i >> self.shift) as u64)
     }
+    /// What random choices at a sample go by: the frame of files of that moment,
+    /// or a project would play something else at another rate.
+    pub fn draw(&self, i: usize) -> u64 {
+        self.rate.due(self.moment(i))
+    }
     /// Timeline position in frames.
     #[inline(always)]
     pub fn at(&self, i: usize) -> f64 {
@@ -1535,7 +1540,7 @@ impl Engine {
             key,
             velocity: velocity.min(127) as f32 / 127.,
             release: 0.5,
-            random: random(1 << 20 | (copy as u64) << 8 | key as u64, frame),
+            random: random(1 << 20 | (copy as u64) << 8 | key as u64, self.rate.due(frame)),
             pitch: if v.active {
                 v.pitch
             } else {

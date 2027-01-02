@@ -1,0 +1,229 @@
+# Sounds of Sampler: ways to play whatever sample the user gives it. They are measured with a plain calculated tone.
+** filter.track 50, amp_env.velocity 60, filter_env.velocity 50
+== Bass
+* voice.mode 1, play.tune -12, env filter_env 0 250 15 90, env amp_env 1 400 75 90
+* wheel filter.cutoff 0.22, lfo1_to.pitch 0.006
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, filter.drive Drive, play.start Start, amp_env.sustain Hold, amp_env.release Release
+Any floor | round warm song dark moving | Turns any tone into a plain bass an octave down
+  filter.cutoff 300, filter.envelope 1.8, filter.resonance 10
+  knobs filter.cutoff Cutoff, play.tune Tune, filter.envelope Bite, filter_env.decay Length, lfo1_to.cutoff Movement, play.start Start, amp_env.sustain Hold, amp_env.release Release
+  level -4.3
+Short change | hard clean club mellow moving | The same, but quick
+  filter.cutoff 450, filter.drive 15, filter.envelope 2.4, filter.resonance 10, env filter_env 0 110 30 60, env amp_env 0 320 90 60
+  knobs filter.cutoff Cutoff, lfo1_to.pitch Wobble, play.tune Tune, filter_env.decay Length, lfo1_to.cutoff Movement, filter.envelope Bite, amp_env.sustain Hold, amp_env.release Release
+  level -7.3
+Borrowed weight | rough dirty club dark moving | Driven, slid and held
+  filter.cutoff 380, filter.drive 65, filter.resonance 25, filter.envelope 1.5, voice.mode 2, voice.glide 80, env amp_env 1 400 90 110
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, filter.drive Drive, play.tune Tune, amp_env.sustain Hold, amp_env.release Release
+  level -3.6
+== Lead
+* voice.mode 1, voice.glide 30, env amp_env 3 500 88 140, env filter_env 2 600 35 200, lfo1.rate 5.5, lfo1.fade 350
+* wheel lfo1_to.pitch 0.008, filter.cutoff 0.12
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, filter_env.decay Length, filter.drive Drive, play.fine Tune, amp_env.attack Attack, amp_env.release Release
+Any line | clean warm solo dark moving | One key at a time, with a vibrato that comes late
+  filter.cutoff 2200, filter.envelope 0.8, lfo1_to.pitch 0.12
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Bite, lfo1_to.pitch Wobble, filter.drive Drive, play.fine Tune, amp_env.attack Attack, amp_env.release Release
+  level -13.1
+Found siren | nasal hard solo bright moving | Everything but the middle is taken away
+  filter.mode 2, filter.cutoff 1500, filter.resonance 50, filter.envelope 0.8, filter.drive 30, voice.mode 2, voice.glide 70
+  level 0.1
+Loose tape | soft warm solo dark moving | The pitch never stands quite still
+  lfo1.shape 6, lfo1.rate 2.5, lfo1.fade 0, lfo1_to.pitch 0.24, filter.cutoff 1300, filter.envelope 0.5, filter.drive 20, env amp_env 20 500 90 220
+  knobs filter.cutoff Cutoff, lfo1_to.pitch Wobble, filter.envelope Bite, lfo1_to.cutoff Movement, filter.drive Drive, play.fine Tune, amp_env.attack Attack, amp_env.release Release
+  level -14
+== Pad
+* env amp_env 600 1500 90 1700, env filter_env 1000 2500 55 1500, lfo1.restart 0, lfo1.rate 0.25
+* wheel filter.cutoff 0.16, lfo1_to.cutoff 0.05
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Swell, lfo1_to.cutoff Movement, lfo1.rate Speed, filter.drive Warmth, amp_env.attack Attack, amp_env.release Release
+Any cloud | soft warm film dark moving | Rounds off what is hard and lets it float
+  filter.cutoff 700, filter.envelope 0.8
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Swell, lfo1_to.cutoff Movement, play.tune Tune, filter.drive Warmth, amp_env.attack Attack, amp_env.release Release
+  level -18.1
+High haze | cold thin film bright moving | Only what lies above, slowly in and slowly out
+  filter.mode 3, filter.cutoff 1200, filter.envelope 0, lfo1_to.cutoff 0.6, env amp_env 1100 1500 90 2800
+  level -7.2
+Opening gate | warm thick film dark moving | Opens for three seconds however short the sample is
+  filter.cutoff 260, filter.envelope 3, env filter_env 3000 2500 80 1800, filter.resonance 18, filter.drive 20
+  knobs filter.cutoff Cutoff, play.fine Fine tune, filter.envelope Swell, lfo1_to.cutoff Movement, lfo1_to.pitch Wobble, filter.drive Warmth, amp_env.attack Attack, amp_env.release Release
+  level -19.9
+Passing lights | cold clean film bright moving | A band goes back and forth over it
+  filter.mode 2, filter.cutoff 1100, filter.resonance 30, filter.envelope 0, lfo1.rate 0.14, lfo1_to.cutoff 0.9
+  level -3.9
+== Keys
+* env amp_env 0 1700 0 220, env filter_env 0 500 10 200, play.start_velocity 5
+* wheel lfo1_to.level 0.5, filter.cutoff 0.1
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Hammer, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, amp_env.release Release
+Any piano | warm soft song dark fading | Dies away like something that was struck
+  filter.cutoff 900, filter.envelope 2
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Hammer, filter_env.decay Length, amp_env.decay Decay, play.tune Tune, pitch_env.depth Knock, amp_env.release Release
+  level -15.9
+Old memory keys | rough cold song mellow fading | As if it was kept in very little memory
+  character.repitch 3, filter.cutoff 2600, filter.envelope 1, env amp_env 0 1200 0 120
+  knobs filter.cutoff Cutoff, play.tune Tune, filter.envelope Hammer, lfo1_to.pitch Wobble, amp_env.decay Decay, amp_env.sustain Sustain, pitch_env.depth Knock, lfo1_to.cutoff Movement
+  level -14.9
+Half a harpsichord | thin nasal song bright fading | Everything low is gone and the release is short
+  filter.mode 3, filter.cutoff 900, filter.envelope 0.5, env amp_env 0 1800 0 90
+  knobs lfo1_to.pitch Wobble, play.tune Tune, amp_env.sustain Sustain, lfo1_to.cutoff Movement, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, amp_env.attack Attack
+  level -8.4
+Stage chord | round clean chords dark moving | Holds as long as the keys do
+  filter.cutoff 1300, filter.envelope 1.3, env amp_env 1 900 55 200, pitch_env.depth 0.2, pitch_env.decay 30
+  knobs filter.cutoff Cutoff, play.tune Tune, filter.envelope Hammer, filter_env.decay Length, amp_env.decay Decay, lfo1_to.pitch Wobble, lfo1_to.cutoff Movement, amp_env.release Release
+  level -17.3
+== Organ
+* env amp_env 4 10 100 60, filter.envelope 0
+* wheel lfo1_to.pitch 0.006, lfo1_to.level 0.5
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.drive Drive, lfo1_to.level Tremble, lfo1.rate Speed, filter.track Track, pitch_env.depth Knock, amp_env.release Release
+Any pipe | clean hollow chords dark moving | On and off and nothing in between
+  filter.cutoff 2400, filter.resonance 10
+  knobs filter.cutoff Cutoff, play.tune Tune, lfo1_to.pitch Wobble, lfo1_to.cutoff Movement, filter.envelope Bite, play.fine Fine tune, pitch_env.depth Knock, amp_env.release Release
+  level -20.2
+Fairground find | nasal wide song bright moving | Trembles all the time
+  filter.mode 2, filter.cutoff 1900, filter.resonance 5, lfo1.rate 6.3, lfo1_to.level 14, lfo1_to.pitch 0.12
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.drive Drive, lfo1_to.level Tremble, lfo1.rate Speed, lfo1_to.cutoff Movement, play.tune Tune, amp_env.release Release
+  level -10.7
+== Bell
+* env amp_env 0 3800 0 2200, env filter_env 0 1800 0 1500, play.tune 12
+* wheel lfo1_to.level 0.5, filter.cutoff 0.1
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Strike, filter_env.decay Length, amp_env.decay Decay, pitch_env.depth Knock, lfo1_to.level Tremble, amp_env.release Release
+Any bell | clean thin arpeggio mellow moving | An octave up and left to ring
+  filter.cutoff 1500, filter.envelope 2, filter.resonance 15
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Strike, filter_env.decay Length, amp_env.decay Decay, pitch_env.depth Knock, play.tune Tune, amp_env.release Release
+  level -18.4
+Shifted bell | metallic cold film bright moving | The partials are pushed apart until it sounds like metal
+  filter.mode 3, filter.cutoff 1600, filter.resonance 35, filter.envelope 0.8, pitch_env.depth 12, pitch_env.decay 12, env amp_env 0 2400 0 1300
+  knobs play.tune Tune, lfo1_to.pitch Wobble, pitch_env.decay Dive time, filter_env.decay Length, amp_env.decay Decay, play.fine Fine tune, amp_env.sustain Sustain, amp_env.release Release
+  level -13.9
+== Pluck
+* env amp_env 0 800 0 220, env filter_env 0 180 0 150
+* wheel filter.cutoff 0.18, filter_env.decay 0.15
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, amp_env.release Release
+Any string | warm clean arpeggio dark fading | The start of the sample and a quick filter
+  filter.cutoff 700, filter.envelope 2.6
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Snap, filter_env.decay Length, amp_env.decay Decay, play.tune Tune, pitch_env.depth Knock, lfo1_to.pitch Wobble
+  level -13
+Cut short | wooden hard beat dark short | So short that only the strike is left
+  filter.cutoff 700, filter.envelope 3.4, filter.resonance 5, env filter_env 0 50 0 50, env amp_env 0 330 0 60, filter.drive 30
+  knobs filter.cutoff Cutoff, filter.resonance Edge, amp_env.attack Attack, filter_env.decay Length, amp_env.decay Decay, amp_env.sustain Sustain, pitch_env.depth Knock, play.tune Tune
+  level -13.2
+Rubber stamp | nasal rough beat bright short | Resonant and snappy
+  filter.mode 2, filter.cutoff 900, filter.resonance 40, filter.envelope 2, env filter_env 0 90 0 60, lfo1_to.pitch 0, filter.drive 45, env amp_env 0 420 0 90
+  knobs filter.cutoff Cutoff, lfo1_to.cutoff Movement, filter.resonance Edge, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, lfo1_to.pitch Wobble
+  level 1.7
+Ringing fence | thin metallic arpeggio bright fading | The upper half rings longer than the lower
+  filter.mode 3, filter.cutoff 1100, filter.envelope -1, filter.resonance 30, env filter_env 0 700 0 500, env amp_env 0 1400 0 700
+  knobs amp_env.sustain Sustain, lfo1_to.pitch Wobble, amp_env.attack Attack, filter_env.decay Length, amp_env.decay Decay, filter.drive Drive, pitch_env.depth Knock, play.fine Fine tune
+  level -12.8
+== Strings
+* env amp_env 170 900 90 480, env filter_env 220 900 70 500, lfo1.rate 5.2, lfo1.fade 600, lfo1_to.pitch 0.09
+* wheel lfo1_to.pitch 0.006, filter.cutoff 0.14
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Swell, lfo1_to.pitch Vibrato, filter.drive Rosin, play.fine Tune, amp_env.attack Bow, amp_env.release Release
+Any section | warm soft chords dark moving | A slow bow on whatever is there
+  filter.cutoff 1600, filter.envelope 0.6
+  knobs filter.cutoff Cutoff, lfo1_to.cutoff Movement, filter.envelope Swell, lfo1_to.pitch Vibrato, amp_env.sustain Sustain, play.fine Tune, amp_env.attack Bow, amp_env.release Release
+  level -19.1
+Quick bow | hard warm film dark moving | Short strokes
+  filter.cutoff 1200, filter.envelope 1.6, env filter_env 10 260 35 100, env amp_env 22 320 55 110
+  knobs filter.cutoff Cutoff, lfo1_to.cutoff Movement, filter.envelope Swell, lfo1_to.pitch Vibrato, amp_env.sustain Sustain, play.fine Tune, amp_env.attack Bow, amp_env.release Release
+  level -16.2
+Bowed wire | thin cold solo bright moving | A single thin line with a wide vibrato
+  voice.mode 2, voice.glide 80, filter.mode 2, filter.cutoff 2000, filter.resonance 20, filter.envelope 0.4, lfo1_to.pitch 0.25, filter.drive 30
+  level -2.6
+== Brass
+* env amp_env 20 600 88 150, env filter_env 50 500 60 150, lfo1.rate 5.2, lfo1.fade 500
+* wheel lfo1_to.pitch 0.006, filter.cutoff 0.14
+* knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Blow, filter_env.attack Lip, filter_env.sustain Hold, filter.drive Growl, amp_env.attack Attack, amp_env.release Release
+Any horn | warm thick song dark moving | Opens a moment after the key, as lips do
+  filter.cutoff 550, filter.envelope 2.4, filter.drive 20
+  knobs filter.cutoff Cutoff, play.tune Tune, filter.envelope Blow, filter_env.attack Lip, filter_env.sustain Hold, lfo1_to.pitch Wobble, amp_env.attack Attack, amp_env.release Release
+  level -20.2
+Short horn | hard clean song dark moving | One accent
+  filter.cutoff 800, filter.envelope 2.6, env filter_env 20 220 20 80, env amp_env 8 350 50 80
+  knobs filter.cutoff Cutoff, filter.resonance Edge, filter.envelope Blow, filter_env.attack Lip, filter_env.sustain Hold, play.tune Tune, amp_env.attack Attack, amp_env.release Release
+  level -15.6
+== Reed
+* voice.mode 2, voice.glide 15, env amp_env 30 300 92 90, env filter_env 40 400 80 90, lfo1.rate 5, lfo1.fade 450, lfo1_to.pitch 0.08
+* wheel lfo1_to.pitch 0.007, lfo1_to.level 0.4
+* knobs filter.cutoff Cutoff, filter.resonance Mouth, filter.envelope Lip, filter.drive Growl, lfo1_to.pitch Vibrato, play.fine Tune, amp_env.attack Attack, amp_env.release Release
+Any reed | nasal soft solo dark moving | A narrow mouth in front of the sample
+  filter.mode 1, filter.cutoff 1000, filter.resonance 50, filter.envelope 0.4
+  knobs filter.cutoff Cutoff, lfo1_to.cutoff Movement, filter.envelope Lip, amp_env.sustain Sustain, lfo1_to.pitch Vibrato, play.fine Tune, amp_env.attack Attack, amp_env.release Release
+  level -13.9
+Hoarse reed | rough warm solo dark still | The same mouth, shouting
+  filter.cutoff 1300, filter.resonance 40, filter.drive 70, filter.envelope 0.6
+  knobs filter.cutoff Cutoff, lfo1_to.cutoff Movement, filter.envelope Lip, filter.drive Growl, lfo1_to.pitch Vibrato, play.fine Tune, amp_env.attack Attack, amp_env.release Release
+  level -13.6
+== Choir
+* env amp_env 220 900 92 700, env filter_env 300 900 80 600, lfo1.rate 4.8, lfo1.fade 500, lfo1_to.pitch 0.08, filter.track 15
+* wheel lfo1_to.pitch 0.006, filter.cutoff 0.12
+* knobs filter.cutoff Vowel, filter.resonance Throat, filter.envelope Mouth, lfo1_to.pitch Vibrato, filter.drive Chest, play.fine Tune, amp_env.attack Attack, amp_env.release Release
+Any voice | round soft film mellow moving | Makes something like an open vowel out of a tone
+  filter.mode 2, filter.cutoff 750, filter.resonance 50, filter.envelope 0.3
+  knobs filter.cutoff Vowel, filter.resonance Throat, filter.envelope Mouth, lfo1_to.pitch Vibrato, lfo1_to.cutoff Movement, play.fine Tune, amp_env.attack Attack, amp_env.release Release
+  level -5.6
+Any whisper | cold thin film bright moving | The vowel of somebody who is not there
+  filter.mode 2, filter.cutoff 2900, filter.resonance 25, filter.envelope 0, env amp_env 480 900 100 1500, lfo1_to.level 0, lfo1_to.cutoff 0
+  level -3.8
+== Percussion
+* voice.mode 1, env amp_env 0 200 0 100, env filter_env 0 60 0 60, pitch_env.attack 0
+* wheel pitch_env.depth 0.15, filter.cutoff 0.15
+* knobs filter.cutoff Cutoff, filter.resonance Ring, filter.envelope Snap, pitch_env.depth Drop, pitch_env.decay Fall, amp_env.decay Decay, filter.drive Drive, play.tune Tune
+Any drum | round hard beat dark short | Every sample falls two octaves and becomes a drum
+  play.tune -12, pitch_env.depth 24, pitch_env.decay 60, filter.cutoff 900, filter.envelope 2, env amp_env 0 320 0 150
+  knobs filter.cutoff Cutoff, amp_env.sustain Sustain, amp_env.attack Attack, lfo1_to.pitch Wobble, pitch_env.decay Fall, amp_env.decay Decay, lfo1_to.cutoff Movement, play.tune Tune
+  level -9.9
+Any tick | thin clean beat bright short | A very small piece from the front
+  play.tune 24, pitch_env.depth 12, pitch_env.decay 10, filter.mode 3, filter.cutoff 2500, env amp_env 0 45 0 30
+  knobs lfo1_to.pitch Wobble, amp_env.sustain Sustain, lfo1_to.cutoff Movement, pitch_env.depth Drop, pitch_env.decay Fall, amp_env.decay Decay, amp_env.attack Attack, play.tune Tune
+  level 2.3
+Any block | wooden dirty beat mellow short | Something hollow was hit
+  pitch_env.depth 7, pitch_env.decay 15, filter.mode 2, filter.cutoff 1000, filter.resonance 50, filter.drive 40, env amp_env 0 140 0 80
+  knobs filter.cutoff Cutoff, amp_env.attack Attack, filter.envelope Snap, amp_env.sustain Sustain, pitch_env.decay Fall, amp_env.decay Decay, filter.drive Drive, play.tune Tune
+  level 7.8
+== Effect
+* voice.mode 1, env amp_env 2 1000 90 600, pitch_env.attack 0
+* wheel filter.cutoff 0.2, lfo1.rate 0.2
+* knobs filter.cutoff Cutoff, filter.resonance Edge, pitch_env.depth Dive, pitch_env.decay Time, lfo1.rate Speed, lfo1_to.pitch Wobble, filter.drive Drive, amp_env.release Release
+Any dive | cold clean transition dark moving | Falls three octaves and keeps falling
+  pitch_env.depth 36, pitch_env.decay 2800, filter.cutoff 4000, play.tune -12
+  mod Timbre | | lfo1_to.pitch 0.07
+  mod Pressure | | filter.cutoff 0.11
+  wheel lfo1_to.cutoff 0.4, filter.cutoff 0.2
+  knobs filter.cutoff Cutoff, play.tune Tune, pitch_env.depth Dive, pitch_env.decay Time, lfo1_to.cutoff Movement, lfo1_to.pitch Wobble, filter.drive Drive, amp_env.release Release
+  level -13.5
+Any climb | hard rough transition dark moving | Comes up from below while the filter opens
+  pitch_env.depth -30, pitch_env.decay 2500, filter.cutoff 500, filter.envelope 4, env filter_env 2200 500 100 400, filter.drive 40, env amp_env 300 500 100 400
+  knobs filter.cutoff Cutoff, play.tune Tune, pitch_env.depth Dive, pitch_env.decay Time, amp_env.attack Attack, lfo1_to.pitch Wobble, filter.drive Drive, amp_env.release Release
+  level -15.1
+Any panic | rough strange transition mellow moving | Jumps about with a mind of its own
+  lfo1.shape 5, lfo1.rate 10, lfo1_to.pitch 8, lfo1_to.cutoff 1.5, filter.mode 2, filter.cutoff 1400, filter.resonance 30
+  knobs filter.cutoff Cutoff, filter.resonance Edge, pitch_env.depth Dive, play.tune Tune, lfo1.rate Speed, lfo1_to.pitch Wobble, filter.drive Drive, amp_env.release Release
+  level -1.4
+== Rhythm
+* env amp_env 2 300 100 130, lfo1.restart 1, lfo1.shape 3
+* wheel filter.cutoff 0.15, filter.resonance 0.2
+* knobs filter.cutoff Cutoff, filter.resonance Edge, lfo1_to.cutoff Depth, lfo1_to.level Gate, lfo1_to.pitch Bend, filter.drive Drive, filter.envelope Bite, amp_env.release Release
+Any eighths | clean warm club dark moving | Cuts whatever is held into eighths
+  lfo1.clock 6, lfo1_to.level 90, lfo1_to.cutoff 1.5, filter.cutoff 1000
+  knobs filter.cutoff Cutoff, play.tune Tune, lfo1_to.cutoff Depth, lfo1_to.level Gate, lfo1_to.pitch Bend, play.fine Fine tune, filter.envelope Bite, amp_env.release Release
+  level -16.4
+Any sixteenths | hard nasal club dark moving | Faster, and with an edge
+  lfo1.clock 8, lfo1_to.level 60, lfo1_to.cutoff 2.4, filter.cutoff 600, filter.resonance 50, filter.drive 20
+  knobs filter.cutoff Cutoff, play.tune Tune, lfo1_to.cutoff Depth, lfo1_to.level Gate, lfo1_to.pitch Bend, amp_env.sustain Sustain, filter.envelope Bite, amp_env.release Release
+  level -19.4
+Any riddle | rough strange arpeggio bright moving | Another brightness with every step
+  lfo1.clock 8, lfo1.shape 5, lfo1_to.cutoff 2.2, lfo1_to.level 25, filter.mode 2, filter.cutoff 1100, filter.resonance 35
+  level -6.6
+== Texture
+* env amp_env 1400 2000 95 3000, lfo1.restart 0, lfo1.shape 6, lfo1.rate 0.4
+* wheel filter.cutoff 0.15, lfo1_to.cutoff 0.1
+* knobs filter.cutoff Cutoff, filter.resonance Edge, lfo1.rate Speed, lfo1_to.cutoff Movement, lfo1_to.pitch Drift, filter.drive Drive, amp_env.attack Attack, amp_env.release Release
+Any weather | soft cold film dark moving | Changes slowly and never repeats
+  filter.cutoff 800, filter.resonance 25, lfo1_to.cutoff 1.6, lfo1_to.pitch 0.1
+  level -18
+Sunken bell tower | deep warm film dark moving | Two octaves down, where every sample is strange
+  play.tune -24, filter.cutoff 700, lfo1_to.cutoff 0.9, lfo1_to.pitch 0.15, filter.drive 30
+  knobs filter.cutoff Cutoff, filter.envelope Bite, lfo1.rate Speed, lfo1_to.cutoff Movement, lfo1_to.pitch Drift, filter.drive Drive, amp_env.attack Attack, amp_env.release Release
+  level -17.8
+Distant factory | rough dirty film mellow moving | Something is made there, nobody knows what
+  play.tune -12, filter.mode 2, filter.cutoff 600, filter.resonance 45, filter.drive 60, lfo1.rate 1.2, lfo1_to.cutoff 1.2, character.repitch 3
+  level -5.2
