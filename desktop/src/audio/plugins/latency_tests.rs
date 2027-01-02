@@ -251,7 +251,7 @@ fn a_change_between_two_late_blocks_does_not_click() {
     };
     let change = || {
         // Longer than a block can be away.
-        thread::sleep(Duration::from_millis(80));
+        thread::sleep(Duration::from_millis(300));
         let _change = room.change();
         room.reopen(1024);
     };
