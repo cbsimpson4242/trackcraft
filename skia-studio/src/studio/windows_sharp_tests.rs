@@ -136,8 +136,8 @@ pub const SHOWN: [(&str, Way); 86] = [
     ("exchange with folders far away", |a| far(a, Studio::open_exchange)),
     ("bounces with folders far away", |a| far(a, Studio::open_bounce)),
     ("settings with folders far away", |a| far(a, |a| run(a, "go.settings"))),
-    ("names with folders far away", |a| far(a, Studio::names_ask)),
-    ("folders to choose from", |a| {
+    ("form for names with folders far away", |a| far(a, Studio::names_ask)),
+    ("palette of folders to choose from", |a| {
         let dir = tempfile::tempdir()?;
         let long = dir.path().join("A disk with a long name").join("Recordings of the last summer");
         std::fs::create_dir_all(long.join("Mixes for the evening with friends"))?;
