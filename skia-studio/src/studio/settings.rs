@@ -139,6 +139,14 @@ choices! {
     }
 }
 choices! {
+    /// What a screen reader is told of by itself.
+    Says {
+        #[default] All "Everything",
+        Main "What matters",
+        Errors "Errors",
+    }
+}
+choices! {
     /// Where the help panel goes.
     Side {
         #[default] Free "Opposite",
@@ -264,6 +272,7 @@ pub struct Settings {
     /// and whether the tour was taken or declined.
     pub hints: Hints,
     pub reader: Reader,
+    pub says: Says,
     pub help_side: Side,
     pub help_width: u16,
     pub language: String,
@@ -304,6 +313,8 @@ pub struct Settings {
     pub tilt: bool,
     /// The mixer: the law of the meters.
     pub law: Law,
+    /// Nothing moves on by itself, see `motion.rs`.
+    pub less_motion: bool,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -335,6 +346,7 @@ impl Default for Settings {
             octaves: 4,
             hints: Default::default(),
             reader: Default::default(),
+            says: Default::default(),
             help_side: Default::default(),
             help_width: help::WIDTH,
             language: String::new(),
@@ -360,6 +372,7 @@ impl Default for Settings {
             barrel: Default::default(),
             tilt: false,
             law: Default::default(),
+            less_motion: false,
             other: Map::new(),
         }
     }
@@ -744,6 +757,7 @@ impl Studio {
                 s.reader != Reader::Off,
             ),
             tool("Screen reader", "Listening", self.access_line(), false),
+            tool("Screen reader", "Announced", s.says.name(), s.says != Says::All),
             tool("Playing notes", "Computer keys", key("keys.piano"), play.on),
             tool("Playing notes", "Octave", play.octave_name(), false),
             tool("Playing notes", "Velocity", play.velocity, false),
@@ -772,7 +786,10 @@ impl Studio {
         ]
         .into_iter()
         .chain(self.display_tools())
-        .chain([tool("Displays", "Meter law", s.law.name(), false)])
+        .chain([
+            tool("Displays", "Meter law", s.law.name(), false),
+            tool("Displays", "Motion", if s.less_motion { "Less" } else { "Full" }, s.less_motion),
+        ])
         .collect()
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -791,6 +808,7 @@ impl Studio {
                 rows.step(d);
                 return self.rows_preset(rows);
             }
+            ("Displays", "Motion") => self.prefer(|s| s.less_motion = !s.less_motion),
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
             (_, "Display system") => return self.open_display(),
@@ -849,6 +867,7 @@ impl Studio {
             (_, "Network control") => return self.perform(commands::index("go.network")),
             (_, "Hints") => self.prefer(|s| s.hints.step(d)),
             ("Screen reader", "Support") => self.prefer(|s| s.reader.step(d)),
+            ("Screen reader", "Announced") => self.prefer(|s| s.says.step(d)),
             (_, "Listening") => return self.access_help(),
             (_, "Help panel") => self.prefer(|s| s.help_side.step(d)),
             (_, "Language") => return self.language_step(d),
@@ -865,6 +884,7 @@ impl Studio {
     }
 }
 
+mod motion;
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;

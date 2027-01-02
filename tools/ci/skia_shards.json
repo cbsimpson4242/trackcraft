@@ -10,7 +10,10 @@
             "audio::plugins::", "audio::rig::", "audio::instruments::", "audio::guests::",
             "audio::sound::", "audio::modular::", "audio::tail_tests::", "audio::rates_tests::"]},
   {"name": "commands", "filters": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::"]},
+  {"name": "windows", "filters": ["studio::windows::"],
+   "skip": ["studio::windows::tests::told::", "studio::windows::tests::seen::"]},
+  {"name": "told-and-seen", "filters": ["studio::windows::tests::told::", "studio::windows::tests::seen::"]},
   {"name": "editor", "filters": ["studio::"],
-   "skip": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::"]},
+   "skip": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::", "studio::windows::"]},
   {"name": "session"}
 ]
