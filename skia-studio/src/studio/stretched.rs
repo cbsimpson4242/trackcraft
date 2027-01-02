@@ -47,23 +47,36 @@ fn settings(mode: Mode) -> Vec<(Setting, Curved)> {
     all.filter_map(|s| Some((*s, s.curve()?))).collect()
 }
 /// Off, and then every mode.
-fn next_mode(now: Option<Style>, d: i32) -> Option<Style> {
+fn next_mode(now: Option<Style>, d: i32) -> Result<Option<Style>> {
     let all = Mode::VOICES;
     let at = now.and_then(|s| all.iter().position(|m| *m == s.mode));
-    let next = cycle(at.map_or(0, |i| i + 1), all.len() + 1, d);
-    let mode = next.checked_sub(1).map(|i| all[i])?;
-    Some(Style {
+    let name = |i: usize| i.checked_sub(1).map_or("Off", |i| all[i].name());
+    let next = choices::pick(at.map_or(0, |i| i + 1), d, all.len() + 1, name)?;
+    let mode = next.checked_sub(1).map(|i| all[i]);
+    Ok(mode.map(|mode| Style {
         mode,
         ..now.unwrap_or(Style::fresh())
-    })
+    }))
 }
 /// The setting one step further. What has a few choices comes round.
-fn stepped(style: Style, (setting, what): (Setting, Curved), d: i32, fine: bool) -> Style {
+fn stepped(
+    style: Style,
+    (setting, what): (Setting, Curved),
+    d: i32,
+    fine: bool,
+) -> Result<Style> {
     let (mut next, was) = (style, what.now(&style));
     if let Some(n) = what.choices() {
         let at = (was * (n - 1) as f32).round() as usize;
-        what.put(&mut next, cycle(at, n, d) as f32 / (n - 1) as f32);
-        return next;
+        let share = |i: usize| i as f32 / (n - 1) as f32;
+        let all: Vec<String> = (0..n).map(|i| setting.at(share(i))).collect();
+        let texts: Vec<&str> = all.iter().map(String::as_str).collect();
+        let to = match choices::switch(&texts) {
+            true => cycle(at, n, d),
+            false => choices::pick(at, d, n, |i| texts[i])?,
+        };
+        what.put(&mut next, share(to));
+        return Ok(next);
     }
     // Small steps may round to the value that is there.
     for k in 1..=40 {
@@ -73,7 +86,7 @@ fn stepped(style: Style, (setting, what): (Setting, Curved), d: i32, fine: bool)
             break;
         }
     }
-    next
+    Ok(next)
 }
 
 impl Studio {
@@ -139,14 +152,16 @@ impl Studio {
         let k = match (page, i) {
             (Page::PadStretch, 2 | 3) => {
                 let step = if i == 2 { BANK } else { 1 };
-                self.inst_pick(cycle(pad / step, PADS / step, d) * step + pad % step);
+                let next = self.pad_turn(pad, step, d)?;
+                self.inst_pick(next);
                 return Ok(());
             }
             (Page::PadStretch, _) => i - 4,
             (_, 2) => {
                 let count = s.patch.zones.len();
                 ensure!(count > 0, "Add a sample first, or drop files here");
-                self.inst_pick(cycle(zone, count, d));
+                let next = self.zone_turn(zone, d)?;
+                self.inst_pick(next);
                 return Ok(());
             }
             _ => i - 3,
@@ -162,7 +177,7 @@ impl Studio {
         let (mut style, mut beats, mut says) = (now.style, now.beats, String::new());
         match k {
             0 => {
-                style = next_mode(style, d);
+                style = next_mode(style, d)?;
                 says = match style {
                     None => "Plays at the speed of its pitch again".into(),
                     Some(x) => format!("{}   •   {}", x.mode.name(), x.mode.about()),
@@ -174,12 +189,13 @@ impl Studio {
                     .stretched_setting(x)
                     .context("This mode has no settings")?;
                 if k == 1 {
-                    let all = settings(x.mode).len();
+                    let all = settings(x.mode);
                     let at = &mut self.midi.inst.more.stretch;
-                    *at = cycle(*at % all, all, d);
+                    let now = *at % all.len();
+                    *at = choices::pick(now, d, all.len(), |i| all[i].0.name())?;
                     return Ok(());
                 }
-                style = Some(stepped(x, chosen, d, fine));
+                style = Some(stepped(x, chosen, d, fine)?);
             }
             _ => {
                 let by = if fine { 0.25 } else { 1. } * d as f32;

@@ -130,21 +130,22 @@ impl Studio {
     }
     /// Show another level on the page. The knobs follow if it has pages.
     pub(in crate::studio) fn view_step(&mut self, d: i32) -> Result<()> {
+        let n = Level::ALL.len();
         let at = Level::ALL.iter().position(|l| *l == self.view_level());
-        let mut at = at.unwrap_or(0);
-        loop {
-            at = around(at, d.signum(), Level::ALL.len());
-            let place = self.remote_place().map(|p| p.0);
-            let there = match Level::ALL[at] {
-                Level::Device => place.is_some_and(|p| p != Place::Project),
-                Level::Kind => place.is_some_and(|p| self.kind_of(self.now.track, p).is_some()),
-                Level::Strip | Level::Project => true,
-            };
-            if there {
-                break;
-            }
-        }
-        self.view_show(Level::ALL[at])
+        let place = self.remote_place().map(|p| p.0);
+        let there = |at: usize| match Level::ALL[at] {
+            Level::Device => place.is_some_and(|p| p != Place::Project),
+            Level::Kind => place.is_some_and(|p| self.kind_of(self.now.track, p).is_some()),
+            Level::Strip | Level::Project => true,
+        };
+        let row = |i: usize| {
+            let why = (!there(i)).then_some("This track has no such device");
+            choices::Row::new(Level::ALL[i].name()).refused(why)
+        };
+        let now = at.unwrap_or(0);
+        let step = || Ok(choices::pass(now, d, n, there).unwrap_or(now));
+        let to = choices::choose(at, n, row, step)?;
+        self.view_show(Level::ALL[to])
     }
     pub(in crate::studio) fn view_show(&mut self, level: Level) -> Result<()> {
         if level == Level::Kind {
@@ -193,8 +194,15 @@ impl Studio {
             }
         }
         let now = s.strip_home(self.remote_strip());
-        let at = all.iter().position(|x| Some(*x) == now).unwrap_or(0);
-        let to = all[around(at, d.signum(), all.len())];
+        let row = |x: &Strip| {
+            let group = match x {
+                Strip::Track(_) => "",
+                Strip::Folder(_) => "Folders",
+                _ => "Buses",
+            };
+            choices::Row::new(s.strip_name(*x)).within(group)
+        };
+        let to = choices::turn(&all, &now.unwrap_or(all[0]), d.signum(), row)?;
         self.remote_strip_choose(to);
         self.view_show(Level::Strip)
     }
@@ -327,11 +335,22 @@ impl Studio {
         ensure!(!all.is_empty(), "This device has no parameters");
         let now = self.view_choice();
         let at = now.and_then(|n| all.iter().position(|p| *p == n));
-        let next = match at {
-            Some(i) => around(i, d, all.len()),
-            None if d < 0 => all.len() - 1,
-            None => 0,
+        let step = || {
+            Ok(match at {
+                Some(i) => around(i, d, all.len()),
+                None if d < 0 => all.len() - 1,
+                None => 0,
+            })
         };
+        let row = |i: usize| {
+            let (owner, param) = &all[i];
+            let info = auto::info(&self.now.session, *owner, param);
+            let row = info.map_or(choices::Row::new("No setting"), |i| {
+                choices::Row::new(i.name).within(i.group)
+            });
+            row.id(i as u64)
+        };
+        let next = choices::choose(at, all.len(), row, step)?;
         let (owner, param) = all[next].clone();
         self.remote_put(owner, param)
     }

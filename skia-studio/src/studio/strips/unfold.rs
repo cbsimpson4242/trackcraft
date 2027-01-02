@@ -582,7 +582,7 @@ impl Studio {
                 s.return_slots(track);
             }
             s.reprint(track, &old)?;
-            super::super::mixer::add_send(s, lane)?;
+            choices::routes::add_sends(s, &[lane])?;
             at = Some(lane);
             Ok(())
         })?;

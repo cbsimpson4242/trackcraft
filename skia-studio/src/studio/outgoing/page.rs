@@ -188,7 +188,7 @@ impl Studio {
             2 => self.out_names_ask(),
             3 => self.out_cancel()?,
             4 => self.out_folder()?,
-            5 => self.out_limit(d),
+            5 => self.out_limit(d)?,
             6 => self.out_empty()?,
             _ => self.action(Action::Tab(Tab::Tools(0)))?,
         }
@@ -217,15 +217,17 @@ impl Studio {
         }
         .into();
     }
-    pub(in crate::studio) fn out_limit(&mut self, d: i32) {
+    pub(in crate::studio) fn out_limit(&mut self, d: i32) -> Result<()> {
         let now = LIMITS.iter().position(|l| *l == self.wishes().limit);
-        let next = (now.unwrap_or(3) as i32 + d.signum()).rem_euclid(LIMITS.len() as i32);
-        let most = LIMITS[next as usize];
+        let now = now.unwrap_or(3);
+        let next = choices::pick(now, d.signum(), LIMITS.len(), |i| limit(LIMITS[i]))?;
+        let most = LIMITS[next];
         self.wish_out(|w| w.limit = most);
         self.status = match most {
             0 => "Files that went out stay until the folder is emptied".into(),
             mb => format!("Beyond {} the oldest files are deleted", limit(mb)),
         };
+        Ok(())
     }
     pub(in crate::studio) fn out_names_ask(&mut self) {
         let text = self.wishes().names.clone();

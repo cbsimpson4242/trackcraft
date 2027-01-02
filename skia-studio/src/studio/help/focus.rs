@@ -243,6 +243,9 @@ impl Studio {
     }
     /// The topic of whatever the user is at.
     pub(in crate::studio) fn help_place(&self) -> Place {
+        if self.desk.choices.is_some() {
+            return Place::topic("panel.choices");
+        }
         if let Some(p) = &self.desk.palette {
             return match p.rows.get(p.at).map(|e| &e.pick) {
                 Some(Pick::Command(i)) => of_command(*i),
@@ -504,6 +507,7 @@ impl Studio {
                 let own = lane.and_then(|l| l.chain.get(i));
                 page(own.map_or("page.devices".into(), |d| Thing::Insert(d.fx).id()))
             }
+            Overlay(_) if self.desk.choices.is_some() => page("panel.choices".into()),
             Overlay(_) => page("panel.palette".into()),
             Action::Help(_) => page("guide.help".into()),
             Action::Library(part) => self.help_browser(part),

@@ -162,7 +162,10 @@ impl Studio {
                 self.start = a.frame.saturating_sub(self.span / 2);
             }
             7 => self.action(Snap)?,
-            8 => self.timeline.slot = (self.timeline.slot as i32 + d).rem_euclid(STORED as i32) as usize,
+            8 => {
+                let name = |i: usize| (i + 1).to_string();
+                self.timeline.slot = choices::pick(self.timeline.slot, d, STORED, name)?;
+            }
             9 => {
                 self.save_profile(&self.profile()?)?;
                 self.status = format!(

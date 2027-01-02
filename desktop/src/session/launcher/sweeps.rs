@@ -67,10 +67,6 @@ impl Ending {
     pub fn is_lane(&self) -> bool {
         *self == Self::Lane
     }
-    pub fn step(self, d: i32) -> Self {
-        let at = Self::ALL.iter().position(|e| *e == self).unwrap_or(0) as i32;
-        Self::ALL[(at + d).rem_euclid(Self::ALL.len() as i32) as usize]
-    }
 }
 
 /// An automation clip in a slot.

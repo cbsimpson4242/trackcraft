@@ -768,9 +768,9 @@ impl Studio {
     /// Another take plays throughout a slot of the launcher.
     pub(super) fn slot_take(&mut self, i: usize, j: usize, d: i32) -> Result<()> {
         let t = self.now.session.takes(i, Place::Slot(j))?;
-        let count = t.takes.len() as i32;
-        let now = t.whole().map_or(-1, |k| k as i32);
-        let next = (now + d).rem_euclid(count) as usize;
+        let (now, count) = (t.whole(), t.takes.len());
+        let step = || Ok((now.map_or(-1, |k| k as i32) + d).rem_euclid(count as i32) as usize);
+        let next = choices::choose(now, count, |k| t.takes[k].name.clone(), step)?;
         let name = t.takes[next].name.clone();
         self.grid_change(&format!("{name} plays in this slot"), |s| {
             s.edit_takes(i, Place::Slot(j), |t| {
@@ -822,7 +822,12 @@ impl Studio {
         let k = self.lanes_now().take;
         let ((i, j), t) = self.comp()?;
         let now = t.takes.get(k).context("Choose one of the takes")?.mark;
-        let next = (now as i32 + d).rem_euclid(session::takes::rounds::MARKS as i32 + 1);
+        let name = |m: usize| match m {
+            0 => "No mark".to_string(),
+            m => m.to_string(),
+        };
+        let most = usize::from(session::takes::rounds::MARKS);
+        let next = choices::pick(now.into(), d, most + 1, name)?;
         self.mark_at(i, self.lanes_place(j), k, next as u8)
     }
     /// The take with the best mark plays all through the clip.

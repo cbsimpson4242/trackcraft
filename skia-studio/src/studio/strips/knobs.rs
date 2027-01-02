@@ -247,8 +247,14 @@ impl Studio {
             // A folder or bus only has its own.
             _ => {
                 ensure!(head.count > 1, ONE);
+                let pages = self.seat_pages(&seat, Level::Strip);
+                let row = |i: usize| {
+                    let name = pages.get(i).map_or("", |p| p.name.as_str());
+                    choices::Row::new(name).id(i as u64)
+                };
+                let to = choices::pick(head.at, d, head.count, row)?;
                 let mut f = seat.focus;
-                f.turn(Level::Strip, control::pages::around(head.at, d, head.count));
+                f.turn(Level::Strip, to);
                 f
             }
         };

@@ -590,14 +590,19 @@ impl Studio {
         Ok(rates)
     }
     /// The next sample rate that the output offers.
-    pub(super) fn rate_step(&mut self, d: i32) {
+    pub(super) fn rate_step(&mut self, d: i32) -> Result<()> {
         // The cue may hold the device. It reopens at the new rate.
         self.hand_close();
         let set = self.panel.io.rate;
-        let known = self.check_rate();
+        let known = audio::Offer::of(false, &self.clock_io()).map(|o| o.rates());
         let all = audio::resample::RATES.to_vec();
-        let rate = step_rate(set, d, known.as_ref().unwrap_or(&all));
-        self.panel.io.rate = rate;
+        let all = known.as_ref().unwrap_or(&all);
+        let place = |rate: u32| all.iter().position(|r| *r == rate).map_or(0, |i| i + 1);
+        let name = |i: usize| i.checked_sub(1).map_or("Automatic".into(), |i| audio::khz(all[i]));
+        let next = || Ok(place(step_rate(set, d, all)));
+        let rate = choices::choose(Some(place(set)), all.len() + 1, name, next)?;
+        let rate = rate.checked_sub(1).map_or(0, |i| all[i]);
+        (self.panel.io.rate, self.panel.output_rate) = (rate, None);
         let name = if rate == 0 {
             "Automatic rate".into()
         } else {
@@ -616,6 +621,7 @@ impl Studio {
             }
             Err(e) => format!("{name} • could not check the output: {e:#}"),
         };
+        Ok(())
     }
     /// The next audio device for the input or the output.
     pub(super) fn device_step(&mut self, input: bool, d: i32) -> Result<()> {
@@ -625,17 +631,9 @@ impl Studio {
             "Several devices are used as one   •   The audio page has them"
         );
         let list = self.wires.shelf.names(input)?;
-        let slot = if input {
-            &mut self.panel.io.input
-        } else {
-            &mut self.panel.io.output
-        };
-        let pos = list
-            .iter()
-            .position(|v| Some(v) == slot.as_ref())
-            .map_or(0, |v| v + 1);
-        let next = (pos as i32 + d).rem_euclid(list.len() as i32 + 1) as usize;
-        *slot = next.checked_sub(1).map(|j| list[j].clone());
+        let io = &mut self.panel.io;
+        let slot = if input { &mut io.input } else { &mut io.output };
+        *slot = choices::maybe(&list, slot, d, "Default device", |n| n.clone())?;
         self.status = slot.clone().unwrap_or("Default device".into());
         if !input {
             self.hand_close();
@@ -706,7 +704,12 @@ impl Studio {
             (1, k) if self.tape.page => self.recording_tool(k, d)?,
             (1, k @ 16..) => self.track_record_tool(k - 16, d)?,
             (1, 8) => {
-                self.panel.io.channels = (self.panel.io.channels as i32 + d).rem_euclid(17) as u16
+                let name = |i: usize| match i {
+                    0 => "All".to_string(),
+                    n => n.to_string(),
+                };
+                let now = self.panel.io.channels.into();
+                self.panel.io.channels = choices::pick(now, d, 17, name)? as u16;
             }
             (1, 9) => self.stems()?,
             (1, 10) => self.meter_step(self.cursor, d)?,
@@ -782,7 +785,7 @@ impl Studio {
             }
             (0, 11) => {
                 ensure!(self.play.is_none(), "Stop playback first");
-                self.rate_step(d);
+                self.rate_step(d)?;
             }
             (0, 12) | (1, 1) => {
                 self.listen_toggle();

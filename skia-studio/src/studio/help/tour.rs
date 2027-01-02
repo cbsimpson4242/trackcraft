@@ -220,7 +220,7 @@ impl Studio {
     pub(in crate::studio) fn tour_start(&mut self) -> Result<()> {
         self.release()?;
         self.desk.help.manual = None;
-        self.desk.palette = None;
+        (self.desk.palette, self.desk.choices) = (None, None);
         self.desk.editor = None;
         self.desk.help.tour = Some(Tour::offer());
         Ok(())
@@ -238,7 +238,7 @@ impl Studio {
         let at = to.max(0) as usize;
         // What the last step has opened may lie over the next one.
         if d != 0 {
-            self.desk.palette = None;
+            (self.desk.palette, self.desk.choices) = (None, None);
             if from == BROWSER && self.browser.shown.is_some() {
                 self.browser_close()?;
             }

@@ -34,6 +34,8 @@ pub(super) enum Way {
     /// A row of the action palette, of the shortcuts, of the contents of the
     /// manual, and of the list of modules in the patch editor.
     Palette(usize),
+    /// A row of the list of what a control can be.
+    Pick(usize),
     Shortcut(usize),
     Chapter(usize),
     Popup(usize),

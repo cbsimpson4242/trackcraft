@@ -128,10 +128,6 @@ impl Mode {
     fn celled(self) -> bool {
         self.added()
     }
-    pub fn step(self, d: i32) -> Self {
-        let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32;
-        Self::ALL[(i + d).rem_euclid(Self::ALL.len() as i32) as usize]
-    }
 }
 /// What fills the time after a slice that has become too short.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,10 +147,6 @@ impl Tail {
             Self::Loop => "Loop",
             Self::PingPong => "Back and forth",
         }
-    }
-    pub fn step(self, d: i32) -> Self {
-        let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32;
-        Self::ALL[(i + d).rem_euclid(Self::ALL.len() as i32) as usize]
     }
 }
 fn is<T: PartialEq + Default>(x: &T) -> bool {

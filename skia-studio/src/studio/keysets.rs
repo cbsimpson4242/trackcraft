@@ -121,6 +121,7 @@ impl Studio {
         self.release()?;
         self.desk.map.sets_again();
         (self.desk.palette, self.desk.editor) = (None, None);
+        self.desk.choices = None;
         let set = self.desk.map.set().map(String::from);
         let file = || -> String {
             let name = set.as_deref().unwrap_or("Shortcuts");

@@ -49,10 +49,6 @@ impl Tint {
             Self::Layer => "Layer or pad",
         }
     }
-    pub fn next(self, d: i32) -> Self {
-        let at = Self::ALL.iter().position(|t| *t == self).unwrap_or(0) as i32;
-        Self::ALL[(at + d).rem_euclid(Self::ALL.len() as i32) as usize]
-    }
 }
 
 /// How a window shows notes.
@@ -294,7 +290,7 @@ impl Studio {
     }
     pub(super) fn note_tint(&mut self, d: i32) -> Result<()> {
         let look = &mut self.midi.roll.tools.look;
-        look.tint = look.tint.next(d);
+        look.tint = choices::turn(&Tint::ALL, &look.tint, d, |t| t.name())?;
         self.status = format!("Colors of notes by   •   {}", look.tint.name());
         Ok(())
     }

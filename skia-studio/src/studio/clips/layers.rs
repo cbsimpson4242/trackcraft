@@ -398,10 +398,16 @@ impl Studio {
         }
         self.release()?;
         let all = self.layer_list();
-        let own = self.layer_active().unwrap_or(0) as i32;
-        let next = (1..=all.len() as i32).map(|k| (own + by * k).rem_euclid(all.len() as i32));
-        let next = next.map(|i| i as usize).find(|i| !all[*i].sound);
-        let next = next.context("There is no other clip of notes")?;
+        let own = self.layer_active().unwrap_or(0);
+        let step = || {
+            let next = choices::pass(own, by, all.len(), |i| !all[i].sound);
+            next.context("There is no other clip of notes")
+        };
+        let row = |i: usize| {
+            let why = all[i].sound.then_some("This clip holds audio");
+            choices::Row::new(self.layer_name(i)).id(i as u64).refused(why)
+        };
+        let next = choices::choose(Some(own), all.len(), row, step)?;
         self.layer_focus(next);
         let grid = self.roll_grid();
         self.midi.roll.bring(true, grid);

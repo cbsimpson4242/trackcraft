@@ -12,7 +12,7 @@ use super::{
 use crate::audio::{
     automation::{self as auto, Owner, Param},
     levels::Loud,
-    routing::{self, Bus, Master, Output, Send, Side, MAX_SENDS},
+    routing::{self, Bus, Master, Output, Send, Side},
 };
 use session::{folders::Row, rig::Way as Path, stemtypes::Type};
 use std::collections::{HashMap, HashSet};
@@ -791,7 +791,17 @@ impl Studio {
         };
         if let Some(n) = n {
             self.strip(n)?;
+            // These are for all tracks that are chosen with the one pressed.
+            let all = match (part, self.mixer.strips.get(n as usize).map(|s| s.lane)) {
+                (Part::AddSend(_) | Part::Output(_), Some(Lane::Track(i))) => {
+                    Some(self.chosen().0).filter(|all| all.len() > 1 && all.contains(&i))
+                }
+                _ => None,
+            };
             self.mixer_select(n as usize)?;
+            if let Some(all) = all {
+                self.pick_tracks(all);
+            }
         }
         if let Part::Desk(_) | Part::Law = part {
             self.mixer_select(self.mixer.strips.len())?;
@@ -851,22 +861,25 @@ impl Studio {
             Part::Mute(_) if shift => return self.mixer_do(Key::RestStrip),
             Part::Mute(_) => return self.mixer_do(Key::Mute),
             Part::Cue(_) => return self.mixer_do(Key::Cue),
-            Part::Side(_) => return self.mixer_do(Key::Side(1)),
-            Part::Law => return self.mixer_do(Key::Turn(1)),
+            Part::Side(_) => return self.by_choice(|a| a.mixer_do(Key::Side(1))),
+            Part::Law => return self.by_choice(|a| a.mixer_do(Key::Turn(1))),
             Part::Solo(_) if self.midi.roll.mods.shift => return self.mixer_do(Key::SoloOnly),
             Part::Solo(_) => return self.mixer_do(Key::Solo),
             Part::Arm(_) => return self.mixer_do(Key::Arm),
-            Part::Output(_) | Part::Group(_) => return self.mixer_do(Key::Turn(1)),
-            Part::AddSend(_) => return self.mixer_do(Key::AddSend),
+            Part::Output(_) => return self.by_choice(|a| a.mixer_do(Key::Turn(1))),
+            Part::Group(_) => return self.mixer_do(Key::Turn(1)),
+            Part::AddSend(_) => return self.by_choice(|a| a.mixer_do(Key::AddSend)),
             Part::Power(..) if shift => return self.mixer_do(Key::Rest),
             Part::Power(..) => return self.mixer_do(Key::Bypass),
             Part::Fold(_) => return self.mixer_do(Key::Fold),
             Part::Clip(_) => self.clear_marks(true, false),
             Part::Loud => self.clear_marks(false, true),
-            Part::Device(input) => return self.device_step(input, 1),
+            Part::Device(input) => return self.by_choice(move |a| a.device_step(input, 1)),
             Part::Master => self.mixer.at = self.mixer.strips.len(),
             Part::Stems => return self.stems_view(),
-            Part::Auto(n, p) => return self.strip_piece(n.into(), p, 1),
+            Part::Auto(n, p) => {
+                return self.by_choice(move |a| a.strip_piece(n.into(), p, 1));
+            }
             Part::Page(_, leaf) => return self.knobs_leaf(leaf, 1, twice),
             Part::View(strips::View::Edge) => {
                 self.mixer.grab = Some(Grab {
@@ -879,7 +892,7 @@ impl Studio {
                     next: None,
                 })
             }
-            Part::View(p) => return self.strips_view(p, 1),
+            Part::View(p) => return self.by_choice(move |a| a.strips_view(p, 1)),
         }
         Ok(())
     }
@@ -1355,14 +1368,7 @@ impl Studio {
                 self.clear_marks(true, true);
                 return Ok(());
             }
-            Key::AddSend => {
-                let s = strip.context("The master has no sends")?;
-                let owner = s.lane;
-                self.arrange_change("Add send", |s| add_send(s, owner))?;
-                self.mixer_refresh();
-                let sends = self.mixer.strips.get(n).map_or(0, |s| s.sends.len());
-                self.mixer.spot = Spot::Send(sends.saturating_sub(1));
-            }
+            Key::AddSend => self.send_add()?,
             Key::RemoveSend | Key::Tap => {
                 let s = strip.context("Select a send first")?;
                 let Spot::Send(at) = self.mixer.spot else {
@@ -1633,7 +1639,9 @@ impl Studio {
                     self.ask_channels(false);
                     let s = &self.now.session;
                     let now = s.routing.bus(id).map_or(Output::Master, |b| b.output);
-                    let next = self.next_output(s, now, d, Some(id))?;
+                    let at = s.routing.index(id).context("This folder has no bus")?;
+                    let ways = self.outputs(s, &[s.tracks.len() + at], None);
+                    let next = self.output_turn(&ways, now, true, d)?;
                     self.bus_change(id, "Bus output", |b| {
                         b.output = next;
                         Ok(())
@@ -1781,7 +1789,7 @@ impl Studio {
         }
     }
 }
-fn sends_mut(s: &mut Session, lane: Lane) -> Result<&mut Vec<Send>> {
+pub(super) fn sends_mut(s: &mut Session, lane: Lane) -> Result<&mut Vec<Send>> {
     match lane {
         Lane::Track(i) => {
             let t = s.tracks.get_mut(i).context("This track is gone")?;
@@ -1799,42 +1807,6 @@ fn sends_mut(s: &mut Session, lane: Lane) -> Result<&mut Vec<Send>> {
         }
         Lane::Pad(..) => anyhow::bail!("This pad has no chain yet"),
     }
-}
-/// Feed the next bus that nothing keeps from being fed, or a new return.
-pub(super) fn add_send(s: &mut Session, lane: Lane) -> Result<()> {
-    let old: Vec<u16> = sends_mut(s, lane)?.iter().map(|x| x.bus).collect();
-    ensure!(old.len() < MAX_SENDS, "Up to {MAX_SENDS} sends");
-    let folders: Vec<u16> = s.folders.iter().map(|f| f.bus).collect();
-    // Returns before the buses of folders, which already hold tracks.
-    let mut ids: Vec<u16> = s.routing.buses.iter().map(|b| b.id).collect();
-    ids.sort_by_key(|id| folders.contains(id));
-    let own = match lane {
-        Lane::Folder(_, id) | Lane::Bus(id) => id,
-        _ => 0,
-    };
-    for bus in ids {
-        if old.contains(&bus) || bus == own || folders.contains(&bus) {
-            continue;
-        }
-        let send = Send {
-            bus,
-            level: 0.5,
-            pre: false,
-        };
-        sends_mut(s, lane)?.push(send);
-        if routing::check(s).is_ok() {
-            return Ok(());
-        }
-        sends_mut(s, lane)?.pop();
-    }
-    let n = s.routing.buses.len() + 1;
-    let bus = s.routing.add(&format!("Return {n}"))?;
-    sends_mut(s, lane)?.push(Send {
-        bus,
-        level: 0.5,
-        pre: false,
-    });
-    Ok(())
 }
 /// The place in reading order, which counts those inside splits, of a device
 /// outside of them.

@@ -97,7 +97,7 @@ pub fn score(query: &str, name: &str, category: &str, keys: &str, about: &str) -
     Some(total - name.len() as i32 / 8)
 }
 /// Text shared by both search fields.
-fn append(query: &mut String, text: &str) -> bool {
+pub(super) fn append(query: &mut String, text: &str) -> bool {
     let room = LONGEST.saturating_sub(query.chars().count());
     let new: String = text
         .chars()
@@ -153,7 +153,8 @@ pub struct Palette {
 impl Studio {
     /// The palette or the shortcuts page is open and takes all input.
     pub fn overlay(&self) -> bool {
-        self.desk.palette.is_some()
+        self.desk.choices.is_some()
+            || self.desk.palette.is_some()
             || self.desk.editor.is_some()
             || self.desk.ask.is_some()
             || self.desk.dialog.is_some()
@@ -416,15 +417,16 @@ impl Studio {
         match registry().list[i].run {
             Run::Control(sheet, group, label, _) => {
                 let here = self.control(sheet, group, label);
-                let k = self.show_control(sheet, group, label)?;
+                let k = choices::by_steps(|| self.show_control(sheet, group, label))?;
                 // Only a control already in view is used at once.
                 match here {
+                    Some(_) if d > 0 => self.by_choice(move |a| a.adjust(k, d)),
                     Some(_) => self.adjust(k, d),
                     None => Ok(()),
                 }
             }
             Run::Knob(knob, _) => self.grid_knob(knob, d),
-            _ => self.perform(i),
+            _ => self.command_by_hand(i),
         }
     }
     /// The command of a row, which can be on the bar of pinned ones.
@@ -498,7 +500,11 @@ impl Studio {
                 let k = tools
                     .iter()
                     .position(|t| t.group == group && t.label == label);
-                self.adjust(k.context("Control changed")?, d)
+                let k = k.context("Control changed")?;
+                match d > 0 {
+                    true => self.by_choice(move |a| a.adjust(k, d)),
+                    false => self.adjust(k, d),
+                }
             }
             Pick::Track(i, name) => {
                 self.show_track(i)?;
@@ -536,7 +542,9 @@ impl Studio {
     // ------------------------------------------------- input for both lists
 
     pub(super) fn overlay_text(&mut self, text: &str) {
-        if let Some(p) = &mut self.desk.palette {
+        if self.desk.choices.is_some() {
+            self.choices_type(text);
+        } else if let Some(p) = &mut self.desk.palette {
             if append(&mut p.query, text) {
                 self.palette_list();
             }
@@ -550,6 +558,9 @@ impl Studio {
         }
     }
     pub(super) fn overlay_step(&mut self, step: Step) -> Result<()> {
+        if self.desk.choices.is_some() {
+            return self.choices_step(step);
+        }
         if self.desk.palette.is_none() && self.desk.ask.is_some() {
             return self.ask_step(step);
         }
@@ -598,6 +609,9 @@ impl Studio {
     }
     /// A click on one of the lists. `d` is -1 for the right button.
     pub fn overlay_press(&mut self, spot: Spot, d: i32) -> Result<()> {
+        if self.desk.choices.is_some() {
+            return self.choices_press(spot, d);
+        }
         if self.desk.palette.is_none() && (self.desk.ask.is_some() || self.entering()) {
             return self.entry_press(spot, d);
         }
@@ -627,6 +641,9 @@ impl Studio {
     }
     /// The wheel moves the view and takes the selected row along at its edge.
     pub fn overlay_wheel(&mut self, up: f32) {
+        if self.desk.choices.is_some() {
+            return self.choices_wheel(up);
+        }
         let by = -(up * 3.).round() as i32;
         let height = self.windows.tall(self.desk.height);
         // Over the categories it moves those, and leaves the chosen one.

@@ -1539,7 +1539,7 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus, or where the remote controls of the strip are chosen", K(Desk_::Open));
     r.add("mixer.carry-up", &["Alt+Up"], "Move insert up", "Move the insert ahead of the one before it", K(Desk_::Carry(-1)));
     r.add("mixer.carry-down", &["Alt+Down"], "Move insert down", "Move the insert after the next one", K(Desk_::Carry(1)));
-    r.add("mixer.add-send", &["N"], "Add strip send", "Send this strip to the next bus, or to a new return", K(Desk_::AddSend));
+    r.add("mixer.add-send", &["N"], "Add strip send", "List the buses that this strip can send to, with a new one first", K(Desk_::AddSend));
     r.add("mixer.remove-send", &["Shift+Delete"], "Remove strip send", "Remove the send with the focus", K(Desk_::RemoveSend));
     r.add("mixer.tap", &["T"], "Send before or after fader", "Take the send with the focus before or after the fader", K(Desk_::Tap));
 }
@@ -2406,6 +2406,18 @@ const HELP: [&str; 6] = [
     "help.tour-back",
     "help.tour-leave",
 ];
+/// Whether a command uses a control as a click does, and so asks for the list
+/// of what that can be. Its key is Enter, or one that somebody gave it. Those
+/// beside Enter go one step, as Right does. `None` is a button.
+fn asks(c: &Command, chord: Option<Chord>) -> bool {
+    use sdl2::keyboard::Keycode as K;
+    let enter = |k: &Chord| matches!(k.key, K::RETURN | K::KP_ENTER) && k.mods == 0;
+    if matches!(c.run, Run::Control(_, _, _, d) if d > 0) || c.id == "mixer.add-send" {
+        return true;
+    }
+    c.defaults.iter().any(enter)
+        && chord.is_none_or(|k| enter(&k) || !c.defaults.contains(&k))
+}
 pub(super) const NO_TRACKS: &str = "Record or import a track first";
 pub(super) const TAKING: &str = "Stop recording first";
 pub(super) const LIVE: &str = "Stop the performance first";
@@ -2479,6 +2491,10 @@ pub(super) const QUICK: [&str; 44] = [
 pub struct Desk {
     pub map: Keymap,
     pub palette: Option<palette::Palette>,
+    /// What a control can be, over everything else.
+    pub choices: Option<choices::Choices>,
+    /// Whoever presses something now gets its list.
+    pub(super) hand: Option<choices::Hand>,
     /// A text being typed, or a question, over the workspace.
     pub entry: Option<entry::Entry>,
     pub ask: Option<entry::Ask>,
@@ -2720,6 +2736,7 @@ impl Studio {
     /// Text input belongs to a field while this is true.
     pub fn typing(&self) -> bool {
         match &self.desk.editor {
+            _ if self.desk.choices.is_some() => true,
             _ if self.desk.palette.is_some() => true,
             _ if self.desk.dialog.is_some() => true,
             Some(e) => e.typing(),
@@ -2857,6 +2874,17 @@ impl Studio {
                 _ => a.perform(i),
             });
         }
+        if !repeat && asks(c, Some(chord)) {
+            return self.by_hand(choices::Hand::Keys, |a| match c.run {
+                // The list itself stays open until it is known what is taken.
+                Run::List(_) | Run::Text(_) => a.key_run(i, chord, false),
+                _ => a.by_choice(move |a| a.key_run(i, chord, false)),
+            });
+        }
+        self.key_run(i, chord, repeat)
+    }
+    fn key_run(&mut self, i: usize, chord: Chord, repeat: bool) -> Result<()> {
+        let c = &registry().list[i];
         match c.run {
             Run::Note(k) => self.roll_key(k, repeat),
             Run::Curve(k) => self.curve_key(k, repeat),
@@ -2901,6 +2929,14 @@ impl Studio {
         self.midi.roll.mods.ctrl = held;
         done
     }
+    /// Run it for a button or a row that was chosen by hand. What works a
+    /// control shows the list of it then, and what goes one on still does.
+    pub(super) fn command_by_hand(&mut self, i: usize) -> Result<()> {
+        match asks(&registry().list[i], None) {
+            true => self.by_choice(move |a| a.perform(i)),
+            false => choices::by_steps(|| self.perform(i)),
+        }
+    }
     /// Run one action as a single complete gesture.
     pub fn perform(&mut self, i: usize) -> Result<()> {
         let done = self.perform_now(i);
@@ -2929,7 +2965,8 @@ impl Studio {
             Run::Call(f) => f(self),
             Run::Mover(kind) => self.sway_new(kind),
             Run::Control(sheet, group, label, d) => {
-                let k = self.show_control(sheet, group, label)?;
+                // Its pages are turned on the way, which asks for nothing.
+                let k = choices::by_steps(|| self.show_control(sheet, group, label))?;
                 self.adjust(k, d)
             }
             Run::Write(k) => self.comment_key(k),

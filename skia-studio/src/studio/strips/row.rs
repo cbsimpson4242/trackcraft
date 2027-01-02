@@ -342,8 +342,10 @@ impl Studio {
             _ => None,
         };
         let n = all.len() as i32;
-        let at = now.map_or(0, |i| (i as i32 + d).rem_euclid(n));
-        Ok(Param::Send(all[at as usize]))
+        let step = || Ok(now.map_or(0, |i| (i as i32 + d).rem_euclid(n) as usize));
+        let row = |i: usize| choices::Row::new(s.routing.bus(all[i]).map_or("", |b| &b.name)).id(all[i]);
+        let at = choices::choose(now, all.len(), row, step)?;
+        Ok(Param::Send(all[at]))
     }
     /// The next setting in the order of the bar, from fader to sends.
     pub fn row_turn(&mut self, d: i32) -> Result<()> {
@@ -354,10 +356,21 @@ impl Studio {
         let sends = strip.into_iter().flat_map(|s| &s.sends);
         all.extend(sends.map(|x| Param::Send(x.0)));
         let at = all.iter().position(|p| *p == now);
-        let to = match at {
-            Some(i) => (i as i32 + d).rem_euclid(all.len() as i32) as usize,
-            None => 0,
+        let step = || {
+            Ok(match at {
+                Some(i) => (i as i32 + d).rem_euclid(all.len() as i32) as usize,
+                None => 0,
+            })
         };
+        let bus = |id| self.now.session.routing.bus(id).map_or("", |b| &b.name);
+        let row = |i: usize| match &all[i] {
+            Param::Volume => choices::Row::new("Volume"),
+            Param::Balance => choices::Row::new("Pan"),
+            Param::Mute => choices::Row::new("Mute"),
+            Param::Send(id) => choices::Row::new(bus(*id)).within("Sends").id(*id),
+            _ => choices::Row::default(),
+        };
+        let to = choices::choose(at, all.len(), row, step)?;
         self.row_put(all.swap_remove(to))
     }
     /// The lane of the control that the focus of the mixer is on, with the keys.

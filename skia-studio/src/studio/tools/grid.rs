@@ -287,13 +287,14 @@ impl Studio {
 
     pub fn snap_turn(&mut self, turn: Turn) -> Result<()> {
         let snap = &mut self.hands.snap;
-        let round = |at: usize, d: i32, n: usize| (at as i32 + d).rem_euclid(n as i32) as usize;
         match turn {
             Turn::Value(d) => {
-                snap.value = (snap.value as i32 + d).clamp(0, VALUES.len() as i32 - 1) as usize;
+                let name = |i: usize| VALUES[i].1;
+                snap.value = choices::pick_to(snap.value, d, VALUES.len(), name)?;
             }
             Turn::Division(d) => {
-                snap.division = round(snap.division, d, DIVISIONS.len());
+                let name = |i: usize| DIVISIONS[i].3;
+                snap.division = choices::pick(snap.division, d, DIVISIONS.len(), name)?;
                 if snap.value == 1 {
                     // A bar has no divisions, so begin with the usual value.
                     snap.value = USUAL;

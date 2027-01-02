@@ -656,7 +656,7 @@ impl Canvas {
             }
             (Key::Adjust(d, _), Mark::Frame(i)) => {
                 let c = &mut next.regions[i].colour;
-                *c = (*c as i32 + d).rem_euclid(6) as u8;
+                *c = (i32::from(*c) + d).rem_euclid(6) as u8;
                 "Frame coloured"
             }
             (Key::Adjust(d, _), Mark::Text(i)) => {

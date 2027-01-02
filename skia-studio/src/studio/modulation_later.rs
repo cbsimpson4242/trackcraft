@@ -186,11 +186,13 @@ pub(super) fn joined(m: &Modulator, param: usize) -> Option<&'static str> {
     let both = m.kind == Kind::Stack && param == 0;
     both.then(|| model::spreads::NAMES[model::spreads::way(&m.params)])
 }
-/// Take the next choice of such a control.
-pub(super) fn join(m: &mut Modulator, d: i32) {
-    use model::spreads::{choose, way, NAMES};
-    let next = cycle(way(&m.params), d, NAMES.len());
-    choose(&mut m.params, next);
+/// Another choice of such a control.
+pub(super) fn join_turn(m: &Modulator, d: i32) -> Result<usize> {
+    use model::spreads::{way, NAMES};
+    choices::pick(way(&m.params), d, NAMES.len(), |i| NAMES[i])
+}
+pub(super) fn join(m: &mut Modulator, next: usize) {
+    model::spreads::choose(&mut m.params, next);
 }
 
 /// The key that a point of the curve over the keys stands on.
@@ -529,11 +531,18 @@ impl Studio {
             anyhow::bail!(why);
         }
         let m = self.sway_chosen().context(NONE)?;
-        let next = which.unwrap_or_else(|| match laid(m) {
-            Some(i) => cycle(i, d, LAYOUTS.len()),
-            None if d < 0 => LAYOUTS.len() - 1,
-            None => 0,
-        });
+        let now = laid(m);
+        let step = || {
+            Ok(match now {
+                Some(i) => cycle(i, d, LAYOUTS.len()),
+                None if d < 0 => LAYOUTS.len() - 1,
+                None => 0,
+            })
+        };
+        let next = match which {
+            Some(next) => next,
+            None => choices::choose(now, LAYOUTS.len(), |i| LAYOUTS[i], step)?,
+        };
         let id = m.id;
         self.sway_ready(false)?;
         self.sway.step = 0;
@@ -727,12 +736,16 @@ impl Studio {
         }
     }
     /// The next one of them, as the value of that setting.
-    pub(super) fn sway_offer(&self, m: &Modulator, d: i32) -> f32 {
+    pub(super) fn sway_offer(&self, m: &Modulator, d: i32) -> Result<f32> {
         let all = self.sway_offers();
         let now = m.offered();
         let at = now.and_then(|id| all.iter().position(|x| x.0 == id));
-        let next = cycle(at.map_or(0, |i| i + 1), d, all.len() + 1);
-        next.checked_sub(1).map_or(0., |i| f32::from(all[i].0) + 1.)
+        let name = |i: usize| match i.checked_sub(1) {
+            None => choices::Row::new("The first that is on"),
+            Some(i) => choices::Row::new(&all[i].1).id(all[i].0),
+        };
+        let next = choices::pick(at.map_or(0, |i| i + 1), d, all.len() + 1, name)?;
+        Ok(next.checked_sub(1).map_or(0., |i| f32::from(all[i].0) + 1.))
     }
 
     // -------------------------------------------------- knobs of the project

@@ -202,6 +202,9 @@ impl Studio {
     }
     /// Go as many steps as the finger has come to the right, or back.
     pub(super) fn dial_follow(&mut self, c: &Contact) -> Result<()> {
+        choices::by_steps(|| self.dial_steps(c))
+    }
+    fn dial_steps(&mut self, c: &Contact) -> Result<()> {
         let each = self.touch.mm(STEP);
         let Some(mut d) = self.touch.dial.take_if(|d| d.id == c.id) else {
             return Ok(());

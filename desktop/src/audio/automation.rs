@@ -739,6 +739,29 @@ impl Scale {
             Scale::Own(r) => r.steps,
         }
     }
+    /// Its steps are things with names, and not numbers.
+    #[allow(dead_code)] // Classic has no lists of what a setting can be.
+    pub fn named(&self) -> bool {
+        match self {
+            Scale::Sound(s) => matches!(s.unit, sound::Unit::Choice(_)),
+            Scale::Node(s) => matches!(s.unit, modular::Unit::Choice(_)),
+            Scale::Patch(p) => matches!(p.unit, instruments::Unit::Choice(_)),
+            Scale::Notes(s) => s.named(),
+            Scale::Own(Range { unit, .. }) => match unit {
+                Unit::Named(_) => true,
+                // A plug-in says what its steps are called, or only counts.
+                Unit::Hosted(..) => {
+                    let number = |norm| {
+                        let text = self.show(norm);
+                        let text = text.trim_start_matches(['-', '+', '.', ' ']);
+                        text.is_empty() || text.starts_with(|c: char| c.is_ascii_digit())
+                    };
+                    self.steps() > 0 && !(number(0.) && number(1.))
+                }
+                _ => false,
+            },
+        }
+    }
     /// The instance and parameter of a plug-in that this is the range of. What
     /// is typed for it only the plug-in understands.
     pub fn hosted(&self) -> Option<(u64, u32)> {

@@ -66,6 +66,11 @@ impl Session {
         };
         posts.filter_map(at).collect()
     }
+    /// Whether the notes of a track come from that track alone.
+    #[allow(dead_code)] // Classic has no list of tracks to hear.
+    pub fn posts_alone(&self, track: usize) -> bool {
+        self.posts(track).is_empty()
+    }
     /// Reject receivers that would hear their own notes again.
     pub fn check_posts(&self) -> Result<()> {
         // One that takes notes as they are written hears nothing further.

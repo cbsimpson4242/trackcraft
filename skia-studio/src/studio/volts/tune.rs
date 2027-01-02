@@ -155,14 +155,15 @@ impl Studio {
         all.sort_by(|a, b| a.name.cmp(&b.name));
     }
     /// Another table for the device on the page, or none.
-    pub(in crate::studio) fn tuning_step(&mut self, m: &mut Module, d: i32) {
+    pub(in crate::studio) fn tuning_step(&mut self, m: &mut Module, d: i32) -> Result<()> {
         let mut all: Vec<Option<Tuning>> = vec![None];
         all.extend(self.wires.book.tunings.iter().cloned().map(Some));
         if !all.contains(&m.tuning) {
             all.push(m.tuning.clone());
         }
-        let at = all.iter().position(|t| *t == m.tuning).unwrap_or(0) as i32;
-        m.tuning = all.swap_remove((at + d.signum()).rem_euclid(all.len() as i32) as usize);
+        let name = |t: &Option<Tuning>| t.as_ref().map_or("None".into(), |t| t.name.clone());
+        m.tuning = choices::turn(&all, &m.tuning, d.signum(), name)?;
+        Ok(())
     }
     pub(in crate::studio) fn tuning_ask(&mut self) -> Result<()> {
         let ((owner, way, id), m) = self.tuner_seat()?;

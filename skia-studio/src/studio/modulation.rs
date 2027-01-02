@@ -1300,6 +1300,19 @@ impl Studio {
         }
         out
     }
+    /// What these are called in a list, by the devices that they belong to.
+    fn sway_goal_row<'a>(&'a self, all: &'a [Param]) -> impl Fn(usize) -> choices::Row + 'a {
+        let (owner, way) = (self.sway_owner(), self.sway_way());
+        move |i| {
+            let whole = all[i].clone().under(way);
+            let info = owner.and_then(|o| auto::info(&self.now.session, o, &whole));
+            let row = match info {
+                Some(i) => choices::Row::new(i.name).within(i.group),
+                None => choices::Row::new("No setting"),
+            };
+            row.id(i as u64)
+        }
+    }
     pub(super) fn sway_tools(&self) -> Vec<Tool> {
         let Some(owner) = self.sway_owner() else {
             return vec![];
@@ -1518,7 +1531,7 @@ impl Studio {
                 _ => self.sway_key(Key::Assign),
             };
         }
-        let m = self.sway_chosen().context(NONE)?;
+        let m = &self.sway_chosen().context(NONE)?.clone();
         let (id, kind) = (m.id, m.kind);
         if group == ROUTE {
             return self.sway_route_tool(&label, d, fine);
@@ -1527,14 +1540,17 @@ impl Studio {
             let spec = &kind.specs()[param];
             // Steps are taken from what is shown, which a curve may have moved.
             let v = match kind {
-                Kind::Offered if param == 0 => self.sway_offer(m, d),
+                Kind::Offered if param == 0 => self.sway_offer(m, d)?,
                 // Points of the curve over the keys go from key to key.
                 Kind::Key if spec.name.ends_with("Place") => {
                     model::keyed::snapped(m.param(param) + d as f32 / model::keyed::LAST)
                 }
-                Kind::VoltIn if param == 0 => self.gauge_step(m.param(0), d),
-                _ => spec.step(m.param(param), d, fine),
+                Kind::VoltIn if param == 0 => self.gauge_step(m.param(0), d)?,
+                _ if later::joined(m, param).is_some() => 0.,
+                _ => choices::settings::setting(spec, m.param(param), d, fine)?,
             };
+            let both = later::joined(m, param).is_some();
+            let both = both.then(|| later::join_turn(m, d)).transpose()?;
             let v = if spec.steps() > 0 { v.round() } else { v };
             let hand = self.armed();
             self.sway_ready(hand)?;
@@ -1542,8 +1558,8 @@ impl Studio {
             let (owner, way) = (self.sway_owner().context(NO_TRACKS)?, self.sway_way());
             let all = model::all_mut_in(&mut self.now.session, owner, way).context(NONE)?;
             let m = all.get_mut(id).context(NONE)?;
-            match later::joined(m, param) {
-                Some(_) => later::join(m, d),
+            match both {
+                Some(next) => later::join(m, next),
                 None => m.params[param] = v,
             }
             self.commit(base);
@@ -1579,7 +1595,8 @@ impl Studio {
                 self.rebuild()
             }
             one if m.rows().is_some_and(|r| r.one == one) => {
-                self.sway.step = cycle(self.sway_step(), d, m.used().max(1));
+                let name = |i: usize| (i + 1).to_string();
+                self.sway.step = choices::pick(self.sway_step(), d, m.used().max(1), name)?;
                 Ok(())
             }
             "Own table" => {
@@ -1598,8 +1615,11 @@ impl Studio {
                 if !all.contains(&m.port) {
                     all.push(m.port.clone());
                 }
-                let now = all.iter().position(|p| *p == m.port).unwrap_or(0);
-                let next = all.swap_remove(cycle(now, d, all.len()));
+                let name = |p: &String| match p.as_str() {
+                    "" => "Any port".into(),
+                    id => self.port_name(id),
+                };
+                let next = choices::turn(&all, &m.port, d, name)?;
                 self.sway_edit(|all| {
                     all.get_mut(id).context(NONE)?.port = next;
                     Ok(())
@@ -1615,7 +1635,11 @@ impl Studio {
                 let now = tracks
                     .iter()
                     .position(|t| m.key != 0 && t.lane.routing.id == m.key);
-                let next = cycle(now.map_or(0, |i| i + 1), d, tracks.len() + 1);
+                let name = |i: usize| match i.checked_sub(1) {
+                    None => choices::Row::new("None"),
+                    Some(i) => choices::Row::new(&tracks[i].lane.name).within("Tracks").id(i as u64),
+                };
+                let next = choices::pick(now.map_or(0, |i| i + 1), d, tracks.len() + 1, name)?;
                 let way = self.sway_way();
                 self.sway_change(|s, owner| {
                     let key = match next.checked_sub(1) {
@@ -1649,11 +1673,22 @@ impl Studio {
                 }
                 let now = all.get(id).and_then(|m| m.input(input));
                 let at = choices.iter().position(|c| *c == now).unwrap_or(0);
-                let next = choices[cycle(at, d, choices.len())];
                 if choices.len() == 1 {
                     self.status = "Add another modulator first, which this can take in".into();
                     return Ok(());
                 }
+                let name = |i: usize| match choices[i] {
+                    None => "None".into(),
+                    Some(from) => {
+                        let names = all.get(from.modulator).map_or(&[][..], |m| m.kind.outputs());
+                        let title = all.title(from.modulator);
+                        match names.get(from.output as usize) {
+                            Some(name) if names.len() > 1 => format!("{title}, {name}"),
+                            _ => title,
+                        }
+                    }
+                };
+                let next = choices[choices::pick(at, d, choices.len(), name)?];
                 self.sway_edit(|all| all.wire(id, input, next))
             }
         }
@@ -1668,13 +1703,11 @@ impl Studio {
         if label == "Add route or remove" && d > 0 {
             // The first parameter it does not move yet. Another is chosen next.
             let used: Vec<_> = m.routes.iter().map(|r| r.to.clone()).collect();
-            let mut free = self
-                .sway_targets()
-                .into_iter()
-                .filter(|p| !used.contains(p));
-            let to = free
-                .next()
-                .context("It moves everything there is already")?;
+            let mut free = self.sway_targets();
+            free.retain(|p| !used.contains(p));
+            ensure!(!free.is_empty(), "It moves everything there is already");
+            let row = self.sway_goal_row(&free);
+            let to = free[choices::choose(None, free.len(), row, || Ok(0))?].clone();
             let output = self.sway_output();
             let mut new = 0;
             self.sway_change(|s, owner| {
@@ -1691,7 +1724,12 @@ impl Studio {
         let now = m.routes[at].clone();
         match label {
             "Route" => {
-                let next = cycle(at, d, m.routes.len());
+                let name = |i: usize| {
+                    let label = &m.routes[i].label;
+                    choices::Row::new(if label.is_empty() { "No setting" } else { label.as_str() })
+                        .id(m.routes[i].id)
+                };
+                let next = choices::pick(at, d, m.routes.len(), name)?;
                 self.sway.route = m.routes[next].id;
                 Ok(())
             }
@@ -1706,6 +1744,22 @@ impl Studio {
                 let first = match here {
                     Some(i) => cycle(i, d, all.len()),
                     None => 0,
+                };
+                let list = self.sway_all().filter(|_| choices::listing()).cloned();
+                let trial = std::cell::RefCell::new(list.unwrap_or_default());
+                let first = {
+                let name = self.sway_goal_row(&all);
+                let row = |i: usize| {
+                    let mut list = trial.borrow_mut();
+                    let r = list.get_mut(id).map(|m| &mut m.routes[at]);
+                    let old = r.map(|r| std::mem::replace(&mut r.to, all[i].clone()));
+                    let fits = list.valid();
+                    if let (Some(m), Some(old)) = (list.get_mut(id), old) {
+                        m.routes[at].to = old;
+                    }
+                    name(i).refused((!fits).then_some("This would move itself in the end"))
+                };
+                choices::choose(here, all.len(), row, || Ok(first))?
                 };
                 self.sway_change(|s, owner| {
                     // On past those that would make a loop.
@@ -1758,9 +1812,9 @@ impl Studio {
             }
             "Uses" => self.sway_edit(|all| {
                 let m = all.get_mut(id).context(NONE)?;
-                let n = m.kind.outputs().len();
+                let names = m.kind.outputs();
                 let r = &mut m.routes[at];
-                r.output = cycle(r.output as usize, d, n) as u8;
+                r.output = choices::pick(r.output.into(), d, names.len(), |i| names[i])? as u8;
                 Ok(())
             }),
             _ => self.sway_drop(now.id),
@@ -1894,14 +1948,16 @@ impl Studio {
             Key::Next(d) => {
                 let row = self.sway_row();
                 let at = row.iter().position(|x| Some(*x) == id).unwrap_or(0);
-                self.sway.id = row[cycle(at, d, row.len())];
+                let name = |i: usize| choices::Row::new(self.sway_title(row[i])).id(row[i]);
+                self.sway.id = row[choices::pick(at, d, row.len(), name)?];
                 (self.sway.route, self.sway.step) = (0, 0);
                 self.sway.trail.clear();
                 self.status = format!("{} chosen", self.sway_title(self.sway.id));
             }
             Key::Home(d) => {
                 let homes = self.sway_homes();
-                let next = cycle(self.sway_home(&homes), d, homes.len());
+                let name = |i: usize| choices::Row::new(&homes[i].1).id(i as u64);
+                let next = choices::pick(self.sway_home(&homes), d, homes.len(), name)?;
                 self.sway.home = Some(next);
                 self.sway.moved = false;
                 self.sway.assign &= self.sway_id().is_some();
@@ -1919,8 +1975,7 @@ impl Studio {
             Key::Kind(d) => {
                 let m = self.sway_chosen().context(NONE)?;
                 let (id, old) = (m.id, m.kind);
-                let at = Kind::ALL.iter().position(|k| *k == old).unwrap_or(0);
-                let next = Kind::ALL[cycle(at, d, Kind::ALL.len())];
+                let next = choices::turn(&Kind::ALL, &old, d, |k| k.name())?;
                 let way = self.sway_way();
                 self.sway_change(|s, owner| later::retype(s, owner, way, id, next))?;
                 self.sway.id = id;
@@ -1939,7 +1994,10 @@ impl Studio {
                 let (names, steps) = (m.kind.outputs(), m.used());
                 let sets = m.kind == Kind::Sets;
                 let n = if sets { steps } else { names.len() };
-                let next = cycle(self.sway_output() as usize, 1, n);
+                let next = match sets {
+                    true => choices::pick(self.sway_output().into(), 1, n, |i| (i + 1).to_string()),
+                    false => choices::pick(self.sway_output().into(), 1, n, |i| names[i]),
+                }?;
                 if sets {
                     self.sway.step = next;
                 } else {
@@ -2002,7 +2060,7 @@ impl Studio {
     /// A press on the row or the page of modulators.
     pub(super) fn sway_press(&mut self, part: Part, hit: Hit, x: f32, y: f32) -> Result<()> {
         match part {
-            Part::Home => self.sway_key(Key::Home(1)),
+            Part::Home => self.by_choice(|a| a.sway_key(Key::Home(1))),
             Part::Chip(id) => {
                 if self.sway_id() == Some(id) && self.tab != Tab::Tools(PAGE) && !self.sway.assign {
                     self.sway.id = id;
@@ -2031,7 +2089,7 @@ impl Studio {
                 Ok(())
             }
             Part::Add => self.sway_key(Key::Add),
-            Part::Kind => self.sway_key(Key::Kind(1)),
+            Part::Kind => self.by_choice(|a| a.sway_key(Key::Kind(1))),
             Part::Open => self.open_modulators(),
             Part::Line(route) => {
                 self.sway.route = route;

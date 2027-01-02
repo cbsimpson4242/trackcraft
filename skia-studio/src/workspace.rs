@@ -46,6 +46,8 @@ mod curves;
 mod tables;
 #[path = "workspace/device.rs"]
 mod device;
+#[path = "workspace/choices.rs"]
+mod choices;
 #[path = "workspace/dialog.rs"]
 mod dialog;
 #[path = "workspace/entry.rs"]
@@ -237,6 +239,8 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     comment::draw(d, v, w, h);
     d.over();
     palette::draw(d, v, w, h);
+    d.over();
+    choices::draw(d, v, w, h);
     let piano = if v.piano.panel { PIANO } else { 0. };
     d.over();
     notice::draw(d, v, w, h - FOOT - strip - pins - piano);

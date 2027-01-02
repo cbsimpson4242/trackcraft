@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::super::{shell_tests::*, *};
-use super::{add_send, Key, Lane, Level, Part, Slot, Spot, MAX_SENDS};
+use super::super::choices::routes::add_sends;
+use super::{Key, Lane, Level, Part, Slot, Spot};
 use crate::audio::{
     automation::Param,
-    routing::Output,
+    routing::{Output, MAX_SENDS},
     sound::{Kind, Module},
 };
 use layout::Kind as Layout;
@@ -431,7 +432,7 @@ fn long_lists_fit_strips_of_every_height() -> Result<()> {
         a.now.session.routing.add(&format!("Return {n}"))?;
     }
     for _ in 0..12 {
-        add_send(&mut a.now.session, Lane::Track(0))?;
+        add_sends(&mut a.now.session, &[Lane::Track(0)])?;
     }
     for height in (420..1000).step_by(20) {
         for spot in [Spot::Volume, Spot::Send(0), Spot::Send(11), Spot::Insert(0)] {

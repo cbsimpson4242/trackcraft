@@ -128,7 +128,10 @@ impl Studio {
         if let Some(why) = self.mark_refusal() {
             anyhow::bail!(why);
         }
-        let turn = |m: u8| (m as i32 + d).rem_euclid(MARKS as i32 + 1) as u8;
+        let turn = |m: u8| -> Result<u8> {
+            let n = usize::from(MARKS) + 1;
+            Ok(choices::pick(m.into(), d, n, |m| marks_text(m as u8))? as u8)
+        };
         let now = self.live.now;
         if let Some(take) = &mut self.live.take {
             let k = take.round.running(now - take.start);
@@ -136,14 +139,14 @@ impl Studio {
                 take.round.marks.resize(k + 1, 0);
             }
             let m = &mut take.round.marks[k];
-            *m = turn(*m);
+            *m = turn(*m)?;
             self.status = format!("Round {}: {}", k + 1, marks_text(*m));
             return Ok(());
         }
         let (i, j) = (self.now.track, self.live.slot);
         let t = self.now.session.takes(i, Place::Slot(j))?;
         let k = t.whole().context("Choose one of the takes")?;
-        self.mark_at(i, Place::Slot(j), k, turn(t.takes[k].mark))
+        self.mark_at(i, Place::Slot(j), k, turn(t.takes[k].mark)?)
     }
     /// One undoable mark on a take of a clip or slot.
     pub(in crate::studio) fn mark_at(

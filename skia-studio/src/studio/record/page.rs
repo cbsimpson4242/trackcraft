@@ -163,12 +163,15 @@ impl Studio {
                 self.tape.page = false;
                 self.panel.focus = None;
             }
-            1 => on(self, &mut |s| {
-                s.depth = match s.depth {
-                    Depth::Float => Depth::Bits24,
-                    Depth::Bits24 => Depth::Float,
-                }
-            }),
+            1 => {
+                let name = |x: &Depth| match x {
+                    Depth::Float => "32-bit float",
+                    Depth::Bits24 => "24-bit",
+                };
+                let all = [Depth::Float, Depth::Bits24];
+                let next = choices::turn(&all, &self.recorder().depth, d, name)?;
+                on(self, &mut |s| s.depth = next)
+            }
             2 => on(self, &mut |s| {
                 s.offset = (s.offset + d as i64).clamp(-Settings::FAR, Settings::FAR)
             }),
@@ -183,10 +186,11 @@ impl Studio {
             7 => self.punch_clear()?,
             8 => on(self, &mut |s| s.replace ^= true),
             9 => on(self, &mut |s| s.merge ^= true),
-            10 => on(self, &mut |s| {
-                let n = GRIDS.len() as i32;
-                s.grid = (s.grid as i32 + d).rem_euclid(n) as u8;
-            }),
+            10 => {
+                let now = usize::from(self.recorder().grid);
+                let next = choices::pick(now, d, GRIDS.len(), |i| GRIDS[i].1)?;
+                on(self, &mut |s| s.grid = next as u8)
+            }
             11 => self.capture_phrase()?,
             12 => self.lanes_toggle()?,
             13 => self.lanes_fade(d)?,

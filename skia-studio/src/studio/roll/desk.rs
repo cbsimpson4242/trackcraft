@@ -204,14 +204,18 @@ pub fn item_of(act: Act, way: i8) -> Option<&'static Item> {
 }
 
 impl Roll {
+    /// The name of a grid or length. Behind all of them comes that of the roll.
+    pub(super) fn desk_rate(&self, i: usize) -> String {
+        match i <= SLOWEST {
+            true => RATES[i].1.to_string(),
+            false => format!("Roll, {}", rate_name(self.step())),
+        }
+    }
     /// What a row says at its right end.
     pub fn desk_value(&self, act: Act) -> String {
         let t = &self.tools;
         let on = |on: bool| if on { "On" } else { "Off" }.to_string();
-        let rate = |i: usize| match i <= SLOWEST {
-            true => RATES[i].1.to_string(),
-            false => format!("Roll, {}", rate_name(self.step())),
-        };
+        let rate = |i: usize| self.desk_rate(i);
         match act {
             A::Pick(tool) => on(t.tool == tool),
             A::Brush => on(t.brush),

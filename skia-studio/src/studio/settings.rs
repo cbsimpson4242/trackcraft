@@ -22,6 +22,11 @@ pub const DOTS: [u16; 13] = [
     0, 72, 96, 110, 120, 144, 163, 192, 216, 240, 264, 300, 340,
 ];
 pub const CONTRASTS: std::ops::RangeInclusive<i8> = -1..=3;
+/// A setting that is one of a few things.
+pub(in crate::studio) trait Turns {
+    /// On to another of them, or what is taken from their list.
+    fn step(&mut self, d: i32);
+}
 macro_rules! choices {
     ($(#[$m:meta])* $name:ident { $($(#[$d:meta])* $v:ident $text:literal),* $(,)? }) => {
         $(#[$m])*
@@ -33,8 +38,10 @@ macro_rules! choices {
             pub fn name(self) -> &'static str {
                 match self { $(Self::$v => $text),* }
             }
-            pub(super) fn step(&mut self, d: i32) {
-                *self = turn(Self::ALL, *self, d);
+        }
+        impl Turns for $name {
+            fn step(&mut self, d: i32) {
+                *self = choices::value(Self::ALL, *self, d.signum(), |x| x.name());
             }
         }
     };
@@ -229,11 +236,6 @@ choices! {
         /// Zero stands twenty decibels below full scale.
         Twenty "Zero at -20 dB",
     }
-}
-/// The entry before or after one of a list whose ends meet.
-pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
-    let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
-    all[(at + d.signum()).rem_euclid(all.len() as i32) as usize]
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -567,7 +569,12 @@ impl Studio {
         Ok(())
     }
     pub(super) fn scale_turn(&mut self, d: i32) -> Result<()> {
-        self.prefer(|s| s.scale = turn(&SCALES, s.scale, d));
+        let name = |n: &u16| match n {
+            0 => "Automatic".into(),
+            n => format!("{n}%"),
+        };
+        let next = choices::turn(&SCALES, &self.prefs.set.scale, d.signum(), name)?;
+        self.prefer(|s| s.scale = next);
         // How much of it there is room for is known with the next picture.
         match self.prefs.set.scale {
             0 => return self.scale_auto(),
@@ -576,7 +583,9 @@ impl Studio {
         Ok(())
     }
     pub fn theme_step(&mut self, d: i32) -> Result<()> {
-        self.prefer(|s| s.theme = turn(&theme::Theme::ALL, s.theme, d));
+        let now = self.prefs.set.theme;
+        let next = choices::turn(&theme::Theme::ALL, &now, d.signum(), |t| t.name())?;
+        self.prefer(|s| s.theme = next);
         self.status = format!("{} theme", self.prefs.set.theme.name());
         Ok(())
     }
@@ -798,15 +807,18 @@ impl Studio {
         let by = |n: u8, d: i32, low: i32, high: i32| (n as i32 + d).clamp(low, high) as u8;
         match (group, label.as_str()) {
             (_, "Theme") => return self.theme_step(d),
-            (_, "Contrast") => self.prefer(|s| {
-                let next = s.contrast as i32 + d;
-                s.contrast = next.clamp(*CONTRASTS.start() as i32, *CONTRASTS.end() as i32) as i8
-            }),
+            (_, "Contrast") => {
+                let all: Vec<i8> = CONTRASTS.collect();
+                let now = self.prefs.set.contrast - CONTRASTS.start();
+                let name = |i: usize| theme::contrast_name(all[i]);
+                let next = all[choices::pick_to(now as usize, d, all.len(), name)?];
+                self.prefer(|s| s.contrast = next)
+            }
             (_, "Interface scale") => return self.scale_turn(d),
             (_, "Track height") => {
-                let mut rows = self.prefs.set.rows;
-                rows.step(d);
-                return self.rows_preset(rows);
+                let now = self.prefs.set.rows;
+                let next = choices::turn(Rows::ALL, &now, d.signum(), |r| r.name())?;
+                return self.rows_preset(next);
             }
             ("Displays", "Motion") => self.prefer(|s| s.less_motion = !s.less_motion),
             (_, "Back to session") => self.prefs.page = false,
@@ -814,7 +826,13 @@ impl Studio {
             (_, "Display system") => return self.open_display(),
             (_, "Touch, pen") => return self.open_touch(),
             (_, "Autosave") => {
-                self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
+                let name = |n: &u8| match n {
+                    0 => "Off".to_string(),
+                    n => format!("Every {n} min"),
+                };
+                let now = self.prefs.set.autosave;
+                let next = choices::turn(&AUTOSAVE, &now, d.signum(), name)?;
+                self.prefer(|s| s.autosave = next);
                 self.panel.restart();
                 self.status = match self.prefs.set.autosave {
                     0 => "No recovery copies are written by themselves".into(),
@@ -844,17 +862,27 @@ impl Studio {
             (_, "New lanes") => self.prefer(|s| s.new_lanes.step(d)),
             (_, "Playing slots") => self.prefer(|s| s.edits.step(d)),
             (_, "Name new clips") => self.prefer(|s| s.names = !s.names),
-            (_, "Note grid") => self.prefer(|s| s.grid = turn(&GRIDS.map(|g| g.0), s.grid, d)),
+            (_, "Note grid") => {
+                let (all, name) = (GRIDS.map(|g| g.0), |n: &u32| ticks(&GRIDS, *n));
+                self.prefer(|s| s.grid = choices::value(&all, s.grid, d.signum(), name))
+            }
             (_, "Note length") => {
-                self.prefer(|s| s.length = turn(&LENGTHS.map(|g| g.0), s.length, d))
+                let (all, name) = (LENGTHS.map(|g| g.0), |n: &u32| ticks(&LENGTHS, *n));
+                self.prefer(|s| s.length = choices::value(&all, s.length, d.signum(), name))
             }
             (_, "Note velocity") => self.prefer(|s| s.velocity = by(s.velocity, d * 4, 1, 127)),
-            (_, "New sequence") => self.prefer(|s| {
-                s.bars = match d > 0 {
-                    true => (s.bars * 2).min(64),
-                    false => (s.bars / 2).max(1),
-                }
-            }),
+            (_, "New sequence") => {
+                let all = [1, 2, 4, 8, 16, 32, 64u32];
+                let now = self.prefs.set.bars;
+                let next = || {
+                    let to = if d > 0 { (now * 2).min(64) } else { (now / 2).max(1) };
+                    Ok(all.iter().position(|n| *n >= to).unwrap_or(6))
+                };
+                let at = all.iter().position(|n| *n == now);
+                let name = |i: usize| arrange::count(all[i] as usize, "bar");
+                let next = all[choices::choose(at, all.len(), name, next)?];
+                self.prefer(|s| s.bars = next)
+            }
             (_, "Computer keys") => return self.piano_toggle(),
             (_, "Octave") => return self.piano_octave(d),
             (_, "Velocity") => return self.piano_velocity(d * 8),

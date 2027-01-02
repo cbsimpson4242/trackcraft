@@ -295,6 +295,10 @@ impl Studio {
         let i = commands::action_at(a)?;
         Some(commands::registry().list[i].name.to_string())
     }
+    /// What a control is called, for the list of what it can be.
+    pub(in crate::studio) fn title_of(&self, a: Action) -> Option<String> {
+        self.card(&self.view(), a).map(|c| c.name)
+    }
     pub(super) fn page_title(&self) -> String {
         if self.start_shown() {
             return "Start page".into();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Following time code, and choices of what is followed, on simulated time.
-use super::*;
+use super::{super::code::Rate, *};
 use crate::{audio::simulated::Output, session::MidiInput};
 
 /// Another device that plays, stops and jumps. `code` tells its frame at a

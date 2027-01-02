@@ -23,6 +23,8 @@ pub mod browser;
 mod census;
 #[path = "studio/clip.rs"]
 pub mod clip;
+#[path = "studio/choices.rs"]
+pub mod choices;
 #[path = "studio/clips.rs"]
 pub mod clips;
 #[path = "studio/commands.rs"]
@@ -953,6 +955,13 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        let hit = self.hit(x, y);
+        let Some(hit) = hit else { return self.press_on(x, y) };
+        self.by_hand(choices::Hand::Pointer(hit, x, y), |a| {
+            a.by_choice(move |a| a.press_on(x, y))
+        })
+    }
+    fn press_on(&mut self, x: f32, y: f32) -> Result<()> {
         self.tools_used();
         self.touch_loose(true);
         if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(self.edge_hit(h), x, y)) {
@@ -1456,7 +1465,7 @@ impl Studio {
     }
     pub fn action(&mut self, a: Action) -> Result<()> {
         match a {
-            Action::Command(i) => return self.perform(i as usize),
+            Action::Command(i) => return self.command_by_hand(i as usize),
             Action::Hand(part) => return self.tool_action(part),
             Overlay(spot) => return self.overlay_press(spot, 1),
             Tab(tab) if tab != Tab::Mixer && self.layout.mixing() => {
@@ -1551,7 +1560,7 @@ impl Studio {
                     self.adjust(i, d)?;
                 }
             }
-            Tool(k) => self.adjust(k, 1)?,
+            Tool(k) => return self.by_choice(move |a| a.adjust(k, 1)),
             Cell(i) => self.inst_cell(i)?,
             New => self.new_session()?,
             Browse => self.browse(home()?)?,

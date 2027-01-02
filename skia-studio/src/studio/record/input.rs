@@ -4,6 +4,22 @@ use super::*;
 use crate::audio::io::Jack;
 use session::takes::Wanted;
 
+fn kinds_word(takes: Wanted, usual: Holds) -> &'static str {
+    match (takes, usual) {
+        (Wanted::Usual, Holds::Notes) => "Notes, as it plays",
+        (Wanted::Usual, Holds::Audio) => "Audio, as it plays",
+        (Wanted::Notes, _) => "Notes",
+        (Wanted::Audio, _) => "Audio",
+        (Wanted::Both, _) => "Notes and audio",
+    }
+}
+/// Track `k` in the list of what track `i` can record.
+fn sender_row(s: &Session, k: usize, i: usize) -> choices::Row {
+    let row = choices::Row::new(&s.tracks[k].lane.name);
+    let why = (k == i).then_some("A track cannot record itself");
+    row.within("Tracks").id(k as u64).refused(why)
+}
+
 impl Studio {
     pub(in crate::studio) fn input_name(&self, input: Input) -> String {
         let s = &self.now.session;
@@ -74,7 +90,10 @@ impl Studio {
         let count = self.input_count();
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
         if !t.lane.records(Holds::Audio) {
-            return self.source_notes(i, d);
+            return match choices::listing() {
+                true => self.source_listed(i),
+                false => self.source_notes(i, d),
+            };
         }
         let now = t.lane.record.input;
         // Tracks are named by an identity that some do not have yet.
@@ -94,17 +113,30 @@ impl Studio {
         all.push(Choice::Input(Input::Master));
         let buses = s.routing.buses.iter().map(|b| Input::Bus(b.id));
         all.extend(buses.map(Choice::Input));
-        all.extend((0..s.tracks.len()).filter(|k| *k != i).map(Choice::Track));
+        all.extend((0..s.tracks.len()).map(Choice::Track));
         all.push(Choice::Input(Input::None));
         let at = all.iter().position(|c| match (c, now) {
             (Choice::Input(x), _) => *x == now,
             (Choice::Track(k), Input::Track(id)) => s.tracks[*k].lane.routing.id == id,
             _ => false,
         });
-        let next = match at {
-            Some(at) => (at as i32 + d).rem_euclid(all.len() as i32) as usize,
-            None => 0,
+        let own = |k: usize| matches!(all[k], Choice::Track(k) if k == i);
+        let row = |k: usize| match &all[k] {
+            Choice::Track(k) => sender_row(s, *k, i),
+            Choice::Input(x) => {
+                let row = choices::Row::new(self.input_name(*x));
+                match x {
+                    Input::Mono(_) | Input::Pair(_) => row.within("Inputs of the audio device"),
+                    Input::Bus(id) => row.within("Buses").id(*id),
+                    _ => row.within("The song"),
+                }
+            }
         };
+        let step = || match at {
+            Some(at) => choices::pass(at, d, all.len(), |k| !own(k)).context("No inputs"),
+            None => Ok(0),
+        };
+        let next = choices::choose(at, all.len(), row, step)?;
         let next = all.into_iter().nth(next).context("No inputs")?;
         self.arrange_mark("Input of the track", |s| {
             let input = match next {
@@ -151,15 +183,63 @@ impl Studio {
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out
     }
-    fn source_notes(&mut self, i: usize, d: i32) -> Result<()> {
-        // Behind the ports come the tracks whose plug-ins send notes.
+    /// Other tracks whose plug-ins send notes.
+    fn note_senders(&self, i: usize) -> Vec<usize> {
         let sends = |t: &session::Track| {
             let all = t.lane.hosted();
             all.iter().any(|x| x.1 && x.2.has().sends)
         };
         let all = self.now.session.tracks.iter().enumerate();
         let all = all.filter(|(k, t)| *k != i && sends(t));
-        let senders: Vec<usize> = all.map(|x| x.0).collect();
+        all.map(|x| x.0).collect()
+    }
+    /// Ports and such tracks in one list.
+    fn source_listed(&mut self, i: usize) -> Result<()> {
+        let senders = self.note_senders(i);
+        let input = self.now.session.tracks[i].lane.midi.input.clone();
+        let (ports, now) = self.note_ports(&input);
+        let now = match self.notes_from(i) {
+            None => now,
+            Some(k) => senders.iter().position(|s| *s == k).map(|at| ports.len() + at),
+        };
+        let row = |at: usize| match at.checked_sub(ports.len()) {
+            None => ports[at].1.clone(),
+            Some(at) => {
+                let name = &self.now.session.tracks[senders[at]].lane.name;
+                let row = choices::Row::new(name).within("Plug-ins that send notes");
+                row.id(senders[at] as u64)
+            }
+        };
+        let step = || Ok(now.unwrap_or(0));
+        let at = choices::choose(now, ports.len() + senders.len(), row, step)?;
+        let from = at.checked_sub(ports.len()).map(|at| senders[at]);
+        let was = self.notes_from(i).is_some();
+        self.as_one(|a| {
+            if let Some((port, _)) = ports.get(at) {
+                a.note_port_put(i, port.clone())?;
+            }
+            if from.is_none() && !was {
+                return Ok(());
+            }
+            a.arrange_mark("Input of the track", |s| {
+                let input = match from {
+                    Some(k) => Input::Track(s.track_id(k)?),
+                    None => Input::default(),
+                };
+                s.tracks[i].lane.record.input = input;
+                Ok(())
+            })
+        })?;
+        self.status = format!(
+            "{} records {}",
+            self.now.session.tracks[i].lane.name,
+            self.source_name(i)
+        );
+        Ok(())
+    }
+    fn source_notes(&mut self, i: usize, d: i32) -> Result<()> {
+        // Behind the ports come the tracks whose plug-ins send notes.
+        let senders = self.note_senders(i);
         let place = senders.iter().position(|k| Some(*k) == self.notes_from(i));
         let input = &self.now.session.tracks[i].lane.midi.input;
         let first = input.port.is_none() && !input.off;
@@ -203,8 +283,8 @@ impl Studio {
         ensure!(!self.capturing(), commands::TAKING);
         let all = Wanted::ALL;
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
-        let at = all.iter().position(|w| *w == t.lane.record.takes);
-        let next = all[(at.unwrap_or(0) as i32 + d).rem_euclid(all.len() as i32) as usize];
+        let usual = t.lane.usual();
+        let next = choices::turn(&all, &t.lane.record.takes, d, |w| kinds_word(*w, usual))?;
         self.arrange_mark("What the track records", |s| {
             s.tracks[i].lane.record.takes = next;
             Ok(())
@@ -225,13 +305,7 @@ impl Studio {
         let Some(t) = self.now.session.tracks.get(i) else {
             return "";
         };
-        match (t.lane.record.takes, t.lane.usual()) {
-            (Wanted::Usual, Holds::Notes) => "Notes, as it plays",
-            (Wanted::Usual, Holds::Audio) => "Audio, as it plays",
-            (Wanted::Notes, _) => "Notes",
-            (Wanted::Audio, _) => "Audio",
-            (Wanted::Both, _) => "Notes and audio",
-        }
+        kinds_word(t.lane.record.takes, t.lane.usual())
     }
     pub(in crate::studio) fn channel_step(&mut self, i: usize, d: i32) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
@@ -244,8 +318,7 @@ impl Studio {
         let all = Monitor::ALL;
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
         let [notes, audio] = Holds::ALL.map(|k| t.lane.records(k));
-        let at = all.iter().position(|m| *m == t.lane.record.monitor);
-        let next = all[(at.unwrap_or(0) as i32 + d).rem_euclid(3) as usize];
+        let next = choices::turn(&all, &t.lane.record.monitor, d, |m| m.name())?;
         self.arrange_mark("Monitoring of the track", |s| {
             s.tracks[i].lane.record.monitor = next;
             Ok(())

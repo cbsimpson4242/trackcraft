@@ -64,10 +64,6 @@ impl Law {
             Self::Cut => "Sharp cut",
         }
     }
-    pub fn step(self, by: i32) -> Self {
-        let at = Self::ALL.iter().position(|l| *l == self).unwrap_or(0) as i32;
-        Self::ALL[(at + by).rem_euclid(3) as usize]
-    }
     /// Gains of side A and side B with the fader at `at`, which is 0 on side A
     /// and 1 on side B.
     pub fn gains(self, at: f32) -> [f32; 2] {

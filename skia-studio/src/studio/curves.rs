@@ -276,7 +276,9 @@ fn edited(d: &mut Drawing, limits: Limits, grid: Grid, at: usize, k: Key) -> Res
             ensure!(!last, "No line leaves the last point");
             let next = match k {
                 Key::Kind(k) => k as usize % Line::NAMES.len(),
-                Key::Line(by) => cycle(p.line.choice(), by, Line::NAMES.len()),
+                Key::Line(by) => {
+                    choices::pick(p.line.choice(), by, Line::NAMES.len(), |i| Line::NAMES[i])?
+                }
                 _ => 0,
             };
             let kind = match next {
@@ -789,7 +791,8 @@ impl Studio {
                 return Ok(());
             }
             Key::Category(by) => {
-                b.sort = cycle(b.sort, by, Board::sorts().len());
+                let all = Board::sorts();
+                b.sort = choices::pick(b.sort, by, all.len(), |i| all[i])?;
                 (b.pick, b.listing) = (0, true);
                 b.top.set(0);
                 self.desk.sketch = b.sketch();
@@ -833,8 +836,11 @@ impl Studio {
             Key::Time(by) | Key::Level(by) => {
                 let across = matches!(k, Key::Time(_));
                 let now = if across { b.grid.across } else { b.grid.up };
-                let was = Grid::PARTS.iter().position(|p| *p == now).unwrap_or(0);
-                let next = Grid::PARTS[cycle(was, by, Grid::PARTS.len())];
+                let name = |n: &usize| match n {
+                    0 => "Off".to_string(),
+                    n => n.to_string(),
+                };
+                let next = choices::turn(&Grid::PARTS, &now, by, name)?;
                 let what = match across {
                     true => {
                         b.grid.across = next;

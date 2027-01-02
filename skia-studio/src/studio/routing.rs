@@ -116,42 +116,19 @@ fn show_key(s: &Session, key: Key) -> String {
             .map_or("Missing".into(), |t| t.lane.name.clone()),
     }
 }
+fn mode_name(m: Mode) -> &'static str {
+    match m {
+        Mode::Compress => "Compress",
+        Mode::Gate => "Gate",
+        Mode::Duck => "Duck",
+    }
+}
 /// Name a new bus after how many there are, without repeating a name.
 fn fresh(r: &Routing, word: &str) -> String {
     (1..)
         .map(|n| format!("{word} {n}"))
         .find(|name| r.buses.iter().all(|b| b.name != *name))
         .unwrap()
-}
-/// Step to the next choice that does not feed the routing back into itself.
-fn choose<T: Copy + PartialEq>(
-    s: &mut Session,
-    all: &[T],
-    now: T,
-    d: i32,
-    set: impl Fn(&mut Session, T) -> Result<()>,
-) -> Result<()> {
-    let at = all.iter().position(|v| *v == now).unwrap_or(0);
-    for n in 1..all.len() as i32 {
-        let mut draft = s.clone();
-        set(&mut draft, all[cycle(at, d * n, all.len())])?;
-        if routing::check(&draft).is_ok() {
-            *s = draft;
-            return Ok(());
-        }
-    }
-    anyhow::bail!("Nothing else can be chosen without feedback")
-}
-fn choose_output(s: &mut Session, owner: Owner, ports: &[Output], d: i32) -> Result<()> {
-    let mut all = vec![Output::Master];
-    all.extend(s.routing.buses.iter().map(|b| Output::Bus(b.id)));
-    all.push(Output::Off);
-    all.extend(ports);
-    let now = *owner.parts(s)?.0;
-    choose(s, &all, now, d, |s, v| {
-        *owner.parts(s)?.0 = v;
-        Ok(())
-    })
 }
 /// Level, tap and removal of one send. A first left click creates it.
 fn edit_send(s: &mut Session, owner: Owner, bus: u16, k: usize, d: i32) -> Result<()> {
@@ -388,12 +365,7 @@ impl Studio {
                         "Sidechain",
                         "Mode",
                         show(&|d| {
-                            match d.mode {
-                                Mode::Compress => "Compress",
-                                Mode::Gate => "Gate",
-                                Mode::Duck => "Duck",
-                            }
-                            .into()
+                            mode_name(d.mode).into()
                         }),
                         false,
                     ),
@@ -538,14 +510,16 @@ impl Studio {
         ensure!(i < s.tracks.len(), "Choose a track");
         let buses = s.routing.buses.len();
         let at = self.routing.bus(&s.routing);
-        let mut ports = vec![];
+        let mut output = Output::Master;
         if k == 4 && self.routing.page % PAGES.len() < 2 {
-            let now = match (self.routing.page % PAGES.len(), at) {
-                (1, Some(at)) => s.routing.buses[at].output,
-                _ => s.tracks[i].lane.routing.output,
+            let (now, node) = match (self.routing.page % PAGES.len(), at) {
+                (1, Some(at)) => (s.routing.buses[at].output, s.tracks.len() + at),
+                (1, None) => anyhow::bail!("Add a bus first"),
+                _ => (s.tracks[i].lane.routing.output, i),
             };
             self.ask_channels(false);
-            ports = self.output_ports(now);
+            let ways = self.outputs(&self.now.session, &[node], Some(now));
+            output = self.output_turn(&ways, now, true, d)?;
         }
         let ends = self.solo_ends();
         let s = &self.now.session;
@@ -554,8 +528,12 @@ impl Studio {
         let page = e.page;
         let bus = at.context("Add a bus first");
         match (page, k) {
-            (_, 0) => e.page = cycle(page, d, PAGES.len()),
-            (_, 1) | (0, 8) => (e.bus, e.module, e.param) = (cycle(bus?, d, buses), 0, 0),
+            (_, 0) => e.page = choices::pick(page, d, PAGES.len(), |i| PAGES[i])?,
+            (_, 1) | (0, 8) => {
+                let from = (k == 8).then_some(i);
+                let next = choices::routes::bus(s, bus?, d, from)?;
+                (e.bus, e.module, e.param) = (next, 0, 0);
+            }
             (_, 2) => e.page = 4,
             (_, 3) => {
                 if d > 0 {
@@ -595,13 +573,13 @@ impl Studio {
                 (self.routing.module, self.routing.param) = (0, 0);
             }
             (0, 12) => {
-                let next = cycle(i, d, s.tracks.len());
+                let next = choices::routes::track(s, i, d)?;
                 return self.action(Select(next));
             }
             (0, _) => self.change(|s, i, _| {
                 let l = &mut s.tracks[i].lane;
                 match k {
-                    4 => choose_output(s, Owner::Track(i), &ports, d)?,
+                    4 => l.routing.output = output,
                     7 => {
                         // Keep the identity: another channel may be keyed by it.
                         l.routing = routing::Channel {
@@ -620,7 +598,10 @@ impl Studio {
                 }
                 Ok(())
             })?,
-            (1, 8) => e.target = cycle(e.target % buses.max(1), d, buses),
+            (1, 8) => {
+                let now = e.target % buses.max(1);
+                e.target = choices::routes::bus(s, now, d, Some(s.tracks.len() + bus?))?;
+            }
             (1, _) => {
                 let at = bus?;
                 let target = e.target % buses;
@@ -633,7 +614,7 @@ impl Studio {
                     }
                     let b = &mut s.routing.buses[at];
                     match k {
-                        4 => choose_output(s, Owner::Bus(at), &ports, d)?,
+                        4 => b.output = output,
                         5 => b.gain = nudge(b.gain, d, 0., routing::MAX_GAIN),
                         6 => b.pan = nudge(b.pan, d, -1., 1.),
                         7 => {
@@ -642,7 +623,9 @@ impl Studio {
                                 .name
                                 .trim_end_matches(|c: char| c == ' ' || c.is_numeric());
                             let now = NAMES.iter().position(|n| *n == word);
-                            let word = NAMES[now.map_or(0, |n| cycle(n, d, NAMES.len()))];
+                            let step = || Ok(now.map_or(0, |n| cycle(n, d, NAMES.len())));
+                            let next = choices::choose(now, NAMES.len(), |i| NAMES[i], step)?;
+                            let word = NAMES[next];
                             let name = fresh(&s.routing, word);
                             s.routing.buses[at].name = name;
                         }
@@ -689,14 +672,8 @@ impl Studio {
                     match k {
                         6 => v.pre = !v.pre,
                         7 => {
-                            v.mode = match v.mode {
-                                Mode::Compress if d > 0 => Mode::Gate,
-                                Mode::Gate if d > 0 => Mode::Duck,
-                                Mode::Duck if d > 0 => Mode::Compress,
-                                Mode::Compress => Mode::Duck,
-                                Mode::Duck => Mode::Gate,
-                                Mode::Gate => Mode::Compress,
-                            }
+                            let all = [Mode::Compress, Mode::Gate, Mode::Duck];
+                            v.mode = choices::turn(&all, &v.mode, d, |m| mode_name(*m))?;
                         }
                         8 => v.threshold_db = db(v.threshold_db, -60., 0.),
                         9 => v.ratio = scale(v.ratio, d, 1., 20.),
@@ -734,12 +711,15 @@ impl Studio {
         let need = "Add a module first";
         match k {
             5 => {
-                (e.module, e.param) = (cycle(focus.context(need)?.0, d, patch.len()), 0);
+                let at = focus.context(need)?.0;
+                (e.module, e.param) = (choices::settings::module(patch, at, d)?, 0);
                 return Ok(());
             }
             8 => {
                 let (i, param) = focus.context(need)?;
-                e.param = cycle(param, d, patch.module(i).unwrap().params.len());
+                let m = patch.module(i).context(need)?;
+                let specs = m.kind.specs();
+                e.param = choices::pick(param, d, m.params.len(), |i| specs[i].name)?;
                 return Ok(());
             }
             _ => {}
@@ -757,7 +737,8 @@ impl Studio {
                 }
                 14 => {
                     let now = (0..PRESETS.len()).find(|&i| *p == Patch::preset(i));
-                    let n = now.map_or(0, |n| cycle(n, d, PRESETS.len()));
+                    let step = || Ok(now.map_or(0, |n| cycle(n, d, PRESETS.len())));
+                    let n = choices::choose(now, PRESETS.len(), |i| PRESETS[i], step)?;
                     *p = Patch::preset(n);
                     (module, param) = (0, 0);
                 }
@@ -780,12 +761,12 @@ impl Studio {
                                 m.hosted.is_none(),
                                 "Remove the plug-in to have another device here"
                             );
-                            let kind = Kind::ALL.iter().position(|x| *x == m.kind).unwrap();
+                            let kind = choices::settings::device(m.kind, d)?;
                             let (id, on) = (m.id, m.on);
                             *m = Module {
                                 id,
                                 on,
-                                ..Module::new(Kind::ALL[cycle(kind, d, Kind::ALL.len())])
+                                ..Module::new(kind)
                             };
                             // Old parameter numbers mean something else now.
                             p.routes.retain(|r| r.module != id);
@@ -796,7 +777,8 @@ impl Studio {
                             (module, param) = (i.saturating_sub(1), 0);
                         }
                         9 | 10 => {
-                            m.params[n] = spec.step(m.params[n], d, k == 10);
+                            let fine = k == 10;
+                            m.params[n] = choices::settings::setting(spec, m.params[n], d, fine)?;
                         }
                         11 => m.params[n] = spec.default,
                         12 => m.on = !m.on,

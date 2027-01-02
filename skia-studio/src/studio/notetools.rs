@@ -107,14 +107,23 @@ impl Studio {
             // From no key, the first turn gives one.
             return self.key_set(Some(ProjectKey::new(0, 0)));
         };
-        let turn = |v: u8, n: usize| (v as i32 + d).rem_euclid(n as i32) as u8;
         match act {
-            Act::Root => k.root = turn(k.root, 12),
-            Act::Scale => k.scale = turn(k.scale, SCALES.len()),
+            Act::Root => {
+                let name = |i: usize| k.letter(i as i32);
+                k.root = choices::pick(k.root.into(), d, 12, name)? as u8;
+            }
+            Act::Scale => {
+                let name = |i: usize| SCALES[i].name;
+                k.scale = choices::pick(k.scale.into(), d, SCALES.len(), name)? as u8;
+            }
             _ => {
                 let all = [Spelling::Auto, Spelling::Sharps, Spelling::Flats];
-                let at = all.iter().position(|s| *s == k.spelling).unwrap_or(0);
-                k.spelling = all[turn(at as u8, all.len()) as usize];
+                let name = |s: &Spelling| match s {
+                    Spelling::Auto => "Automatic",
+                    Spelling::Sharps => "Sharps",
+                    Spelling::Flats => "Flats",
+                };
+                k.spelling = choices::turn(&all, &k.spelling, d, name)?;
             }
         }
         self.key_set(Some(k))

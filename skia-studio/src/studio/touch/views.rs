@@ -247,7 +247,9 @@ impl Studio {
                 }
             }
             View::Overlay => {
-                let n = whole(&mut self.touch.view.rest.1, dy, 78.);
+                // Three rows, as with the wheel.
+                let three = if self.desk.choices.is_some() { 102. } else { 78. };
+                let n = whole(&mut self.touch.view.rest.1, dy, three);
                 if n != 0 {
                     self.overlay_wheel(n as f32);
                 }
