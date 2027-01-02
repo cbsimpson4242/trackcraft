@@ -620,9 +620,8 @@ fn busy(home: &Path) -> PathBuf {
         ((x ^ x >> 15).wrapping_mul(0x85EB_CA77) >> 9) as f32 / (1 << 24) as f32 + 0.01
     };
     let one = |i: u32| (i as f32 * std::f32::consts::TAU / 150.).sin() / 4.;
-    let made: [(&str, f64, &dyn Fn(u32) -> f32); 2] = [("Noise", -1., &noise), ("Tone", 1., &one)];
-    let tracks = made.map(|(name, pan, sound)| {
-        let all = |i: u32| sound(i / 2);
+    let tracks = [("Noise", -1.), ("Tone", 1.)].map(|(name, pan)| {
+        let all = |i: u32| if pan < 0. { noise(i / 2) } else { one(i / 2) };
         let t = create(name.into(), |w| {
             (0..60 * RATE).try_for_each(|i| Ok(w.write_sample(all(i))?))
         });
