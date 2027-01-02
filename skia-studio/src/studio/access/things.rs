@@ -1048,7 +1048,7 @@ impl Studio {
                     _ => told!("phase {phase:.0} degrees", phase = phase * 360.),
                 };
                 let name = told!("Harmonic {number}, {value}", number = i + 1, value);
-                Row::new(told!("{key} {i}", key, i), name, Way::Mill(face, i))
+                Row::new(format!("{key} {i}"), name, Way::Mill(face, i))
             });
         }
         let list = self.tables_list();

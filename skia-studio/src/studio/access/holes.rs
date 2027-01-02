@@ -317,6 +317,8 @@ impl Judge {
                 };
                 if before {
                     let what = format!("{} at {y:?} comes after {} at {x:?}", path(t, *b), path(t, *a));
+                    let others = kids.iter().map(|(k, a)| format!("{} {a:?}", t.nodes[*k].name));
+                    let what = format!("{what}, of {}", others.collect::<Vec<_>>().join("; "));
                     say(format!("out of order in {:?}", t.nodes[i].role), what);
                     return;
                 }

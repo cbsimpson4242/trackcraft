@@ -16,7 +16,8 @@ fn every_text_on_a_page_can_be_translated() -> Result<()> {
     // Patches that come with the program have names of their own, and some
     // texts are only here for tests.
     let own = |t: &String| crate::audio::modular::PRESETS.contains(&t.as_str()) || t.contains("test did not");
-    let missed: Vec<_> = made::all_missed().into_iter().filter(|t| !own(t) && t != "no plug-in").collect();
+    let tests = ["no plug-in", "Patch placed"];
+    let missed: Vec<_> = made::all_missed().into_iter().filter(|t| !own(t) && !tests.contains(&t.as_str())).collect();
     ensure!(missed.is_empty(), "not in the list of texts:\n{}", missed.join("\n"));
     pages
 }

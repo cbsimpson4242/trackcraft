@@ -2,6 +2,8 @@
 //! Everything that can be on show, in the smallest window that the program
 //! promises to work in: no text is cut off, lies over another one or leaves
 //! what it is written on.
+//!
+//! `PICTURES=/path/to/folder` keeps a picture of the first place of each fault.
 use super::{sharp::{made as in_layout, Way, SHOWN}, *};
 use crate::{
     lang::{self, say},
@@ -321,7 +323,13 @@ impl Found {
         for f in if marks { unsaid(&all, given) } else { faults(&all, s, given) } {
             let at = [f.at.left, f.at.top].map(|x| x / s);
             let texts = self.0.entry(short(f.from)).or_default();
-            let all = texts.entry(format!("“{}” {}", f.text, f.what)).or_default();
+            let fault = format!("“{}” {}", f.text, f.what);
+            if let Some(dir) = std::env::var_os("PICTURES").filter(|_| !texts.contains_key(&fault)) {
+                let name: String = what.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+                let png = draw(a, id, SMALL).as_image().encode(None, skia_safe::EncodedImageFormat::PNG, None);
+                let _ = std::fs::write(Path::new(&dir).join(format!("{name}.png")), png.unwrap().as_bytes());
+            }
+            let all = texts.entry(fault).or_default();
             all.insert(format!("{what}, at {at:.0?}"));
         }
         // A control of a page is higher than what it says, with air around it.
