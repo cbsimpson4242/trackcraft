@@ -2399,6 +2399,12 @@ impl Studio {
         }
         true
     }
+    /// The arrangement is on show in the pane that has the keys, above a page.
+    pub(super) fn arrangement_beside(&self) -> bool {
+        self.windows.mode == Mode::Normal
+            && self.windows.pane().show == Show::Both
+            && !self.layout.mixing()
+    }
     /// Move the keys on within the window. False where there is nowhere to go.
     pub(super) fn pane_next(&mut self) -> bool {
         let (w, p) = self.windows.here();

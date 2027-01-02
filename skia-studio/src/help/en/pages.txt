@@ -3,7 +3,7 @@ order: 10
 
 # page.transport
 title: Transport
-see: page.arranger, page.recording, page.tempo, page.markers
+see: guide.no-sound, page.arranger, page.recording, page.tempo, page.markers
 The bar under the row of projects. It starts, stops and records, and shows the position of the playhead, the [page.tempo|tempo and meter] there, and the level of the master.
 <transport.play> plays from the playhead and pauses there. <transport.stop> stops and goes back to the start of the song. The [page.settings|settings page] says where the playhead goes in both cases. While the loop is on, playback repeats the marked time, or the whole song if no time is marked.
 - Click or drag on the ruler above the tracks to move the playhead. During playback the sound goes on from there.
@@ -93,7 +93,7 @@ If the device goes away, for example because its cable is pulled out, playback s
 
 # page.audio-device
 title: Audio device
-see: page.audio, page.audio-set, page.audio-monitors, page.engine, page.session, guide.audio-hardware
+see: guide.no-sound, page.audio, page.audio-set, page.audio-monitors, page.engine, page.session, guide.audio-hardware
 Which device the program plays on and listens to, how it is opened, and how late the sound is on its way.
 “Sound system” chooses between three ways: straight to the sound card, to [page.audio-set|several sound cards] as if they were one, or through a sound server with the JACK interface. A server decides about the device, the rate and the buffer itself, and other programs can be connected to this one there. The names of your ports are shown to it as well.
 A small buffer reacts faster to the notes that you play and to an input that you listen to. If “Dropouts” counts up, choose a larger one. The device can only be changed while nothing plays or records.

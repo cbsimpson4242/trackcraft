@@ -1095,12 +1095,12 @@ impl Studio {
             Key::InRange | Key::InsertTime | Key::DeleteTime | Key::DuplicateTime
                 if self.arrange.range.is_none() =>
             {
-                Some("Mark some time on the ruler first")
+                Some(commands::MARK)
             }
             Key::LoopRange
                 if self.arrange.range.is_none() && self.arrange.cycle.is_none() && none =>
             {
-                Some("Mark some time on the ruler first")
+                Some(commands::MARK)
             }
             Key::Nudge(_)
             | Key::NudgeFine(_)
@@ -1155,7 +1155,7 @@ impl Studio {
     fn marked(&self) -> Result<(u64, u64)> {
         self.arrange
             .range
-            .context("Mark some time on the ruler first")
+            .context(commands::MARK)
     }
     pub(super) fn say_range(&mut self) {
         let Some((a, b)) = self.arrange.range else {

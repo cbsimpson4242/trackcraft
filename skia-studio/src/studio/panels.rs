@@ -52,6 +52,8 @@ pub(super) struct Panel {
     pub tools: Vec<Tool>,
     pub focus: Option<usize>,
     pub browser: Option<Browser>,
+    /// The folder of the file that was taken last from the list.
+    taken: Option<PathBuf>,
     pub peak: f32,
     pub listen: bool,
     pub punch_in: Option<u64>,
@@ -134,6 +136,15 @@ impl Studio {
         self.panel.focus = None;
         Ok(())
     }
+    /// Where a list of files begins that somebody asks for: in the folder that
+    /// the last file came from, or else where music is kept.
+    pub(super) fn files_start(&self) -> Result<PathBuf> {
+        self.files_last(home()?.join("Music"))
+    }
+    fn files_last(&self, or: PathBuf) -> Result<PathBuf> {
+        let mut known = self.panel.taken.iter().chain([&or]);
+        known.find(|p| p.is_dir()).cloned().map_or_else(home, Ok)
+    }
     /// What is chosen in the list of files is where this project is now.
     pub(super) fn files_find(&mut self, dir: PathBuf, was: Option<PathBuf>) -> Result<()> {
         self.browse(dir)?;
@@ -182,6 +193,7 @@ impl Studio {
                         return done;
                     }
                     self.drop_file(&path)?;
+                    self.panel.taken = path.parent().map(Path::to_owned);
                     self.panel.browser = None;
                 }
             }
@@ -757,7 +769,7 @@ impl Studio {
             (5, k) if self.routes => self.routing_tool(k, d)?,
             (5, k) => self.mix_tool(k, d)?,
             (0, 0) => self.new_session()?,
-            (0, 1) => self.browse(home()?)?,
+            (0, 1) => self.browse(self.files_last(home()?)?)?,
             (0, 2) if d < 0 => self.save_as()?,
             (0, 2) => self.action(Save)?,
             (0, 3) => self.action(Export)?,

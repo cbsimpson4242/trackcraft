@@ -175,7 +175,7 @@ impl Studio {
             }
             10 => self.restore_profile(&self.profile()?)?,
             11 => self.panel.dock = 0.,
-            12 => self.browse(home()?.join("Music"))?,
+            12 => self.browse(self.files_start()?)?,
             13 => self.browse(folder("Takes")?)?,
             14 => self.browse(folder("Recovery")?)?,
             15 => {

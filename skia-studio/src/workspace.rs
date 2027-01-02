@@ -171,6 +171,8 @@ pub const PIANO: f32 = 92.;
 pub use fingers::lens;
 pub use pins::PINS;
 pub use radial::STRIP_KEYS;
+#[cfg(test)]
+pub use help::note_words;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
 /// Shortest arrangement that keeps six usable rows.
@@ -2780,7 +2782,7 @@ fn hint(a: Action) -> &'static str {
         Action::Master => "Drag up or down to set master volume",
         Action::ToggleFx(_) => "Turn this device on or off",
         Action::Amount(_) | Action::Feedback(_) | Action::Mix(_) => "Drag up or down to adjust",
-        Action::Seek => "Click or drag to move the playhead",
+        Action::Seek => "Click or drag to move the playhead. The seconds below mark time",
         Action::Clip(..) => {
             "Drag to move, also to other tracks. Ctrl+drag copies, Ctrl or Shift+click selects more"
         }

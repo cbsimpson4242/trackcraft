@@ -37,7 +37,7 @@ pub mod pages;
 #[path = "help/pictures.rs"]
 pub mod pictures;
 #[path = "help/search.rs"]
-mod search;
+pub(super) mod search;
 #[path = "help/show.rs"]
 mod show;
 #[path = "help/text.rs"]

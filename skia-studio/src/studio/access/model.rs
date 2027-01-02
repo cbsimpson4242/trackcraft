@@ -814,15 +814,10 @@ impl Studio {
             },
             a => Way::Hit(a),
         };
-        let own = match a {
-            Action::Inspect(inspector::Part::Row(n)) => {
-                let row = self.inspector.rows.get(n);
-                row.and_then(|r| names::field(r.field))
-            }
-            _ => names::brief(a),
-        };
+        let row = self.row_words(a).map(|r| r.1);
+        let own = row.or_else(|| names::brief(a).map(Into::into));
         let mut about = match own {
-            Some(text) => text.into(),
+            Some(text) => text,
             None if !c.about.is_empty() => c.about.clone(),
             None => self.about(&self.help_of(a)),
         };
@@ -877,6 +872,19 @@ impl Studio {
             _ if self.play.is_some() => "Playing",
             _ => "Stopped",
         }
+    }
+    /// What a row of the inspector is called and what it is, for a screen reader
+    /// and for the note beside the pointer alike.
+    pub fn row_words(&self, a: Action) -> Option<(String, String)> {
+        let Action::Inspect(inspector::Part::Row(n)) = a else {
+            return None;
+        };
+        let r = self.inspector.rows.get(n)?;
+        let about = match names::field(r.field) {
+            Some(text) => text.into(),
+            None => self.about(&self.help_of(a)),
+        };
+        Some((r.label.trim().into(), about))
     }
     /// What the help says about a thing in a sentence or two. The texts are
     /// long, and are looked up once.
