@@ -28,6 +28,9 @@ pub(super) struct Waits {
     /// For the sidechain key of the dynamics, and that of the devices.
     pub key: Wait,
     pub hear: Wait,
+    /// For the key of the dynamics of a bus behind devices of its own, and how
+    /// far that is heard.
+    pub given: [Wait; 2],
     /// The same for each plug-in that listens on its own.
     pub ears: Vec<Wait>,
     /// What stems and the master read, in step with everything else.
@@ -60,6 +63,7 @@ impl Waits {
         ];
         let within = within.into_iter();
         let within = within.chain(self.sends.iter_mut().zip(&mut old.sends));
+        let within = within.chain(self.given.iter_mut().zip(&mut old.given));
         let within = within.chain(self.ears.iter_mut().zip(&mut old.ears));
         let within = within.chain(self.spouts.iter_mut().zip(&mut old.spouts));
         within.for_each(|(new, old)| f(new, old, 0));
@@ -139,6 +143,9 @@ impl Router {
             if !n.raw.is_empty() {
                 s.raw = Some(Raw::new(s.rack.delay() + s.behind()));
                 n.waits.raw = Wait::new(n.waits.early[0].frames());
+            }
+            if n.given.is_some() {
+                s.give_key();
             }
             s.open_spouts();
         }
@@ -286,6 +293,7 @@ impl Router {
                 sends,
                 key: Wait::new(own - late),
                 hear: Wait::new(all.saturating_sub(late)),
+                given: Default::default(),
                 ears,
                 stem: Wait::new(self.lead.saturating_sub(own)),
                 printed: vec![0.; BLOCK * 2],
@@ -295,6 +303,9 @@ impl Router {
             };
             if let Some((_, rack)) = &mut n.rack {
                 n.waits.raw = Wait::new(rack.latency());
+                if let Some(late) = rack.strip_key().filter(|_| n.given.is_some()) {
+                    n.waits.given = [Wait::new(late), Wait::new(late)];
+                }
                 rack.behind(input[i]);
             }
             if let Some(strip) = &mut n.strip {

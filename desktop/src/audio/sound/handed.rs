@@ -15,9 +15,13 @@ use super::{
 };
 
 /// Whether it has to go on even where plug-ins are beside it, as it repeats what
-/// it heard or runs free. Of the reverbs, those with devices in their loop do.
+/// it heard or runs free. Of the reverbs, those with devices in their loop do, and
+/// so does what has devices in its key.
 fn goes_on(m: &Module) -> bool {
-    rounds::loops(m.kind) || fx::pace::free(m) || rounds::roams(m.kind) && m.held()
+    rounds::loops(m.kind)
+        || fx::pace::free(m)
+        || rounds::roams(m.kind) && m.held()
+        || m.filters_key()
 }
 /// It speaks to something outside of the program, or has its sound from there,
 /// which is connected anew with every mix.
@@ -260,7 +264,18 @@ impl Rack {
         }
         match (&mut new.dsp, &mut old.dsp) {
             // The room of a reverb stays, whatever comes into its places or goes.
-            _ if !goes_on(m) && !rounds::roams(m.kind) => return false,
+            _ if !goes_on(m) && !rounds::roams(m.kind) && !m.minds_key() => return false,
+            // What follows a level goes on from where it is, with another key.
+            (a, b) if m.minds_key() => {
+                if !keyed::built_as(m, was) {
+                    return false;
+                }
+                std::mem::swap(a, b);
+                new.wait.adopt(&mut old.wait, 0);
+                if let (Some(new), Some(old)) = (&mut new.side, &mut old.side) {
+                    new.follow(old);
+                }
+            }
             (Dsp::Fx(new), Dsp::Fx(old)) => new.go_on(old),
             (Dsp::Device(new), Dsp::Device(old)) => {
                 if let (Some(new), Some(old)) = (new.echoes(), old.echoes()) {
@@ -325,6 +340,9 @@ impl Proc {
         std::mem::swap(&mut self.tap, &mut old.tap);
         std::mem::swap(&mut self.over, &mut old.over);
         std::mem::swap(&mut self.ear, &mut old.ear);
+        if let (Some(new), Some(old)) = (&mut self.side, &mut old.side) {
+            new.settle(old);
+        }
         for (n, line) in &mut old.lines {
             if let Some((_, l)) = self.lines.iter_mut().find(|l| l.0 == *n) {
                 line.follow(l);

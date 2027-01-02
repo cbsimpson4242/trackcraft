@@ -14,6 +14,7 @@ order: 50
 = SC high cut: Takes treble out of what the detector hears, not out of the sound.
 = Key: Whose level the detector follows: this signal, or the key from another track.
 = SC listen: Plays what the detector hears, with its filters, instead of the sound. Use it to set the filters, then switch it off.
+= Line up: With devices in Key, lets the sound wait for its key, so that both are in step again. Off, the key alone is late by what those devices need, and the gain follows that much later. Without devices there it does nothing.
 = Look-ahead: Lets the device see a peak before it arrives, so a fast attack stays clean. It delays the signal by this time, which the program makes up for.
 = Window: Length of the spectrum the device works on, in samples. A longer window separates tones better but smears hits and adds more delay, which the program makes up for.
 
@@ -94,6 +95,7 @@ For more bands, cuts and separate sides use the equalizer with sixteen bands.
 see: device.CompPlus, device.Limiter, device.Transient
 Turns loud passages down, so the quiet ones can be brought up afterwards. It follows the peaks of the louder side and moves both sides together.
 Lower the threshold until the gain meter moves on the loud notes, then add make-up.
+Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
 = Mix
 = Threshold: Above this level the sound is turned down.
 = Ratio: How strongly. At 4:1 a peak four decibels over the threshold comes out one decibel over it.
@@ -101,6 +103,8 @@ Lower the threshold until the gain meter moves on the loud notes, then add make-
 = Release: How fast it lets go again. Too fast sounds restless, too slow never recovers between notes.
 = Knee
 = Makeup: Raises the result to make up for what was taken away.
+= SC listen: Plays what the device goes by, behind the devices in Key, instead of the sound.
+= Line up
 
 # device.Reverb
 see: device.ReverbPlus, device.Convolver
@@ -270,6 +274,7 @@ For cleaner results use the spectral pitch shifter.
 # device.Gate
 see: device.Expander, device.Transient
 Closes when the sound falls below a threshold and opens when it returns. Use it to silence hum and spill between notes.
+Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
 = Mix
 = Threshold: Above this the gate opens.
 = Hysteresis: How far below the threshold the sound must fall before the gate closes. More stops it from fluttering.
@@ -277,6 +282,8 @@ Closes when the sound falls below a threshold and opens when it returns. Use it 
 = Attack: How fast it opens.
 = Hold: How long it stays open after the sound has fallen.
 = Release: How fast it closes after that.
+= SC listen: Plays what the device goes by, behind the devices in Key, instead of the sound.
+= Line up
 
 # device.Transient
 see: device.TransientSplit, device.CompPlus
@@ -285,6 +292,15 @@ Changes the beginning of notes and their tail, whatever their level. There is no
 = Attack: Raises or lowers the hit at the start of each note.
 = Sustain: Raises or lowers what follows it. Lower it to dry out a drum in a room.
 = Output
+
+# device.ChannelKey
+see: page.mixer, device.CompPlus, guide.listening, guide.devices-inside
+Lets the key of a channel go through devices before the dynamics of its strip go by it. Put a filter into it and the strip ducks for the click of a bass drum and not for its boom. The sound of the channel passes as it is.
+It needs a key: choose one on the strip under Sidechain. <go.key-devices> puts one into the chain for you, or opens the one that is there. Only the first one that is on counts, and only in the chain of the channel itself: in a container or in a layer of an instrument it does nothing.
+A track with this device waits one block for its key, as with every device that listens to another track, and the rest of the mix waits with it.
+= SC listen: Plays the key as the strip hears it, behind the devices in Key, in place of the whole channel and ahead of its fader. What the layers of an instrument send by themselves is silent meanwhile.
+= Line up
+! go.key-devices
 
 # device.EqPlus
 see: device.Eq, device.Contour, device.Spectrum
@@ -316,6 +332,7 @@ Set the threshold and the ratio first, then the attack and release by ear. To du
 - Opto lets go more slowly the longer it has been working.
 - Glue has a quick part on top of a slow one, which suits a whole mix.
 - Smooth goes through two stages, so its movement is never sudden.
+Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
 = Mix
 = Threshold: Above this level the compressor starts to work.
 = Ratio: How strongly it works above the threshold. The top is close to a limiter.
@@ -341,6 +358,7 @@ Set the threshold and the ratio first, then the attack and release by ear. To du
 = Slope: The share of the overshoot that is taken away. At 50% it is 2:1, at 100% the device is a limiter, and above that loud sounds come out quieter than soft ones. Below zero it makes loud sounds louder still.
 = Colour type: The kind of distortion that Colour adds. Tube adds even overtones, the others odd ones, each with a corner of its own.
 = Colour: Bends the sound a little after it was turned down. Zero leaves it clean.
+= Line up
 
 # device.Multiband
 see: device.CompPlus, device.Isolator, device.UpDown
@@ -364,6 +382,7 @@ Solo a band with its state to hear it alone while you set it. All bands on Bypas
 see: device.CompPlus, device.Multiband
 Turns down sharp S sounds. It listens only to the treble and acts when that gets too loud.
 Switch SC listen on and move the frequency until you hear mostly the hiss. Then lower the threshold until the meter moves on every S.
+Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
 = Mix
 = Frequency: Above this the device listens, and in the mode Split also acts.
 = Threshold: Loudness of the treble at which it starts to act.
@@ -375,10 +394,12 @@ Switch SC listen on and move the frequency until you hear mostly the hiss. Then 
 = Link
 = SC listen
 = Look-ahead
+= Line up
 
 # device.UpDown
 see: device.CompPlus, device.Expander
 Works in both directions: loud passages are turned down and quiet ones are brought up. It makes a sound dense without flattening the peaks.
+Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
 = Mix
 = Down thresh: Whatever is louder than this is turned down.
 = Down ratio: How strongly loud passages are turned down.
@@ -398,10 +419,12 @@ Works in both directions: loud passages are turned down and quiet ones are broug
 = Key
 = SC listen
 = Look-ahead
+= Line up
 
 # device.Expander
 see: device.Gate, device.UpDown
 Makes quiet passages quieter. It is a gentle gate: the further the sound falls below the threshold, the more it is turned down.
+Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
 = Mix
 = Threshold: Below this level the sound is turned down.
 = Ratio: How strongly. High values work like a gate.
@@ -419,6 +442,7 @@ Makes quiet passages quieter. It is a gentle gate: the further the sound falls b
 = Key
 = SC listen
 = Look-ahead
+= Line up
 
 # device.TruePeak
 see: device.Limiter, device.CompPlus, page.mixer

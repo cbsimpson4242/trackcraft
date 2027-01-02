@@ -94,6 +94,8 @@ mod process;
 pub mod rank;
 mod room;
 #[cfg(test)]
+mod keyed_tests;
+#[cfg(test)]
 mod room_tests;
 #[cfg(test)]
 mod round_tests;

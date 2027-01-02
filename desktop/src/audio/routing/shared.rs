@@ -187,6 +187,14 @@ impl Stage<'_> {
     pub unsafe fn load_raw(&self, i: usize, raw: &[f32]) {
         (*self.nodes.at(i)).load_raw(raw);
     }
+    /// And the key of its dynamics, if devices of its own had that, ahead of
+    /// `load`.
+    ///
+    /// # Safety
+    /// No other unit may reach this node at the same time.
+    pub unsafe fn load_given(&self, i: usize, given: [&[f32]; 2]) {
+        (*self.nodes.at(i)).load_given(given);
+    }
     /// And what layers of its instrument send, ahead of `load`.
     ///
     /// # Safety

@@ -240,7 +240,8 @@ impl Walk<'_> {
                 continue;
             }
             let names = m.chain_names();
-            if let ([_], [list]) = (names.as_slice(), m.chains.as_slice()) {
+            // What is in a key is told from what the sound goes through.
+            if let ([_], [list], false) = (names.as_slice(), m.chains.as_slice(), m.minds_key()) {
                 self.modules(list, way, depth + 1, on, false);
                 continue;
             }

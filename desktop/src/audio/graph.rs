@@ -269,6 +269,9 @@ impl Graph {
                                         stage.load_spout(i, s.to, raw.take(frames));
                                     }
                                 }
+                                if let Some(given) = &mut source.given_key {
+                                    stage.load_given(i, given.each_mut().map(|g| g.take(frames)));
+                                }
                                 stage.load(i, strip.stem(frames));
                                 if let Some(raw) = &mut source.raw {
                                     stage.load_raw(i, raw.take(frames));

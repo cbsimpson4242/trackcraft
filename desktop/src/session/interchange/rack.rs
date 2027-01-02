@@ -155,6 +155,7 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Param::Modulator { kind, param, .. } => *param as usize >= kind.known_settings(),
         _ => false,
     };
+    let (keyed, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::latest);
     let (behind, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::last);
     let (newer, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::newer);
     let (fresh, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::fresh);
@@ -167,6 +168,7 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
     all.extend(fresh);
     all.extend(newer);
     all.extend(behind);
+    all.extend(keyed);
     all
 }
 

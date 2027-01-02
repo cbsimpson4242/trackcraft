@@ -430,3 +430,5 @@ fn every_device_survives_the_project_file_and_sounds_the_same() -> Result<()> {
 
 #[path = "ear_tests.rs"]
 mod ears;
+#[path = "given_tests.rs"]
+mod given;

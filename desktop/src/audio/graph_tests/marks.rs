@@ -90,8 +90,16 @@ pub(super) fn newest(k: sound::Kind) -> usize {
     match k {
         Chorus | Flanger => 3,
         Phaser | Tremolo | Convolver => 1,
+        Compressor | Gate => 2,
+        CompPlus | UpDown | Expander | DeEsser => 1,
         k => usize::from(rounds::loops(k)),
     }
+}
+/// The devices that random songs draw from. What gives a channel its key came
+/// later and has dice of its own, in `sidechains`.
+pub(in crate::audio) fn drawn() -> Vec<sound::Kind> {
+    let all = sound::Kind::ALL.into_iter();
+    all.filter(|k| *k != sound::Kind::ChannelKey).collect()
 }
 /// How many settings it had before.
 pub(in crate::audio) fn known(k: sound::Kind) -> usize {
@@ -120,7 +128,8 @@ pub(super) fn last(seed: u64, plain: bool, s: &mut Session) -> Result<()> {
     }
     loops(&mut Dice::new(seed + 21_000), s)?;
     waves(&mut Dice::new(seed + 22_000), s);
-    rooms(&mut Dice::new(seed + 23_000), s)
+    rooms(&mut Dice::new(seed + 23_000), s)?;
+    sidechains(&mut Dice::new(seed + 24_000), s)
 }
 /// Waves that are worked out for every frame, have a length of their own or only
 /// turn down, and spaces that are added to the sound.
@@ -276,6 +285,63 @@ fn rooms(d: &mut Dice, s: &mut Session) -> Result<()> {
             for _ in 0..d.of(3) {
                 let inside = [Kind::Lowpass, Kind::TwoWay, Kind::TruePeak, Kind::CompPlus];
                 p.nest(at, place, Module::new(d.pick(&inside)))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Devices in the key of dynamics, for those that are there, one more on some
+/// track, and the strip of a channel that goes by a key.
+fn sidechains(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use routing::Key;
+    use sound::{Kind, Module};
+    let i = d.of(s.tracks.len());
+    let holds = [Kind::Compressor, Kind::CompPlus, Kind::UpDown, Kind::Expander, Kind::DeEsser, Kind::Gate];
+    let own = &mut s.tracks[i].lane.sound;
+    own.enabled = true;
+    own.insert(own.len().checked_sub(1), Module::new(d.pick(&holds)))?;
+    let mut before = s.clone();
+    let from = s.tracks[d.of(s.tracks.len())].lane.routing.id;
+    let (sound, dynamics) = match (s.routing.buses.len(), d.one(2)) {
+        (n @ 1.., true) => {
+            let b = &mut s.routing.buses[d.of(n)];
+            (&mut b.effects, &mut b.dynamics)
+        }
+        _ => {
+            let n = d.of(s.tracks.len());
+            let l = &mut s.tracks[n].lane;
+            (&mut l.sound, &mut l.routing.dynamics)
+        }
+    };
+    sound.enabled = true;
+    sound.insert(sound.len().checked_sub(1), Module::new(Kind::ChannelKey))?;
+    if dynamics.key == Key::None && from != 0 {
+        (dynamics.key, dynamics.threshold_db) = (Key::Track(from), -40.);
+    }
+    if routing::net(s).is_err() {
+        // It would hear itself.
+        std::mem::swap(s, &mut before);
+    }
+    let tracks = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
+    let buses = s.routing.buses.iter_mut().map(|b| &mut b.effects);
+    for p in tracks.chain(buses) {
+        for i in 0..p.modules.len() {
+            let (kind, id) = (p.modules[i].kind, p.modules[i].id);
+            if !p.modules[i].minds_key() {
+                continue;
+            }
+            for name in ["SC listen", "Line up"] {
+                let at = kind.specs().iter().position(|s| s.name == name);
+                let at = at.context("no such setting")?;
+                if kind == Kind::ChannelKey || at >= known(kind) {
+                    p.modules[i].params[at] = f32::from(d.one(3));
+                }
+            }
+            let at = p.index_of(id).context("lost")?;
+            for _ in 0..d.of(3) {
+                let inside = [Kind::Highpass, Kind::Drive, Kind::TruePeak, Kind::CompPlus];
+                p.nest(at, 0, Module::new(d.pick(&inside)))?;
             }
         }
     }

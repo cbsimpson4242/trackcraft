@@ -52,6 +52,7 @@ const LINES: &[(&str, Is)] = &[
     ("meter.shorter", Text("Click the meter in the bar above and type another")),
     ("meter.longer", Text("Click the meter in the bar above and type another")),
     ("meter.*", Text("Turn the wheel over the meter in the bar above")),
+    ("go.key-devices", Text("Add “Channel key” from the list of devices")),
     ("engine.*", At(Sheet::Engine, "Engine", "Cores")),
     ("go.audio-*", At(Sheet::Wires, "Audio", "Page")),
     ("audio.dim", At(Sheet::Wires, "Main speakers", "Dim")),

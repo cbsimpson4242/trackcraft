@@ -73,6 +73,13 @@ pub(super) fn slots(kind: Kind) -> &'static [&'static str] {
         // What came later stands at the end, as files go by the order.
         Kind::Reverb | Kind::ReverbPlus => &["Wet", "Loop"],
         Kind::Convolver => &["Wet"],
+        Kind::Compressor
+        | Kind::CompPlus
+        | Kind::UpDown
+        | Kind::Expander
+        | Kind::DeEsser
+        | Kind::Gate
+        | Kind::ChannelKey => &["Key"],
         _ => &[],
     }
 }
@@ -81,6 +88,7 @@ pub(super) fn slots(kind: Kind) -> &'static [&'static str] {
 pub(super) fn first_slots(kind: Kind) -> usize {
     match kind {
         Kind::Reverb | Kind::ReverbPlus => 1,
+        kind if keyed::place(kind).is_some() => 0,
         kind => slots(kind).len(),
     }
 }
@@ -453,7 +461,7 @@ pub(super) fn slowest(m: &Module, rate: Rate) -> usize {
         // What stands in a loop makes nothing late but the next round, and that
         // only in older projects; see `rounds.rs`.
         let behind = wet(m.kind).and_then(|n| m.chains.get(n));
-        return behind.map_or(0, |c| latency(c, rate));
+        return behind.map_or(0, |c| latency(c, rate)) + keyed::waits(m, rate);
     }
     m.chains.iter().map(|c| latency(c, rate)).max().unwrap_or(0)
 }
@@ -462,12 +470,18 @@ pub(super) fn inner(m: &Module, routes: &[Route], lag: usize, rate: Rate) -> Vec
         let layers = m.chains.iter().flatten().filter(|l| l.on);
         return vec![layers.map(|l| Proc::new(l, routes, lag, rate)).collect()];
     }
-    let lag = lag + catalog::latency(m.kind, &m.params, rate);
     let chains = m.chains.iter().enumerate();
-    let chain = |(n, c): (usize, &Vec<Module>)| {
-        Proc::chain(c, routes, rounds::lag(m, n, lag, rate), rate)
-    };
+    let chain = |(n, c): (usize, &Vec<Module>)| Proc::chain(c, routes, ahead(m, n, lag, rate), rate);
     chains.map(chain).collect()
+}
+/// Latency ahead of the first device in chain `n` of a module that itself is
+/// `lag` frames late.
+pub(super) fn ahead(m: &Module, n: usize, lag: usize, rate: Rate) -> usize {
+    if keyed::place(m.kind) == Some(n) {
+        // They hear what the device has not taken in yet.
+        return lag;
+    }
+    rounds::lag(m, n, lag + catalog::latency(m.kind, &m.params, rate), rate)
 }
 
 /// A gain that goes from one place to another in a straight line, and begins
@@ -979,6 +993,9 @@ impl hosted::Scene<'_> {
     ) -> Result<()> {
         if let Some(ear) = &p.ear {
             ear.write(buf);
+        }
+        if p.side.is_some() {
+            return self.keyed(p, buf, dry, depth);
         }
         let round = rounds::place(p.kind).and_then(|n| p.inner.get(n));
         if round.is_some_and(|c| c.iter().any(Proc::hosts)) {

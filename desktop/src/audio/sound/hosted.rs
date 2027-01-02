@@ -257,14 +257,13 @@ fn open(list: &mut [Module], f: Opener) -> Result<()> {
 fn lags(list: &[Module], mut lag: usize, rate: Rate, f: &mut dyn FnMut(u16, usize)) {
     for m in list.iter().filter(|m| m.on) {
         f(m.id, lag);
-        let own = catalog::latency(m.kind, &m.params, rate);
         if m.kind.layered() {
             for l in m.chains.iter().flatten() {
                 lags(std::slice::from_ref(l), lag, rate, f);
             }
         } else {
             for (n, c) in m.chains.iter().enumerate() {
-                lags(c, rounds::lag(m, n, lag + own, rate), rate, f);
+                lags(c, nest::ahead(m, n, lag, rate), rate, f);
             }
         }
         lag += m.latency_at(rate);

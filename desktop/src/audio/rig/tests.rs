@@ -526,7 +526,8 @@ fn fill(d: &mut dyn FnMut(usize) -> usize, deep: usize, plugins: bool) -> Result
     }
     l.sound.enabled = true;
     for _ in 0..d(3) {
-        let kind = sound::Kind::ALL[d(sound::Kind::ALL.len())];
+        let all = crate::audio::graph_tests::drawn();
+        let kind = all[d(all.len())];
         if kind != sound::Kind::Layer {
             let spot = Spot { home: None, at: 0 };
             l.sound.put(spot, vec![stuffed(d, kind, 0)])?;

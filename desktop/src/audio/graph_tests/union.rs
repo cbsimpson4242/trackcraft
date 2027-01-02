@@ -119,7 +119,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
             enabled: true,
             ..Default::default()
         };
-        for kind in turns(&sound::Kind::ALL, 4, n, k) {
+        for kind in turns(&marks::drawn(), 4, n, k) {
             p.insert(p.len().checked_sub(1), sound::Module::new(kind))?;
         }
         for m in p

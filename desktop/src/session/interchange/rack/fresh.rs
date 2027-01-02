@@ -101,14 +101,34 @@ pub(super) fn last(p: &Param) -> bool {
     }
 }
 
+/// And the one after that: what goes with devices in the key of dynamics.
+pub(super) fn latest(p: &Param) -> bool {
+    use sound::Kind::*;
+    match p.inmost() {
+        Param::Module { kind, param, .. } => {
+            let count = match kind {
+                Compressor | Gate => 2,
+                CompPlus | UpDown | Expander | DeEsser => 1,
+                _ => return false,
+            };
+            *param as usize >= kind.specs().len() - count
+        }
+        _ => false,
+    }
+}
+
 #[test]
 fn what_came_last_stands_behind_all_that_a_file_counts() -> anyhow::Result<()> {
     let mut s = Session::demo()?;
-    for kind in [sound::Kind::Convolver, sound::Kind::FourTap, sound::Kind::Tremolo] {
+    for kind in [sound::Kind::CompPlus, sound::Kind::Gate, sound::Kind::Convolver, sound::Kind::FourTap, sound::Kind::Tremolo] {
         s.tracks[0].lane.sound.insert(None, sound::Module::new(kind))?;
     }
     s.tracks[0].lane.sound.enabled = true;
     let all = params(&s, Owner::Track(0), Unit::Sound);
+    let count = all.iter().filter(|p| latest(p)).count();
+    assert_eq!(count, 3);
+    let (all, end) = all.split_at(all.len() - count);
+    assert!(end.iter().all(latest));
     let count = all.iter().filter(|p| last(p)).count();
     assert_eq!(count, 1);
     assert!(all[all.len() - count..].iter().all(last));

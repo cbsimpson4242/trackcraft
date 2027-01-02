@@ -45,6 +45,7 @@ pub(super) mod align;
 mod align_tests;
 pub(super) mod beat;
 mod edit;
+mod given;
 mod order;
 pub mod ring;
 pub(super) mod seam;
@@ -800,6 +801,8 @@ struct Node {
     /// Deepest reduction in the last block, in dB.
     worst: f32,
     waits: Waits,
+    /// The key of its dynamics, where that goes through devices first.
+    given: Option<Box<given::Given>>,
     /// How far the performance was ahead when the rack was last told.
     shift: u64,
     /// Modulators of a bus. Those of a track work with its source.
@@ -898,6 +901,9 @@ impl Node {
     fn load(&mut self, stem: &[f32], spans: Spans<'_>, frames: usize) {
         let stem = &stem[..frames * 2];
         self.pre[..frames * 2].copy_from_slice(stem);
+        if self.given.is_some() {
+            self.squeeze(spans, frames);
+        }
         if self.fader {
             self.ahead(spans, frames);
             self.fade(spans, frames);
@@ -1048,7 +1054,11 @@ impl Node {
                 rest = tail;
             }
         }
-        if let Some(key) = key {
+        if let (Some(given), Some((_, rack)), true) = (&mut n.given, &mut n.rack, bus) {
+            given.take_in(rack.take_strip_key(frames), &mut n.waits, frames);
+        }
+        // A track with a key from its own devices has done this by now.
+        if let Some(key) = key.filter(|_| bus || n.given.is_none()) {
             n.detect(key, spans, frames, desk);
             let gains = &desk.gains[..frames];
             if let Some(kept) = &mut n.gains {
@@ -1065,6 +1075,9 @@ impl Node {
                         f[1] *= g;
                     }
                 }
+            }
+            if let Some(given) = &n.given {
+                given.show(&mut n.pre[..frames * 2]);
             }
         }
         if bus {
@@ -1146,6 +1159,9 @@ impl Node {
         let mut first = true;
         desk.scratch[..frames * 2].copy_from_slice(&key[..frames * 2]);
         self.waits.key.run(&mut desk.scratch[..frames * 2]);
+        if let Some(given) = &self.given {
+            desk.scratch[..frames * 2].copy_from_slice(&given.key()[..frames * 2]);
+        }
         let key = desk.scratch[..frames * 2].chunks_exact(2);
         for (g, f) in desk.gains.iter_mut().zip(key) {
             if let Some(lines) = moving.as_mut().filter(|l| !l.is_empty()) {
@@ -1377,6 +1393,15 @@ impl Router {
                 early[*k] = true;
             }
         }
+        // What a strip hears of its key comes ahead of the fader.
+        let racks = s.tracks.iter().map(|t| &t.lane.sound);
+        let racks = racks.chain(s.routing.buses.iter().map(|b| &b.effects));
+        let given: Vec<_> = links
+            .iter()
+            .zip(racks)
+            .map(|(l, r)| l.key.is_some() && r.strip_key().is_some())
+            .collect();
+        early.iter_mut().zip(&given).for_each(|(e, g)| *e |= g);
         let mut raw = vec![false; links.len()];
         for (_, k) in links.iter().flat_map(|l| &l.ears).filter(|e| e.0.first) {
             raw[*k] = true;
@@ -1464,6 +1489,7 @@ impl Router {
                 level: [0.; 2],
                 worst: 0.,
                 waits: Waits::default(),
+                given: given[i].then(|| Box::new(given::Given::new(i < tracks))),
                 shift: 0,
                 modulation,
                 asleep: bus.map_or_else(|| s.tracks[i].lane.rest.track, |b| b.off),
@@ -1776,6 +1802,10 @@ impl Router {
     /// What came to a track's devices.
     pub fn load_raw(&mut self, i: usize, raw: &[f32]) {
         self.nodes[i].load_raw(raw);
+    }
+    /// The key of a track's dynamics behind devices of its own, ahead of `load`.
+    pub fn load_given(&mut self, i: usize, given: [&[f32]; 2]) {
+        self.nodes[i].load_given(given);
     }
     /// What layers of its instrument send, ahead of `load`.
     pub fn load_spout(&mut self, i: usize, to: To, sound: &[f32]) {

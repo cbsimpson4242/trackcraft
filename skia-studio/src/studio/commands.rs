@@ -1173,6 +1173,7 @@ fn pages(r: &mut Rows) {
         .when(|a| a.midi_recording().then_some(TAKING));
     r.add("go.inserts", &[], "Go to Inserts page", "Plug-in files, and the small effects of the selected track", tools(5));
     r.add("go.routing", &["Ctrl+F6"], "Go to buses and sends", "Buses, sends, sidechains, bus effects and meters", Call(Studio::open_routing));
+    r.add("go.key-devices", &[], "Go to devices in the key", "Open what the key of this channel goes through before the dynamics hear it, or make a place for it", Call(Studio::open_key_devices)).when(Studio::key_devices_refusal);
     r.add("go.sound", &["F7"], "Go to Sound page", "Sound modules, modulation, LFOs and presets", tools(6));
     r.add("go.device", &[], "Go to Device page", "Graph and every setting of the chosen device of this track", Call(|a| {
         let (at, _) = a.sound_at();

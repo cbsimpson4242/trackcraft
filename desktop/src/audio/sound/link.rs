@@ -429,6 +429,8 @@ pub(super) struct Cue<'a> {
     /// frames their rings are behind.
     pub(super) ears: &'a [ear::Ring],
     pub(super) own: Option<&'a KeyRing>,
+    /// The key behind the devices that it goes through, for this call.
+    given: Option<&'a [f32]>,
     skip: usize,
     notes: &'a NoteLog,
     lag: usize,
@@ -453,6 +455,7 @@ impl<'a> Cue<'a> {
             key,
             ears: &[],
             own: None,
+            given: None,
             skip: 0,
             notes,
             lag: 0,
@@ -513,6 +516,18 @@ impl<'a> Cue<'a> {
             own: own.and_then(|n| self.ears.get(n)).map(|e| &e.ring),
             ..self
         }
+    }
+    pub(super) fn given(self, key: &'a [f32]) -> Self {
+        Self {
+            given: Some(key),
+            ..self
+        }
+    }
+    /// What a device goes by in place of its own signal and of any key, as that
+    /// went through other devices first.
+    #[inline]
+    pub(super) fn through(&self, i: usize) -> Option<[f32; 2]> {
+        self.given.map(|k| [k[i * 2], k[i * 2 + 1]])
     }
     /// The sidechain key at frame `i` of this call. Silence without one.
     pub fn key(&self, i: usize) -> [f32; 2] {

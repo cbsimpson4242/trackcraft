@@ -219,6 +219,8 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                     log("Attack", 0.05, 100., 1., Ms),
                     lin("Hold", 0., 500., 30., Ms),
                     log("Release", 5., 2000., 100., Ms),
+                    super::keyed::LISTEN,
+                    super::keyed::LINE_UP,
                 ]
             }
         }
@@ -396,6 +398,8 @@ enum State {
         gain: f32,
         hold: f32,
         open: bool,
+        /// How far its key is heard instead.
+        heard: f32,
     },
     /// Quick, slow-attack and slow-release envelopes, then the gain in dB.
     Transient([f32; 4]),
@@ -481,6 +485,7 @@ impl Fx {
                 gain: 0.,
                 hold: 0.,
                 open: false,
+                heard: 0.,
             },
             Kind::Transient => State::Transient([0.; 4]),
             _ => return None,
@@ -556,23 +561,36 @@ impl Fx {
 
     /// Process frames of the current tick from frame `at` within it. The rack
     /// blends in the dry signal afterwards.
-    pub fn run(&mut self, p: &Ramp, buf: &mut [f32], key: u8, around: Option<super::nest::Around>) {
+    pub fn run(
+        &mut self,
+        p: &Ramp,
+        buf: &mut [f32],
+        key: u8,
+        around: Option<super::nest::Around>,
+        cue: &super::link::Cue,
+    ) {
         let Some(deep) = self.deep.as_ref().filter(|d| d.busy()) else {
-            self.first(p, buf, around);
+            self.first(p, buf, around, cue);
             return;
         };
         let mut x = [0.; TICK * 2];
         let x = &mut x[..buf.len()];
         x.copy_from_slice(buf);
         if deep.plain() {
-            self.first(p, buf, None);
+            self.first(p, buf, None, cue);
         }
         if let Some(deep) = &mut self.deep {
             deep.run(p, x, buf, key);
         }
     }
     /// The first form of every effect.
-    fn first(&mut self, p: &Ramp, buf: &mut [f32], around: Option<super::nest::Around>) {
+    fn first(
+        &mut self,
+        p: &Ramp,
+        buf: &mut [f32],
+        around: Option<super::nest::Around>,
+        cue: &super::link::Cue,
+    ) {
         let Ramp { from, to, at, rate } = *p;
         let mut back = [0f32; TICK * 2];
         let Self {
@@ -761,8 +779,10 @@ impl Fx {
                     gain,
                     hold,
                     open,
+                    heard,
                 } => {
-                    let peak = x[0].abs().max(x[1].abs());
+                    let key = cue.through(i).unwrap_or(x);
+                    let peak = key[0].abs().max(key[1].abs());
                     *envelope = peak.max(flush(*envelope * (1. - ten)));
                     let level = 20. * envelope.max(1e-6).xlog10();
                     if level >= p(1) {
@@ -775,9 +795,11 @@ impl Fx {
                     let (target, ms) = if *open { (1., p(4)) } else { (0., p(6)) };
                     glide(gain, target, pole(ms));
                     let floor = amp(p(3));
-                    for y in f {
+                    for y in f.iter_mut() {
                         *y *= floor + (1. - floor) * *gain;
                     }
+                    let listen = f32::from(to[7] >= 0.5);
+                    super::keyed::hear(heard, listen, pole(8.), f, key);
                 }
                 State::Transient([quick, slow, long, gain]) => {
                     let peak = x[0].abs().max(x[1].abs());

@@ -178,7 +178,7 @@ pub(super) trait Trips {
 /// One call of `send`.
 #[derive(Clone, Copy)]
 pub(super) struct Take {
-    at: usize,
+    pub at: usize,
     pub from: usize,
     pub frames: usize,
     /// The tick that began with it.

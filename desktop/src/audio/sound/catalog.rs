@@ -66,6 +66,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::MidiProgram => midi_out::program::PROGRAM,
         Kind::MidiSong => midi_out::program::SONG,
         Kind::MidiClock => midi_out::clock::SPECS,
+        Kind::ChannelKey => keyed::CHANNEL,
         _ => &[],
     }
 }
@@ -99,6 +100,7 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::MidiProgram
             | Kind::MidiSong
             | Kind::MidiClock
+            | Kind::ChannelKey
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -173,6 +175,7 @@ pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
         Kind::CompPlus | Kind::UpDown | Kind::Expander => dynamics::listens(kind.specs(), p),
         Kind::Vocoder => kit::choice(p[2]) == 3,
         Kind::Ladder | Kind::FilterPair => filters::listens(kind, p),
+        Kind::ChannelKey => true,
         _ => false,
     }
 }
@@ -250,6 +253,7 @@ pub(super) fn build(m: &Module, rate: Rate) -> Box<dyn Device> {
         Kind::MidiProgram => Box::new(midi_out::program::Program::new()),
         Kind::MidiSong => Box::new(midi_out::program::Setlist::new()),
         Kind::MidiClock => Box::new(midi_out::clock::MidiClock::new(m, rate)),
+        Kind::ChannelKey => Box::new(keyed::ChannelKey::new()),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -287,6 +291,7 @@ pub const FAMILIES: [(&str, &[Kind]); 10] = [
             Kind::Limiter,
             Kind::Gate,
             Kind::Transient,
+            Kind::ChannelKey,
         ],
     ),
     (
@@ -458,6 +463,7 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::MidiProgram => "Program change",
         Kind::MidiSong => "Song select",
         Kind::MidiClock => "MIDI clock",
+        Kind::ChannelKey => "Channel key",
         kind => kind.name(),
     }
 }

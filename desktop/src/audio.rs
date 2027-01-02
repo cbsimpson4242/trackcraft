@@ -273,6 +273,8 @@ struct Source {
     guests: Vec<guests::Guest>,
     /// What it has ahead of its devices, if someone listens to that.
     raw: Option<Raw>,
+    /// The key that its devices give to the strip, and how far it is heard.
+    given_key: Option<Box<[Raw; 2]>>,
     /// Notes that a replacer found, for it to play right away, and how late
     /// they are.
     given: Vec<session::notefx::Told>,
@@ -444,6 +446,7 @@ impl Source {
             rig,
             guests: guests::Guest::all(s, i, when, map)?,
             raw: None,
+            given_key: None,
             away: false,
             scout: None,
             given: Vec::with_capacity(live::hands::room(BLOCK)),
@@ -511,6 +514,8 @@ impl Source {
         let start = span.start as u64;
         self.outs.iter_mut().for_each(hosted::Outs::begin);
         self.raw.iter_mut().for_each(|r| r.begin(dst.len()));
+        let given = self.given_key.iter_mut().flat_map(|g| &mut g[..]);
+        given.for_each(|r| r.begin(dst.len()));
         self.aside.iter_mut().for_each(|a| a.ask(dst.len()));
         self.begin_spouts(dst.len());
         self.read(span, dst)?;
@@ -1146,6 +1151,11 @@ impl Graph {
                     if let Some(raw) = &mut s.late {
                         router.load_spout(i, s.to, raw.take(frames));
                     }
+                }
+            }
+            for (i, source) in sources.iter_mut().enumerate() {
+                if let Some(given) = &mut source.given_key {
+                    router.load_given(i, given.each_mut().map(|g| g.take(frames)));
                 }
             }
             router.load(&self.mixer, &self.spans, frames);

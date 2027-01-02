@@ -1513,6 +1513,11 @@ impl Source {
         }
         self.rack.stamp(start + shift);
         self.rack.process(dst, start);
+        if let Some(own) = &mut self.given_key {
+            if let Some(given) = self.rack.take_strip_key(dst.len() / 2) {
+                own.iter_mut().zip(given).for_each(|(y, x)| y.write(x));
+            }
+        }
         self.rack.trouble()
     }
 }

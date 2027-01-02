@@ -30,7 +30,7 @@ pub(super) mod chosen;
 mod deeper;
 #[path = "graph_tests/marks.rs"]
 mod marks;
-pub(super) use marks::{known, throws};
+pub(super) use marks::{drawn, known, throws};
 #[path = "graph_tests/steps.rs"]
 mod steps;
 #[path = "graph_tests/union.rs"]
@@ -191,7 +191,7 @@ fn devices(d: &mut Dice, count: usize) -> Result<sound::Patch> {
         ..Default::default()
     };
     // Hardware is silent here, and has projects of its own in `io::tests`.
-    let mut kinds = sound::Kind::ALL.to_vec();
+    let mut kinds = marks::drawn();
     kinds.retain(|k| !io::bay::hardware(*k));
     for _ in 0..count {
         let mut m = sound::Module::new(d.pick(&kinds));
@@ -754,7 +754,7 @@ fn new(seed: u64) -> Result<(Session, bool)> {
         }
         if d.one(2) {
             let new = sound::Kind::Tuner as usize..=sound::Kind::BandSplit as usize;
-            let mut kinds = sound::Kind::ALL.to_vec();
+            let mut kinds = marks::drawn();
             kinds.retain(|k| new.contains(&(*k as usize)));
             let mut m = sound::Module::new(d.pick(&kinds));
             let known = marks::known(m.kind);
@@ -775,7 +775,7 @@ fn new(seed: u64) -> Result<(Session, bool)> {
 pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
     let mut s = song(seed)?;
     let d = &mut Dice::new(seed + 9_000);
-    let mut kinds = sound::Kind::ALL.to_vec();
+    let mut kinds = marks::drawn();
     kinds.retain(|k| later(*k) || *k as usize >= sound::Kind::Blur as usize);
     for t in &mut s.tracks {
         let l = &mut t.lane;
@@ -1116,7 +1116,8 @@ fn projects_with_deeper_devices_sound_the_same_on_any_number_of_threads() -> Res
         }
     }
     let new = |k: &&sound::Kind| later(**k) || **k as usize >= sound::Kind::Blur as usize;
-    let mut new = sound::Kind::ALL.iter().filter(new);
+    let all = marks::drawn();
+    let mut new = all.iter().filter(new);
     assert!(heard > 0 && (SLOW || new.all(|k| used.contains(k.name()))));
     Ok(())
 }

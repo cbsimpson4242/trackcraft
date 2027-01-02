@@ -49,7 +49,7 @@ const PLUGIN: &str = "Remove the plug-in to have another device here";
 #[derive(Default)]
 pub(super) struct Editor {
     pub(super) page: usize,
-    module: usize,
+    pub(super) module: usize,
     param: usize,
     chain: usize,
     route: usize,

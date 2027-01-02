@@ -83,6 +83,8 @@ mod hosting;
 pub mod inspector;
 #[path = "studio/interchange.rs"]
 mod interchange;
+#[path = "studio/keyed.rs"]
+mod keyed;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
 #[path = "studio/keysets.rs"]

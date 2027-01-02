@@ -210,11 +210,17 @@ pub fn linear(kind: Kind) -> bool {
             | Kind::MidiProgram
             | Kind::MidiSong
             | Kind::MidiClock
+            // So it does where the strip gets its key.
+            | Kind::ChannelKey
     )
 }
 /// The setting that decides whether a device of those is one after all, and the
 /// choice with which it is not: a phaser that bends what goes round in it.
+/// Or one that lets a key be heard in place of the sound.
 fn unless(kind: Kind) -> Option<(usize, usize)> {
+    if kind == Kind::ChannelKey {
+        return Some((0, 1));
+    }
     let character = |s: &sound::Spec| s.name == "Character";
     let at = kind.specs().iter().position(character)?;
     (kind == Kind::Phaser).then_some((at, 1))
@@ -236,6 +242,10 @@ fn bent<'a>(m: &'a Module, moves: &dyn Fn(&Param) -> bool) -> Option<&'a Module>
     // A loop with devices in it ends at a limiter.
     if warm || m.held() || !linear(m.kind) {
         return Some(m);
+    }
+    if m.kind == Kind::ChannelKey {
+        // Nothing of what is in there is heard.
+        return None;
     }
     m.chains.iter().flatten().find_map(|m| bent(m, moves))
 }

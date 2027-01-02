@@ -39,6 +39,7 @@ pub(in crate::audio) mod fx;
 pub(super) mod handed;
 mod hosted;
 pub mod impulse;
+mod keyed;
 mod kit;
 mod link;
 pub mod midi_out;
@@ -400,6 +401,7 @@ pub enum Kind {
     MidiProgram,
     MidiSong,
     MidiClock,
+    ChannelKey,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -410,7 +412,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 86] = [
+    pub const ALL: [Kind; 87] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -483,6 +485,7 @@ impl Kind {
         Kind::MidiProgram,
         Kind::MidiSong,
         Kind::MidiClock,
+        Kind::ChannelKey,
         Kind::BandSplit,
         Kind::Layers,
         Kind::Selector,
@@ -588,6 +591,7 @@ impl Kind {
             Kind::MidiProgram => "Program",
             Kind::MidiSong => "Song sel",
             Kind::MidiClock => "MIDI clk",
+            Kind::ChannelKey => "Ch key",
         }
     }
     /// Positions are part of the file format.
@@ -638,6 +642,8 @@ impl Kind {
                         log("Release", 5., 2000., 120., Ms),
                         lin("Knee", 0., 24., 6., Db),
                         lin("Makeup", 0., 24., 0., Db),
+                        keyed::LISTEN,
+                        keyed::LINE_UP,
                     ]
                 }
             }
@@ -1470,8 +1476,8 @@ enum Dsp {
     Filter(Svf),
     Drive,
     Eq([Svf; 3]),
-    /// Current gain reduction in dB.
-    Compressor(f32),
+    /// Current gain reduction in dB, and how far its key is heard instead.
+    Compressor([f32; 2]),
     Reverb(Box<Reverb>),
     /// Current linear gain.
     Limiter(f32),
@@ -1482,6 +1488,9 @@ enum Dsp {
     Device(Box<dyn Device>),
     /// Runs elsewhere, and only in whole blocks; see `hosted.rs`.
     Plugin,
+    /// The device itself has its turn later, and this holds the tick for it; see
+    /// `keyed.rs`.
+    Away(Option<Tick>),
 }
 
 /// How a split makes its parts, and what keeps its chains in step.
@@ -1519,6 +1528,10 @@ trait Device: Send {
     }
     /// For a reverb that does.
     fn space(&mut self) -> Option<&mut space::Space> {
+        None
+    }
+    /// For the one that gives the strip its key.
+    fn strip_key(&mut self) -> Option<&mut keyed::ChannelKey> {
         None
     }
     /// Show levels that only the device knows.
@@ -1585,6 +1598,8 @@ struct Proc {
     ear: Option<Arc<Ear>>,
     /// For the kinds that `rush` knows.
     swift: Option<Box<Swift>>,
+    /// What it listens to goes through others first.
+    side: Option<Box<keyed::Side>>,
     /// It comes or goes.
     seam: Option<handed::Brim>,
     /// It was taken over from another rack: the song goes on for it, although
@@ -1608,7 +1623,7 @@ impl Proc {
             Kind::Lowpass | Kind::Bandpass | Kind::Highpass => Dsp::Filter(svf),
             Kind::Drive => Dsp::Drive,
             Kind::Eq => Dsp::Eq([svf; 3]),
-            Kind::Compressor => Dsp::Compressor(0.),
+            Kind::Compressor => Dsp::Compressor([0.; 2]),
             Kind::Reverb => Dsp::Reverb(Box::new(Reverb::new(rate))),
             Kind::Limiter => Dsp::Limiter(1.),
             kind if nest::Nest::knows(kind) => Dsp::Nest(Box::new(nest::Nest::new(m, rate))),
@@ -1651,7 +1666,7 @@ impl Proc {
             rest: m.params.clone(),
             landed: vec![false; m.params.len()],
             moving: false,
-            lag,
+            lag: lag + keyed::waits(m, rate),
             own: None,
             wait: Wait::new(m.latency_at(rate)),
             tap: None,
@@ -1678,6 +1693,7 @@ impl Proc {
                 .collect(),
             dsp,
             inner: nest::inner(m, routes, lag, rate),
+            side: keyed::Side::of(m, lag, rate),
             seam: None,
             kept: false,
             rate,
@@ -1840,6 +1856,7 @@ impl Proc {
             Dsp::Nest(_) => self.arrange(),
             Dsp::Fx(fx) => fx.tick(&self.to, t),
             Dsp::Device(device) => device.tick(&self.to, t),
+            Dsp::Away(tick) => *tick = Some(*t),
             _ => {}
         }
     }
@@ -1919,17 +1936,27 @@ impl Proc {
         dry[..buf.len()].copy_from_slice(buf);
         self.core(&dry, buf, at, cue);
         self.blend(buf, &mut dry[..buf.len()], at);
+        match self.side.take() {
+            Some(side) => {
+                self.shown(buf, |i| side.key(i));
+                self.side = Some(side);
+            }
+            None => self.shown(buf, |i| cue.key(i)),
+        }
+    }
+    /// What the screen gets of it, and the key for whoever wants to hear that.
+    fn shown(&mut self, buf: &mut [f32], key: impl Fn(usize) -> [f32; 2]) {
         if let Some(tap) = &self.tap {
             match &mut self.dsp {
                 Dsp::Device(device) => device.show(tap),
-                Dsp::Compressor(reduction) => tap.level(0, -*reduction),
+                Dsp::Compressor([reduction, _]) => tap.level(0, -*reduction),
                 Dsp::Limiter(gain) => tap.level(0, 20. * gain.max(1e-6).xlog10()),
                 Dsp::Fx(fx) => fx.show(tap, &self.to),
                 _ => {}
             }
         }
         if let Some(over) = &mut self.over {
-            over.run(self.rate, buf, |i| cue.key(i));
+            over.run(self.rate, buf, key);
         }
     }
     /// What the device itself does, and all that is inside of it. `dry` is a
@@ -1937,6 +1964,9 @@ impl Proc {
     fn core(&mut self, dry: &Buf, buf: &mut [f32], at: usize, cue: &Cue) {
         if matches!(self.dsp, Dsp::Nest(_)) {
             return self.nested(dry, buf, at, cue);
+        }
+        if self.side.is_some() {
+            return self.keyed(dry, buf, at, cue);
         }
         let slots = !self.inner.is_empty() && !matches!(self.dsp, Dsp::Split(..));
         if slots {
@@ -1994,12 +2024,15 @@ impl Proc {
                     }
                 }
             }
-            Dsp::Compressor(reduction) => {
+            Dsp::Compressor([reduction, heard]) => {
+                let listen = f32::from(kit::on(to[7]));
+                let turn = pole(rate, 8.);
                 let slope = 1. - 1. / to[2];
                 let (attack, release) = (pole(rate, to[3]), pole(rate, to[4]));
                 let knee = to[5].max(1e-3);
                 for (i, f) in frames {
-                    let peak = f[0].abs().max(f[1].abs()).max(1e-6);
+                    let key = cue.through(i).unwrap_or([f[0], f[1]]);
+                    let peak = key[0].abs().max(key[1].abs()).max(1e-6);
                     let over = 20. * peak.xlog10() - ramp(from[1], to[1], i);
                     let over = if 2. * over <= -knee {
                         0.
@@ -2014,6 +2047,7 @@ impl Proc {
                     let gain = amp(ramp(from[6], to[6], i) - *reduction);
                     f[0] *= gain;
                     f[1] *= gain;
+                    keyed::hear(heard, listen, turn, f, key);
                 }
             }
             Dsp::Reverb(verb) => {
@@ -2046,10 +2080,11 @@ impl Proc {
                     }
                 }
             }
-            Dsp::Plugin => {}
+            Dsp::Plugin | Dsp::Away(_) => {}
             Dsp::Fx(fx) => {
-                let key = cue.behind(self.lag).keys().last;
-                fx.run(&Ramp { from, to, at, rate }, buf, key, around);
+                let cue = cue.behind(self.lag);
+                let key = cue.keys().last;
+                fx.run(&Ramp { from, to, at, rate }, buf, key, around, &cue);
             }
             Dsp::Device(device) => {
                 let (ramp, cue) = (Ramp { from, to, at, rate }, cue.behind(self.lag));
@@ -2309,8 +2344,10 @@ impl Rack {
         let patch = known.as_ref().unwrap_or(patch);
         let active = patch.enabled && !patch.is_empty();
         let latency = patch.latency_at(rate);
+        // What is in a key may be later than all that is heard.
+        let most = latency + if active { keyed::beyond(&patch.modules, rate) } else { 0 };
         let ears = match active {
-            true => ear::Ring::all(patch, latency),
+            true => ear::Ring::all(patch, most),
             false => vec![],
         };
         let mut modules = match active {
@@ -2335,7 +2372,7 @@ impl Rack {
             // With plug-ins, all ticks of a block are worked out at once.
             trail: vec![
                 (0., patch.macros);
-                (latency / TICK + 2 + usize::from(hosted.is_some()) * 32)
+                (most / TICK + 2 + usize::from(hosted.is_some()) * 32)
                     .next_power_of_two()
             ]
             .into(),
@@ -2347,7 +2384,7 @@ impl Rack {
             changed: false,
             brim: None,
             hosted,
-            key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
+            key: (active && patch.listens()).then(|| Box::new(KeyRing::new(most))),
             ears,
             notes: NoteLog::new(volts::score::of(patch)),
             active,

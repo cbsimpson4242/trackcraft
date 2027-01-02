@@ -60,6 +60,7 @@ pub(super) const COMP: &[Spec] = &[
     lin("Slope", -1., 2., 0.75, Percent).later(),
     pick("Colour type", COLOURS, 0).later(),
     lin("Colour", 0., 1., 0., Percent).later(),
+    keyed::LINE_UP,
 ];
 /// Places of those that came later.
 pub(super) const DETECT_BANDS: usize = 18;
@@ -111,6 +112,7 @@ pub(super) const UPDOWN: &[Spec] = &[
     KEY,
     LISTEN,
     AHEAD,
+    keyed::LINE_UP,
 ];
 pub(super) const EXPAND: &[Spec] = &[
     MIX,
@@ -130,6 +132,7 @@ pub(super) const EXPAND: &[Spec] = &[
     KEY,
     LISTEN,
     AHEAD,
+    keyed::LINE_UP,
 ];
 pub(super) const ESS: &[Spec] = &[
     MIX,
@@ -144,6 +147,7 @@ pub(super) const ESS: &[Spec] = &[
     LINK,
     LISTEN,
     pick("Look-ahead", AHEADS, 1).fixed(),
+    keyed::LINE_UP,
 ];
 /// Bands of the multiband compressor and where their parameters begin.
 pub const SPLITS: usize = 4;
@@ -513,10 +517,10 @@ impl Device for Dynamics {
         let mut key = [0f32; TICK * 2];
         let key = &mut key[..buf.len()];
         for (i, k) in key.chunks_exact_mut(2).enumerate() {
-            let x = if external {
-                cue.key(i)
-            } else {
-                [buf[i * 2], buf[i * 2 + 1]]
+            let x = match cue.through(i) {
+                Some(key) => key,
+                None if external => cue.key(i),
+                None => [buf[i * 2], buf[i * 2 + 1]],
             };
             for ch in 0..2 {
                 let mut v = x[ch] as f64;
@@ -659,19 +663,28 @@ impl Device for Ess {
             self.g = (std::f64::consts::PI * hz * 0.8 / t.rate.f64()).xtan();
         }
     }
-    fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
+    fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
         let q = p.to;
         let pole = |ms: f32| pole(p.rate, ms);
         let (attack, release) = (pole(q[4]), pole(q[5]));
         let (wide, relative, listen) = (choice(q[6]) == 1, on(q[7]), on(q[9]));
         let slow = pole(80.);
+        // The level of the whole goes by the same signal as that of the band.
+        let mut heard = [0f32; TICK * 2];
+        let heard = &mut heard[..buf.len()];
+        heard.copy_from_slice(buf);
+        for (i, x) in heard.chunks_exact_mut(2).enumerate() {
+            if let Some(key) = cue.through(i) {
+                x.copy_from_slice(&key);
+            }
+        }
         let mut key = [0f32; TICK * 2];
-        for (i, x) in buf.iter().enumerate() {
+        for (i, x) in heard.iter().enumerate() {
             let [a, b] = &mut self.band;
             key[i] = b.run(i % 2, a.run(i % 2, *x as f64)) as f32;
         }
         let mut level = [0f32; TICK * 2];
-        for (i, x) in buf.iter().enumerate() {
+        for (i, x) in heard.iter().enumerate() {
             let body = &mut self.body[i % 2];
             *body = flush(*body + (x * x - *body) * slow);
             level[i] = 20. * key[i].abs().max(1e-6).xlog10();

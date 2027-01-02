@@ -560,6 +560,7 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
         Kind::MidiControl => Picture::Bars(midi_out::control::drawn(p)),
         Kind::MidiProgram => Picture::Bars(midi_out::program::drawn(p)),
         Kind::MidiSong => Picture::Bars(midi_out::program::songs(p)),
+        Kind::ChannelKey => Picture::Parts(vec![("Key".into(), m.chains.iter().map(Vec::len).sum())]),
         Kind::MidiClock => {
             let (curve, seconds) = midi_out::clock::drawn(p, bpm, n);
             Picture::Wave {
@@ -968,7 +969,7 @@ pub fn idle(m: &Module, n: usize) -> bool {
         }
         return m.kind != Kind::Tremolo && idle_sweep(m, n);
     }
-    if m.rests_in_time(n) {
+    if m.rests_in_time(n) || m.rests_lined(n) {
         return true;
     }
     if n >= m.kind.first() {

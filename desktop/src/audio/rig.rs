@@ -1063,6 +1063,13 @@ impl Source {
                 std::mem::swap(&mut new.wait, &mut old.wait);
             }
         }
+        if let (Some(new), Some(old)) = (&mut self.given_key, &mut old.given_key) {
+            for (new, old) in new.iter_mut().zip(&mut old[..]) {
+                if new.wait.frames() == old.wait.frames() {
+                    std::mem::swap(&mut new.wait, &mut old.wait);
+                }
+            }
+        }
         self.adopt_spouts(old);
         let inserts = self.inserts.iter_mut().zip(&mut old.inserts);
         inserts.for_each(|(new, old)| new.follow(old));

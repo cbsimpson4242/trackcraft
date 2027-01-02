@@ -122,7 +122,8 @@ impl Studio {
                         let p = self.strip_patch(lane, way)?;
                         let m = p.module(p.index_of(id)?)?;
                         // What holds others has them listed below it.
-                        (!m.contains()).then_some(Pic::Module(way, id))
+                        let shows = !m.contains() || m.minds_key();
+                        shows.then_some(Pic::Module(way, id))
                     }),
                 };
             }
