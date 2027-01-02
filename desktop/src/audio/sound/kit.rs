@@ -4,6 +4,7 @@
 //! Whatever needs memory takes it in `new`.
 use super::*;
 use std::f64::consts::PI;
+use trackcraft_native::glide::rounded;
 
 /// The values of a device's parameters across one tick.
 pub(super) struct Ramp<'a> {
@@ -121,7 +122,7 @@ impl Wait {
             Some(Turn::Out(gone)) => {
                 for (i, f) in frame {
                     let past = (*gone + i + 1).min(TURN);
-                    let gain = 1. - past as f32 / TURN as f32;
+                    let gain = 1. - rounded(past as f32 / TURN as f32);
                     f.iter_mut().for_each(|x| *x *= gain);
                 }
                 *gone += frames;
@@ -129,7 +130,7 @@ impl Wait {
             Some(Turn::In { hold, gone }) => {
                 for (i, f) in frame {
                     let past = (*gone + i + 1).saturating_sub(*hold).min(TURN);
-                    let gain = past as f32 / TURN as f32;
+                    let gain = rounded(past as f32 / TURN as f32);
                     f.iter_mut().for_each(|x| *x *= gain);
                 }
                 *gone += frames;
