@@ -17,7 +17,7 @@ use crate::{
     studio::{
         browser::inside::{self, Inside},
         commands::Step,
-        dialog::{Dialog, Field},
+        dialog::{Button, Dialog, Field, Press},
         start::{self, length},
         templates,
     },
@@ -294,8 +294,10 @@ impl Studio {
         let at = s.room(s.frame, &own);
         s.tree.nodes[at].state |= State::MODAL;
         let shows = f.shows.iter().map(|x| x.0.as_str());
-        let lines = f.lines.iter().map(String::as_str).chain(shows);
-        let mut told: Vec<&str> = lines.collect();
+        let finds = f.finds.iter().map(|x| x.0.as_str());
+        let lines = f.lines.iter().map(String::as_str).chain(shows).chain(finds);
+        let mut told: Vec<&str> = [f.step.as_str()].into_iter().chain(lines).collect();
+        told.retain(|t| !t.is_empty());
         told.push(&f.note);
         s.tree.nodes[at].about = say::line(&told.join(" • "));
         for (n, i) in f.items.iter().enumerate() {
@@ -322,18 +324,37 @@ impl Studio {
                     c.steps = true;
                     s.control(key, c, i.about.into(), Way::Item(n), None);
                 }
+                Field::Live(l) => {
+                    let c = match l.press {
+                        Press::Flip(on) => Card::new(Role::Toggle, &*i.label, rooms.clone()).on(on),
+                        Press::Do => Card::new(Role::Button, &*i.label, rooms.clone()),
+                        Press::Choose => {
+                            let mut c = Card::new(Role::Spin, &*i.label, rooms.clone());
+                            c.steps = true;
+                            c
+                        }
+                    };
+                    s.control(key, c.value(&*l.value), i.about.into(), Way::Item(n), None);
+                    for (name, x) in &l.levels {
+                        self.plain_meter(s, &rooms, name, *x);
+                    }
+                }
             }
         }
-        for (n, name) in [f.action, "Cancel"].into_iter().enumerate() {
+        let live = f.purpose.live();
+        for (n, (button, name)) in f.buttons().into_iter().enumerate() {
             let mut b = s.node(&format!("choice {n}"), Role::Button, name);
-            b.about = match n {
-                0 => format!("Does what this form is for: {}", say::name(&f.title)),
-                _ => "Closes the form and changes nothing".into(),
+            b.about = match button {
+                Button::Back => "Goes to the step before".into(),
+                Button::Use if live => "Goes on, with everything as it is".into(),
+                Button::Use => format!("Does what this form is for: {}", say::name(&f.title)),
+                Button::Close if live => "Closes the form. What was chosen stays".into(),
+                Button::Close => "Closes the form and changes nothing".into(),
             };
             s.put(at, b, Way::Choice(n));
         }
         Focus::Key(match f.at.checked_sub(f.items.len()) {
-            Some(n) => format!("choice {}", n.min(1)),
+            Some(n) => format!("choice {n}"),
             None => format!("item {}", f.at),
         })
     }
@@ -368,7 +389,7 @@ impl Studio {
             }
             Way::Item(n) => self.desk.dialog.as_mut().context(GONE)?.at = n,
             Way::Choice(n) => match &mut self.desk.dialog {
-                Some(f) => f.at = f.items.len() + n.min(1),
+                Some(f) => f.at = f.items.len() + n.min(f.buttons().len() - 1),
                 None => return Ok(false),
             },
             _ => return Ok(false),

@@ -623,8 +623,12 @@ impl Studio {
         g.folder = folder.map(|f| f.join("languages"));
         self.help_language();
     }
-    /// The window is about to open. The first time, the tour is offered.
+    /// The window is about to open. The first time the first steps come up, or the
+    /// tour where a device was chosen before.
     pub fn help_welcome(&mut self) {
+        if self.first_steps_offer(self.desk.help.first) {
+            return;
+        }
         if self.desk.help.first && !self.prefs.set.toured && !self.overlay() {
             self.desk.help.tour = Some(tour::Tour::offer());
         }

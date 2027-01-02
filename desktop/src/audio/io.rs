@@ -14,6 +14,8 @@
 //! - `desk` is what one playback knows of all this, and `bay` has the hardware inside of device chains.
 //! - `volts` has the voltages that devices send to gear, and `claims` says who
 //!   uses which channel.
+//! - `tone` is a soft tone to hear whether anything is heard, and `volume` reads
+//!   how loud a card is set.
 //! - `loopback` measures a round trip, `silent` counts gaps, and `checkup` reads
 //!   what the system says about itself.
 use super::*;
@@ -37,9 +39,11 @@ pub mod rig;
 pub mod server;
 pub mod shelf;
 pub mod silent;
+pub mod tone;
 #[cfg(test)]
 mod tests;
 pub mod volts;
+pub mod volume;
 pub mod wiring;
 pub use ports::{Jack, Port, Side};
 pub use rig::{News, Report, Rig};

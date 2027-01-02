@@ -133,6 +133,10 @@ impl fmt::Display for Asked {
     }
 }
 impl std::error::Error for Asked {}
+/// Nothing was done, as a list is shown first.
+pub(super) fn asks_first(e: &anyhow::Error) -> bool {
+    e.is::<Asked>()
+}
 
 /// The place that a control gets, out of `n`. `step` tells where a step leads.
 /// Nothing may have changed before this is called.

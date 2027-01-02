@@ -12,6 +12,10 @@ pub trait Shelf: Send + Sync {
     fn identity(&self, name: &str) -> Option<String>;
     /// The name that a card has now, if it had another one before.
     fn renamed(&self, name: &str, identity: &str) -> Option<String>;
+    /// How loud a card is set in the system, as far as it says so.
+    fn volume(&self, _name: &str) -> Vec<volume::Knob> {
+        vec![]
+    }
 }
 /// Those of this computer.
 pub struct Real;
@@ -33,5 +37,8 @@ impl Shelf for Real {
     }
     fn renamed(&self, name: &str, identity: &str) -> Option<String> {
         identity::renamed(name, identity)
+    }
+    fn volume(&self, name: &str) -> Vec<volume::Knob> {
+        volume::read(name)
     }
 }

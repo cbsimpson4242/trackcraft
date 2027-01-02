@@ -178,6 +178,7 @@ fn head(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, keys: bool) {
     right = small(d, v, Key::Close, right, y, "Back to project");
     right = small(d, v, Key::AddFolder, right, y, "Add folder");
     right = small(d, v, Key::Templates, right, y, "Templates");
+    right = small(d, v, Key::Steps, right, y, "First steps");
     if v.studio.start_hidden() > 0 {
         let label = format!("List {} removed", v.studio.start_hidden());
         right = small(d, v, Key::Restore, right, y, &label);

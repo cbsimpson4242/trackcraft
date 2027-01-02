@@ -69,6 +69,8 @@ pub enum Key {
     Again,
     AddFolder,
     Templates,
+    /// The output, a test tone, and something to begin with.
+    Steps,
 }
 impl Part {
     /// The action that a click gives, where it has a name.
@@ -87,6 +89,7 @@ impl Part {
                 Key::Restore => "start.restore",
                 Key::AddFolder => "start.add-folder",
                 Key::Templates => "start.templates",
+                Key::Steps => "help.first-steps",
                 Key::Close => "start.close",
                 _ => return None,
             },
@@ -491,6 +494,7 @@ impl Studio {
         self.start_chosen();
         match k {
             Key::Use => return self.start_use(),
+            Key::Steps => return self.first_steps(),
             Key::Close => {
                 if !self.front.text.is_empty() {
                     self.front.text.clear();

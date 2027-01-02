@@ -95,6 +95,18 @@ impl Studio {
         };
         self.meter(s, rooms, h, m);
     }
+    /// A level that has nothing but its height.
+    pub(super) fn plain_meter(&self, s: &mut Sheet, rooms: &[Room], name: &str, x: f32) {
+        let m = Meter {
+            key: format!("meter {name}"),
+            role: Role::Level,
+            name,
+            about: "How loud it is now. 0 decibels is full scale",
+            value: words(x),
+            number: [QUIET, TOP, decibels(x)],
+        };
+        self.meter(s, rooms, None, m);
+    }
     /// The meters that are in view in these spots.
     pub(super) fn tell_meters(&self, s: &mut Sheet, hits: &[Hit]) {
         for h in hits {

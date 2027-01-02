@@ -514,6 +514,7 @@ impl Studio {
                 let p = &self.control.ports;
                 (p.role(h.slot), p.id_of(h.slot).to_string())
             };
+            self.welcome_key(&h.message, &id);
             let scripted = self.control.stations.hears(&id);
             let mine = roles.surface || roles.notes || scripted;
             let learning = self.control.learn.is_some() && mine;

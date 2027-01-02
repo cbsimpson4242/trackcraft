@@ -29,6 +29,8 @@ mod used;
 mod check;
 #[path = "wires/set.rs"]
 mod set;
+#[path = "wires/welcome.rs"]
+pub(super) mod welcome;
 
 /// Rows of the card about the chosen port.
 const PORT_ROWS: usize = 7;
@@ -85,6 +87,9 @@ struct Kept {
     io: Option<AudioConfig>,
     #[serde(flatten)]
     book: Book,
+    /// Whether the test tone was heard the last time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    heard: Option<welcome::Heard>,
 }
 /// What follows a pass in real time.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -179,6 +184,8 @@ pub(super) struct Wires {
     /// something else by now. The window is only drawn again when it has to be.
     shown: u64,
     stirred: bool,
+    /// The first steps and the test tone.
+    pub(super) way: welcome::Welcome,
 }
 impl Default for Wires {
     fn default() -> Self {
@@ -217,6 +224,7 @@ impl Default for Wires {
             broke: None,
             shown: 0,
             stirred: false,
+            way: Default::default(),
         }
     }
 }
@@ -272,6 +280,7 @@ impl Studio {
     /// tests never touch a real settings folder.
     pub fn load_audio(&mut self, path: Option<PathBuf>) {
         let Some(path) = path else { return };
+        self.wires.way.known = path.exists();
         let read = || -> Result<Kept> {
             ensure!(path.metadata()?.len() < 1 << 20, "File too large");
             Ok(serde_json::from_slice(&std::fs::read(&path)?)?)
@@ -279,6 +288,7 @@ impl Studio {
         match read() {
             Ok(kept) => {
                 self.wires.book = kept.book.sane();
+                self.wires.way.heard = kept.heard;
                 if let Some(io) = kept.io.filter(timeline::usable) {
                     self.panel.io = io;
                     self.panel.output_rate = None;
@@ -298,6 +308,7 @@ impl Studio {
         Kept {
             io: Some(self.panel.io.clone()),
             book: self.wires.book.clone(),
+            heard: self.wires.way.heard.clone(),
         }
     }
     /// Find out what the devices in use are. One that the system calls otherwise
@@ -896,7 +907,7 @@ impl Studio {
     pub(super) fn wires_listen(&self) -> bool {
         let w = &self.wires;
         let page = w.open && self.tab == Tab::Tools(0);
-        page && w.face == Face::Connectors && w.input
+        w.way.listens() || page && w.face == Face::Connectors && w.input
     }
     /// Levels of single inputs, from the line that is open.
     pub(super) fn wires_heard(&mut self, peaks: &[f32]) {
@@ -953,6 +964,7 @@ impl Studio {
             self.panel.output_rate = Some(out.rate);
         }
         self.wires.report = report;
+        self.welcome_tick();
         self.probe_tick();
         self.tuner_tick();
         if self.wires.seen != Some(self.key) {
@@ -976,7 +988,7 @@ impl Studio {
     }
     /// Whether the window has to be drawn again for the device.
     pub(super) fn wires_active(&self) -> bool {
-        self.wires.stirred || self.wires.probe.is_some() || self.wires.check.testing() || self.tuner_active()
+        self.wires.stirred || self.wires.way.active() || self.wires.probe.is_some() || self.wires.check.testing() || self.tuner_active()
     }
     /// The parts of the page that are on show in any window, each with the page
     /// of its list.
@@ -1672,6 +1684,7 @@ impl Studio {
     fn device_changed(&mut self) {
         (self.wires.probe, self.wires.found) = (None, None);
         self.wires.check.stop();
+        self.wires.way.let_go();
         self.tuner_stop();
         self.hand_close();
         self.wires.tried = None;

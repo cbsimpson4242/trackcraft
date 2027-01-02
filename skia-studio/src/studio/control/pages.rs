@@ -264,6 +264,12 @@ impl Studio {
             self.midi.reading > 0,
         ));
     }
+    /// The switch "Notes" of a port, by its place among all. The page shows that
+    /// port afterwards.
+    pub(in crate::studio) fn port_notes(&mut self, at: usize) -> Result<()> {
+        self.control.page.port = at;
+        self.port_tool(4, 1)
+    }
     fn port_tool(&mut self, k: usize, d: i32) -> Result<()> {
         if k == 3 {
             return self.panic();

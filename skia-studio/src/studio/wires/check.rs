@@ -60,11 +60,11 @@ impl Checked {
 /// something should be done, and all of it in a sentence with what to do.
 #[derive(Debug, PartialEq)]
 pub(super) struct Line {
-    group: &'static str,
-    label: String,
-    value: String,
-    bad: bool,
-    says: String,
+    pub(super) group: &'static str,
+    pub(super) label: String,
+    pub(super) value: String,
+    pub(super) bad: bool,
+    pub(super) says: String,
 }
 fn line(
     group: &'static str,
@@ -544,7 +544,7 @@ impl Studio {
                 line(CHECK, "Gaps in the test", value, q.gaps > 0, says)
             }
         };
-        let mut all = vec![gaps];
+        let mut all = vec![gaps, self.check_heard()];
         all.extend(priority(&c.seen, granted, hands));
         all.extend(limits(&c.seen));
         all.extend(machine(&c.seen));
@@ -552,7 +552,25 @@ impl Studio {
         all.extend(self.check_ports());
         all
     }
-    fn check_now(&self) -> Vec<Line> {
+    /// Whether the test tone was heard the last time, on the output of now.
+    fn check_heard(&self) -> Line {
+        const LABEL: &str = "Tone was heard";
+        let now = self.tone_place();
+        match &self.wires.way.heard {
+            None => line(CHECK, LABEL, "Not tried", false, "Start the test tone to find out whether you hear the program"),
+            Some(h) if h.on != now => {
+                let word = if h.yes { "was heard" } else { "was not heard" };
+                let says = format!("The tone {word} on {}. Start it again for {now}", h.on);
+                line(CHECK, LABEL, "On another output", false, says)
+            }
+            Some(h) if h.yes => line(CHECK, LABEL, "Yes", false, format!("You heard the tone on {now}")),
+            Some(_) => {
+                let says = format!("You did not hear the tone on {now}. Choose another output, or start the tone again and go through the reasons");
+                line(CHECK, LABEL, "No", true, says)
+            }
+        }
+    }
+    pub(super) fn check_now(&self) -> Vec<Line> {
         let lives = self.sounding().is_some_and(Playback::lives);
         self.check_lines(
             (audio::pool::granted(), audio::plugins::rank::granted()),
@@ -571,20 +589,25 @@ impl Studio {
         let runs = self.wires.check.testing();
         let test = if runs { "Stop" } else { "Start" };
         all.push(tool(CHECK, "Silent test", test, runs));
+        all.push(tool(CHECK, "Test tone", "Start", false));
         for l in lines {
             all.push(tool(l.group, &l.label, l.value, l.bad));
         }
     }
-    fn check_look(&mut self) {
+    pub(super) fn check_look(&mut self) {
         self.wires.check.seen = self.wires.check.from.look();
         self.wires.check.at = Some(Instant::now());
     }
+    /// Look again if the last look is older than this.
+    pub(super) fn check_lately(&mut self, after: Duration) {
+        let lately = |t: Instant| t.elapsed() < after;
+        if !self.wires.check.at.is_some_and(lately) {
+            self.check_look();
+        }
+    }
     pub(super) fn check_tick(&mut self) {
         if self.wires_shown().iter().any(|s| s.0 == Face::Check) {
-            let lately = |t: Instant| t.elapsed() < AGAIN;
-            if !self.wires.check.at.is_some_and(lately) {
-                self.check_look();
-            }
+            self.check_lately(AGAIN);
         }
         let Some(told) = self.wires.check.test.as_mut().and_then(Silent::poll) else {
             return;
@@ -614,6 +637,7 @@ impl Studio {
                     ),
                 };
             }
+            (CHECK, "Test tone") => self.test_tone()?,
             (CHECK, "Silent test") => {
                 if self.wires.check.test.take().is_some() {
                     self.status = "The silent test is stopped".into();

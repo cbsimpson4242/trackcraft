@@ -138,6 +138,10 @@ fn there_in(root: &Path, name: &str) -> Option<bool> {
     (!all.is_empty()).then(|| all.iter().any(|c| c.id == n.card || c.number == n.card))
 }
 
+/// The short name of the card that a device is on, if its name has one.
+pub fn short(name: &str) -> Option<&str> {
+    parse(name).map(|n| n.card)
+}
 /// What a device is known by. None for one that is no card, or that says
 /// nothing about itself.
 pub fn identity(name: &str) -> Option<String> {
