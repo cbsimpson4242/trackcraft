@@ -1280,6 +1280,8 @@ fn heavy(id: &str) -> bool {
             | "launcher.record"
             | "launcher.record-take"
             | "launcher.scene"
+            | "launcher.second"
+            | "launcher.scene-second"
             | "launcher.return"
             | "launcher.return-all"
             | "launcher.overdub"

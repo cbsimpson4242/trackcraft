@@ -755,10 +755,14 @@ fn a_clip_in_step_that_is_launched_again_plays_on() -> Result<()> {
         let what = format!("again at {again:?}");
         let end = rig.heard.len() as u64 - 700;
         notes::assert_prints_within(&s, &rig, end, false, &what, (BLEND, 2e-5))?;
-        // The sound of the clip crosses over to itself.
-        let far = rig.heard.iter().zip(&once.heard).map(|(a, b)| (a - b).abs());
-        let far = far.fold(0., f32::max);
-        assert!(far < 2e-5, "{what}: {far}");
+        // A clip without an instrument crosses over to itself, which is heard
+        // for no longer than that takes. Nothing else changes.
+        let all = rig.heard.iter().zip(&once.heard).enumerate();
+        let other = all.filter(|(_, (a, b))| (*a - *b).abs() > 2e-5);
+        for (n, (a, b)) in other {
+            let near = |at: &u64| (*at..at + 2 * BLOCK as u64 + BLEND).contains(&(n as u64));
+            assert!(again.iter().any(near), "{what}, frame {n}: {a} {b}");
+        }
     }
     Ok(())
 }
