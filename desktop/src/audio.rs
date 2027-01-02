@@ -1743,7 +1743,8 @@ pub struct Playback {
     worker: Option<JoinHandle<Result<()>>>,
     changes: mpsc::Sender<Update>,
     start: u64,
-    end: u64,
+    /// Outside of a loop a song may get longer or shorter while it plays.
+    end: std::cell::Cell<u64>,
     /// The frame of the engine where it begins, and those of the count-in
     /// before it.
     first: u64,
@@ -2248,7 +2249,7 @@ impl Playback {
             worker: Some(worker),
             changes,
             start: from,
-            end: project.end(),
+            end: project.end().into(),
             first,
             intro: whole,
             cycle,
@@ -2309,8 +2310,8 @@ impl Playback {
     pub fn replace_live(&self, s: &Session, cycle: bool, played: &[usize]) -> Result<bool> {
         if self.done()
             || self.cycle != cycle
-            || self.range != s.cycle_range()
-            || self.end != s.end()
+            || cycle && self.range != s.cycle_range()
+            || !cycle && self.cut_short(s)
             || self.own != s.chosen
             || self.bpm != s.bpm
             || self.sections != s.sections()
@@ -2359,6 +2360,7 @@ impl Playback {
             Some(rest) => self.parted(cast, [rest, next], played),
             None => Update::Replace(Box::new(next), Box::new(cast), None),
         };
+        self.end.set(s.end());
         Ok(self.changes.send(update).is_ok())
     }
     /// Send the points of one curve without preparing a new graph. The curve
