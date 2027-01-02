@@ -15,7 +15,7 @@ use crate::{
 const N: usize = 128;
 
 /// A track without notes that an instrument plays.
-fn keys(name: &str, kind: Kind) -> Result<session::Track> {
+pub(super) fn keys(name: &str, kind: Kind) -> Result<session::Track> {
     let mut seq = Sequence::new(120, 2);
     seq.instrument = Instrument::Patch;
     seq.patch = Some(Patch::new(kind).into());
@@ -349,11 +349,14 @@ fn buses_behind_what_is_played_are_shown_and_follow() -> Result<()> {
     m.r.a.commit(base);
     m.run(20)?;
     m.on(60);
-    m.run(60)?;
+    // This device does not wait for the thread that prepares the new bus.
+    wait("the bus is not shown", || {
+        m.run(20).unwrap();
+        let p = m.r.a.sounding().expect("nothing stands");
+        p.routing().bus(0)[0] > 0.01 && p.levels().bus(0) > 0.001
+    });
     let p = m.r.a.sounding().context("nothing stands")?;
     assert!(m.r.a.play.is_none());
-    let (peak, level) = (p.routing().bus(0)[0], p.levels().bus(0));
-    assert!(peak > 0.01 && level > 0.001, "{peak} {level}");
     assert!(p.routing().bus(1)[0] < 1e-6 && p.track_peak(1) < 1e-6);
     assert!(p.load().read().now > 0. && p.load().bus(0) > 0.);
     let before = loud(&m.run(40)?);

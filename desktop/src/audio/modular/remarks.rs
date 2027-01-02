@@ -19,6 +19,28 @@ pub struct Note {
     #[serde(default, skip_serializing_if = "is_default")]
     pub large: bool,
 }
+/// Characters in one line of a text on the canvas, and half as many in one that
+/// is large.
+pub const LINE: usize = 34;
+/// The lines a text is shown in.
+pub fn lines(text: &str, large: bool) -> Vec<String> {
+    let room = if large { LINE / 2 } else { LINE };
+    let mut out = vec![];
+    for part in text.split('\n') {
+        let mut line = String::new();
+        for word in part.split(' ') {
+            if !line.is_empty() && line.chars().count() + word.chars().count() >= room {
+                out.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        out.push(line);
+    }
+    out
+}
 /// A coloured frame with a title. Nodes that lie in it move along with it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

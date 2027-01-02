@@ -73,13 +73,16 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     for (k, label, lit) in [
         (Key::Close, "Close", false),
         (Key::Swap, "Window", false),
+        (Key::All, if v.studio.parading() { "Stop" } else { "All" }, v.studio.parading()),
         (Key::Auto, "Hear", v.settings.browser.hear),
         (Key::Fit, "In tempo", v.settings.browser.fit),
     ] {
-        let kw = d.measure(label, 10.) + 14.;
+        // As wide while it says "Stop", so that nothing beside it moves.
+        let widest = if k == Key::All { "Stop" } else { label };
+        let kw = d.measure(widest, 10.) + 10.;
         right -= kw;
         small(d, v, k, right, y + 6., kw, label, lit);
-        right -= 4.;
+        right -= 3.;
     }
     if let Some(i) = &b.inside {
         inside::panel(d, v, i, (x, y, PANEL, h), keys);
@@ -678,6 +681,7 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
     let mut keys = vec![
         (Key::Close, "Cancel", false),
         (Key::Swap, "Panel", false),
+        (Key::All, if v.studio.parading() { "Stop" } else { "All in turn" }, v.studio.parading()),
         (Key::Auto, "Hear", set.hear),
         (Key::Fit, "In tempo", set.fit),
     ];
@@ -831,6 +835,7 @@ pub(super) fn describe(p: Part) -> String {
             Key::Hear => "Hear the chosen result, or stop",
             Key::Describe => "Change name, category, tags and more, for all marked results",
             Key::Order(_) => "Sort by something else. A right click goes back one",
+            Key::All => "Hear all results one after the other, or stop",
             Key::Auto => "Hear every result as it is chosen",
             Key::Fit => "Samples follow the tempo of the song and begin on a beat",
             Key::Level(_) => "Level of what is heard here. The song is not changed",

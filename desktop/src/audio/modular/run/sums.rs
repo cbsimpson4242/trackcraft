@@ -440,7 +440,7 @@ impl Work<'_> {
                             (_, 0) => (c.n[0] + 1) % count,
                             (_, 1) => (c.n[0] - 1).rem_euclid(count),
                             _ => {
-                                let v = (random(seed, io.now.moment(i)) + 1.) / 2.;
+                                let v = (random(seed, io.now.draw(i)) + 1.) / 2.;
                                 ((v * p[0]) as i32).min(count - 1)
                             }
                         };

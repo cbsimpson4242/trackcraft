@@ -1,0 +1,275 @@
+# Drum kits. See supplied/kit.rs for how they are written.
+== Acoustic
+* Kick: Bridge kick, decay 0.6, Attack 60; Side stick: Ring rimshot, pan -16; Snare: Bridge snare; Hand clap: Burst clap, gain -6
+* Low tom: Low tom; Closed hat: Closed hat; Mid tom: Mid tom; Pedal hat: Closed hat, decay 0.6, Tone 40, Strike 10
+* High tom: High tom; Open hat: Open hat; Crash: Crash; Ride: Ride
+* Ride cup: Ride, Bell 95, Density 25, Strike 75, decay 0.7; Splash: Crash, decay 0.25, tune 7; Cowbell: Struck cowbell; Tambourine: Tambourine
+Living room | soft song mellow dry | A small set with towels on the drums, played by somebody who has neighbours
+  level -4.5
+  Kick: Bridge kick, decay 0.45, tune 2, Attack 30, Tone 25; Snare: Bridge snare, decay 0.55, Snap 35, Snap tone 30, Snap length 25, tune -2
+  Closed hat: Closed hat, Tone 35, decay 0.8; Ride: Ride, Tone 25, Strike 20
+  all decay 0.7, Drive -10, pan 0.6
+Barn door | loud rock bright roomy | Everything rings, and nobody has closed the doors
+  level -11.5
+  Kick: Bridge kick, decay 1.5, Attack 75, Overtone 40; Snare: Bridge snare, decay 1.9, Snap 70, Snap length 90, Strike 70; Hand clap: Burst clap, Room 95, Width 90, gain -6
+  Low tom: Low tom, decay 1.8, tune -3; Mid tom: Mid tom, decay 1.7, tune -2; High tom: High tom, decay 1.6
+  all decay 1.6, Width 30, pan 1.3, Overtone 20
+Brushed evening | soft slow jazz bright dry | Low tuning, long cymbals, and hardly a hard edge anywhere
+  level -8.3
+  Kick: Bridge kick, decay 0.9, tune 4, Attack 10, Tone 20, Overtone 30; Snare: FM snare, Index 15, Noise 85, Tone 35, Index time 10, decay 1.3
+  Ride: Ride, Strike 30, Shimmer 55, decay 1.5, gain -7; Crash: FM cymbal, Strike 10, Wash 70, decay 1.3; Low tom: Bridge tom, tune -4, Strike 10, decay 1.2; High tom: Bridge tom, tune 3, Strike 10, decay 1.1; Mid tom: Bridge tom, tune 0, Strike 10, decay 1.1
+  all Strike -15, Drive -10
+Marching orders | hard tight loud bright dry | High snares and large drums in the open air
+  level -8.3
+  Kick: Low tom, tune -12, decay 1.6, Skin 60, Bend 15, gain 2; Snare: Tone snare, tune 7, decay 0.5, Snap 85, Snap tone 75, Drive 35; Side stick: Rimshot, tune 3, Click 80
+  Low tom: High tom, tune -3, decay 0.6, Skin 70; Mid tom: High tom, tune 0, decay 0.55, Skin 70; High tom: High tom, tune 4, decay 0.5, Skin 70; Crash: Split cymbal, Strike 80, decay 0.7
+  all tune 1, Strike 20
+Studio B | clean pop mellow dry | Close microphones, a good tuning and not much else
+  level -7.2
+  Kick: Sweep kick, decay 0.7, Sweep 45, Click 50, Hold 5; Snare: Bridge snare, tune 1, decay 0.8, Snap 60, Strike 55; Low tom: Bridge tom, tune -6; Mid tom: Bridge tom, tune -1; High tom: Bridge tom, tune 5
+  Open hat: Open hat, decay 0.7, Tone 60; Closed hat: Closed hat, Tone 65
+  Crash: Split cymbal, decay 0.6, Strike 30; Ride: Ride, Bell 70, Density 30, decay 0.55; Side stick: Rimshot, tune -3; Hand clap: Two-band clap, Room 10, gain -6; Splash: Split cymbal, decay 0.15, tune 9
+  all decay 0.75
+Old tape drums | warm dirty soul mellow dry | Driven a little too hot, with the tops gone
+  level -5.8
+  Kick: Bridge kick, decay 0.55, Drive 60, Tone 30; Snare: Tone snare, tune -3, decay 0.8, Snap tone 25, Drive 60; Closed hat: Closed hat, Tone 20, Drive 50, decay 1.2; Open hat: Open hat, Tone 20, Drive 50, decay 0.6
+  Ride: Ride, Tone 15, Density 70
+  all Drive 20, Tone -15, decay 0.85
+Church hall kit | soft film bright roomy | Played far away from the listener under a high ceiling
+  level -10.9
+  Kick: Sweep kick, tune -3, decay 2.2, Click 5, Sweep 25, Harmonics 0; Snare: FM snare, tune -3, Noise 75, decay 2.4, Tone 40; Hand clap: Two-band clap, Room 100, Width 100, decay 2, Bite 10
+  Crash: Split cymbal, High length 90, decay 1.6, Strike 5; Ride: FM cymbal, Index 25, Wash 20, decay 0.9
+  all decay 1.6, Width 40, Click -20
+Rehearsal at ten | rough rock bright roomy | A basement, a borrowed set, and the snare wires are loose
+  level -8.6
+  Kick: Bridge kick, decay 0.7, Attack 65, Drive 45, Tone 60; Snare: Tone snare, tune -4, Snap 55, Snap length 90, Interval 70, decay 1.2; Closed hat: Closed hat, decay 1.4, Strike 60; Open hat: Open hat, Density 90, decay 1.1, gain -8; Crash: Crash, Strike 70, Wash 85, decay 1.2; Low tom: Bridge tom, tune -7, Noise 50, decay 1.5; Mid tom: Bridge tom, tune -3, Bend 60, decay 1.4; High tom: Bridge tom, tune 1, Bend 60, decay 1.3
+  all Drive 30, Width 20, decay 1.5, tune -2
+  Side stick: Rimshot, tune -6, Drive 40; Ride: Ride, Strike 90, Density 90, tune -3; Cowbell: Twin cowbell, tune -2; Hand clap: Two-band clap, Room 70, gain -6; Splash: Split cymbal, decay 0.3, Strike 80
+Chamber drums | light jazz bright dry | Small, high and open, for a trio that listens
+  level -9.3
+  Kick: FM tom, tune -10, Index 15, Skin 20, Bend 10, decay 1.2, gain 2; Snare: Bridge snare, tune 5, Snap 55, Snap tone 60, Strike 25, decay 1; Low tom: Low tom, tune 3; Mid tom: Mid tom, tune 4; High tom: High tom, tune 5; Ride: Ride, Density 35, Bell 30, Strike 45, decay 1.3, gain -8; Crash: Split cymbal, Density 70, Strike 20, tune 4; Side stick: Claves, tune -10, Click 40
+== Electronic
+* Kick: Sweep kick; Rim: Rimshot; Snare: Tone snare; Clap: Burst clap
+* Low tom: Low tom; Closed hat: Closed hat; Mid tom: Mid tom; Pedal hat: Closed hat, decay 0.5, Tone 75
+* High tom: High tom; Open hat: Open hat; Crash: Crash; Ride: Ride
+* Low conga: Low conga; High conga: High conga; Shaker: Shaker; Cowbell: Twin cowbell
+First transistors | round warm early mellow dry | The very first boxes: soft ticks and polite thumps, meant to go with an organ
+  level -4.9
+  Kick: Bridge kick, tune 6, decay 0.35, Attack 5, Tone 20, Drive 0; Snare: FM snare, Index 5, Noise 90, Tone 65, decay 0.45; Clap: Claves, tune -12; Rim: Claves, tune -5; Low tom: FM tom, Index 0, Bend 5, Skin 0, tune -2, decay 0.5; Mid tom: FM tom, Index 0, Bend 5, Skin 0, tune 3, decay 0.5; High tom: FM tom, Index 0, Bend 5, Skin 0, tune 8, decay 0.5
+  Closed hat: Shaker, Tone 90, decay 0.5; Open hat: Shaker, Tone 90, decay 2.2; Pedal hat: Shaker, Tone 95, decay 0.3
+Ten years later | clean hard early mellow dry | The machine with the long kick, the sharp snare and the bell that everyone knows
+  level -10.2
+  Kick: Bridge kick, decay 2.4, Attack 35; Snare: Bridge snare, tune 3, Snap 75, Snap tone 70, decay 0.7; Clap: Two-band clap, Room 60; Rim: Ring rimshot; Cowbell: Twin cowbell, Interval 50, gain -7
+  Low conga: FM tom, Index 0, tune -3, decay 0.8, Skin 0; High conga: FM tom, Index 0, tune 6, decay 0.7, Skin 0
+Numbers only | cold digital late dark dry | All sines bent by sines, from the years of small displays
+  level -8.4
+  Kick: FM kick, Index 60, Ratio 50, Click 50; Snare: FM snare, Index 80, Ratio 70, Noise 45; Clap: FM clap, Grain 80; Rim: FM rimshot; Low tom: FM tom, tune -5; Mid tom: FM tom; High tom: FM tom, tune 6; Closed hat: FM closed hat; Open hat: FM open hat; Pedal hat: FM closed hat, decay 0.5, Tone 75; Crash: FM cymbal; Ride: FM cymbal, Wash 0, Index 30, decay 0.6; Cowbell: FM cowbell
+Eight small bits | thin crunchy late bright dry | A handful of short sounds that had to fit into very little memory
+  level -10
+  Kick: Zap, Range 50, Fall time 35, Pulse 100, decay 0.7, gain 2; Snare: FM snare, Index 95, Ratio 90, Noise 100, Drive 80, decay 0.4; Clap: FM clap, Index 100, Grain 100, Drive 70, decay 0.5; Low tom: Zap, Range 30, Pulse 90, tune 2, decay 0.8, gain -3; Mid tom: Zap, Range 30, Pulse 90, tune 9, decay 0.7, gain -3; High tom: Zap, Range 30, Pulse 90, tune 16, decay 0.6, gain -3
+  Closed hat: FM closed hat, Noise 100, Drive 60, decay 0.5; Open hat: FM open hat, Noise 100, Drive 60, decay 0.4; Cowbell: FM cowbell, Index 90, Drive 60
+Wire frame | thin cold modern bright dry | Tiny sounds with a lot of room between them
+  level -6.1
+  Kick: FM kick, tune 8, Sweep 90, Index 10, decay 0.35, Click 80; Snare: Rimshot, tune 7, Click 90, Body 10; Clap: Claves, tune 5, Click 90; Rim: FM rimshot, tune 14, decay 0.5; Shaker: Shaker, Grain 5, Tone 95, decay 0.4; Closed hat: Rod closed hat, Ring 20, Tone 90, decay 0.4; Open hat: Rod open hat, Tone 85, decay 0.2
+  all decay 0.6, Drive -20, tune 2
+Soft machine kit | soft round modern dark dry | All corners sanded off
+  level -8
+  Kick: Sweep kick, Sweep 25, Click 0, Drive 0, Harmonics 0, tune -1, decay 1.1; Snare: FM snare, Index 20, Noise 50, Tone 30, decay 0.9; Clap: Burst clap, Tone 20, Hands 70, Room 30; Rim: Wood block, Strike 5, Tone 30; Closed hat: Closed hat, Metal 30, Tone 25, Strike 5; Open hat: Open hat, Metal 30, Tone 25, Strike 5, decay 0.6
+  Crash: Split cymbal, Tone 15, Strike 0; Ride: FM cymbal, Strike 0, Index 20, decay 0.7
+  all Tone -10
+Live circuits | rough noisy modern mellow dry | Every contact crackles
+  level -6.8
+  Kick: Fold kick, Grit 90, Fold 70, decay 0.7; Snare: FM snare, Index 100, Ratio 85, Drive 80; Clap: FM clap, Drive 80, Index 90; Rim: Zap, Range 20, Noise 90, decay 0.3, tune 18; Low tom: Zap, Feedback 90, Noise 40, tune -5; Mid tom: Zap, Feedback 90, Noise 40, tune 2; High tom: Zap, Feedback 90, Noise 40, tune 9; Cowbell: FM cowbell, Index 100, Ratio 90
+  Ride: Alloy bell, Index 100, Ratio 90, decay 0.4, gain -12
+  all Drive 25, Noise 20
+Night display | cold clean wide dark dry | Glass, chrome and a very quiet street
+  level -8
+  Kick: Sweep kick, tune -2, Sweep 80, Sweep time 15, Click 70, decay 0.8; Snare: FM snare, Ratio 65, Index 45, Tone 80, decay 1.1; Clap: Two-band clap, Width 100, Room 70, Tone 80; Closed hat: Rod closed hat, Tone 80; Open hat: Rod open hat, Width 100; Crash: FM cymbal, Shimmer 90, Width 100; Ride: Alloy bell, Ratio 70, tune 12, decay 0.6, gain -12; Cowbell: Struck tube, tune 12, Width 60, gain -8
+  all Width 25
+Toy laboratory | metallic silly late mellow dry | Springs, bubbles and a small robot that keeps time
+  level -8.2
+  Kick: Zap, Range 35, Fall time 55, decay 0.8, Pulse 20, gain 1; Snare: Zap, Noise 85, Range 45, tune 8, decay 0.6, gain -2; Clap: FM rimshot, Index 95, Ratio 80, decay 1.4; Rim: Claves, tune 9, Click 90; Low tom: Zap, Range 25, Fall time 80, Pulse 0, tune 0, gain -4; Mid tom: Zap, Range 25, Fall time 80, Pulse 0, tune 7, gain -4; High tom: Zap, Range 25, Fall time 80, Pulse 0, tune 14, gain -4; Closed hat: Rod closed hat, Ring 100, tune 7, decay 0.5; Open hat: Alloy bell, tune 24, decay 0.25, gain -11; Cowbell: Alloy bell, tune 19, Ratio 90, decay 0.3, gain -11; Crash: Zap, Noise 60, Feedback 80, decay 2, gain -8
+== House
+* Kick: Sweep kick, Click 50, Drive 25; Rim: Rimshot; Snare: Tone snare; Clap: Burst clap, Room 60
+* Low tom: Low tom; Closed hat: Closed hat, Tone 65; Mid tom: Mid tom; Pedal hat: Closed hat, decay 0.5, Tone 75
+* High tom: High tom; Open hat: Open hat, decay 0.6; Crash: Crash; Ride: Ride
+* Low conga: Low conga; High conga: High conga; Shaker: Shaker; Tambourine: Tambourine
+Deep end | warm round club mellow dry | The kick of a low ceiling, and shakers that do the work
+  level -8.2
+  Kick: Sweep kick, tune -3, Sweep 40, Click 20, Drive 15, decay 1; Clap: Burst clap, Tone 30, Hands 60, Room 70; Snare: Ring rimshot, Ring 30, gain -3
+  Closed hat: Closed hat, Tone 40, Metal 40; Open hat: Open hat, Tone 40, Metal 45, decay 0.5; Shaker: Shaker, Swing 70, gain -7
+  Ride: Ride, Tone 30, Strike 15; Low tom: FM tom, Index 15, tune -6; Mid tom: FM tom, Index 15, tune 0; High tom: FM tom, Index 15, tune 6
+Saturday piano | hard club bright dry | Made for a loud piano and a louder singer
+  level -8.6
+  Kick: Sweep kick, tune 1, Sweep 65, Click 75, decay 0.8; Clap: Two-band clap, Spikes 70, Bite 80, Room 60; Snare: Tone snare, tune 2, Snap 75, Drive 30; Open hat: Open hat, Tone 80, Metal 70, decay 0.6, gain -7; Closed hat: Closed hat, Tone 85; Tambourine: Tambourine, Jingle 90, gain -6
+  Crash: Crash, Tone 75, Width 90
+Sun terrace | light wooden club bright dry | Wood, skin and not too much bass
+  level -5.8
+  Kick: Bridge kick, tune 3, decay 0.5, Attack 65, Tone 45; Snare: Wood block, tune -4, Hollow 70; Clap: Burst clap, Hands 20, Room 20; Rim: Claves, tune -6; Low conga: Low conga, decay 1.4, gain -3; High conga: High conga, Slap 45, gain -3; Low tom: Low conga, tune -7, decay 1.5; Mid tom: Low conga, tune -3, decay 1.3; High tom: High conga, tune 3; Shaker: Shaker, Grain 55, Back stroke 60, gain -7
+Filter chapter | dirty thick club mellow dry | Sounds like a loop that was played too often
+  level -6.4
+  Kick: Fold kick, Fold 30, Rumble 15, Drive 50, decay 0.6; Snare: Tone snare, Drive 70, Snap tone 35, tune -2; Clap: FM clap, Drive 40, Room 65, Hands 55; Closed hat: Closed hat, Drive 60, Tone 35; Open hat: Open hat, Drive 60, Tone 35, decay 0.5; Ride: Ride, Density 85, Bell 15
+  all Drive 20, Tone -8
+White label | raw club mellow dry | One kick, one clap, one hat, and the rest is courage
+  level -6.3
+  Kick: Bridge kick, decay 0.5, Attack 85, Drive 55, tune 1; Clap: Two-band clap, Room 15, Bite 60, Drive 40; Snare: Bridge snare, tune 5, decay 0.5, Snap 80, Drive 45; Closed hat: Closed hat, Metal 90, Density 20, decay 0.7; Open hat: Open hat, Metal 90, Density 20, decay 0.45; Low tom: Bridge tom, tune -4, Drive 40; Mid tom: Bridge tom, tune 1, Drive 40; High tom: Bridge tom, tune 7, Drive 40
+  all decay 0.85
+  Crash: FM cymbal, Index 80, decay 0.6; Ride: FM cymbal, Wash 10, Strike 70, decay 0.4; Rim: FM rimshot, Index 70; Low conga: FM tom, tune -2, Index 60; High conga: FM tom, tune 9, Index 60
+Glasshouse | glassy wide club bright dry | House in a building made of windows
+  level -8.2
+  Kick: FM kick, Index 20, Sweep 55, decay 0.9; Snare: FM rimshot, tune 9, Index 60, decay 1.6; Clap: FM clap, Index 30, Room 80, Grain 30; Rim: FM rimshot, tune 16; Closed hat: FM closed hat, Ratio 75, Noise 5; Open hat: FM open hat, Ratio 75, Noise 10, decay 0.7; Ride: FM cymbal, Shimmer 70, Wash 10, decay 0.7; Low conga: Alloy bell, tune -5, decay 0.3, Strike 5, gain -9; High conga: Alloy bell, tune 7, decay 0.3, Strike 5, gain -9
+Two in the morning | club dark dry | The room has thinned out and the record got deeper
+  level -8.2
+  Kick: Bridge kick, tune -1, decay 1.1, Attack 20, Tone 15, Drive 30; Clap: FM rimshot, tune -7, decay 2, Index 25, Drive 20; Snare: Rimshot, tune -5, Body 90, Click 20; Closed hat: Rod closed hat, Tone 20, Ring 40; Open hat: Rod open hat, Tone 20, decay 0.35; Low conga: FM tom, Index 25, tune -2, Skin 30, decay 0.7; High conga: FM tom, Index 25, tune 5, Skin 30, decay 0.5; Shaker: Shaker, Grain 90, Tone 25, decay 1.8; Ride: Split cymbal, Tone 15, Density 90, Strike 10, decay 0.4
+== Techno
+* Kick: Sweep kick, Drive 50, Hold 30; Rim: Rimshot, Drive 60; Snare: Tone snare, Drive 40; Clap: Two-band clap
+* Low tom: Bridge tom, tune -5; Closed hat: Closed hat, Metal 80; Mid tom: Bridge tom; Pedal hat: Closed hat, Metal 80, decay 0.5
+* High tom: Bridge tom, tune 7; Open hat: Open hat, Metal 80, decay 0.7; Crash: Split cymbal; Ride: Ride, Density 75
+* Low noise: Air sweep, decay 0.4, tune -5, gain -9; High noise: Air sweep, decay 0.25, tune 7, gain -9; Zap: Zap, gain -8; Cowbell: FM cowbell
+Concrete | hard club dark dry | A kick with a cellar of its own, and everything else kept short
+  level -9.6
+  Kick: Fold kick, Rumble 85, Fold 45, Drive 50, decay 1.7; Snare: FM snare, Ratio 50, Noise 65, Drive 40, decay 0.6; Clap: Two-band clap, Tone 20, Room 75, Bite 20; Closed hat: Closed hat, Tone 30, decay 0.7; Open hat: Open hat, Tone 30, decay 0.5
+  Ride: Ride, Tone 15, Density 90; Zap: Zap, tune -7, Feedback 60, gain -8
+Strobe | hard cold club mellow dry | Flashes of white noise over a very straight kick
+  level -7.7
+  Kick: Sweep kick, tune 2, Sweep 85, Sweep time 20, Click 90, Drive 70, decay 0.75; Snare: Tone snare, tune 5, Snap 95, Snap tone 90, decay 0.6; Clap: Two-band clap, Bite 95, Tone 85, Spikes 80; Closed hat: Closed hat, Tone 95, Strike 80; Open hat: Open hat, Tone 90, decay 0.55; High noise: Air sweep, Resonance 10, decay 0.3, tune 12, gain -6; Low noise: Air sweep, Resonance 20, decay 0.5, gain -7
+  all Width 20, Tone 25
+Hypnosis | round deep club dark dry | Small changes to round things, for hours
+  level -7.8
+  Kick: Bridge kick, tune 0, decay 0.9, Attack 30, Bend 10, Drive 20; Rim: Wood block, tune -7, Hollow 80; Snare: Low conga, tune 4, Slap 30; Clap: Burst clap, Tone 25, Hands 80, Spacing 70; Low tom: FM tom, Index 15, tune -6, Skin 5; Mid tom: FM tom, Index 15, Skin 5; High tom: FM tom, Index 15, tune 5, Skin 5; Zap: Struck tube, tune -5, Damping 80, decay 0.4, gain -6; Cowbell: Struck tube, tune 7, Damping 80, decay 0.4, gain -7; Closed hat: Shaker, Tone 75, decay 0.6, gain -8
+Assembly hall | metallic hard club dark dry | Iron on iron, in time
+  level -7.2
+  Kick: FM kick, Index 80, Ratio 20, Drive 70; Snare: FM snare, Index 90, Ratio 95, Noise 30; Clap: Struck cowbell, tune -3, decay 0.4, Strike 90, gain -6; Rim: Ring rimshot, Ring 95, Drive 60; Closed hat: Rod closed hat, Ring 90; Open hat: Rod open hat, Ring 90, decay 0.5; Ride: Split cymbal, Density 15, High length 80, decay 0.5; Zap: Alloy bell, Index 90, Ratio 15, tune -12, decay 0.5, gain -8; Cowbell: Struck cowbell, Damping 10, Overtones 80
+Acid test | rough club mellow dry | The sort of drums that a squealing bass line wants
+  level -6.4
+  Kick: Bridge kick, decay 0.45, Attack 70, Drive 70, Tone 60; Snare: Bridge snare, Snap 85, Snap tone 75, tune 4, decay 0.6, Drive 50; Clap: Burst clap, Hands 15, Room 40, Drive 50; Rim: Ring rimshot, tune 5, Click 80; Low tom: FM tom, tune -4, Index 5, Bend 60, Skin 5, Drive 50; Mid tom: FM tom, tune 2, Index 5, Bend 60, Skin 5, Drive 50; High tom: FM tom, tune 8, Index 5, Bend 60, Skin 5, Drive 50; Closed hat: Closed hat, Metal 45, Density 90, decay 0.8; Open hat: Open hat, Metal 45, Density 90, decay 0.4
+  all pan 0.5
+Under the motorway | club dark roomy | Long tails that run into each other
+  level -12.5
+  Kick: Sweep kick, tune -4, Sweep 50, Hold 60, Harmonics 50, decay 1.8; Snare: FM snare, tune -6, Noise 90, decay 2.2, Tone 30; Clap: Two-band clap, Room 100, decay 2.4, Width 100; Low noise: Air sweep, decay 1.6, Resonance 70, tune -9, gain -2; High noise: Air sweep, decay 1.2, Upwards 100, gain -9; Crash: Split cymbal, decay 1.8, Low band 90
+  Closed hat: Rod closed hat, Tone 25, decay 1.4
+  all decay 1.45
+Silk and wire | thin precise club bright dry | Mostly clicks, and one very low note
+  level -5.8
+  Kick: Sweep kick, tune -6, Sweep 95, Sweep time 5, Click 60, decay 1.2, Harmonics 15; Snare: Claves, tune 3, Click 95, decay 0.6; Clap: FM rimshot, tune 12, Index 90, decay 0.3; Rim: Wood block, tune 17, decay 0.4; Low tom: Zap, Range 10, tune 5, decay 0.3, Pulse 0; Mid tom: Zap, Range 10, tune 12, decay 0.25, Pulse 0; High tom: Zap, Range 10, tune 19, decay 0.2, Pulse 0; Closed hat: Shaker, Tone 95, Grain 5, decay 0.3; Open hat: Shaker, Tone 95, Grain 5, decay 1.4; Ride: FM closed hat, Ratio 90, decay 1.2, gain -10; Zap: Alloy bell, tune 24, decay 0.1, gain -10
+Blast furnace | rough loud club mellow dry | Overdriven until the kick and the room are one thing
+  level -8.4
+  Kick: Fold kick, tune 2, Fold 90, Drive 95, Grit 40, decay 1.3; Snare: FM clap, Drive 90, Index 80, Room 90, decay 1.5; Clap: Tone snare, Drive 100, Snap 100, tune -7; Ride: Crash, Strike 80, Wash 100, decay 0.5, gain -10; Closed hat: FM closed hat, Drive 90, Noise 90, Index 90; Open hat: FM open hat, Drive 90, Noise 90, Index 90, decay 0.6; Low noise: Fold kick, tune 10, Grit 100, Fold 100, decay 0.5, gain -7; High noise: FM open hat, tune 12, Drive 80, decay 1.5
+  all Drive 20
+== Hip hop
+* Kick: Sweep kick, Drive 30; Rim: Rimshot; Snare: Tone snare; Clap: Burst clap
+* Low kick: Bridge kick, decay 2.5, Drive 25, gain -2; Closed hat: Closed hat; Low tom: Low tom; Pedal hat: Closed hat, decay 0.5
+* High tom: High tom; Open hat: Open hat, decay 0.6; Crash: Crash; Snare roll: Tone snare, decay 0.5, tune 3, gain -5
+* Low conga: Low conga; High conga: High conga; Shaker: Shaker; Cowbell: Twin cowbell
+Dusty crate | warm dirty slow dark dry | Found under a staircase, wiped with a sleeve
+  level -6
+  Kick: Bridge kick, decay 0.5, Attack 50, Drive 65, Tone 25; Snare: Bridge snare, tune -3, Snap 60, Snap tone 25, Drive 70, decay 0.8; Closed hat: Closed hat, Tone 15, Drive 50; Open hat: Open hat, Tone 15, Drive 50, decay 0.4; Rim: Ring rimshot, tune -6, Drive 40; Clap: FM clap, Hands 50, Grain 60
+  all Drive 15, Tone -10, decay 0.9
+Long bass | deep clean slow mellow dry | The kick is the bass, and everything else stays out of its way
+  level -10
+  Kick: Bridge kick, decay 2.6, Attack 55, Bend 50, Drive 35; Low kick: Bridge kick, decay 4, tune -4, Attack 5, gain 0; Snare: Bridge snare, tune 6, Snap 85, Snap tone 80, decay 0.6; Clap: Two-band clap, Bite 75, Room 35; Closed hat: Closed hat, Tone 90, Density 30, decay 0.5; Pedal hat: FM closed hat, Ratio 80, decay 0.4; Snare roll: Rimshot, tune 7, Click 80; Open hat: Open hat, Tone 80, decay 0.4
+Front stoop | hard street dark dry | Boxes, buckets and a good deal of attitude
+  level -6.5
+  Kick: Low tom, tune -8, Skin 90, Bend 20, decay 0.6, gain 2; Snare: FM snare, tune 3, Index 70, Ratio 15, Noise 70, decay 0.5; Low tom: FM tom, Skin 90, tune -3, decay 0.5; High tom: FM tom, Skin 90, tune 7, decay 0.45; Closed hat: Tambourine, Skin 0, Shake 0, decay 0.4; Open hat: Tambourine, Skin 0, Shake 30, decay 1; Cowbell: Struck cowbell, tune -7, Overtones 90; Rim: Wood block, Strike 90, tune 2
+Late bus home | soft warm slow dark dry | Tired, and glad about it
+  level -8
+  Kick: Sweep kick, tune -2, Sweep 35, Click 10, Drive 20, Harmonics 20; Snare: Burst clap, Hands 10, Spacing 10, Room 25, Tone 30, gain -2; Rim: FM rimshot, tune -5, Index 20, Click 15; Clap: Two-band clap, Spikes 15, Bite 15, Room 30; Closed hat: Shaker, Grain 20, Tone 65, decay 0.5; Open hat: Open hat, Tone 30, Metal 30, Strike 0, decay 0.5; Shaker: Shaker, Grain 80, Tone 30, decay 1.6
+Brass knuckles | hard loud street mellow dry | Too much of everything, on purpose
+  level -6.3
+  Kick: Fold kick, Fold 75, Drive 80, Sweep 70, decay 0.8; Snare: Tone snare, tune -1, Snap 90, Drive 90, Snap length 80; Clap: Two-band clap, Spikes 95, Bite 90, Drive 80, Width 90; Low kick: Fold kick, tune -5, Rumble 90, decay 2.2, gain -3; Crash: Crash, Strike 90, Wash 70; Closed hat: Closed hat, Drive 80, Metal 90, Strike 80
+  all Drive 20
+Cassette four | thin dirty slow dark dry | Four tracks, no money and plenty of ideas
+  level -6.5
+  Kick: FM kick, tune 5, Index 30, decay 0.4, Drive 50, Click 5; Snare: FM snare, Index 30, Noise 90, Tone 25, Drive 60, decay 0.5; Clap: FM clap, Room 5, Hands 10, Grain 90; Closed hat: FM closed hat, Tone 20, Noise 70, decay 0.8; Open hat: FM open hat, Tone 20, Noise 70, decay 0.4; Low kick: FM kick, tune -3, Sweep 15, Index 5, decay 1.4; Cowbell: FM cowbell, Index 20, Ratio 20
+  all Tone -10, pan 0.3
+Window seat | clean light slow mellow dry | Small bright sounds for a line that is spoken and not shouted
+  level -7.4
+  Kick: Sweep kick, tune 2, Sweep 45, Click 35, decay 0.55; Low kick: Sweep kick, tune -5, Sweep 20, Click 0, decay 1.8; Snare: Two-band clap, Tone 65, Spikes 20, Room 20; Rim: Ring rimshot, tune 4; Clap: Burst clap, Hands 15, Spacing 20, Tone 85; Closed hat: Rod closed hat, Tone 85, Ring 20, decay 0.6; Open hat: Rod open hat, Tone 85, decay 0.3; Low conga: Wood block, tune -7; High conga: Wood block, tune 0; Cowbell: Alloy bell, tune 12, decay 0.25, gain -11
+== Breaks
+* Kick: Bridge kick, decay 0.5, Attack 70, Drive 30; Side stick: Rimshot; Snare: Bridge snare, tune 2, Snap 65; Ghost snare: Bridge snare, tune 1, decay 0.4, gain -12
+* Low tom: Low tom; Closed hat: Closed hat; Mid tom: Mid tom; Pedal hat: Closed hat, decay 0.6, Tone 40
+* High tom: High tom; Open hat: Open hat, decay 0.5; Crash: Crash; Ride: Ride
+* Ride cup: Ride, Bell 95, Density 25, decay 0.7; Second kick: Sweep kick, tune 3, decay 0.5, gain -3; Shaker: Shaker; Tambourine: Tambourine
+Hundred and seventy | tight fast bright dry | High snares and ticking rides for a hundred and seventy beats
+  level -7.5
+  Kick: Sweep kick, tune 4, Sweep 70, Click 70, decay 0.45; Snare: Tone snare, tune 8, Snap 80, Snap tone 85, decay 0.55; Ghost snare: Tone snare, tune 7, Snap 90, decay 0.25, gain -12; Ride: Ride, Tone 70, decay 0.6, tune 3; Closed hat: Closed hat, Tone 85, decay 0.7; Crash: Crash, Tone 75, decay 0.6
+  all decay 0.8
+Heavy traffic | hard fast mellow dry | The same street at night, with lorries
+  level -6.4
+  Kick: Fold kick, Fold 35, Rumble 30, decay 0.6, Drive 50; Snare: FM snare, tune -1, Index 65, Noise 75, Drive 70, decay 0.9; Ghost snare: FM snare, Index 20, Noise 90, decay 0.35, gain -12; Ride: Split cymbal, High length 60, Tone 25, decay 0.5; Closed hat: Closed hat, Tone 30, Drive 50; Second kick: Fold kick, tune 5, Rumble 0, decay 0.3, gain -3
+  all Drive 15
+Funk drawer | warm tight mellow dry | A drummer who never hits the same thing twice, near the microphone
+  level -5.1
+  Kick: Bridge kick, tune 5, decay 0.35, Attack 75, Tone 65; Snare: Bridge snare, tune 4, Snap 45, Strike 75, Upper mode 65, decay 0.65; Side stick: Ring rimshot, Ring 70; Open hat: Open hat, decay 0.3, Strike 60; Shaker: Tambourine, Jingle 40, decay 0.5; Low tom: Low tom, tune 2, decay 0.6; Mid tom: Mid tom, tune 2, decay 0.6; High tom: High tom, tune 2, decay 0.6
+  all pan 0.7, Drive -5
+Cut and pasted | rough lo-fi fast bright dry | A break that went through three machines on its way here
+  level -6.3
+  Kick: FM kick, Index 65, Drive 75, decay 0.5; Snare: Tone snare, Drive 90, Snap 85, Interval 80; Ghost snare: FM clap, Grain 100, Hands 0, decay 0.3, gain -11; Closed hat: FM closed hat, Drive 80, Index 90; Open hat: FM open hat, Drive 80, Index 90, decay 0.35; Crash: FM cymbal, Index 95, Wash 80, decay 0.5; Ride: FM cymbal, Index 80, Ratio 20, Wash 0, decay 0.4
+  all Drive 20, Noise 15
+Open window | light wide fast bright dry | Air around every stroke
+  level -7.6
+  Kick: Bridge kick, tune 2, decay 0.8, Attack 45, Overtone 40; Snare: Bridge snare, tune 3, Snap 75, Snap length 95, decay 1.5; Ghost snare: Bridge snare, tune 3, Snap 90, Snap length 60, decay 0.8, gain -13; Ride: Ride, Shimmer 80, decay 1.4; Open hat: Open hat, Width 90, decay 1.1; Crash: FM cymbal, Shimmer 70, Width 100
+  all Width 25, pan 1.3, Drive -15
+Sunday league | loose warm fast mellow dry | Played a little behind, by somebody with heavy sticks
+  level -7.8
+  Kick: Low tom, tune -9, Skin 30, decay 0.8, Bend 40, gain 2; Snare: Tone snare, tune 0, Snap 50, Snap tone 45, Interval 30, decay 1; Ghost snare: Tone snare, tune 0, Snap 40, decay 0.3, gain -12; Ride: Ride, Strike 80, Density 50, Bell 50; Closed hat: Closed hat, Metal 30, Strike 50, decay 1.2; Tambourine: Tambourine, Shake 50, decay 1.3
+  all Tone -10
+Glitch market | thin digital fast bright dry | A break made of everything but drums
+  level -6.9
+  Kick: Zap, Range 60, Fall time 20, decay 0.6, gain 2; Second kick: FM kick, tune 7, decay 0.3, gain -3; Snare: FM snare, Ratio 95, Index 95, Noise 50, decay 0.5; Ghost snare: FM rimshot, tune 19, decay 0.3, gain -13; Side stick: Claves, tune 14, Click 80; Closed hat: Zap, Noise 100, tune 24, decay 0.1, gain -8; Open hat: Zap, Noise 100, tune 24, decay 0.4, gain -10; Ride: Alloy bell, tune 21, Ratio 95, decay 0.2, gain -11; Crash: FM open hat, tune -7, decay 2.5; Low tom: FM cowbell, tune -12; Mid tom: FM cowbell, tune -7; High tom: FM cowbell, tune -2
+  all pan 1.4
+== Percussion
+* Low drum: Low conga, decay 1.2; High drum: High conga; Muted drum: High conga, Slap 90, decay 0.4; Ringing drum: High conga, decay 1.6, Slap 0
+* Low block: Wood block, tune -5; High block: Wood block, tune 2; Claves: Claves; Cowbell: Struck cowbell
+* Shaker: Shaker; Tambourine: Tambourine; Muted bell: Alloy bell, decay 0.1, tune 12, gain -9; Ringing bell: Alloy bell, decay 0.6, tune 12, gain -11
+* Low tom: Low tom; High tom: High tom; Hand clap: Burst clap, Hands 60; Gong: Split cymbal, tune -7, gain -10
+Harbour hands | warm wooden dark dry | Hands on skins and crates, no cymbals to speak of
+  level -1.4
+  Low tom: Low conga, tune -9, decay 1.6; High tom: Low conga, tune -2, decay 1.3; Gong: Struck tube, tune -12, Material 5, decay 0.8, gain -6; Muted bell: Claves, tune -9, gain -8; Ringing bell: Claves, tune -4, decay 2, gain -8
+  Shaker: Shaker, Grain 70, Tone 35
+Kitchen drawer | metallic small bright dry | Spoons, lids and one pan
+  level -1.7
+  Low drum: Struck cowbell, tune -12, Strike 70, decay 0.6; High drum: Struck cowbell, tune -2, Strike 70, decay 0.5; Muted drum: FM cowbell, tune 7, decay 0.3; Ringing drum: FM cowbell, tune 7, decay 1.5; Low block: Ring rimshot, tune -4, Ring 90; High block: Ring rimshot, tune 7, Ring 90; Gong: Crash, tune 7, decay 0.3, Density 20, gain -8; Shaker: Tambourine, Jingle 95, Skin 0, decay 0.4; Low tom: Struck tube, tune -7, Material 75, decay 0.5, gain -4; High tom: Struck tube, tune 2, Material 75, decay 0.4, gain -4
+Tuned wood | wooden clean tuned dark ringing | Sixteen bars in one scale, for a line as much as for a beat
+  level -2.6
+  Low drum: Struck tube, tune -12, Material 5; High drum: Struck tube, tune -9, Material 5; Muted drum: Struck tube, tune -7, Material 5, Damping 95, choke 0; Ringing drum: Struck tube, tune -7, Material 5, Damping 10, choke 0; Low block: Struck tube, tune -5, Material 5; High block: Struck tube, tune -2, Material 5; Claves: Struck tube, tune 0, Material 5; Cowbell: Struck tube, tune 3, Material 5, gain -5; Shaker: Struck tube, tune 5, Material 5, gain -5; Tambourine: Struck tube, tune 7, Material 5, gain -5; Muted bell: Struck tube, tune 10, Material 5, Damping 95; Ringing bell: Struck tube, tune 10, Material 5, Damping 10; Low tom: Struck tube, tune 12, Material 5; High tom: Struck tube, tune 15, Material 5; Hand clap: Struck tube, tune 17, Material 5; Gong: Struck tube, tune -24, Material 5, gain -5
+  all Strike -10
+Bell garden | metallic soft tuned dark ringing | Small bells in a scale without half steps
+  level -4.2
+  Low drum: Alloy bell, tune -12, Strike 5; High drum: Alloy bell, tune -10, Strike 5; Muted drum: Alloy bell, tune -8, decay 0.1; Ringing drum: Alloy bell, tune -8; Low block: Alloy bell, tune -5; High block: Alloy bell, tune -3; Claves: Alloy bell, tune 0; Cowbell: Alloy bell, tune 2, gain -7; Shaker: Alloy bell, tune 4, gain -7; Tambourine: Alloy bell, tune 7, gain -7; Muted bell: Alloy bell, tune 9, decay 0.1; Ringing bell: Alloy bell, tune 9; Low tom: Alloy bell, tune 12; High tom: Alloy bell, tune 14; Hand clap: Alloy bell, tune 16; Gong: Alloy bell, tune -24, decay 2, gain -6
+  all Index -15, Width 30, decay 0.9
+Rain forest at four | soft wide night dark dry | Drops, frogs and something in the leaves
+  level 0.1
+  Low drum: FM tom, Index 5, Bend 100, tune 5, decay 0.3, Skin 0; High drum: FM tom, Index 5, Bend 100, tune 17, decay 0.2, Skin 0, gain -8; Muted drum: Zap, Range 15, tune 22, decay 0.15, gain -10; Ringing drum: Zap, Range 15, tune 17, decay 0.4, Pulse 0, gain -10; Shaker: Shaker, Grain 95, Tone 30, decay 4, Width 90; Tambourine: Air sweep, Resonance 15, decay 1.2, gain -12; Gong: Air sweep, Resonance 80, tune -12, decay 2, gain -9; Hand clap: Burst clap, Hands 100, Spacing 100, Tone 80, gain -10; Cowbell: Wood block, tune -12, Hollow 100
+  all Width 30
+Temple steps | wooden slow dark roomy | Large blocks and a gong, with time in between
+  level -6.6
+  Low block: Wood block, tune -14, Hollow 90, decay 2; High block: Wood block, tune -8, Hollow 90, decay 1.7; Gong: Split cymbal, tune -14, Low band 100, Strike 15, decay 2, gain -7; Low drum: Low tom, tune -10, decay 2.2, Skin 60; High drum: Low tom, tune -3, decay 1.7, Skin 60; Ringing bell: Alloy bell, tune 0, decay 1.6, Ratio 75, Beating 70, gain -9; Muted bell: Alloy bell, tune 0, decay 0.2, Ratio 75, gain -8; Claves: Claves, tune -7, decay 1.6
+  all decay 1.7
+Parade square | hard tight loud mellow dry | For people who walk and want to be heard
+  level -1.1
+  Low drum: Low tom, tune -4, Skin 80, decay 0.7; High drum: Tone snare, tune 8, Snap 60, decay 0.4; Muted drum: High tom, tune 7, Skin 90, decay 0.35; Ringing drum: High tom, tune 7, Skin 60, decay 1; Cowbell: Twin cowbell, tune 3, Strike 90; Muted bell: FM cowbell, tune 9, decay 0.25, gain -7; Ringing bell: FM cowbell, tune 9, decay 1.4, gain -7; Gong: Crash, Strike 90, tune -3, gain -7; Shaker: Shaker, Grain 90, Tone 75, gain -7
+  all Strike 15, Drive 15
+Night watch | hollow slow dark dry | Pipes, doors and a clock somewhere in the house
+  level -4.5
+  Low drum: Fold kick, tune -3, Fold 10, Rumble 40, decay 1, gain -2; High drum: FM tom, Ratio 75, Index 40, tune -7, decay 1.3; Low block: Struck tube, tune -17, Material 45, Damping 60; High block: Struck tube, tune -10, Material 45, Damping 60; Claves: FM rimshot, tune -9, Ratio 30, decay 1.5; Cowbell: Struck cowbell, tune -14, Overtones 30, decay 1.4; Shaker: Air sweep, Resonance 60, decay 0.15, tune 9, gain -7; Tambourine: FM closed hat, tune -12, Ratio 15, decay 2; Muted bell: FM cowbell, tune -14, Ratio 65, decay 0.3; Ringing bell: FM cowbell, tune -14, Ratio 65, decay 2; Gong: FM cymbal, tune -12, Index 80, Wash 40, decay 1.3, gain -8; Hand clap: Ring rimshot, tune -12, Ring 90, decay 2
+== Fill
+* Riser: Air sweep, Upwards 100, Rise 60, decay 2.5, gain -7, pan 0; Faller: Air sweep, Upwards 0, decay 2.2, gain -7, pan 0; Short riser: Air sweep, Upwards 100, Rise 20, decay 0.8, gain -7, pan 0; Gust: Air sweep, Resonance 5, decay 1.2, gain -7, pan 0
+* Impact: Fold kick, Rumble 90, decay 2.2; Blast: Crash, Wash 90, decay 1.3, pan 0, gain -6; Long crash: Crash, decay 1.4; Choke crash: Crash, decay 0.2
+* Dive: Zap, Fall time 90, decay 3, gain -6, pan 0; Blip: Zap, Range 20, decay 0.3, tune 24, gain -9, pan 0; Roll low: Low tom, tune -5; Roll mid: Mid tom
+* Roll high: High tom, tune 3; Toll: Alloy bell, tune -12, decay 1.6, gain -6, pan 0; Shiver: Tambourine, Shake 100, decay 2.5; Stop: Two-band clap, Room 100, decay 1.5, pan 0
+Before the drop | wide clean club dark ringing | Risers, falls and blows for the bar between two parts
+  level -5.8
+  all Width 25
+Broken machinery | rough metallic mellow ringing | The same jobs, done by something that is about to fail
+  level -7.8
+  Riser: Zap, Range 100, Fall time 100, Feedback 90, Noise 60, decay 4, gain -9, pan 0; Faller: Zap, Range 90, Fall time 100, Feedback 100, Drive 70, decay 5, tune -7, gain -7, pan 0; Gust: FM open hat, Index 100, Ratio 10, Noise 80, decay 2, pan 0; Impact: FM kick, Index 100, Ratio 80, Index time 90, decay 3, Drive 60; Blast: Split cymbal, Density 10, Low band 100, decay 1, gain -6, pan 0; Toll: Alloy bell, Index 100, Ratio 10, tune -17, decay 1.8, gain -6, pan 0; Blip: FM rimshot, Index 100, tune 17, gain -8, pan 0; Stop: FM clap, Room 100, Grain 100, Index 100, decay 1.6, pan 0
+  all Drive 20, Tone -12
+Soft landing | soft wide film dark ringing | For scenes that change without a noise
+  level -7.4
+  Impact: Sweep kick, tune -7, Sweep 20, Click 0, Hold 80, decay 3.5, Harmonics 0; Blast: FM cymbal, Strike 0, Wash 90, Index 25, decay 1.5, gain -7, pan 0; Long crash: FM cymbal, Strike 0, Shimmer 80, decay 1.6, gain -8; Choke crash: FM cymbal, Strike 10, decay 0.2; Toll: Struck tube, tune -12, Material 90, Damping 0, decay 2.6, gain -6, pan 0; Dive: FM tom, Bend 100, Index 0, Skin 0, decay 3, gain -4, pan 0; Blip: Alloy bell, tune 17, decay 0.4, Index 20, Strike 0, gain -10, pan 0; Stop: Burst clap, Hands 100, Spacing 100, Room 100, Width 100, Tone 20, decay 2, gain -6, pan 0
+  all Strike -20, Width 30
+Small stage | wooden theatre dark dry | Door knocks, footsteps and other small events
+  level -8
+  Riser: Shaker, Grain 90, decay 5, Tone 50, Swing 100, gain -6, pan 0; Faller: Tambourine, Shake 90, Skin 80, decay 3, gain -6, pan 0; Short riser: Shaker, Grain 60, decay 2, gain -6, pan 0; Gust: Shaker, Grain 100, Tone 10, decay 3, gain -4, pan 0; Impact: Low tom, tune -14, Skin 90, decay 1.3, gain 1; Blast: Low tom, tune -9, Skin 100, Bend 0, decay 0.4, gain 0; Long crash: Ring rimshot, tune -14, Ring 90, decay 3, gain -3; Choke crash: Ring rimshot, tune -7, Ring 90, gain -3; Dive: Zap, tune -12, Range 100, decay 3, gain -3, pan 0; Blip: Claves, tune 7, gain -5, pan 0; Toll: Struck cowbell, tune -7, decay 2, gain -4, pan 0; Stop: Wood block, tune -12, Hollow 20, decay 1.4, gain -2, pan 0; Shiver: Tambourine, Skin 100, Jingle 20, Shake 40, gain -4
+  all Width 10

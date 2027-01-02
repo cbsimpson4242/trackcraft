@@ -1,0 +1,44 @@
+# What stands on the canvas of the patches that the library had first: how each
+# of them works. The patches themselves are in audio/modular/factory.rs and stay
+# as they are. Every line is checked against its patch by whoever changes it.
+Poly saw | Two saws, one a little below the note and one a little above, go through a filter. One envelope opens the filter, the other one the level. The velocity sets how loud a note is, and higher keys open the filter further.
+FM keys | The upper oscillator is not heard. It bends the phase of the lower one, and that makes the overtones. Its envelope falls faster than that of the level, so a note begins bright and ends close to a plain sine.
+Mono bass | A pulse and a sine an octave below it go through a filter that an envelope opens for a moment. The drive comes after the filter, so what it adds stays when the filter is shut. One voice, and it glides.
+Soft pad | A slow wave changes the width of the pulse and moves the filter with it. Every note has a place of its own between left and right, and the room at the end is part of the patch.
+Filter echo | The first filter goes up and down once in two bars. What comes out of the delay goes through a second filter and back into it, so every repeat is darker than the one before.
+Ducked hall | The follower listens to what comes in, and its level is taken away from one. What is left, but never less than nothing, sets how loud the room is. So the room comes up where you stop.
+Auto pan | The LFO goes round once in two beats and moves the sound between left and right. Change its length in beats, or the amount on its wire for how far it goes.
+Fold drive | The follower measures how loud the sound is and turns up the drive with it. The drive folds the wave back where it is too high, and a filter takes the sharpest part off again.
+Ladder poly | A pulse, a saw and a sub oscillator meet in one ladder filter. A slow drift changes the width of the pulse. Brightness moves the filter both ways, beside its envelope and the key that is played.
+FM bell | The upper sine runs at seven halves of the pitch of the lower one and bends its phase. That is no whole number, so the overtones sound like metal. They fade before the note does. A third, quiet sine is the stroke.
+Plucked string | Nine milliseconds of noise are the finger. They go round in a comb as long as one cycle of the note, and each round takes a little off the top. Harder notes begin with brighter noise. Every note has a place of its own.
+Drifting pad | Two wavetables. A drift without a pattern moves the position of the upper one and the filter, a slow LFO that of the lower one through its vowels. Nothing in it comes back in the same order.
+Deep kick | The first envelope lasts 70 ms and pulls the pitch of a sine down by more than three octaves. The second one is the length. Five milliseconds of noise are the beater, and both go through one saturator.
+Crack snare | The drum and its wires. A triangle that falls by an octave is the skin, noise above 1.9 kHz is the rattle, and it lasts longer. Both meet in a tube curve that binds them together.
+Closed hat | Six square waves that fit to no scale, and some noise. Only what lies above some 7.5 kHz gets through. Open fades from a short envelope to a long one, so one knob is the pedal.
+Step bass | Hold one key. A row of pitches and a row of gates run with the song, and the key only says from where they count. Each gate strikes both envelopes. Change the steps to write a line of your own.
+Swarm lead | One module holds many saws side by side, and Detune pulls them apart. A plain saw an octave below keeps the pitch clear. The echo is part of the patch and changes sides.
+Drawbar organ | A wavetable holds the settings of the bars, and Drawbars goes through them. A burst of noise is the click of the key. The turning speaker is an LFO on a short delay and on the place between the sides.
+Vowel choir | A saw with a little noise for breath goes through a filter with the shape of a mouth. A very slow LFO walks through the vowels. Three voices for each key, and a drift on the pitch, make it a group.
+Phase bass | No filter. A ramp counts through each cycle, Bend hurries its first part and Pinch squeezes it, and then a sine reads it. The more it is bent, the more overtones there are. Grit is how far the envelope bends it.
+Glass keys | A plain sine goes into a module that makes chosen harmonics out of it. It makes more of them the louder the sine is, so the envelope of the level is the one of the colour too. Two diffusers stand for a small room.
+Dice melody | A clock asks for a note on every sixteenth, and about one in four stays out. The dice choose how far above your key it lies, within two octaves, and the scale moves it to the nearest note of minor with five notes.
+Ping delay | The loop goes through the filter, so each round takes more away, and the filter moves over two bars. Loop in and Loop out close the loop.
+Ensemble | Three short delays, one left, one in the middle and one right. Each is moved by a slow and by a quick wave, and those of the three are a third of a turn apart. So while one goes up in pitch another one goes down.
+Gated bloom | Four diffusers in a loop make the room. Beside them a follower listens to what comes in, and a gate stays open while it is loud and for 320 ms after it began. Then the room is shut, however long it would ring.
+Rhythm gate | A row of sixteen gates opens and shuts the level. Slope rounds the edges, so nothing clicks. Depth goes between the level that never changes and the gates.
+Ring tremolo | The sound is multiplied with a sine. While that is slow, you hear a tremble. Turn up Speed, and from some twenty turns in a second on it becomes a tone of its own beside yours.
+Envelope wah | The follower turns the level of the sound into a movement, and that opens a filter with a sharp peak. Touch is how far. The band and the low part of the filter are mixed, so the floor stays.
+Slow phaser | Left and right go through an all-pass of their own. Their waves are a quarter of a turn apart, so the notches wander from side to side.
+Worn tape | A slow drift is the wow, a quick one the flutter, and both move a short delay. Then come a tube curve, nine bits of grain and a filter. The hiss is only there while something plays.
+Tuned combs | Three combs ring at pitches of their own, and everything that comes in strikes them. Tune moves all three together. Play drums through them.
+Drawn glass | The wave is a curve of seven points, and the envelope one of five. Open either of them and draw your own. The envelope moves the level and the filter, and a chorus spreads what comes out.
+Sync growl | One saw starts the other one over with each of its cycles. An envelope pulls the second one up and lets it fall, and since it is always started over, you hear a growl and no slide.
+Struck wood | A short burst of noise rings in a damped comb, which is the bar, and a warped sine gives it weight. The last gate closes in level and brightness at once, as something struck does.
+Warped keys | A sine that is read unevenly: the further it is warped, the nearer it comes to a saw. An envelope does that for a moment at the front, and further the harder you play. There is no filter.
+Shifted echo | The delay line is open: Line in and Line out are its ends. Between them stand a frequency shifter and a filter, so each repeat lies 18 hertz above the last one and is duller.
+Three colours | Three bands, and each goes its own way. The low one is clipped by diodes, the middle one is driven, and the high one is smeared in time. Level 1 to 3 of the mixer balance them.
+Bar in reverse | A recorder goes round all the time. What reads it follows the bar, but from its end to its start, and half of that is mixed with what you play.
+Key wanderer | Hold a few keys. On every sixteenth the dice choose a height, and the note picker takes the key that is held nearest to it. About one in four stays out, and the velocity is drawn as well.
+Rippling keys | While a key is down, it is struck on every sixteenth. Take turns sends each of three strokes another way: the note itself, its octave, and its fifth.
+Moving light | The notes pass as they are. A drawn wave of two bars moves the slide of every note, which a sound can use for its colour, and sends the same as controller 74 to gear outside.
