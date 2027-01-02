@@ -15,7 +15,17 @@ use crate::audio::{
 };
 use std::{collections::HashSet, ops::Range};
 
-pub const MAX_FOLDERS: usize = 128;
+mod tree;
+pub use tree::Tree;
+
+/// As many as there can be tracks, so each may lie in one of its own. Only the
+/// first [`routing::MAX_BUSES`] can have a bus. No memory is taken for what a
+/// project could have: a folder is an entry of a list.
+pub const MAX_FOLDERS: usize = MAX_TRACKS;
+/// How many folders may lie in each other, the innermost one included. Each
+/// level is a step to the right in every list, and this many were possible when
+/// a project could have no more folders than that.
+pub const MAX_NESTED: usize = 128;
 /// Colours a track or folder may choose. Zero goes by position, one to twelve
 /// are those of clips, and the rest are the colours that positions give.
 pub const MAX_HUE: u8 = launcher::MAX_COLOR + HUES;
@@ -141,12 +151,20 @@ impl Session {
     }
     /// The tracks in a folder and in the folders inside it. Empty at its place
     /// if there are none.
+    /// Who asks for more than one folder makes a [`Tree`].
     pub fn folder_tracks(&self, id: u16) -> Range<usize> {
-        let mut inside = (0..self.tracks.len()).filter(|i| self.in_folder(*i, id));
-        match inside.next() {
-            Some(a) => a..inside.next_back().unwrap_or(a) + 1,
+        if id != 0 && self.folders.iter().any(|f| f.parent == id) {
+            let tree = Tree::new(self);
+            if let Some(k) = tree.index(id) {
+                return tree.tracks(k);
+            }
+        }
+        let own = self.folder(id);
+        let here = |t: &Track| own.is_some() && t.lane.folder == id;
+        match self.tracks.iter().position(here) {
+            Some(a) => a..self.tracks.iter().rposition(here).unwrap_or(a) + 1,
             None => {
-                let at = self.folder(id).map_or(0, |f| f.at).min(self.tracks.len());
+                let at = own.map_or(0, |f| f.at).min(self.tracks.len());
                 at..at
             }
         }
@@ -161,25 +179,17 @@ impl Session {
             };
             return (0..self.tracks.len()).map(line).collect();
         }
-        // First track of every folder, inner folders included.
-        let mut first: Vec<Option<usize>> = vec![None; self.folders.len()];
-        let index = |id| self.folders.iter().position(|f| f.id == id);
+        let tree = Tree::new(self);
         let mut children: Vec<Vec<usize>> = vec![vec![]; self.folders.len() + 1];
-        let slot = |id| index(id).map_or(0, |k| k + 1);
-        for (i, t) in self.tracks.iter().enumerate() {
-            children[slot(t.lane.folder)].push(i);
-            for id in self.folder_path(t.lane.folder) {
-                if let Some(k) = index(id) {
-                    first[k].get_or_insert(i);
-                }
-            }
+        for i in 0..self.tracks.len() {
+            children[tree.of(i).map_or(0, |k| k + 1)].push(i);
         }
         let mut inner: Vec<Vec<usize>> = vec![vec![]; self.folders.len() + 1];
-        for (k, f) in self.folders.iter().enumerate() {
-            inner[slot(f.parent)].push(k);
+        for k in 0..self.folders.len() {
+            inner[tree.around(k).map_or(0, |k| k + 1)].push(k);
         }
         // An empty folder may hold others that are not.
-        let place = |k: usize| first[k].unwrap_or(self.folders[k].at);
+        let place = |k: usize| tree.first(k).unwrap_or(self.folders[k].at);
         let mut out = Vec::with_capacity(self.tracks.len() + self.folders.len());
         let mut stack: Vec<(Vec<Row>, u8)> = vec![];
         let level = |at: usize| {
@@ -203,7 +213,7 @@ impl Session {
             };
             out.push(Line { row, depth });
             if let Row::Folder(k) = row {
-                if (all || !self.folders[k].folded) && stack.len() <= MAX_FOLDERS {
+                if (all || !self.folders[k].folded) && stack.len() <= MAX_NESTED {
                     stack.push((level(k + 1), depth + 1));
                 }
             }
@@ -223,26 +233,27 @@ impl Session {
         Output::Master
     }
     pub(super) fn valid_folders(&self) -> bool {
+        let tree = Tree::new(self);
+        let buses: HashSet<u16> = self.routing.buses.iter().map(|b| b.id).collect();
         self.folders.len() <= MAX_FOLDERS
-            && self.folders.iter().enumerate().all(|(k, f)| {
+            && tree.sound()
+            && self.folders.iter().all(|f| {
                 f.id != 0
-                    && self.folders[..k].iter().all(|x| x.id != f.id)
                     && f.name.chars().count() <= MAX_NAME
                     && f.look.valid()
                     && stemtypes::fits(&f.stem)
-                    && (f.parent == 0 || self.folder(f.parent).is_some())
-                    && self
-                        .folder_path(f.id)
-                        .first()
-                        .and_then(|id| self.folder(*id))
-                        .is_some_and(|top| top.parent == 0)
-                    && (f.bus == 0 || self.routing.bus(f.bus).is_some())
+                    && (f.parent == 0 || tree.index(f.parent).is_some())
+                    && (f.bus == 0 || buses.contains(&f.bus))
             })
             && self.tracks.iter().all(|t| {
                 t.lane.look.valid()
                     && stemtypes::fits(&t.lane.stem)
-                    && (t.lane.folder == 0 || self.folder(t.lane.folder).is_some())
+                    && (t.lane.folder == 0 || tree.index(t.lane.folder).is_some())
             })
+    }
+    #[cfg(test)]
+    pub fn check_folders(&self) -> bool {
+        self.valid_folders()
     }
     /// Take tracks into the folder that surrounds them, and forget folders and
     /// buses that are gone. Never moves a track.
@@ -253,28 +264,26 @@ impl Session {
             }
             return;
         }
-        let buses: Vec<u16> = self.routing.buses.iter().map(|b| b.id).collect();
+        let buses: HashSet<u16> = self.routing.buses.iter().map(|b| b.id).collect();
         for f in &mut self.folders {
             if !buses.contains(&f.bus) {
                 f.bus = 0;
             }
         }
+        let mut tree = Tree::new(self);
         for i in 0..self.tracks.len() {
-            if self.folder(self.tracks[i].lane.folder).is_none() {
+            if tree.of(i).is_none() {
                 self.tracks[i].lane.folder = 0;
             }
         }
         // Outer folders first, so that inner ones win.
-        let mut order: Vec<(usize, u16)> = self
-            .folders
-            .iter()
-            .map(|f| (self.folder_path(f.id).len(), f.id))
-            .collect();
+        let mut order: Vec<(usize, u16, usize)> =
+            self.folders.iter().enumerate().map(|(k, f)| (tree.level(k), f.id, k)).collect();
         order.sort_unstable();
-        for (_, id) in order {
-            let range = self.folder_tracks(id);
+        for (_, id, k) in order {
+            let range = tree.tracks(k);
             for i in range.clone() {
-                if !self.in_folder(i, id) {
+                if !tree.whole(k) && !tree.holds(k, i) {
                     let to = self.folder_output(id);
                     let old = self.folder_output(self.tracks[i].lane.folder);
                     let lane = &mut self.tracks[i].lane;
@@ -284,15 +293,29 @@ impl Session {
                     }
                 }
             }
-            if let Some(f) = self.folder_mut(id) {
-                f.at = range.start;
+            self.folders[k].at = range.start;
+            if !tree.whole(k) {
+                tree = Tree::new(self);
             }
         }
     }
     fn free_folder(&self) -> u16 {
-        (1..=u16::MAX)
-            .find(|id| self.folder(*id).is_none())
-            .unwrap_or(0)
+        let taken: HashSet<u16> = self.folders.iter().map(|f| f.id).collect();
+        (1..=u16::MAX).find(|id| !taken.contains(id)).unwrap_or(0)
+    }
+    /// Whether `more` folders in each other can lie in this one.
+    pub(super) fn fits_in(&self, folder: u16, more: usize) -> Result<()> {
+        ensure!(
+            self.folder_path(folder).len() + more <= MAX_NESTED,
+            "Up to {MAX_NESTED} folders can lie in each other"
+        );
+        Ok(())
+    }
+    /// How many folders lie in each other from this one on, itself included.
+    fn nested(&self, id: u16) -> usize {
+        let inside = self.folders.iter().zip(Tree::new(self).marked(&[id]));
+        let inside: Vec<Folder> = inside.filter(|f| f.1).map(|f| f.0.clone()).collect();
+        deepest(&inside)
     }
     /// Give a folder a bus of its own, which everything in it that followed
     /// the surroundings now feeds.
@@ -349,6 +372,7 @@ impl Session {
         let mut around = self.folder_path(self.tracks[first].lane.folder);
         around.retain(|id| tracks.iter().all(|i| self.in_folder(*i, *id)));
         let parent = around.last().copied().unwrap_or(0);
+        self.fits_in(parent, 1)?;
         let id = self.free_folder();
         self.folders.push(Folder {
             id,
@@ -379,6 +403,7 @@ impl Session {
             place.folder == 0 || self.folder(place.folder).is_some(),
             "Choose a folder"
         );
+        self.fits_in(place.folder, 1)?;
         let id = self.free_folder();
         self.folders.push(Folder {
             id,
@@ -435,7 +460,8 @@ impl Session {
                 }
             }
         }
-        let stays = |i: &usize| !which.contains(i);
+        let moves: HashSet<usize> = which.iter().copied().collect();
+        let stays = |i: &usize| !moves.contains(i);
         let at = to.index.min(self.tracks.len());
         let mut sorted = which.to_vec();
         sorted.sort_unstable();
@@ -446,7 +472,12 @@ impl Session {
             .chain((at..self.tracks.len()).filter(stays))
             .collect();
         // Empty folders keep their neighbours.
-        let count = |n: usize| (0..n).filter(stays).count();
+        let mut left = vec![0];
+        left.extend((0..self.tracks.len()).scan(0, |n, i| {
+            *n += usize::from(stays(&i));
+            Some(*n)
+        }));
+        let count = |n: usize| left[n.min(left.len() - 1)] + n.saturating_sub(left.len() - 1);
         let shift: Vec<usize> = self.folders.iter().map(|f| f.at).collect();
         let gone = self.arrange_tracks(&order);
         for (f, old) in self.folders.iter_mut().zip(shift) {
@@ -469,6 +500,7 @@ impl Session {
             !self.folder_path(to.folder).contains(&id),
             "A folder cannot go into itself"
         );
+        self.fits_in(to.folder, self.nested(id))?;
         let range = self.folder_tracks(id);
         let old = self.folder_output(id);
         let outer = self.folder_output(parent);
@@ -499,13 +531,13 @@ impl Session {
             .collect();
         let map = self.arrange_tracks(&order);
         let before = at - (0..at).filter(inside).count();
-        for k in 0..self.folders.len() {
-            let own = self.folder_path(self.folders[k].id).contains(&id);
+        for (k, own) in Tree::new(self).marked(&[id]).into_iter().enumerate() {
             let old = self.folders[k].at;
             self.folders[k].at = if own {
                 before + old.saturating_sub(range.start).min(range.len())
             } else {
-                let left = (0..old.min(len)).filter(|i| !inside(i)).count();
+                let old = old.min(len);
+                let left = old - (old.min(range.end) - old.min(range.start));
                 left + if left > before { range.len() } else { 0 }
             };
         }
@@ -536,18 +568,21 @@ impl Session {
     }
     /// Remove tracks, and folders with everything in them.
     pub fn remove_rows(&mut self, tracks: &[usize], folders: &[u16]) -> Result<()> {
-        let gone = |s: &Self, i: usize| {
-            tracks.contains(&i) || folders.iter().any(|id| s.in_folder(i, *id))
-        };
-        let gone: Vec<bool> = (0..self.tracks.len()).map(|i| gone(self, i)).collect();
+        let tree = Tree::new(self);
+        let away = tree.marked(folders);
+        let mut gone: Vec<bool> =
+            (0..self.tracks.len()).map(|i| tree.of(i).is_some_and(|k| away[k])).collect();
+        for i in tracks {
+            if let Some(g) = gone.get_mut(*i) {
+                *g = true;
+            }
+        }
         let lost: Vec<(u16, u16)> = self
             .folders
             .iter()
-            .filter(|f| {
-                let path = self.folder_path(f.id);
-                path.iter().any(|id| folders.contains(id))
-            })
-            .map(|f| (f.id, f.bus))
+            .zip(away)
+            .filter(|(_, away)| *away)
+            .map(|(f, _)| (f.id, f.bus))
             .collect();
         ensure!(
             gone.contains(&true) || !lost.is_empty(),
@@ -556,18 +591,23 @@ impl Session {
         if gone.contains(&true) {
             self.keep_colors();
         }
+        let mut less = vec![0];
+        less.extend(gone.iter().scan(0, |n, g| {
+            *n += usize::from(*g);
+            Some(*n)
+        }));
         for f in &mut self.folders {
-            let before = f.at.min(gone.len());
-            f.at -= gone[..before].iter().filter(|g| **g).count().min(f.at);
+            f.at -= less[f.at.min(gone.len())].min(f.at);
         }
         let mut it = gone.iter();
         self.tracks.retain(|_| !it.next().unwrap());
-        for (id, bus) in lost {
+        let away: HashSet<u16> = lost.iter().map(|l| l.0).collect();
+        for (_, bus) in lost {
             if bus != 0 && self.routing.bus(bus).is_some() {
                 routing::remove_bus(self, bus)?;
             }
-            self.folders.retain(|f| f.id != id);
         }
+        self.folders.retain(|f| !away.contains(&f.id));
         self.settle_folders();
         Ok(())
     }
@@ -662,8 +702,9 @@ impl Session {
         let inside: Vec<Folder> = self
             .folders
             .iter()
-            .filter(|f| self.folder_path(f.id).contains(&id))
-            .cloned()
+            .zip(Tree::new(self).marked(&[id]))
+            .filter(|(_, inside)| *inside)
+            .map(|(f, _)| f.clone())
             .collect();
         ensure!(
             self.folders.len() + inside.len() <= MAX_FOLDERS,
@@ -736,6 +777,11 @@ impl Session {
         }
         Ok(())
     }
+}
+/// How many of these lie in each other at most.
+pub(super) fn deepest(folders: &[Folder]) -> usize {
+    let tree = Tree::among(folders, &[]);
+    (0..folders.len()).map(|k| tree.level(k) + 1).max().unwrap_or(0)
 }
 /// "Bass 2" for the first copy of "Bass", and so on.
 pub fn copy_name(name: &str, taken: impl Fn(&str) -> bool) -> String {

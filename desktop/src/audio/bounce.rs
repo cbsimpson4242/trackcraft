@@ -560,10 +560,12 @@ impl Port {
 /// Tracks and buses of a folder whose sound leaves it.
 fn folder_nodes(s: &Session, id: u16) -> Vec<usize> {
     let count = s.tracks.len();
-    let mut all: Vec<_> = (0..count).filter(|i| s.in_folder(*i, id)).collect();
-    let inner = s.folders.iter();
-    let inner = inner.filter(|f| f.bus != 0 && s.folder_path(f.id).contains(&id));
-    all.extend(inner.filter_map(|f| Some(count + s.routing.index(f.bus)?)));
+    let tree = session::folders::Tree::new(s);
+    let own = tree.marked(&[id]);
+    let here = |i: &usize| tree.of(*i).is_some_and(|k| own[k]);
+    let mut all: Vec<_> = (0..count).filter(here).collect();
+    let inner = s.folders.iter().zip(&own).filter(|(f, own)| **own && f.bus != 0);
+    all.extend(inner.filter_map(|(f, _)| Some(count + s.routing.index(f.bus)?)));
     let leaves = |i: &usize| {
         let out = match i.checked_sub(count) {
             Some(b) => s.routing.buses[b].output,

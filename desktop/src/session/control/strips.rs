@@ -201,10 +201,12 @@ impl Session {
                 out.extend(self.routing.buses.iter().map(|b| Owner::Bus(b.id)));
             }
             Some(Strip::Folder(id)) => {
-                let tracks = (0..self.tracks.len()).filter(|i| self.in_folder(*i, id));
-                out.extend(tracks.map(Owner::Track));
+                let tree = crate::session::folders::Tree::new(self);
+                let own = tree.marked(&[id]);
+                let here = |i: &usize| tree.of(*i).is_some_and(|k| own[k]);
+                out.extend((0..self.tracks.len()).filter(here).map(Owner::Track));
                 let inside = |f: &&crate::session::folders::Folder| {
-                    f.id != id && f.bus != 0 && self.folder_path(f.id).contains(&id)
+                    f.id != id && f.bus != 0 && tree.index(f.id).is_some_and(|k| own[k])
                 };
                 let buses = self
                     .folders

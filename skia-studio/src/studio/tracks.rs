@@ -391,12 +391,11 @@ impl Studio {
         let s = &self.now.session;
         let what = self.focus_row();
         let rows = s.outline(false);
+        let tree = session::folders::Tree::new(s);
         let own = |row: Row| match (what, row) {
             (Row::Track(i), Row::Track(j)) => i == j || self.arrange.tracks.contains(&j),
-            (Row::Folder(k), Row::Track(j)) => s.in_folder(j, s.folders[k].id),
-            (Row::Folder(k), Row::Folder(l)) => {
-                s.folder_path(s.folders[l].id).contains(&s.folders[k].id)
-            }
+            (Row::Folder(k), Row::Track(j)) => tree.holds(k, j),
+            (Row::Folder(k), Row::Folder(l)) => tree.within(l, k),
             _ => false,
         };
         let first = rows.iter().position(|l| own(l.row));
@@ -517,11 +516,9 @@ impl Studio {
         if folder.is_some() {
             let s = &self.now.session;
             // The copy is the outermost new folder around the new tracks.
-            let new = s
-                .folders
-                .iter()
-                .filter(|f| s.folder_tracks(f.id).start == at);
-            let new = new.min_by_key(|f| s.folder_path(f.id).len()).map(|f| f.id);
+            let tree = session::folders::Tree::new(s);
+            let new = (0..s.folders.len()).filter(|k| tree.tracks(*k).start == at);
+            let new = new.min_by_key(|k| tree.level(*k)).map(|k| s.folders[k].id);
             if let Some(id) = new {
                 self.pick_folder(id);
             }

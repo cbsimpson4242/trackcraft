@@ -1603,7 +1603,7 @@ fn folders_groups_and_moving_notes_of_other_programs() -> Result<()> {
         assert!(text.contains(word), "{word} in {text}");
     }
     assert!(!text.contains("silent clip"));
-    // More folders than there can be, and deeper than anyone needs.
+    // Deeper than folders can lie in each other, and than anyone needs.
     let deep = |n: usize| {
         let open: String = (0..n)
             .map(|i| format!(r#"<Track id="f{i}" name="F{i}" contentType="tracks"><Channel id="c{i}" role="submix"/>"#))
@@ -1619,13 +1619,13 @@ fn folders_groups_and_moving_notes_of_other_programs() -> Result<()> {
         let (_dir, path) = file(&deep(n), &[])?;
         let got = super::super::open(&path, &Progress::default())?;
         let s = &got.session;
-        assert_eq!(s.folders.len(), n.min(folders::MAX_FOLDERS));
+        assert_eq!(s.folders.len(), n.min(folders::MAX_NESTED));
         assert_eq!(s.routing.buses.len(), n);
         let last = s.routing.buses.last().unwrap();
         assert_eq!(s.tracks[0].lane.routing.output, Output::Bus(last.id));
         // Every one of 40 has a bus of its own. Of 200 some are no folders.
         let lost = got.report.count(super::super::Fate::Dropped) > 0;
-        assert_eq!(lost, n > folders::MAX_FOLDERS);
+        assert_eq!(lost, n > folders::MAX_NESTED);
     }
     Ok(())
 }

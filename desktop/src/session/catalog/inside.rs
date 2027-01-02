@@ -109,16 +109,17 @@ impl Session {
         n
     }
     fn list_rows(&self, sizes: &[u64], out: &mut Vec<Entry>) {
+        let tree = folders::Tree::new(self);
         for line in self.outline(true) {
             let entry = match line.row {
                 Row::Folder(k) => {
                     let f = &self.folders[k];
-                    let inside = self.folder_tracks(f.id);
+                    let inside = tree.tracks(k);
                     Entry {
                         part: Part::Folder(f.id),
                         name: f.name.clone(),
                         sort: Sort::Folder,
-                        depth: self.folder_path(f.parent).len(),
+                        depth: tree.level(k),
                         color: (f.look.color, k),
                         from: 0,
                         len: 0,
@@ -141,7 +142,7 @@ impl Session {
                         part: Part::Track(i),
                         name: l.name.clone(),
                         sort: Self::sort_of(l),
-                        depth: self.folder_path(l.folder).len(),
+                        depth: tree.depth(i),
                         color: (l.look.color, i),
                         from,
                         len: end.unwrap_or(0).saturating_sub(from),

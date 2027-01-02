@@ -46,7 +46,7 @@ impl Sketch {
             let mut out = vec![];
             let mut at = id;
             // A file may say anything, so a loop has an end.
-            while at != 0 && out.len() < folders::MAX_FOLDERS && !out.contains(&at) {
+            while at != 0 && out.len() < folders::MAX_NESTED && !out.contains(&at) {
                 out.push(at);
                 at = parent(at);
             }

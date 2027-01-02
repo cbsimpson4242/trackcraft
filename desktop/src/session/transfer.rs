@@ -238,18 +238,13 @@ impl Session {
 
     /// Tracks by position, and folders with everything in them.
     pub fn lift_tracks(&self, tracks: &[usize], folders: &[u16]) -> Result<Tracks> {
-        let inside = |id: u16| {
-            let path = self.folder_path(id);
-            path.iter().any(|x| folders.contains(x))
-        };
-        let folders: Vec<Folder> = self
-            .folders
-            .iter()
-            .filter(|f| inside(f.id))
-            .cloned()
-            .collect();
+        let tree = folders::Tree::new(self);
+        let chosen = tree.marked(folders);
+        let inside = |i: usize| tree.of(i).is_some_and(|k| chosen[k]);
+        let folders = self.folders.iter().zip(&chosen).filter(|f| *f.1);
+        let folders: Vec<Folder> = folders.map(|f| f.0.clone()).collect();
         let taken = |(i, t): (usize, &Track)| {
-            (tracks.contains(&i) || inside(t.lane.folder)).then(|| t.clone())
+            (tracks.contains(&i) || inside(i)).then(|| t.clone())
         };
         let tracks: Vec<Track> = self.tracks.iter().enumerate().filter_map(taken).collect();
         ensure!(
@@ -294,6 +289,7 @@ impl Session {
         } else {
             0
         };
+        self.fits_in(around, folders::deepest(&what.folders))?;
         self.keep_colors();
         for f in &mut self.folders {
             if f.at >= at && !what.tracks.is_empty() {

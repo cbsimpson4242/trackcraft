@@ -9,7 +9,7 @@ use super::{
         clips::{self, Phrase, Repeat, View, LEAST, MAX_TAPE},
         elastic::{Chart, Edit},
         expression::{self, LIFE},
-        folders::{Folder, Look, MAX_FOLDERS},
+        folders::{Folder, Look, MAX_FOLDERS, MAX_NESTED, Tree},
         globals::Globals,
         launcher::{Cue, Scene},
         level::MAX_POINT,
@@ -28,7 +28,7 @@ use crate::audio::{
     sound,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "song/clips.rs"]
 mod notes;
@@ -2598,6 +2598,10 @@ impl Builder<'_> {
         // Folders of the strips so far. One that was left out passes its
         // content on to the one around it.
         let mut ids: Vec<u16> = vec![];
+        // How many folders are around what lies in each of them.
+        let mut deep: HashMap<u16, usize> = HashMap::new();
+        let known: HashSet<u16> = exact.iter().flat_map(|x| &x.folders).map(|f| f.1.id).collect();
+        let mut next = 1;
         let mut before = 0;
         for (i, strip) in song.strips.iter().enumerate() {
             let parent = strip.inside.and_then(|k| ids.get(k)).copied().unwrap_or(0);
@@ -2614,12 +2618,21 @@ impl Builder<'_> {
                     .lost(format!("Folders after the first {MAX_FOLDERS}"));
                 continue;
             }
+            let level = deep.get(&parent).copied().unwrap_or(0) + 1;
+            if level > MAX_NESTED {
+                self.report
+                    .lost(format!("Folders with more than {MAX_NESTED} in each other"));
+                continue;
+            }
             let own = exact.and_then(|x| x.folder(&strip.key));
-            let free = |id: &u16| *id != 0 && s.folder(*id).is_none();
-            let known = |id: &u16| exact.is_some_and(|x| x.folders.iter().any(|f| f.1.id == *id));
+            let free = |id: &u16| *id != 0 && !deep.contains_key(id);
             let id = own.map(|f| f.id).filter(free);
-            let id = id.or_else(|| (1..=u16::MAX).find(|id| free(id) && !known(id)));
+            let id = id.or_else(|| (next..=u16::MAX).find(|id| free(id) && !known.contains(id)));
             let Some(id) = id else { continue };
+            if !known.contains(&id) {
+                next = id;
+            }
+            deep.insert(id, level);
             let mut f = Folder {
                 id,
                 name: strip.name.clone(),
@@ -2651,11 +2664,11 @@ impl Builder<'_> {
             ids[i] = id;
         }
         let own = exact.map_or(&[][..], |x| &x.folders);
-        s.folders.sort_by_key(|f| {
-            own.iter()
-                .position(|o| o.1.id == f.id)
-                .unwrap_or(usize::MAX)
-        });
+        let mut ranks = HashMap::new();
+        for (k, o) in own.iter().enumerate() {
+            ranks.entry(o.1.id).or_insert(k);
+        }
+        s.folders.sort_by_key(|f| ranks.get(&f.id).copied().unwrap_or(usize::MAX));
     }
     /// Put tracks and buses back in TrackCraft's order.
     fn arrange(&mut self, s: &mut Session, song: &Song, places: &[Place], x: &Exact) {
@@ -2690,14 +2703,15 @@ impl Builder<'_> {
         order.sort_by_key(|&t| ranks[t]);
         // Another program may have moved tracks between folders. Then its order
         // counts, as the tracks of a folder have to follow each other.
-        let apart = |f: &Folder| {
-            let inside = |k: &usize| s.in_folder(order[*k], f.id);
-            let mut inside = (0..order.len()).filter(inside);
-            let first = inside.next();
-            let count = 1 + inside.clone().count();
-            first.is_some_and(|a| inside.next_back().unwrap_or(a) + 1 - a != count)
-        };
-        if s.folders.iter().any(apart) {
+        let tree = Tree::new(s);
+        let mut spans = vec![(usize::MAX, 0, 0); s.folders.len()];
+        for (at, t) in order.iter().enumerate() {
+            for k in tree.outwards(tree.of(*t)) {
+                let (a, b, count) = spans[k];
+                spans[k] = (at.min(a), at.max(b), count + 1);
+            }
+        }
+        if spans.iter().any(|(a, b, count)| *count > 0 && b + 1 - a != *count) {
             order.sort_unstable();
         }
         let mut tracks: Vec<Option<Track>> = s.tracks.drain(..).map(Some).collect();

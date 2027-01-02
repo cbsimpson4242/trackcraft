@@ -88,7 +88,8 @@ impl Session {
     ) -> Vec<Block> {
         let mut out = vec![];
         let mut picked = vec![];
-        for f in self.folders.iter().filter(|f| f.bus != 0) {
+        let tree = std::cell::OnceCell::new();
+        for (k, f) in self.folders.iter().enumerate().filter(|f| f.1.bus != 0) {
             let rules = &self.shelf(Owner::Bus(f.bus)).rules;
             if rules.iter().all(|r| r.1 == Rule::Stays) {
                 continue;
@@ -99,7 +100,7 @@ impl Session {
                 picked.dedup();
             }
             let mut all = vec![];
-            for i in self.folder_tracks(f.id) {
+            for i in tree.get_or_init(|| folders::Tree::new(self)).tracks(k) {
                 let own = self.tracks[i].lane.clips.iter().enumerate();
                 all.extend(own.filter(|(_, c)| !c.is_blank()).map(|(j, c)| {
                     (c.start, end((i, j)).unwrap_or_else(|| c.end()), (i, j))
@@ -244,11 +245,15 @@ impl Session {
     /// all that a folder has.
     pub fn folder_lanes(&self, tracks: &[usize]) -> Vec<(Owner, Param)> {
         let mut out = vec![];
-        for f in self.folders.iter().filter(|f| f.bus != 0) {
+        let tree = std::cell::OnceCell::new();
+        for (k, f) in self.folders.iter().enumerate().filter(|f| f.1.bus != 0) {
             let owner = Owner::Bus(f.bus);
             let all = self.with_clips(owner);
-            let mut own = self.folder_tracks(f.id);
-            if !all.is_empty() && !own.is_empty() && own.all(|i| tracks.contains(&i)) {
+            if all.is_empty() {
+                continue;
+            }
+            let mut own = tree.get_or_init(|| folders::Tree::new(self)).tracks(k);
+            if !own.is_empty() && own.all(|i| tracks.contains(&i)) {
                 out.extend(all.into_iter().map(|p| (owner, p)));
             }
         }

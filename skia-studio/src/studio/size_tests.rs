@@ -238,6 +238,70 @@ fn kits_of_128_pads_on_many_tracks_are_drawn_quickly() -> Result<()> {
     quick("Banks of pads", took);
     Ok(())
 }
+/// As many folders as there can be, with a track in each: drawn, scrolled,
+/// searched, folded and edited.
+#[test]
+fn a_folder_for_each_of_4096_tracks_is_drawn_quickly() -> Result<()> {
+    use crate::session::folders::{Folder, MAX_FOLDERS};
+    let fonts = fonts();
+    let mut a = wide(MAX_FOLDERS)?;
+    let s = &mut a.now.session;
+    for i in 0..MAX_FOLDERS {
+        let id = i as u16 + 1;
+        let name = format!("Folder {id}");
+        let bus = if i < BUSES { s.routing.add(&name)? } else { 0 };
+        s.folders.push(Folder {
+            id,
+            name,
+            bus,
+            at: i,
+            ..Folder::default()
+        });
+        let l = &mut s.tracks[i].lane;
+        l.folder = id;
+        if bus != 0 {
+            l.routing.output = Output::Bus(bus);
+        }
+    }
+    a.layout_show(Kind::Arrange)?;
+    let still = |_: &mut Studio, _: usize| Ok(());
+    quick("The arranger with 4,096 folders", frames(&mut a, &fonts, still)?);
+    assert_eq!(a.arrange.rows.len(), 2 * MAX_FOLDERS);
+    let took = frames(&mut a, &fonts, |a, i| {
+        a.first = i * 300;
+        Ok(())
+    })?;
+    quick("The same, scrolling", took);
+    a.arrange.filter = "folder 77".into();
+    quick("The same, searched", frames(&mut a, &fonts, still)?);
+    assert_eq!(a.arrange.rows.len(), 2 * 12);
+    a.arrange.filter.clear();
+    a.show_track(4_000)?;
+    a.layout_show(Kind::Mix)?;
+    quick("The mixer with 4,096 folders", frames(&mut a, &fonts, still)?);
+    a.perform(commands::index("go.launcher"))?;
+    quick("The launcher with 4,096 folders", frames(&mut a, &fonts, still)?);
+    a.layout_show(Kind::Arrange)?;
+    let limit = if cfg!(debug_assertions) { 5_000. } else { 400. };
+    let mut edit = |what: &str, change: &mut dyn FnMut(&mut Studio) -> Result<()>| {
+        let t = Watch::start();
+        change(&mut a)?;
+        let took = t.elapsed().as_secs_f64() * 1000.;
+        println!("{what}: {took:.1} ms");
+        assert!(took < limit, "{what} took {took:.1} ms");
+        frame(&mut a, &fonts)?;
+        anyhow::Ok(())
+    };
+    edit("Folding all", &mut |a| a.perform(commands::index("track.fold-all")))?;
+    edit("Going to the last track", &mut |a| a.show_track(MAX_FOLDERS - 1))?;
+    edit("Moving a folder up", &mut |a| {
+        a.pick_folder(4_096);
+        a.move_chosen(-1)
+    })?;
+    edit("Its way back", &mut |a| keys(a, "Ctrl+Z"))?;
+    Ok(())
+}
+
 #[test]
 fn edits_among_a_thousand_tracks_are_quick() -> Result<()> {
     let fonts = fonts();

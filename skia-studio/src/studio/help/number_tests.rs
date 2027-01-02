@@ -102,6 +102,8 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
         ),
         ("page.notefx", "up to # of them", notefx::MAX_DEVICES),
         ("page.folders", "up to # folders", folders::MAX_FOLDERS),
+        ("page.folders", "first # of them can have a bus", MAX_BUSES),
+        ("page.folders", "up to # can lie in each other", folders::MAX_NESTED),
         ("panel.curves", "up to # points", curves::MOST),
         ("panel.wavetable", "up to # characters", wavetable::formula::TEXT),
         ("panel.wavetable", "up to # of them", wavetable::MOST),

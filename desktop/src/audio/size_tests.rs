@@ -4,7 +4,10 @@
 //! for: it follows the rules that they read a project with.
 use super::device_tests::{allocations, listen, noise, track};
 use super::*;
-use crate::session::{MAX_FRAMES, MAX_GROUPS, MAX_TRACKS};
+use crate::session::{
+    folders::{Folder, Line, Place, Row, MAX_FOLDERS, MAX_NESTED},
+    MAX_FRAMES, MAX_GROUPS, MAX_TRACKS,
+};
 use routing::{Output, Send, MAX_BUSES, MAX_SENDS};
 use serde_json::Value;
 use std::{fs, time::Instant};
@@ -364,6 +367,177 @@ fn a_project_has_4096_numbered_groups_and_no_more() -> Result<()> {
     let path = saved(&s, dir.path(), "old")?;
     assert_eq!(earlier(&path), Ok(()));
     assert_eq!(header(&path)?["tracks"][1][0]["group"], 255);
+    Ok(())
+}
+
+/// A track may lie in a folder of its own, and as long as there are buses, each
+/// folder has one.
+fn filed(tracks: usize) -> Result<Session> {
+    let mut s = vast(tracks, 0, 0)?;
+    for i in 0..tracks {
+        let bus = match i < MAX_BUSES {
+            true => s.routing.add(&format!("Folder {}", i + 1))?,
+            false => 0,
+        };
+        let id = i as u16 + 1;
+        s.folders.push(Folder {
+            id,
+            name: format!("Folder {}", i + 1),
+            bus,
+            at: i,
+            ..Folder::default()
+        });
+        let l = &mut s.tracks[i].lane;
+        l.folder = id;
+        if bus != 0 {
+            l.routing.output = Output::Bus(bus);
+        }
+    }
+    Ok(s)
+}
+
+/// One for every track, which is saved, opened, moved, copied and heard.
+#[test]
+fn a_project_has_4096_folders_and_no_more() -> Result<()> {
+    assert_eq!((MAX_FOLDERS, MAX_NESTED), (4096, 128));
+    assert_eq!(MAX_FOLDERS, MAX_TRACKS);
+    let dir = tempdir()?;
+    let mut s = filed(MAX_FOLDERS)?;
+    let path = saved(&s, dir.path(), "full")?;
+    let mut open = Session::open(&path)?;
+    assert!(open.folders == s.folders);
+    let rows = open.outline(true);
+    assert_eq!(rows.len(), 2 * MAX_FOLDERS);
+    for (i, l) in rows.chunks(2).enumerate() {
+        assert_eq!((l[0].row, l[0].depth), (Row::Folder(i), 0));
+        assert_eq!((l[1].row, l[1].depth), (Row::Track(i), 1));
+    }
+    open.settle_folders();
+    assert!(open.folders == s.folders);
+    let again = saved(&open, dir.path(), "again")?;
+    assert!(fs::read(&path)? == fs::read(&again)?);
+    // The last one is as good as the first one.
+    let before = super::tests::render(&open)?;
+    let last = MAX_TRACKS - 1;
+    open.tracks[last].lane.mute = true;
+    assert!(super::tests::render(&open)? != before);
+    open.tracks[last].lane.mute = false;
+    open.move_folder(4096, Place { folder: 7, index: 7 })?;
+    assert_eq!(open.folder_tracks(7), 6..8);
+    assert_eq!(open.folder_path(4096), [7, 4096]);
+    assert_eq!(open.tracks[7].lane.name, "Track 4096");
+    assert_eq!(open.folder_output(4096), open.folder_output(7));
+    // One more is refused wherever it comes from, and nothing is written.
+    let place = Place { folder: 0, index: 0 };
+    let clip = s.lift_tracks(&[], &[3])?;
+    for e in [
+        s.clone().fold_tracks(&[0], "More").map(drop),
+        s.clone().add_folder("More", place).map(drop),
+        s.clone().duplicate_rows(&[], Some(3)).map(drop),
+        s.clone().drop_tracks(&clip, place, true).map(drop),
+    ] {
+        let e = e.unwrap_err().to_string();
+        assert!(e == "Up to 4096 folders" || e == "Track limit reached", "{e}");
+    }
+    let more = with_header(&path, |h| {
+        let all = h["folders"].as_array_mut().unwrap();
+        let mut one = all[0].clone();
+        (one["id"], one["bus"]) = (5000.into(), 0.into());
+        all.push(one);
+    })?;
+    let why = refusal(&more);
+    assert!(why.contains("Invalid project"), "{why}");
+    // All but the last one go at once, with what is in them.
+    let most: Vec<u16> = (1..4096).collect();
+    s.remove_rows(&[], &most)?;
+    assert_eq!((s.tracks.len(), s.folders.len(), s.folders[0].at), (1, 1, 0));
+    assert!(s.routing.buses.is_empty());
+    Ok(())
+}
+
+/// A hundred and twenty-eight in each other were possible before, and no more
+/// are now.
+#[test]
+fn folders_lie_in_each_other_128_deep_and_no_deeper() -> Result<()> {
+    let dir = tempdir()?;
+    let mut s = vast(2, 0, 0)?;
+    let mut at = Place { folder: 0, index: 0 };
+    for n in 0..MAX_NESTED {
+        at.folder = s.add_folder(&format!("Level {}", n + 1), at)?;
+    }
+    s.move_tracks(&[0], at)?;
+    let path = saved(&s, dir.path(), "deep")?;
+    let open = Session::open(&path)?;
+    assert!(open.folders == s.folders);
+    assert_eq!(open.outline(true)[128], Line { row: Row::Track(0), depth: 128 });
+    assert!(super::tests::render(&open)?.iter().any(|x| *x != 0.));
+    let one = s.add_folder("One", Place { folder: 0, index: 2 })?;
+    let clip = s.lift_tracks(&[], &[one])?;
+    let most = "Up to 128 folders can lie in each other";
+    for e in [
+        s.clone().fold_tracks(&[0], "More").map(drop),
+        s.clone().add_folder("More", at).map(drop),
+        s.clone().move_folder(one, at).map(drop),
+        s.clone().move_folder(s.folders[0].id, Place { folder: one, index: 2 }).map(drop),
+        s.clone().drop_tracks(&clip, at, true).map(drop),
+    ] {
+        assert_eq!(e.unwrap_err().to_string(), most);
+    }
+    // One step further out there is room for it.
+    let out = s.folder(at.folder).unwrap().parent;
+    s.move_folder(one, Place { folder: out, index: 1 })?;
+    assert_eq!(s.folder_path(one).len(), 128);
+    for (name, change) in [("deeper", at.folder), ("round", s.folders[0].id)] {
+        let over = with_header(&path, |h| {
+            let all = h["folders"].as_array_mut().unwrap();
+            if name == "round" {
+                all[0]["parent"] = at.folder.into();
+            } else {
+                let mut one = all[0].clone();
+                (one["id"], one["bus"]) = (999.into(), 0.into());
+                one["parent"] = change.into();
+                all.push(one);
+            }
+        })?;
+        let why = refusal(&over);
+        assert!(why.contains("Invalid project"), "{name}: {why}");
+    }
+    Ok(())
+}
+
+/// Eight times as many take about eight times as long, and not the square.
+#[test]
+fn what_folders_take_grows_with_their_number() -> Result<()> {
+    let (mut few, mut many) = (filed(MAX_FOLDERS / 8)?, filed(MAX_FOLDERS)?);
+    let least = |s: &mut Session, f: &mut dyn FnMut(&mut Session)| {
+        let once = |_| {
+            let from = pace::worked();
+            f(s);
+            (pace::worked() - from).as_secs_f64()
+        };
+        (0..5).map(once).fold(f64::MAX, f64::min)
+    };
+    let mut slow = vec![];
+    for (what, f) in [
+        ("rows", &mut (|s: &mut Session| drop(s.outline(true))) as &mut dyn FnMut(&mut Session)),
+        ("settling", &mut |s| s.settle_folders()),
+        ("checking", &mut |s| assert!(s.check_folders())),
+        ("moving", &mut |s| {
+            s.move_tracks(&[9], Place { folder: 1, index: 0 }).unwrap();
+        }),
+        ("lanes", &mut |s| {
+            let all: Vec<usize> = (0..s.tracks.len()).collect();
+            std::hint::black_box(s.folder_lanes(&all));
+        }),
+    ] {
+        let (a, b) = (least(&mut few, f), least(&mut many, f));
+        println!("{what}: {:.3} ms for 512 folders, {:.3} ms for 4,096", a * 1e3, b * 1e3);
+        // The square would be 64 times as long.
+        if b > a * 32. {
+            slow.push(what);
+        }
+    }
+    assert!(slow.is_empty(), "{slow:?}");
     Ok(())
 }
 

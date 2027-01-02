@@ -473,20 +473,16 @@ impl Studio {
             s.outline(false)
         } else {
             let hit = |name: &str| name.to_lowercase().contains(&a.filter);
-            let found = |i: usize| {
-                let l = &s.tracks[i].lane;
-                hit(&l.name)
-                    || s.folder_path(l.folder)
-                        .iter()
-                        .any(|id| s.folder(*id).is_some_and(|f| hit(&f.name)))
-            };
+            let tree = session::folders::Tree::new(s);
+            let names: Vec<bool> = s.folders.iter().map(|f| hit(&f.name)).collect();
+            let tracks = s.tracks.iter().enumerate().map(|(i, t)| {
+                hit(&t.lane.name) || tree.outwards(tree.of(i)).any(|k| names[k])
+            });
+            let tracks: Vec<bool> = tracks.collect();
             let mut rows = s.outline(true);
             rows.retain(|l| match l.row {
-                Row::Track(i) => found(i),
-                Row::Folder(k) => {
-                    let id = s.folders[k].id;
-                    hit(&s.folders[k].name) || s.folder_tracks(id).any(found)
-                }
+                Row::Track(i) => tracks[i],
+                Row::Folder(k) => names[k] || tree.tracks(k).any(|i| tracks[i]),
             });
             rows
         };
@@ -729,15 +725,16 @@ impl Studio {
         let (a, b) = (a.min(b), a.max(b));
         let s = &self.now.session;
         let mut out = vec![];
+        let tree = session::folders::Tree::new(s);
         for l in self.arrange.rows.iter().take(b + 1).skip(a) {
             match l.row {
                 Row::Track(i) => out.push(i),
                 // A folded folder stands for what is in it.
                 Row::Folder(k) if s.folders[k].folded && self.arrange.filter.is_empty() => {
-                    out.extend(s.folder_tracks(s.folders[k].id))
+                    out.extend(tree.tracks(k))
                 }
                 // One that is open, too, unless its tracks are meant as well.
-                Row::Folder(k) if a == b => out.extend(s.folder_tracks(s.folders[k].id)),
+                Row::Folder(k) if a == b => out.extend(tree.tracks(k)),
                 Row::Folder(_) => {}
             }
         }

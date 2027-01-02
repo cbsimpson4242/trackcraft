@@ -52,9 +52,9 @@ pub fn rows_of(s: &Session) -> Vec<Row> {
         folders::Row::Track(i) => Row::Track(i),
         folders::Row::Folder(k) => Row::Folder(k),
     });
-    let own = |id: u16| s.folders.iter().all(|f| f.bus != id);
+    let taken: std::collections::HashSet<u16> = s.folders.iter().map(|f| f.bus).collect();
     let buses = s.routing.buses.iter().map(|b| b.id);
-    mine.chain(buses.filter(|id| own(*id)).map(Row::Bus)).collect()
+    mine.chain(buses.filter(|id| !taken.contains(id)).map(Row::Bus)).collect()
 }
 /// The numbers under which clips play: those of a folder's tracks and its bus,
 /// or of all tracks and buses.
