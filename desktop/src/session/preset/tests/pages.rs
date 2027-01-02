@@ -327,9 +327,16 @@ fn a_preset_of_a_track_brings_its_pages() {
     assert_eq!(pages.len(), s.strip_pages(Strip::Track(0)).len());
     assert_eq!(pages[0].tags, ["all"]);
     let now = knobs(&new, Strip::Track(at));
+    // The macros of an older sound are modulators with their names there.
+    let today = |x: &Option<(String, f32)>| {
+        let x = x.clone()?;
+        Some(if x.0.starts_with("Macro ") { ("Value".into(), x.1) } else { x })
+    };
     for (i, (a, b)) in now.iter().zip(&track).enumerate() {
-        assert_eq!(a, b, "place {i}");
+        assert_eq!(*a, today(b), "place {i}");
     }
+    let named = &new.tracks[at].lane.modulation.list;
+    assert!(named.iter().any(|m| m.name == "Macro 1"));
     assert_eq!(knobs(&reopened(&new), Strip::Track(at)), now);
     // One without pages is written as it always was.
     let bare = Content::Track(Box::new(TrackSound::of(&song(), 0).unwrap()));

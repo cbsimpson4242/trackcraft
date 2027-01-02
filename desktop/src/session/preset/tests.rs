@@ -647,6 +647,12 @@ fn a_chain_replaces_or_joins_the_devices_of_another_track() {
     let mut bare = silent_like(&s);
     bare.routing = s.routing.clone();
     let new = moved(&s, Which::All, bare.clone(), "chain");
+    // The sheet of an older release comes as the modulators that do the same.
+    let sheet = s;
+    let mut s = sheet.clone();
+    let l = &mut s.tracks[0].lane;
+    older::settle(&mut l.sound, &mut l.modulation);
+    assert!(s.tracks[0].lane.sound.routes.is_empty());
     let (a, b) = (&s.tracks[0].lane, &new.tracks[0].lane);
     assert_eq!(a.modular, b.modular);
     assert_eq!(
@@ -668,7 +674,7 @@ fn a_chain_replaces_or_joins_the_devices_of_another_track() {
     same_settings(&s, &level, "chain");
     same_sound(&s, &level, "chain");
     // Loaded again, it does not add to what is there.
-    let rack = s.rack(T, Which::All).unwrap();
+    let rack = sheet.rack(T, Which::All).unwrap();
     let mut twice = new.clone();
     let put = Put::Instead {
         old: Which::All,
@@ -684,7 +690,7 @@ fn a_chain_replaces_or_joins_the_devices_of_another_track() {
     assert!(done.lost.contains(&"what works on notes".to_string()));
     let done = audio.put_rack(T, &some, Put::After(None)).unwrap();
     assert_eq!(audio.tracks[0].lane.sound.len(), a.sound.len() * 2);
-    assert!(done.lost.iter().any(|x| x.contains("macros")));
+    assert!(!done.lost.iter().any(|x| x.contains("macros")), "{:?}", done.lost);
     // A bus takes the sound devices.
     let bus = Owner::Bus(s.routing.buses[0].id);
     let mut other = s.clone();
