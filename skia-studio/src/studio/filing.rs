@@ -101,13 +101,15 @@ struct Over {
     /// The one that somebody agreed to lose.
     was: Option<Stamp>,
 }
+/// What an export does once the names are settled.
+type Next = Box<dyn FnOnce(&mut Studio) -> Result<()>>;
 /// What is under way. It belongs to the program and goes from tab to tab.
 #[derive(Default)]
 pub struct Filing {
     /// The user's own music folder.
     music: Option<PathBuf>,
     /// What goes on once somebody has said what to do about a name.
-    again: Option<Box<dyn FnOnce(&mut Studio) -> Result<()>>>,
+    again: Option<Next>,
     /// True to replace what is there, false for a number behind the name.
     answer: Option<bool>,
     over: Vec<Over>,
@@ -461,7 +463,7 @@ impl Studio {
         let spec = Spec::default();
         let all = plan(&scheme, std::slice::from_ref(&facts), &spec, ending, &dir);
         let path = dir.join(&all[0].file);
-        self.note_mended(all[0].mended, &[path.clone()]);
+        self.note_mended(all[0].mended, std::slice::from_ref(&path));
         Ok(path)
     }
     /// Say about these, once they are written, that their names were changed.

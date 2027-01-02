@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Snapshots as the editor writes them, compared with the project file that
 //! would have been written at the same moment.
-use super::*;
+use super::{store::Swept, *};
 use crate::{
     audio::pace,
     session::{media::Build, saving::Stamp},

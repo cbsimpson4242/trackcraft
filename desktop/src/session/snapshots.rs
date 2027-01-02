@@ -24,7 +24,7 @@ use std::{collections::HashSet, io::Read};
 
 mod store;
 mod sum;
-pub use store::{sweep, Memory, Store, Swept};
+pub use store::{sweep, Memory, Store};
 use sum::Hasher;
 pub use sum::Sum;
 

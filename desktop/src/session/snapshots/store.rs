@@ -93,7 +93,10 @@ pub struct Store {
     dir: PathBuf,
 }
 /// The folder's lock, until it is dropped.
-pub(super) struct Held(#[allow(dead_code)] File); // Only its being open counts.
+pub(super) struct Held {
+    /// Only its being open counts.
+    _open: File,
+}
 
 impl Store {
     /// That of the snapshots in a folder.
@@ -124,14 +127,14 @@ impl Store {
     pub(super) fn share(&self) -> Result<Option<Held>> {
         std::fs::create_dir_all(&self.dir)?;
         let dir = File::open(&self.dir)?;
-        Ok(dir.lock_shared().is_ok().then_some(Held(dir)))
+        Ok(dir.lock_shared().is_ok().then_some(Held { _open: dir }))
     }
     /// Nobody else uses the folder meanwhile. None if that cannot be had soon.
     fn alone(&self) -> Result<Option<Held>> {
         let dir = File::open(&self.dir)?;
         for _ in 0..TRIES {
             match dir.try_lock() {
-                Ok(()) => return Ok(Some(Held(dir))),
+                Ok(()) => return Ok(Some(Held { _open: dir })),
                 Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
                 Err(TryLockError::Error(_)) => break,
             }
