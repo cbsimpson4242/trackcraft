@@ -38,7 +38,7 @@ const READS: [(&str, usize, &str); 53] = [
     ("desktop/src/audio/bounce.rs", 3, "a limit of the song, and whether a print needs frames for the project"),
     ("desktop/src/audio/preview.rs", 1, "the clock tells frames of the project"),
     ("desktop/src/audio/carry.rs", 1, "what one playback tells the next counts as a project does"),
-    ("desktop/src/audio/even.rs", 5, "what is made at another rate is held to what there is at that of files"),
+    ("desktop/src/audio/even.rs", 4, "what is made at another rate is held to what there is at that of files"),
     ("desktop/src/audio/handover.rs", 1, "a length of the device, only told to the editor"),
     ("desktop/src/audio/instruments.rs", 1, "what a copied rush may hold in a file"),
     ("desktop/src/audio/instruments/before_drums.rs", 1, "the drums as they were, for a test"),

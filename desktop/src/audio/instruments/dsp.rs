@@ -813,7 +813,7 @@ impl Lfo {
     /// The value now, then move on.
     pub fn next(&mut self, p: &Slow, frames: f32) -> f32 {
         let y = match p.fold {
-            1 => self.back(p, 0.),
+            0 | 1 => self.back(p, 0.),
             all => {
                 // Not to before it began.
                 let n = self.looks as usize;

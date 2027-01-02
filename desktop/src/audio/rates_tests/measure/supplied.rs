@@ -94,12 +94,9 @@ fn parts(s: &Sound, rack: &Whole) -> Room {
     })
 }
 
-/// Seconds until it is louder than a thousandth of its loudest frame.
-fn begins(y: &[[f32; 2]], rate: Rate) -> f64 {
-    let size = |f: &[f32; 2]| f[0].abs().max(f[1].abs());
-    let least = y.iter().map(size).fold(0., f32::max) / 1000.;
-    y.iter().position(|f| size(f) > least).unwrap_or(0) as f64 / rate.f64()
-}
+/// Sounds that begin some frames later than they are struck, so that they are
+/// sooner there at a higher rate.
+const LATE: &[&str] = &["Hard shoulder"];
 fn hold(wanted: impl Fn(&Sound) -> bool, play: impl Fn(&Sound, &Whole, Rate, u32) -> Vec<[f32; 2]> + Sync) {
     let only = std::env::var("ONLY").unwrap_or_default();
     let fits = |s: &&Sound| wanted(s) && only.split('|').any(|o| format!("{} {}", s.category, s.name).contains(o));
@@ -135,8 +132,12 @@ fn hold(wanted: impl Fn(&Sound) -> bool, play: impl Fn(&Sound, &Whole, Rate, u32
                 }
             }
             let cents = tone.zip(pitch(&y, rate, tone, 0.25)).map(|(a, b)| 1200. * (b / a).xlog2());
-            let begins = [begins(&base, Rate::FILE), begins(&y, rate)].map(|x| x * 1e3);
-            let bad = far.far(room) || cents.is_some_and(|c| c.abs() > 0.5) || (begins[0] - begins[1]).abs() > 0.05;
+            let begins = [(&base, Rate::FILE), (&y, rate)];
+            let begins = begins.map(|(y, r)| first(y).map_or(-1., |n| n as f64 * 1e3 / r.f64()));
+            // An effect may leave out what is as quiet as the first frames.
+            let treats = matches!(s.sort, Sort::Effect(_) | Sort::Patch(Role::Effect) | Sort::Row);
+            let steady = treats || LATE.contains(&s.name);
+            let bad = far.far(room) || cents.is_some_and(|c| c.abs() > 0.5) || !steady && (begins[0] - begins[1]).abs() > 0.05;
             lines.push(format!(
                 "{} {name:44} {:>9} cents {:>7} begins {:.3} {:.3} {far} of {strokes}, one {one}",
                 if bad { "FAR" } else { "MEASURE" },

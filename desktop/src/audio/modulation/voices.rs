@@ -110,7 +110,6 @@ struct Own {
     /// `past` holds for each seat.
     fold: usize,
     past: Vec<[f32; 2]>,
-    looks: u64,
 }
 impl Own {
     fn new(plan: &Plan) -> Self {
@@ -121,7 +120,6 @@ impl Own {
             amounts: vec![[0.; 2]; quick(plan).count()],
             fold: plan.rate.fold(),
             past: vec![[0.; 2]; if plan.rate.fold() > 1 { plan.targets.len() } else { 0 }],
-            looks: 0,
         }
     }
     /// Every look gives what there is at that moment.
@@ -132,7 +130,6 @@ impl Own {
     fn reset(&mut self) {
         self.cells.begin();
         self.age = 0;
-        self.looks = 0;
     }
     /// Take what the track has worked out for this moment.
     fn take(&mut self, plan: &Plan, tide: &Tide, tick: i64) -> Moment {
@@ -174,14 +171,13 @@ impl Own {
             }
         }
         if self.fold > 1 {
-            let n = (self.looks % self.fold as u64) as usize;
+            let n = (age / TICK) as usize % self.fold;
             for (shift, past) in self.shifts.iter_mut().zip(&mut self.past) {
                 if n == 0 {
-                    *past = [if self.looks == 0 { *shift } else { past[1] }, *shift];
+                    *past = [if age == 0 { *shift } else { past[1] }, *shift];
                 }
                 *shift = even::between(past[0], past[1], n + 1, self.fold);
             }
-            self.looks += 1;
         }
         for (x, (w, ..)) in self.amounts.iter_mut().zip(quick(plan)) {
             let now = self.cells.gives[w as usize];
