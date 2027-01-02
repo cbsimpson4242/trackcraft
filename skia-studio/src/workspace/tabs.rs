@@ -35,7 +35,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         } else {
             mix(TAB_LOW, LIFT, hot * 0.14)
         };
-        d.bezel(x, 4., bw, h - 8., 3., if on { RED } else { RULE }, face);
+        d.bezel(x, 4., bw, h - 8., 3., if on { RED } else { EDGE }, face);
         d.center(x + bw / 2., h / 2., 11., label, if on { TEXT } else { MID });
         d.hit(a, x, 0., bw, h);
         x -= 3.;

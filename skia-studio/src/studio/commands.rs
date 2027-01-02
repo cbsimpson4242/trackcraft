@@ -2061,6 +2061,7 @@ fn canvas(r: &mut Rows) {
     r.add("patch.next", &["Tab"], "Next port or setting", "Go through the ports and settings of the node with the focus", P(Nodes::Tab(1)));
     r.add("patch.previous", &["Shift+Tab"], "Previous port or setting", "Go through the ports and settings the other way", P(Nodes::Tab(-1)));
     r.add("patch.next-cable", &["C"], "Next cable here", "Pick a cable of this port or node, then the next one", P(Nodes::NextCable)).loose(SHIFT);
+    r.add("patch.follow-cable", &["J"], "Other end of the cable", "Go along the picked cable, or the first one here, to the port at its other end", P(Nodes::Follow));
     r.add("patch.whole", &["T"], "Settings of the whole patch", "Move the focus to voices, stack, glide and macro knobs, or back", P(Nodes::Settings)).loose(SHIFT);
     r.add("patch.escape", &["Esc"], "Drop, close or choose nothing", "Drop a cable or drag, close the key list, or choose no nodes", P(Nodes::Escape)).loose(SHIFT);
 

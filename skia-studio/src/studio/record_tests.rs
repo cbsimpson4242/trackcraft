@@ -11,6 +11,8 @@ mod events;
 mod heard;
 #[path = "record/joint_session_tests.rs"]
 mod joint;
+#[path = "access/song_tests.rs"]
+mod by_ear;
 #[path = "record/mixed_tests.rs"]
 mod mixed;
 

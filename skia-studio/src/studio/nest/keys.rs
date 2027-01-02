@@ -89,6 +89,13 @@ fn contained(a: &Studio) -> Option<&'static str> {
     looking(a).or_else(|| none.then_some("This track has no instrument container"))
 }
 
+fn plain(a: &Studio) -> Option<&'static str> {
+    looking(a).or_else(|| a.plain_refusal())
+}
+fn plain_edit(a: &Studio) -> Option<&'static str> {
+    chosen(a).or_else(|| a.plain_refusal())
+}
+
 #[rustfmt::skip]
 pub(super) fn all(r: &mut Rows) {
     r.section("Devices in devices", Context::Global, 0);
@@ -132,5 +139,11 @@ pub(super) fn all(r: &mut Rows) {
     r.add("tree.wrap", &["Ctrl+G"], "Wrap devices of list", "Put the chosen devices into a new container that takes their place", Call(|a| a.nest_list(Where::Around))).when(wrapped);
     r.add("tree.unwrap", &["Ctrl+Shift+G"], "Unwrap container of list", "Put what is in the chosen container in its place", Call(Studio::nest_unwrap)).when(within);
     r.add("tree.rename", &["Ctrl+F2"], "Name device", "Give the chosen device, layer or container a name", Call(Studio::nest_rename)).when(named);
+    r.add("tree.knob-next", &["Ctrl+Down"], "Next knob of plain device", "Give the keys to the next knob of the chosen filter, drive or delay", Call(|a| a.plain_pick(1))).when(plain).repeats();
+    r.add("tree.knob-previous", &["Ctrl+Up"], "Previous knob of plain device", "Give the keys to the knob before", Call(|a| a.plain_pick(-1))).when(plain).repeats();
+    r.add("tree.knob-more", &["Ctrl+Right"], "Raise plain knob", "Turn the knob with the keys up a step", Call(|a| a.plain_turn(1, false))).when(plain_edit).repeats();
+    r.add("tree.knob-less", &["Ctrl+Left"], "Lower plain knob", "Turn the knob with the keys down a step", Call(|a| a.plain_turn(-1, false))).when(plain_edit).repeats();
+    r.add("tree.knob-more-fine", &["Ctrl+Shift+Right"], "Raise plain knob slightly", "Turn the knob with the keys up by a fine step", Call(|a| a.plain_turn(1, true))).when(plain_edit).repeats();
+    r.add("tree.knob-less-fine", &["Ctrl+Shift+Left"], "Lower plain knob slightly", "Turn the knob with the keys down by a fine step", Call(|a| a.plain_turn(-1, true))).when(plain_edit).repeats();
     r.add("tree.leave", &["Esc"], "Leave the list of devices", "Give the keys back to the arrangement", Call(Studio::tree_leave)).loose(SHIFT | CTRL);
 }

@@ -373,13 +373,18 @@ fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.rect(x, y, ux, h, 0., TEXT);
     d.rect(x + w - ux, y, ux, h, 0., TEXT);
 }
-fn star(d: &mut Draw<'_>, x: f32, y: f32, r: f32, c: u32) {
+/// A full star, or only the outline of one.
+fn star(d: &mut Draw<'_>, x: f32, y: f32, full: bool, c: u32) {
+    let r = if full { 6. } else { 5.5 };
     let point = |i: usize| {
-        let r = if i.is_multiple_of(2) { r } else { r * 0.42 };
+        let r = if i.is_multiple_of(2) { r } else { r * 0.45 };
         polar(x, y, r, i as f32 * 36. - 90.)
     };
-    let all: Vec<_> = (0..10).map(point).collect();
-    d.poly(&all, c);
+    let all: Vec<_> = (0..11).map(point).collect();
+    match full {
+        true => d.poly(&all, c),
+        false => d.path(&all, 1., c),
+    }
 }
 /// One colour for each family of things.
 fn hue_of(what: What) -> u32 {
@@ -485,10 +490,10 @@ fn results(d: &mut Draw<'_>, v: &View<'_>, (x, y, w): (f32, f32, f32), shown: us
         let s = Action::Library(Part::Star(n as u16));
         let ink = match (i.favourite, heat(v, s) > 0.) {
             (true, _) => ORANGE,
-            (false, true) => MID,
-            (false, false) => EDGE,
+            (false, true) => TEXT,
+            (false, false) => DIM,
         };
-        star(d, end - 12., ry + 11., 6., ink);
+        star(d, end - 12., ry + 11., i.favourite, ink);
         d.hit(s, end - 24., ry, 24., 22.);
         let mut stars = 0.;
         if i.about.rating > 0 {

@@ -369,7 +369,7 @@ impl Studio {
             return;
         }
         let last = self.now.session.end().saturating_sub(self.span);
-        match self.prefs.set.follow {
+        match self.follows() {
             Follow::Off => {}
             Follow::Page => {
                 if self.cursor < self.start || self.cursor >= self.start + self.span {

@@ -283,34 +283,60 @@ If the cycles of a table are damaged in the project file, the page names the tab
 
 # guide.screen-reader
 title: Using a screen reader
-see: guide.keyboard, panel.palette, guide.help, page.settings
-The program tells a screen reader what has the focus: the name, what kind of control it is, its value in words such as 1.2 kilohertz, whether it is on, and what the help says about it. Lists say how many rows they have and which one you are on. Error messages interrupt. The line at the bottom, playing, recording and stopping are said when nothing else is.
+see: guide.pictures, guide.keyboard, panel.palette, guide.help, page.settings
+The program tells a screen reader what has the focus: the name, what kind of control it is, its value in words such as 1.2 kilohertz, whether it is on, what moves it besides you, and what the help says about it. Lists say how many rows they have and which one you are on. Error messages interrupt. The line at the bottom, playing, recording and stopping are said when nothing else is.
 Nothing has to be set up. “Support” under “Screen reader” on the [page.settings|settings page] is automatic: it waits for a screen reader, also for one that you start later. Set it to On for a reader or another program that does not say that it is there. Off answers nobody. “Listening” beside it says whether anything listens now.
+Everything that a page shows can be read: every text, value and control, and every picture as a list. [guide.pictures|Pictures as lists] says how each kind of picture is read and changed.
 ## Keys that matter most
 - <help.palette> opens the [panel.palette|command palette]. Type part of what you want, listen to how much was found, go through it with Up and Down, and press Enter. Everything that the program can do is in it, and it tells the keys as well.
 - <help.focus> opens the help about whatever has the focus, with the whole text. <panel.close> closes it. <help.manual> opens the manual.
 - <view.switch> takes the keys to the arrangement and back to the panel below. <view.inspect> takes them to the [panel.inspector|inspector], which has the properties of a track, clip or note in a list. <nest.focus> takes them to the [page.devices|list of devices].
 - <focus.next> and <focus.previous> go through the controls of a page. <focus.raise> raises one or presses it, and <focus.lower> lowers it.
 - <go.devices>, <go.mixer>, <go.notes> and <go.settings> open pages, and each says its name when it opens.
-## What works
-- Pages with rows of controls, the mixer, the inspector, the chain of devices, menus and questions, text fields, the command palette, the shortcuts, the browser, the manual and the tour.
-- The arrangement: tracks, folders and clips with their names and places in bars. Takes, marked time, and the point that is chosen in an [page.lanes|automation lane].
-- The events of an audio clip, with their place, gain and whether they are muted, and the points of a [panel.curves|drawn curve] in its large window.
-- The cycles of a [panel.wavetable|wavetable], the places of its wave and its harmonics with their levels and phases.
-- The [page.piano|piano roll]: the note under the cursor with pitch, place, length and velocity, or what is there if there is none.
-- The [page.modular|patch canvas]: the module, socket or knob with the focus, and all modules in a list.
-- Through the reader you can press, raise and lower controls, set a value, choose rows and change the text of a field. It does what the key or a click does, and one undo step takes it back.
-## What does not work yet
-- Pictures say nothing: waveforms, level meters, spectra, and the shape of an automation curve or a drawn curve, except for the point that is chosen.
-- Which cables join the modules of a patch is told only for the socket with the focus.
-- Zones and pads that are drawn on a map, the waveform of the sampler and the graphs of devices are told in part. Their pages have rows of controls for most of it.
+What opens over a page takes the focus, and the focus goes back to where it was when it closes.
+## What is said by itself
+Levels and the position change all the time, so nobody is told of each change. Ask for them instead: the meters of a strip are in its group, and the position is at the top of the window. Said without being asked for is only what matters: a level that goes over full scale, a gap in the sound because the computer is too slow, and the end of a longer piece of work such as an export. Each is said once, when it begins.
+“Announced” under “Screen reader” on the settings page chooses how much is said. Everything is the normal choice. What matters leaves out the line at the bottom and switches that were turned somewhere else. Errors is for errors and for what a search finds alone.
+## What the reader can do
+Through the reader you can press, raise and lower controls, set a value, choose rows and change the text of a field. It does what the key or a click does, and one undo step takes it back.
+## What is not told
 - Windows of [page.plugins|plug-ins] belong to the plug-ins. Their settings are in rows on the page, and those are told.
-- The knobs of the plain filter, drive and delay on the [page.devices|Devices page] do not take the focus. The inspector has the main one of the chosen device. The reader's own way to look around the window finds all of them, and can set them.
 - What only the pointer rests on is not told. Go there with the keys, or use the reader's own way to look around the window.
 - All of it is in English, whatever language the help is in.
 ## Without a screen reader
 <help.speak> says the name, the value and the help of whatever has the focus, if the desktop has a speech service. It is on the [guide.help|Help page] too, and has no key at first; give it one on the [panel.shortcuts|shortcuts page].
 ! help.speak
+
+# guide.pictures
+title: Pictures as lists
+see: guide.screen-reader, guide.keyboard, page.modular, page.sampler, page.automation
+What the program draws, a [guide.screen-reader|screen reader] finds as a list or a table in the same place. Choosing a row there chooses the thing in the picture, and the keys of the page then change it. The keys work the same without a reader.
+## Cables of a patch
+The [page.modular|patch canvas] has a list of its modules and a list of its cables, each from one socket to another with its amount. The sockets and settings of the module with the focus are in a group with the name of the module.
+- <patch.left>, <patch.right>, <patch.up> and <patch.down> go from module to module, and <patch.next> goes through the sockets and settings of one.
+- <patch.enter> on a socket begins a cable, and on a second one it joins them. <patch.escape> leaves it.
+- <patch.next-cable> picks a cable of this socket or module, then the next one. <patch.follow-cable> goes along it to the socket at its other end, and once more comes back.
+- <patch.raise> and <patch.lower> change the amount of the picked cable or the setting with the focus. <patch.unplug> takes the cable away.
+## Zones of a sampler
+The map of the [page.sampler|sampler] is a table with a row for each zone: its name, the lowest and highest key, the softest and loudest velocity, the key at which it sounds as recorded, and more. Raising or lowering a cell changes it.
+- <zones.next> and <zones.previous> choose a zone and play it.
+- <zones.low-down>, <zones.low-up>, <zones.high-down> and <zones.high-up> move its lowest and highest key, <zones.soft-down>, <zones.soft-up>, <zones.loud-down> and <zones.loud-up> its velocities, and <zones.root-down> and <zones.root-up> its root key.
+The page with the waveform of a zone has a list of the markers of the recording, each with its time: where it starts and ends, its loop, and the cuts.
+- <sample.next-marker> and <sample.previous-marker> choose a marker, <sample.carry-left> and <sample.carry-right> move it, and <sample.cut> cuts at the cursor.
+The page “Slices” has a table with a row for each slice and its three values. Raising or lowering a cell changes the value, and so do “Slice” and “Value 1” to “Value 3” among the controls.
+## Curves
+An automation curve, a drawn curve and an event curve are lists of points, each with its place in time and its value with the unit.
+- On the [page.automation|automation page], <automation.next-point> and <automation.previous-point> choose a point, <automation.up> and <automation.down> change its value, <automation.earlier> and <automation.later> its place, <automation.insert> adds one at the playhead and <automation.remove> removes it.
+- In the large window of a [panel.curves|drawn curve] these are <board.next>, <board.previous>, <board.up>, <board.down>, <board.add> and <board.remove>.
+- On the [page.event-curves|event curves] they are <curves.next-point>, <curves.previous-point>, <curves.up>, <curves.down>, <curves.add> and <curves.delete>.
+## Filters and equalisers
+The graph of an equaliser or filter is a table of its points: where each lies, how much it raises or lowers and how wide it is. Raising or lowering a cell changes the setting. The same settings are in the rows of the page.
+Plain filters, drives and delays on the [page.devices|Devices page] have knobs instead of a page of their own. <tree.knob-next> and <tree.knob-previous> go through them, and <tree.knob-more> and <tree.knob-less> turn them.
+## Arrangement and launcher
+The arrangement is a list of tracks, and each has a list of its clips in the order of time. The launcher is a table with a row for each track and a column for each scene, and a slot says what it holds and whether it plays.
+- <launcher.next-track> and <launcher.next> go to the next track and the next scene, and <launcher.launch> plays the slot.
+## Strips and meters
+Each strip of the [page.mixer|mixer] is a group: its controls, its meters, and a list of its connections. That list says where the strip plays to, what it sends to and how much, what comes in, and who listens to whom. Choosing a connection goes to its other end.
 
 # guide.help
 title: Using the help
