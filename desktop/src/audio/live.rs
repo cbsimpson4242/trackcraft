@@ -516,6 +516,10 @@ impl Graph {
         for (away, s) in rest.sources.iter_mut().zip(&mut live.sources) {
             away.scout_for(s);
         }
+        // Of a track that is played in the other part, one has nothing to say. It
+        // is no other track for that, and is not faded when it goes over.
+        let split = &parts[0].split;
+        rest.marks.share(&mut live.marks, |i| split.has(Side::Live, i));
         Ok([rest, live])
     }
 }

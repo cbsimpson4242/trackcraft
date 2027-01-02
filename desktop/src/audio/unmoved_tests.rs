@@ -127,11 +127,7 @@ fn no_patch_notices_an_edit_elsewhere() -> Result<()> {
 /// A chord that is held goes on, and is not struck again.
 #[test]
 fn no_held_chord_notices_an_edit_elsewhere() -> Result<()> {
-    let notes = vec![(0, 48, 100), (0, 55, 100), (0, 64, 100)];
-    let mut chord = session::synth(120, notes, session::Voice::Sine, 0)?;
-    let mut held = chord.sequence()?.clone();
-    held.notes.iter_mut().for_each(|n| n.len = 4 * session::sequence::PPQ);
-    chord.lane.sequence = Some(held);
+    let chord = chord()?;
     let mut wrong = vec![];
     for (i, name) in modular::PRESETS.iter().enumerate() {
         if modular::preset_is_effect(i) || modular::preset_is_notes(i) {
@@ -236,5 +232,54 @@ fn devices_come_and_go_without_a_click() -> Result<()> {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// A chord that is held until long after the edit.
+fn chord() -> Result<session::Track> {
+    let notes = vec![(0, 48, 100), (0, 55, 100), (0, 64, 100)];
+    let mut chord = session::synth(120, notes, session::Voice::Sine, 0)?;
+    let mut held = chord.sequence()?.clone();
+    held.notes.iter_mut().for_each(|n| n.len = 4 * session::sequence::PPQ);
+    chord.lane.sequence = Some(held);
+    Ok(chord)
+}
+/// A device that plays what is held goes on doing so, whatever is edited, also
+/// when it only comes then or something else on its track does.
+#[test]
+fn a_device_still_knows_which_keys_are_down() -> Result<()> {
+    let mut by_keys = Module::new(Kind::Vocoder);
+    let at = Kind::Vocoder.specs().iter().position(|s| s.name == "Key track");
+    by_keys.params[at.context("no such setting")?] = 2.;
+    let mut s = song(Rate::FILE)?;
+    s.tracks[0] = chord()?;
+    // A patch plays it for as long as it is held.
+    let plays = |i: &usize| !modular::preset_is_effect(*i) && !modular::preset_is_notes(*i);
+    let i = (0..modular::PRESETS.len()).find(plays).context("no patch plays")?;
+    s.tracks[0].lane.modular = modular::Patch::preset(i);
+    s.tracks[0].lane.sound = sounding(&[]);
+    s.tracks[0].lane.sound.insert(None, by_keys)?;
+    let next = elsewhere(&mut s);
+    assert_eq!(apart(&s, &next)?, 0.);
+    // The same sound as if it had been there from the start, once it has come in.
+    let late = |patch: &Patch| -> Result<f32> {
+        let mut before = s.clone();
+        before.tracks[0].lane.sound = patch.clone();
+        let (mut whole, mut heard) = (vec![], vec![]);
+        blocks(&mut Graph::new(&s.at_own(), 4_000, false)?, PARTS, &mut whole)?;
+        let mut graph = Graph::new(&before.at_own(), 4_000, false)?;
+        blocks(&mut graph, PARTS / 2, &mut heard)?;
+        graph = hand_over(&mut graph, Graph::new(&s.at_own(), 0, false)?, &mut heard)?;
+        blocks(&mut graph, PARTS / 2 - 1, &mut heard)?;
+        let from = whole.len().min(heard.len()) - 8 * BLOCK * 2;
+        let power = |x: &[f32]| x[from..from + 8 * BLOCK * 2].iter().map(|x| x * x).sum::<f32>();
+        Ok(power(&heard) / power(&whole))
+    };
+    let mut beside = s.tracks[0].lane.sound.clone();
+    beside.insert(None, Module::new(Kind::Gain))?;
+    for patch in [Patch::default(), sounding(&[Kind::Gain]), beside] {
+        let share = late(&patch)?;
+        assert!((0.8..1.25).contains(&share), "{share} of it is heard");
+    }
     Ok(())
 }

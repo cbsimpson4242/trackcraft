@@ -1033,9 +1033,18 @@ impl Source {
             self.mouth.iter_mut().for_each(|m| m.resume());
         }
         self.keep_hand(old, anew);
+        // No jump follows, so nobody tells the devices what is held.
+        let straight = self.next.is_some();
+        if straight {
+            self.rack.straight(&mut old.rack);
+        }
         let whole = self.handed && self.rack.go_on(&mut old.rack);
         if !whole && !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
+        }
+        if straight {
+            let notes = self.notes.as_ref();
+            self.rack.recall(&old.rack, &mut |k| notes.into_iter().for_each(|n| n.each_down(k)));
         }
         // A rack that goes on still speaks to the old followers.
         for (id, ear) in self.modulation.iter().flat_map(|m| m.modules()) {

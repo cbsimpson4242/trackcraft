@@ -325,7 +325,8 @@ impl Source {
             (None, None) => true,
             _ => false,
         };
-        let steady = self.rack.ahead() == 0 || self.rack.as_it_was(&old.rack) && self.rack.stands(&old.rack);
+        let filled = self.rack.ahead() == 0 || self.rack.as_it_was(&old.rack) && self.rack.stands(&old.rack);
+        let steady = filled && self.rack.recalls(&old.rack);
         let scouts = self.scout.is_some() || old.scout.is_some();
         alike && steady && !scouts && !wired(self) && !wired(old) && self.clips == old.clips
     }

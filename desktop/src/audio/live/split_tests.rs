@@ -290,6 +290,18 @@ fn changed(s: &Session, seed: u64, at: usize, played: Option<&[usize]>) -> Resul
     }
     Ok(all)
 }
+/// Whether these tracks, or anything that is heard with them, are held back for
+/// another time once they are live. A track with a gate that hears a later one
+/// waits for that in a whole mix, and never while it is played. What lies in such
+/// a wait ends softly, and what comes after it begins like that.
+pub(super) fn waits_otherwise(s: &Session, played: &[usize]) -> Result<bool> {
+    let (mut whole, mut buf) = (Graph::new(s, 0, false)?, [[0.; 2]; BLOCK]);
+    for _ in 0..30 {
+        whole.block(&mut buf)?;
+    }
+    let parts = Graph::parted(s, 0, false, played, &Hold::of(&whole, &whole))?;
+    Ok(parts.into_iter().any(|mut part| whole.finish(&mut part)))
+}
 /// How far two of them are apart at most.
 pub(super) fn far(a: &[Frame], b: &[Frame]) -> f32 {
     let apart = |(a, b): (&Frame, &Frame)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
@@ -297,7 +309,7 @@ pub(super) fn far(a: &[Frame], b: &[Frame]) -> f32 {
 }
 #[test]
 fn two_parts_go_on_from_a_whole_as_another_whole_would() -> Result<()> {
-    let mut count = 0;
+    let (mut count, mut softly) = (0, 0);
     for seed in 1..=if cfg!(debug_assertions) { 2 } else { 60 } {
         let s = song(seed)?;
         let some = seed as usize % s.tracks.len();
@@ -322,9 +334,17 @@ fn two_parts_go_on_from_a_whole_as_another_whole_would() -> Result<()> {
         // the state that they would have by then, which is as good as the same
         // but not to the bit, and fades from the one into the other.
         let most = far(&a, &b);
-        assert!(most < 1e-3, "seed {seed}, track {some}, after {at} blocks: {most}");
+        if most >= 1e-3 {
+            // Only for that reason, and it comes to the same again.
+            assert!(waits_otherwise(&s, &[some])?, "seed {seed}, track {some}, after {at} blocks: {most}");
+            let end = a.len().min(b.len());
+            let rest = far(&a[end - 60 * BLOCK..end], &b[end - 60 * BLOCK..end]);
+            assert!(most < 1e-2 && rest < 1e-4, "seed {seed}, track {some}: {most}, then {rest}");
+            softly += 1;
+        }
     }
-    println!("{count} songs go on without a trace");
+    println!("{count} songs go on without a trace, but for {softly} that wait otherwise");
+    assert!(softly * 10 < count || cfg!(debug_assertions));
     assert!(cfg!(debug_assertions) || count > 10);
     Ok(())
 }
