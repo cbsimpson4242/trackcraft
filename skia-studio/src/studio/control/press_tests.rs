@@ -145,9 +145,8 @@ fn whoever_goes_away_lets_go() -> Result<()> {
     h.far = true;
     h.put("grid.cell.1.1.second", 1.);
     assert!(h.a.performing() || h.a.play.is_some());
-    assert_eq!(h.a.live.how(0, 0).map(|h| h.second).unwrap_or(true), true);
-    let held = h.a.live.held.clone();
-    assert_eq!(held, [(0, 0)]);
+    assert!(h.a.live.how(0, 0).is_none_or(|h| h.second));
+    assert_eq!(h.a.live.held, [(0, 0)]);
     h.put("grid.cell.1.1.second", 0.);
     assert!(h.a.live.held.is_empty());
     h.put("grid.second", true);

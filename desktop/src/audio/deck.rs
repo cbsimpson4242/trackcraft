@@ -430,6 +430,7 @@ impl Voice {
     }
 }
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)] // A box would be made and given back by the audio thread.
 enum State {
     Arrangement,
     Stopped,

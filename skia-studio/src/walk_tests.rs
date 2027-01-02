@@ -302,9 +302,8 @@ fn a_second_way(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     let (c, rest) = (&lane.clips[0], &lane.clips[1..]);
     assert_eq!(c.start, 0);
     assert!((least..RATE as u64).contains(&c.len), "{}", c.len);
-    // Nothing plays until the transport stops. What the arrangement has behind
-    // that was not performed and is still there.
-    assert!(rest.iter().all(|c| c.start > RATE as u64), "{rest:?}");
+    // Behind it there is how it fades, and then nothing.
+    assert!(rest.iter().all(|c| c.start + c.len < RATE as u64), "{rest:?}");
 }
 /// A device with another one around it: kept in the library, moved by a
 /// modulator, put in again from the library, and the whole given away.
