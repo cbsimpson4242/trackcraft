@@ -134,7 +134,7 @@ impl Studio {
     }
     /// The control that the keys work on, where there is one on the screen.
     pub(in crate::studio) fn help_focus(&self) -> Option<Action> {
-        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() || self.milling() {
+        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() || self.milling() || self.tinting() {
             return None;
         }
         if self.browsing() {
@@ -275,6 +275,9 @@ impl Studio {
         }
         if self.drawing() {
             return Place::topic("panel.curves");
+        }
+        if self.tinting() {
+            return Place::topic("panel.colors");
         }
         if self.milling() {
             return Place::topic("panel.wavetable");
@@ -479,6 +482,7 @@ impl Studio {
             Action::Piano(_) => page("panel.piano".into()),
             Action::Curves(_) => page("panel.curves".into()),
             Action::Tables(_) => page("panel.wavetable".into()),
+            Action::Mixing(_) => page("panel.colors".into()),
             Action::Hand(_) | Action::Carried(_) | Action::Touch(_) => self.help_line(a),
             Action::Event(_) => self.help_line(a),
             Grid(launch::Part::Comp(_) | launch::Part::Lanes) => page("panel.take-lanes".into()),

@@ -192,7 +192,7 @@ impl Studio {
                     Row::Folder(k) => s.folders[k].look.color,
                     Row::Track(i) => match s.tracks.get(i).map_or(0, |t| t.lane.look.color) {
                         // The one that it has by its place.
-                        0 => MAX_COLOR + 1 + (i % HUES as usize) as u8,
+                        0 => u32::from(MAX_COLOR) + 1 + (i % HUES as usize) as u32,
                         c => c,
                     },
                 };

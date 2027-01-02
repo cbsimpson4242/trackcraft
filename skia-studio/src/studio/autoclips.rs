@@ -530,15 +530,14 @@ impl Studio {
                 );
             }
             Deed::Color(by) => {
-                let most = i32::from(session::launcher::MAX_COLOR) + 1;
                 let old = self.blocks_get(&all[0]).map_or(0, |b| b.color);
-                let to = (i32::from(old) + by).rem_euclid(most) as u8;
+                let to = session::colors::turn(old, by, session::launcher::MAX_COLOR);
                 self.blocks_change(d, false, |s| {
                     s.each_block(&all, true, |b| std::mem::replace(&mut b.color, to) != to)
                 })?;
                 self.status = match to {
-                    0 => "The colour of the lane".into(),
-                    n => format!("Colour {n}"),
+                    0 => "The color of the lane".into(),
+                    n => format!("Color: {}", session::colors::name(n)),
                 };
             }
             Deed::Points => {

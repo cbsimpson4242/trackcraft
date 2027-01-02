@@ -348,6 +348,7 @@ impl Studio {
         // The panel lies below these lists, so they have to go.
         (self.desk.palette, self.desk.editor) = (None, None);
         self.desk.board = None;
+        self.desk.mixing = None;
         self.desk.bench = None;
         let known = self.desk.help.panel.as_ref();
         let had = known.is_some_and(|p| p.focus);

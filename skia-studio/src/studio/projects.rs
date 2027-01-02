@@ -357,6 +357,7 @@ impl Studio {
         next.desk.palette = None;
         next.desk.editor = None;
         next.desk.comment = None;
+        next.desk.mixing = None;
         next.desk.board = None;
         next.desk.bench = None;
         self.phones.pass_on(&mut next.phones);

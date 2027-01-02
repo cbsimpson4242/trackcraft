@@ -130,7 +130,7 @@ fn everything_of_a_type_is_switched_together() -> Result<()> {
     a.now.session.tracks[1].lane.look.color = 3;
     a.choose_tracks(vec![1]);
     a.run("stem.color")?;
-    let colors: Vec<u8> = a
+    let colors: Vec<u32> = a
         .now
         .session
         .tracks
@@ -141,7 +141,7 @@ fn everything_of_a_type_is_switched_together() -> Result<()> {
     // The color that a track has by its place is given to others as it looks.
     a.now.session.tracks[1].lane.look.color = 0;
     a.run("stem.color")?;
-    assert_eq!(a.now.session.tracks[0].lane.look.color, MAX_COLOR + 2);
+    assert_eq!(a.now.session.tracks[0].lane.look.color, u32::from(MAX_COLOR) + 2);
     Ok(())
 }
 #[test]

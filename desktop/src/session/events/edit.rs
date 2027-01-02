@@ -96,7 +96,7 @@ pub enum Op {
     /// Stretch, pitch, formants, direction and warp markers.
     Warp(Vec<Edit>),
     Name(String),
-    Color(u8),
+    Color(u32),
     Onsets(Mark),
     /// Events that were copied, from this frame on over what is there.
     Paste(Vec<Clip>, u64),

@@ -148,7 +148,7 @@ impl Studio {
                 };
                 let color = |c: (usize, usize)| match clip(c).cue().color {
                     0 => match s.tracks[c.0].lane.look.color {
-                        0 => MAX_COLOR + 1 + (c.0 % HUES as usize) as u8,
+                        0 => u32::from(MAX_COLOR) + 1 + (c.0 % HUES as usize) as u32,
                         own => own,
                     },
                     own => own,

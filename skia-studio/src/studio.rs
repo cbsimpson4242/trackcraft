@@ -29,6 +29,8 @@ pub mod clip;
 pub mod clips;
 #[path = "studio/commands.rs"]
 pub mod commands;
+#[path = "studio/colors.rs"]
+pub mod colors;
 #[path = "studio/comment.rs"]
 pub mod comment;
 #[path = "studio/control.rs"]
@@ -1003,6 +1005,9 @@ impl Studio {
             if self.strand_finder_shut(hit.action) || self.carried_finder_shut(hit.action) {
                 return Ok(());
             }
+            if let Action::Mixing(part) = hit.action {
+                return self.color_press(part, x, y);
+            }
             if let Action::Curves(part) = hit.action {
                 return self.curves_press(part, x, y);
             }
@@ -1217,6 +1222,7 @@ impl Studio {
         if self.help_motion(x)
             || self.browser_motion(x, y)
             || self.comment_motion(x, y)
+            || self.color_motion(x, y)
             || self.curves_motion(x, y)
             || self.tables_motion(x, y)
             || self.piano_motion(x, y)
@@ -1348,6 +1354,7 @@ impl Studio {
         self.help_release();
         self.browser_release()?;
         self.comment_release();
+        self.color_release();
         self.curves_release()?;
         self.tables_release()?;
         self.piano_release();

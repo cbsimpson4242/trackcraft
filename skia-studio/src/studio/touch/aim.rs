@@ -53,6 +53,7 @@ pub(super) fn ground(a: Action) -> bool {
             use curves::Part as C;
             matches!(part, C::Back | C::Panel | C::Canvas)
         }
+        Action::Mixing(part) => matches!(part, colors::Part::Field | colors::Part::Bar),
         Action::Tables(part) => {
             use tables::Part as T;
             !matches!(part, T::Row(_) | T::Do(_))
@@ -288,6 +289,7 @@ fn button(a: Action) -> bool {
         }
         Action::Inspect(inspector::Part::Fold) => true,
         Action::Curves(part) => part != curves::Part::Canvas,
+        Action::Mixing(part) => !matches!(part, colors::Part::Field | colors::Part::Bar),
         Action::Tables(part) => matches!(part, tables::Part::Row(_) | tables::Part::Do(_)),
         Action::Help(part) => !matches!(part, help::Part::Edge),
         Action::Library(part) => part != browser::Part::Bar,

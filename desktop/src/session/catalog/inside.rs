@@ -33,7 +33,7 @@ pub struct Entry {
     /// Folders around it.
     pub depth: usize,
     /// Its chosen colour and its place, as the arrangement takes them.
-    pub color: (u8, usize),
+    pub color: (u32, usize),
     pub from: u64,
     pub len: u64,
     /// How much comes along, in a few words.

@@ -163,7 +163,7 @@ pub fn stage() -> Result<(Studio, Box<dyn std::any::Any>)> {
     for name in ["Intro", "Verse", "", "Chorus"] {
         let j = name.len() % 5;
         s.scenes_mut()[j].name = name.into();
-        s.scenes_mut()[j].color = (j * 2) as u8;
+        s.scenes_mut()[j].color = (j * 2) as u32;
     }
     s.edit_slot(0, 0, |c| {
         c.set_cue(|c| {

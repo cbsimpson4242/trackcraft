@@ -131,6 +131,8 @@ pub fn frame(
     d.over();
     comment::draw(d, v, w / zoom, h / zoom);
     d.over();
+    colors::draw(d, v, w / zoom, h / zoom);
+    d.over();
     palette::draw(d, v, w / zoom, h / zoom);
     (d.sx, d.sy) = (sx, sy);
     d.canvas.restore();

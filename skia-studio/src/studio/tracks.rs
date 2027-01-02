@@ -620,10 +620,10 @@ impl Studio {
                 s.tracks[i].lane.look.color
             }
         };
-        let next = (now as i32 + d).rem_euclid(MAX_HUE as i32 + 1) as u8;
+        let next = session::colors::turn(now, d, MAX_HUE);
         self.set_color(next)
     }
-    pub(super) fn set_color(&mut self, color: u8) -> Result<()> {
+    pub(super) fn set_color(&mut self, color: u32) -> Result<()> {
         let (tracks, folders) = self.chosen();
         self.arrange_mark("Track color", |s| {
             for i in tracks {

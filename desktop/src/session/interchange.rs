@@ -32,7 +32,7 @@ pub use self::{
 pub use smf::read as read_midi;
 
 /// Colours of the clip launcher, which clips and scenes may choose from.
-const PALETTE: [u32; 12] = [
+pub(super) const PALETTE: [u32; 12] = [
     0xE08A4A, 0xD9B84C, 0x93AD4C, 0x4FAE6A, 0x3FAE9E, 0x4BA8D0, 0x6595DE, 0x7F7FE0, 0xA583DB,
     0xD16F98, 0xD9695F, 0xA8A8AE,
 ];
@@ -40,7 +40,7 @@ const PALETTE: [u32; 12] = [
 const TRACKS: [u32; 6] = [0xE08A4A, 0x3FAE9E, 0x6595DE, 0xA583DB, 0xD16F98, 0x93AD4C];
 
 /// The launcher's closest colour, counted from one.
-fn nearest(rgb: u32) -> u8 {
+pub(super) fn nearest(rgb: u32) -> u8 {
     closest(PALETTE.into_iter(), rgb)
 }
 /// The position of the closest colour, counted from one.
@@ -56,17 +56,24 @@ fn closest(all: impl Iterator<Item = u32>, rgb: u32) -> u8 {
 }
 
 /// The colour of a track or folder: the one it chose, or that of its position.
-pub fn hue_rgb(choice: u8, place: usize) -> u32 {
-    let own = usize::from(choice);
+pub fn hue_rgb(choice: u32, place: usize) -> u32 {
+    if let Some(rgb) = colors::rgb(choice) {
+        return rgb;
+    }
+    let own = choice as usize;
     match own.checked_sub(PALETTE.len() + 1) {
         _ if own == 0 => TRACKS[place % TRACKS.len()],
         None => PALETTE[own - 1],
         Some(i) => TRACKS[i % TRACKS.len()],
     }
 }
-/// The closest colour that a track or folder can choose.
-pub fn nearest_hue(rgb: u32) -> u8 {
-    closest((1..=folders::MAX_HUE).map(|c| hue_rgb(c, 0)), rgb)
+/// What a clip or scene chooses to have the colour that a file states.
+pub(super) fn clip_hue(rgb: u32) -> u32 {
+    colors::stated(rgb, launcher::MAX_COLOR)
+}
+/// The same for a track or folder.
+pub fn track_hue(rgb: u32) -> u32 {
+    colors::stated(rgb, folders::MAX_HUE)
 }
 
 /// Largest text of a project, unpacked.

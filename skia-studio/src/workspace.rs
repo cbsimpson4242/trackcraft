@@ -34,6 +34,8 @@ mod autoclips;
 mod blocks;
 #[path = "workspace/clips.rs"]
 mod clips;
+#[path = "workspace/colors.rs"]
+mod colors;
 #[path = "workspace/comment.rs"]
 mod comment;
 #[path = "workspace/controllers.rs"]
@@ -238,6 +240,8 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.over();
     comment::draw(d, v, w, h);
     d.over();
+    colors::draw(d, v, w, h);
+    d.over();
     palette::draw(d, v, w, h);
     let piano = if v.piano.panel { PIANO } else { 0. };
     d.over();
@@ -337,12 +341,23 @@ fn color(i: usize) -> u32 {
 }
 /// A chosen colour. Zero goes by position, the last six are the colours that
 /// positions give, and those between are the colours of clips.
-pub fn tint(choice: u8, place: usize) -> u32 {
+pub fn tint(choice: u32, place: usize) -> u32 {
     match choice {
         0 => color(place),
-        n if n <= MAX_COLOR => launcher::swatch(n),
-        n => color((n - MAX_COLOR - 1) as usize % HUES as usize),
+        n if n <= u32::from(MAX_COLOR) || own(n).is_some() => launcher::swatch(n),
+        n => color((n as usize - MAX_COLOR as usize - 1) % HUES as usize),
     }
+}
+/// One's own colour, as this theme can show it.
+fn own(choice: u32) -> Option<u32> {
+    crate::session::colors::rgb(choice).map(crate::theme::seen)
+}
+/// What folders and markers look like that have chosen none.
+pub fn folder_plain() -> u32 {
+    crate::theme::lookup(rows::NEUTRAL)
+}
+pub fn marker_plain() -> u32 {
+    crate::theme::lookup(FLAG)
 }
 /// Colour of a track.
 fn hue(v: &View<'_>, i: usize) -> u32 {
@@ -2838,6 +2853,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),
         Action::Overlay(_) => String::new(),
         Action::Curves(part) => curves::describe(v, part),
+        Action::Mixing(part) => colors::describe(v, part),
         Action::Tables(part) => tables::describe(v, part),
         Action::Library(part) => browser::describe(part),
         a => hint(a).into(),

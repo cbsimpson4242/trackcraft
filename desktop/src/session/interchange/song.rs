@@ -16,7 +16,7 @@ use super::{
         stretch::{Mode, Progress, Style},
         *,
     },
-    hue_rgb, nearest_hue,
+    hue_rgb, track_hue,
     rack::{self, Player, Unit},
     Fate, Report,
 };
@@ -58,6 +58,8 @@ pub struct Song {
     pub keys: Vec<(f64, Option<key::Key>)>,
     /// What is written about some of them, by beat.
     pub remarks: Vec<(f64, String)>,
+    /// What markers chose as their colour, by the same place.
+    pub hues: Vec<(f64, u32)>,
     /// Places where bars are counted from anew though nothing else changes.
     pub breaks: Vec<f64>,
     pub strips: Vec<Strip>,
@@ -177,7 +179,7 @@ pub struct Piece {
     pub len: f64,
     pub name: String,
     /// One of the launcher's colours, or zero.
-    pub color: u8,
+    pub color: u32,
     pub silent: bool,
     pub comment: String,
     /// Lengths in beats.
@@ -814,10 +816,12 @@ pub fn flags(s: &mut Session, song: &Song, clock: &Clock, report: &mut Report) {
                 let said = song.remarks.iter().find(|r| r.0 == *beat);
                 let said = said.map_or("", |r| &r.1);
                 let comment = note(said, kept.map(|f| &f.comment));
+                let hue = song.hues.iter().find(|h| h.0 == *beat);
                 let flag = range::Flag {
                     frame,
                     name,
                     comment,
+                    color: hue.map_or(0, |h| h.1),
                 };
                 s.cues.insert(k, flag);
             }
@@ -1965,7 +1969,7 @@ impl Builder<'_> {
         ensure!(s.tracks.len() < MAX_TRACKS, "There are too many tracks");
         let whole = t.source_frames();
         let l = &mut t.lane;
-        l.look.color = strip.color.map_or(0, nearest_hue);
+        l.look.color = strip.color.map_or(0, track_hue);
         if strip.extra.is_none() {
             l.clips.sort_by_key(|c| c.start);
         }
@@ -2642,7 +2646,7 @@ impl Builder<'_> {
                     _ => 0,
                 },
                 look: Look {
-                    color: strip.color.map_or(0, nearest_hue),
+                    color: strip.color.map_or(0, track_hue),
                     ..Look::default()
                 },
                 at: before,

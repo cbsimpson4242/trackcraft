@@ -7,7 +7,10 @@
 //! The letter says what a colour is for, which decides how the contrast
 //! setting moves it: `t` text and other ink, `l` lines, `s` surfaces, `o` the
 //! dark outline of things. Hues, `c`, and drawn objects, `x`, stay as they are.
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+};
 
 /// Marks a number as a name from the table instead of a colour.
 const NAMED: u32 = 0xFF00_0000;
@@ -291,6 +294,33 @@ thread_local! {
     static NOW: [Cell<u32>; COUNT] = std::array::from_fn(|i| Cell::new(TABLE[i].1[0]));
     static SHOWN: Cell<Look> = const { Cell::new(Look { theme: Theme::Dark, contrast: 0 }) };
 }
+thread_local! {
+    /// Colours of one's own as this theme shows them.
+    static FITTED: RefCell<BTreeMap<u32, u32>> = const { RefCell::new(BTreeMap::new()) };
+}
+/// A colour that somebody chose freely, moved as little as it takes to stand
+/// out from the ground of this theme and to carry text.
+pub fn seen(rgb: u32) -> u32 {
+    if let Some(c) = FITTED.with(|f| f.borrow().get(&rgb).copied()) {
+        return c;
+    }
+    let (away, text) = match SHOWN.with(Cell::get).theme {
+        Theme::Light => (0x000000, 4.5),
+        Theme::HighContrast => (0xFFFFFF, 7.),
+        _ => (0xFFFFFF, 4.5),
+    };
+    let steps = (0..=32).map(|k| blend(rgb, away, k as f32 / 32.));
+    let good = |c: &u32| ratio(*c, BASE) >= 3. && ratio(ink_on(*c), *c) >= text;
+    let c = { steps }.find(good).unwrap_or(away);
+    FITTED.with(|f| {
+        let mut all = f.borrow_mut();
+        if all.len() >= 1024 {
+            all.clear();
+        }
+        all.insert(rgb, c);
+    });
+    c
+}
 /// Draw in these colours from now on, on this thread.
 pub fn wear(look: Look) {
     if SHOWN.with(|s| s.replace(look)) == look {
@@ -301,6 +331,7 @@ pub fn wear(look: Look) {
             cell.set(shade(look, row));
         }
     });
+    FITTED.with(|f| f.borrow_mut().clear());
 }
 /// A colour of the table under a theme and contrast.
 fn shade(look: Look, (role, colors): &(&str, [u32; 3])) -> u32 {

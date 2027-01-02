@@ -124,6 +124,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Comment => "panel.comment",
         Context::Board => "panel.curves",
         Context::Bench => "panel.wavetable",
+        Context::Mixing => "panel.colors",
         Context::Chooser => "panel.parameters",
         Context::Browser => "page.browser",
         Context::Start => "page.start",

@@ -60,6 +60,12 @@ impl Studio {
                 curves::Part::Back => of("board"),
                 _ => None,
             },
+            Action::Mixing(part) => match part {
+                colors::Part::Field => at("mixing Hue"),
+                colors::Part::Bar => at("mixing Strength"),
+                colors::Part::Less(r) | colors::Part::More(r) => Some((format!("mixing {r:?}"), false)),
+                colors::Part::Fixed(_) => None,
+            },
             Action::Tables(part) => match part {
                 tables::Part::Wave => at("bench wave"),
                 tables::Part::Level => at("bench level"),

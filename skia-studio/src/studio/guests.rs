@@ -760,7 +760,7 @@ impl Studio {
                 let l = s.tracks.get(i).map(|t| &t.lane);
                 Track {
                     name: l.map_or(String::new(), |l| l.name.clone()),
-                    color: l.map(|l| bytes(crate::workspace::tint(l.look.color, i))),
+                    color: l.map(|l| bytes(session::interchange::hue_rgb(l.look.color, i))),
                     kind: Channel::Track,
                 }
             }

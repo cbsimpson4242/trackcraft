@@ -60,7 +60,7 @@ pub struct Tag {
     pub name: String,
     /// Zero is the colour of its clip.
     #[serde(skip_serializing_if = "is_zero")]
-    pub color: u8,
+    pub color: u32,
     /// The take it was chosen from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub take: Option<u16>,

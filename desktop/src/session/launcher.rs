@@ -189,7 +189,7 @@ impl After {
 #[serde(deny_unknown_fields, default)]
 pub struct Cue {
     pub name: String,
-    pub color: u8,
+    pub color: u32,
     /// None follows the project's setting.
     pub quantum: Option<Quantum>,
     pub mode: Mode,
@@ -257,7 +257,7 @@ impl Cue {
     };
     fn valid(&self) -> bool {
         self.name.chars().count() <= MAX_NAME
-            && self.color <= MAX_COLOR
+            && colors::valid(self.color, MAX_COLOR)
             && (1..=999).contains(&self.plays)
             && self.bars <= follow::MAX_BARS
             && self.beats <= follow::MAX_BEATS
@@ -311,7 +311,7 @@ impl Edge {
 #[serde(deny_unknown_fields, default)]
 pub struct Scene {
     pub name: String,
-    pub color: u8,
+    pub color: u32,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub comment: String,
     /// What follows the scene.
@@ -348,7 +348,7 @@ impl Launcher {
             && self.rounds.valid()
             && self.scenes.iter().all(|s| {
                 s.name.chars().count() <= MAX_NAME
-                    && s.color <= MAX_COLOR
+                    && colors::valid(s.color, MAX_COLOR)
                     && rest::fits(&s.comment)
                     && s.follow.is_none_or(|f| f.valid())
             })
@@ -1896,7 +1896,7 @@ mod tests {
         assert!(c.launch.is_none());
         for bad in [
             (|c: &mut Cue| c.plays = 0) as fn(&mut Cue),
-            |c| c.color = MAX_COLOR + 1,
+            |c| c.color = u32::from(MAX_COLOR) + 1,
             |c| c.name = "x".repeat(MAX_NAME + 1),
             |c| c.entry = MAX_FRAMES + 1,
         ] {

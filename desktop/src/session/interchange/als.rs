@@ -9,7 +9,7 @@
 use super::{
     super::{elastic, level, *},
     inflate::gunzip,
-    nearest,
+    clip_hue,
     song::{clean, Body, Builder, Goal, Line, Out, Pace, Piece, Role, Song, Sound, Strip, Tone},
     xml::{Document, Element},
     Fate, Report, MAX_TEXT,
@@ -35,8 +35,8 @@ fn flag(e: Element, path: &str) -> Option<bool> {
 }
 
 /// The colours of that program, by number, as close as the launcher's palette comes.
-fn color(e: Element) -> u8 {
-    rgb(e).map_or(0, nearest)
+fn color(e: Element) -> u32 {
+    rgb(e).map_or(0, clip_hue)
 }
 fn rgb(e: Element) -> Option<u32> {
     const FIRST: [u32; 14] = [

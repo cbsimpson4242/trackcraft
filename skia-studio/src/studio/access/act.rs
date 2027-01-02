@@ -206,6 +206,7 @@ impl Studio {
             Way::Step(row, step) => self.rows_choose(*row, *step)?,
             Way::Stretch(id) => self.stretch_go(id)?,
             Way::Block(i) => self.blocks_go(*i)?,
+            Way::Tint(row) => self.desk.mixing.as_mut().context(GONE)?.row = *row,
             Way::Shape(i) => {
                 let b = self.desk.board.as_mut().context(GONE)?;
                 (b.at, b.listing) = (*i, false);
@@ -221,6 +222,9 @@ impl Studio {
             }
             Way::Cycle(i) => self.desk.bench.as_mut().context(GONE)?.at = *i,
             Way::Hit(a) => match *a {
+                Action::Mixing(colors::Part::Fixed(_)) => {
+                    self.desk.mixing.as_mut().context(GONE)?.row = colors::Row::Fixed;
+                }
                 Clip(i, j) => return self.access_go(&with(spot, Way::Clip(i, j))),
                 Action::Inspect(inspector::Part::Row(n)) => {
                     self.inspector.at = n;
@@ -417,6 +421,7 @@ impl Studio {
             | Way::Text
             | Way::Input(_)
             | Way::Shape(_)
+            | Way::Tint(_)
             | Way::Cycle(_)
             | Way::Point(..)
             | Way::Marker(_)
@@ -509,6 +514,10 @@ impl Studio {
                 self.rows_nudge(d, false)
             }
             Way::Stretch(id) => self.stretch_step(id, d),
+            Way::Tint(_) => {
+                self.access_go(spot)?;
+                self.color_key(colors::Key::Turn(d))
+            }
             Way::Item(_) => self.front_step(&spot.way, d),
             Way::Shape(_) => {
                 self.access_go(spot)?;
@@ -523,6 +532,10 @@ impl Studio {
         ensure!(v.is_finite(), "This is no number");
         if let Way::Hit(Master | Strip(mixer::Part::Master)) = spot.way {
             return self.access_master(v);
+        }
+        if let Way::Tint(row) = spot.way {
+            self.desk.mixing.as_mut().context(GONE)?.set(row, v as f32);
+            return Ok(());
         }
         let (a, of) = match &spot.way {
             Way::Tool(..) => {

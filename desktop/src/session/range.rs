@@ -26,6 +26,12 @@ pub struct Flag {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// As a clip chooses one. Zero is the one that all markers have.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub color: u32,
+}
+fn plain(color: &u32) -> bool {
+    *color == 0
 }
 /// What a project says about itself.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -56,7 +62,10 @@ pub(super) fn valid_flags(flags: &[Flag]) -> bool {
     flags.len() <= MAX_FLAGS
         && flags.windows(2).all(|w| w[0].frame < w[1].frame)
         && flags.iter().all(|f| {
-            f.frame <= MAX_FRAMES && f.name.chars().count() <= 80 && rest::fits(&f.comment)
+            f.frame <= MAX_FRAMES
+                && f.name.chars().count() <= 80
+                && rest::fits(&f.comment)
+                && colors::valid(f.color, launcher::MAX_COLOR)
         })
 }
 
@@ -811,6 +820,7 @@ impl Session {
                 frame: f.frame - a,
                 name: f.name.clone(),
                 comment: f.comment.clone(),
+                color: f.color,
             }));
             let all = self.routing.buses.iter();
             buses.extend(all.map(|x| (x.id, curves(Owner::Bus(x.id)))));
@@ -1125,15 +1135,12 @@ impl Session {
             Err(i) => {
                 ensure!(self.cues.len() < MAX_FLAGS, "Up to {MAX_FLAGS} markers");
                 let name = name.trim().chars().take(80).collect();
-                let comment = String::new();
-                self.cues.insert(
-                    i,
-                    Flag {
-                        frame,
-                        name,
-                        comment,
-                    },
-                );
+                let flag = Flag {
+                    frame,
+                    name,
+                    ..Flag::default()
+                };
+                self.cues.insert(i, flag);
                 Ok(i)
             }
         }
@@ -1264,7 +1271,7 @@ mod tests {
             [Flag {
                 frame: 24_000,
                 name: "Chorus".into(),
-                comment: String::new()
+                ..Flag::default()
             }]
         );
         assert_eq!(t.section(12_000).bpm, 90);

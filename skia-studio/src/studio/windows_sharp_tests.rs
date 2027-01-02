@@ -131,7 +131,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 80] = [
+pub const SHOWN: [(&str, Way); 81] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -364,6 +364,7 @@ pub const SHOWN: [(&str, Way); 80] = [
         crate::studio::browser::tests::settle(a)
     }),
     ("comment", |a| run(a, "comment.track")),
+    ("colors", |a| run(a, "color.track")),
     ("keys for notes", |a| run(a, "help.notes")),
     ("keys for audio clips", |a| run(a, "help.audio")),
     ("keys for curves", |a| run(a, "help.automation")),

@@ -502,6 +502,8 @@ struct Shell {
     entry: Option<entry::Entry>,
     /// A comment that is being written.
     comment: Option<comment::Writing>,
+    /// A colour that is being chosen.
+    mixing: Option<colors::Mixing>,
     /// The window for drawn curves.
     board: Option<curves::Board>,
     bench: Option<tables::Bench>,
@@ -872,6 +874,7 @@ impl Studio {
         swap(&mut self.desk.editor, &mut o.editor);
         swap(&mut self.desk.entry, &mut o.entry);
         swap(&mut self.desk.comment, &mut o.comment);
+        swap(&mut self.desk.mixing, &mut o.mixing);
         swap(&mut self.desk.board, &mut o.board);
         swap(&mut self.desk.bench, &mut o.bench);
         swap(&mut self.desk.sketch, &mut o.sketch);
@@ -951,6 +954,7 @@ impl Studio {
             w.over.clear();
             w.shell.entry = None;
             w.shell.comment = None;
+            w.shell.mixing = None;
             w.shell.board = None;
             w.shell.bench = None;
             w.shell.manual = None;
@@ -2735,6 +2739,9 @@ impl Studio {
         if main.comment.is_none() {
             main.comment = gone.shell.comment;
         }
+        if main.mixing.is_none() {
+            main.mixing = gone.shell.mixing;
+        }
         // So does the help, and a form with what was typed.
         main.help = main.help.take().or(gone.shell.help);
         main.form = main.form.take().or(gone.shell.form);
@@ -2998,6 +3005,7 @@ impl Studio {
         let main = &mut self.windows.list[self.windows.focus];
         let entry = main.shell.entry.take();
         let mut comment = main.shell.comment.take();
+        let mixing = main.shell.mixing.take();
         let form = main.shell.form.take();
         let mut board = main.shell.board.take();
         let mut bench = main.shell.bench.take();
@@ -3065,6 +3073,7 @@ impl Studio {
         }
         self.windows.list[0].shell.entry = entry;
         self.windows.list[0].shell.comment = comment;
+        self.windows.list[0].shell.mixing = mixing;
         self.windows.list[0].shell.board = board.take();
         self.windows.list[0].shell.bench = bench.take();
         self.windows.list[0].shell.form = form;

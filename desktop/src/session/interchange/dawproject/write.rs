@@ -983,6 +983,9 @@ impl<'a> Export<'a> {
                 if !f.comment.is_empty() {
                     self.xml.attr("comment", &f.comment);
                 }
+                if f.color > 0 {
+                    self.xml.attr("color", color(hue_rgb(f.color, 0)));
+                }
                 self.xml.end();
             }
             self.xml.end();
@@ -1362,7 +1365,7 @@ impl<'a> Export<'a> {
             self.xml.attr("name", name);
         }
         if hue > 0 {
-            let hue = super::super::PALETTE[usize::from(hue - 1) % 12];
+            let hue = hue_rgb(hue, 0);
             self.xml.attr("color", color(hue));
         }
         if c.silent || c.off {
@@ -1523,7 +1526,7 @@ impl<'a> Export<'a> {
                 self.xml.attr("name", &scene.name);
             }
             if scene.color > 0 {
-                let hue = super::super::PALETTE[usize::from(scene.color - 1) % 12];
+                let hue = hue_rgb(scene.color, 0);
                 self.xml.attr("color", color(hue));
             }
             if !scene.comment.is_empty() {

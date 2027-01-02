@@ -9,7 +9,7 @@ use super::tests::*;
 fn pick(a: &mut Studio, keys: &str) -> Result<()> {
     nothing(a, keys, |a| key(a, keys))
 }
-fn name(a: &mut Studio, (i, j): (usize, usize), name: &str, color: u8) {
+fn name(a: &mut Studio, (i, j): (usize, usize), name: &str, color: u32) {
     let c = &mut a.now.session.tracks[i].lane.clips[j];
     c.set_cue(|c| (c.name, c.color) = (name.into(), color));
 }

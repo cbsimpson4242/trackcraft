@@ -1669,8 +1669,7 @@ impl Studio {
             Key::Color(d) => {
                 let picks = self.events_picked(&s, false)?;
                 let now = s.events()[picks[0]].tag.as_ref().map_or(0, |t| t.color);
-                let most = i32::from(session::launcher::MAX_COLOR) + 1;
-                let to = (i32::from(now) + turn(d)).rem_euclid(most) as u8;
+                let to = session::colors::turn(now, turn(d), session::launcher::MAX_COLOR);
                 let step = vec![(picks, Op::Color(to))];
                 return self.events_run(step, "Colouring", "Event colour changed".into());
             }

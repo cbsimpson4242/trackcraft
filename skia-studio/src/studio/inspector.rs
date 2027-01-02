@@ -67,6 +67,8 @@ pub enum Field {
     Through,
     /// The comment of whatever the section is about.
     Comment,
+    /// The colour of a slot, a scene or a marker.
+    Hue,
     /// What follows a slot or a scene.
     Follow(Knob),
     /// Controls of the master, as in `Master::PARAMS`, and the curve.
@@ -150,6 +152,8 @@ pub enum Field {
 pub enum Part {
     /// A row in view, by its place in the list.
     Row(usize),
+    /// The coloured square of a row, which opens the window for colours.
+    Mix(usize),
     /// One of the controls below a histogram.
     Dial(usize, spread::Dial),
     /// The panel where no row is.
@@ -187,9 +191,11 @@ impl Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tint {
     /// Colour of a track or folder, and the place it falls back to.
-    Track(u8, usize),
-    Folder(u8),
-    Clip(u8, u8, usize),
+    Track(u32, usize),
+    Folder(u32),
+    Clip(u32, u32, usize),
+    Scene(u32),
+    Marker(u32),
 }
 #[derive(Default)]
 pub struct Inspector {
@@ -377,12 +383,8 @@ fn fade_place(text: &str) -> Result<f64> {
     };
     Ok((n / 100.).clamp(-1., 1.))
 }
-fn color_name(c: u8) -> String {
-    if c == 0 {
-        "Automatic".into()
-    } else {
-        format!("{c}")
-    }
+fn color_name(c: u32) -> String {
+    session::colors::short(c)
 }
 /// "off" and "on", or anything that begins like them.
 fn switch(text: &str) -> Result<bool> {
@@ -583,6 +585,8 @@ impl Studio {
             if let Some((rail, x)) = sweep {
                 let active = (on_off(!x.off), false);
                 row(on, Field::SlotActive, "Active", active, true);
+                let hue = (color_name(x.cue().color), false);
+                row(on, Field::Hue, "Color", hue, true);
                 let text = (note(&x.comment), false);
                 row(on, Field::Comment, "Comment", text, true);
                 for (k, c) in x.curves.iter().enumerate() {
@@ -599,6 +603,8 @@ impl Studio {
                     (on_off(!c.off), false),
                     true,
                 );
+                let hue = (color_name(c.cue().color), false);
+                row(on, Field::Hue, "Color", hue, true);
                 row(
                     on,
                     Field::Comment,
@@ -612,6 +618,8 @@ impl Studio {
                     row(on, Field::SlotCurve(k), &name, (kind, false), false);
                 }
             } else if self.live.head && self.live.bus.is_none() {
+                let hue = (color_name(s.scene(j).color), false);
+                row(on, Field::Hue, "Color", hue, true);
                 let text = s.scene(j).comment;
                 row(on, Field::Comment, "Comment", (note(&text), false), true);
             }
@@ -1062,6 +1070,9 @@ impl Studio {
         }
         if let Some(text) = self.marker_here().and_then(|m| self.comment_of(&m)) {
             let text = note(&text.to_string());
+            if let Some((color, _)) = self.color_marker().and_then(|m| self.color_of(&m)) {
+                row(MARKER, Field::Hue, "Color", (color_name(color), false), true);
+            }
             row(MARKER, Field::Comment, "Comment", (text, false), true);
         }
         for (k, name) in ["Position", "Cue level", "Cue mix"].into_iter().enumerate() {
@@ -1083,12 +1094,27 @@ impl Studio {
             Line::Track(i) => s.tracks.get(i).map(|t| Tint::Track(t.lane.look.color, i)),
             Line::Folder(k) => Some(Tint::Folder(s.folders[k].look.color)),
         };
+        let shown = self.sweep_shown().map(|(_, x)| x.cue().color);
+        let slot = || {
+            let (i, l) = (self.now.track, &s.tracks.get(self.now.track)?.lane);
+            let own = match shown {
+                Some(c) => c,
+                None => l.slot(self.live.slot)?.cue().color,
+            };
+            Some(Tint::Clip(own, l.look.color, i))
+        };
+        let marked = self.color_marker().and_then(|m| self.color_of(&m));
         for r in &mut rows {
             let words = matches!(r.field, Field::Comment | Field::Name | Field::ClipName);
             r.on = r.value.starts_with("On") && !r.mixed && !words;
             r.color = match r.field {
                 Field::ClipColor => clip,
                 Field::Color => track,
+                Field::Hue => match r.section {
+                    SCENE => Some(Tint::Scene(s.scene(self.live.slot).color)),
+                    MARKER => marked.map(|m| Tint::Marker(m.0)),
+                    _ => slot(),
+                },
                 _ => None,
             };
         }
@@ -1332,6 +1358,7 @@ impl Studio {
             Field::Length => "Beats, or bars such as 2 bars, or seconds such as 1.5 s",
             Field::Offset => "Seconds, or milliseconds such as 20 ms",
             Field::Gain | Field::Volume | Field::Desk(1) => "Decibels such as -6, or off",
+            Field::Color | Field::ClipColor | Field::Hue => "A name such as Teal, a number, or hex such as #3FAE9F",
             Field::Desk(0) => "Percent towards a side, such as 30 A, 30 B or C",
             Field::Desk(_) => "Percent of the cue. 50 has both at full level",
             Field::Pan => "30 L, 30 R or C",
@@ -1368,6 +1395,7 @@ impl Studio {
         match part {
             Part::Fold => return self.layout_side(),
             Part::Dial(k, dial) => return self.spread_press(k, dial, x, y),
+            Part::Mix(k) => return self.color_row(k),
             Part::Panel => {
                 self.inspector.focus = true;
                 self.arrange.focus = false;
@@ -1445,6 +1473,7 @@ impl Studio {
                 | Field::Pattern
                 | Field::Equal
                 | Field::Comment
+                | Field::Hue
                 | Field::Spread(..)
                 | Field::Histograms
                 | Field::Seed
@@ -1555,7 +1584,7 @@ impl Studio {
 
     // --------------------------------------------------------------- edits
 
-    fn inspect_do(&mut self, f: Field, change: Change) -> Result<()> {
+    pub(super) fn inspect_do(&mut self, f: Field, change: Change) -> Result<()> {
         let step = match &change {
             Change::Step(d, _) => Some(*d),
             Change::Set(_) => None,
@@ -1649,6 +1678,17 @@ impl Studio {
                 let r = self.inspector.rows.get(self.inspector.at);
                 let about = self.comment_in(r.map_or("", |r| r.section));
                 return self.comment_open(about);
+            }
+            (Field::Hue, _) => {
+                let r = self.inspector.rows.get(self.inspector.at);
+                let of = self.color_in(r.map_or("", |r| r.section));
+                if let Some(why) = self.color_refusal(of.as_ref()) {
+                    anyhow::bail!(why);
+                }
+                let of = of.context("Nothing is selected")?;
+                let now = self.color_of(&of).map_or(0, |c| c.0);
+                let next = Self::color_turned(now, &change, MAX_COLOR)?;
+                return self.color_set(&of, next);
             }
             (Field::Follow(knob), Some(d)) => return self.grid_knob(knob, d),
             (Field::SlotActive, _) => {
@@ -1862,21 +1902,7 @@ impl Studio {
                 Change::Step(d, _) => on ^ (d % 2 != 0),
             })
         };
-        let hue = |now: u8, most: u8| -> Result<u8> {
-            Ok(match change {
-                Change::Set(t) if t.to_lowercase().starts_with("auto") => 0,
-                Change::Set(t) => {
-                    let n = number(t)?.0;
-                    ensure!(
-                        (0. ..=most as f64).contains(&n),
-                        "Colors go from 0 to {most}"
-                    );
-                    n as u8
-                }
-                Change::Add(_) => anyhow::bail!(NO_AMOUNT),
-                Change::Step(d, _) => (now as i32 + d).rem_euclid(most as i32 + 1) as u8,
-            })
-        };
+        let hue = |now: u32, most: u8| Self::color_turned(now, change, most);
         let tall = |now: u16| -> Result<i32> {
             Ok(match change {
                 Change::Set(t) => number(t)?.0.round() as i32,
@@ -2112,7 +2138,7 @@ impl Studio {
         change: &Change,
         level: &dyn Fn(f64, f64) -> Result<f64>,
         flip: &dyn Fn(bool) -> Result<bool>,
-        hue: &dyn Fn(u8, u8) -> Result<u8>,
+        hue: &dyn Fn(u32, u8) -> Result<u32>,
     ) -> Result<()> {
         let (first, _) = s.clip_span(clips).context("Select a clip first")?;
         if f == Field::Start {

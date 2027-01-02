@@ -125,10 +125,13 @@ fn pinnable(v: &View<'_>, i: usize) -> bool {
     i == v.selected && tracks.get(i).is_some_and(|t| v.clip < t.lane.clips.len())
 }
 /// One of the colours a clip can choose, from one up.
-pub(super) fn swatch(n: u8) -> u32 {
+pub(super) fn swatch(n: u32) -> u32 {
+    if let Some(c) = own(n) {
+        return c;
+    }
     PALETTE[(n.max(1) as usize - 1) % PALETTE.len()]
 }
-fn hue_of(v: &View<'_>, choice: u8, track: usize) -> u32 {
+fn hue_of(v: &View<'_>, choice: u32, track: usize) -> u32 {
     match choice {
         0 => hue(v, track),
         n => swatch(n),
@@ -974,6 +977,7 @@ fn about(knob: Knob, live: &Live) -> &'static str {
         Knob::Seed => "Another number draws another order of random actions",
         Knob::Name | Knob::SceneName => "Click to type a name",
         Knob::Color | Knob::SceneColor => "Next or previous color",
+        Knob::Mix => "Choose hue, lightness and strength of the color",
         Knob::SceneAdd => "Insert an empty scene here",
         Knob::SceneCopy => "Duplicate this scene",
         Knob::SceneRemove => "Remove this scene and its slots",

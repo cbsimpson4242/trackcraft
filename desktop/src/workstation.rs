@@ -976,7 +976,9 @@ mod pixel_tests {
                     assert!(small || h.w >= 14. && h.h >= 14., "{part:?}");
                 }
             }
-            for part in [Part::Across, Part::Down, Part::StopAll, Part::Chip(15)] {
+            // The first setting of the project, which stands on every page.
+            let first = app.view().live.chips.iter().position(|c| c.global).unwrap();
+            for part in [Part::Across, Part::Down, Part::StopAll, Part::Chip(first)] {
                 find(&app, part);
             }
             let live = &app.view().live;

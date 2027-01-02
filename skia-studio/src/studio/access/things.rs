@@ -689,6 +689,9 @@ impl Studio {
             self.tell_choices(s, at, &[(0, keep), (1, leave)]);
             focus = Some(Focus::Key("comment text".into()));
         }
+        if let Some(m) = &d.mixing {
+            focus = Some(self.tell_mixing(s, m));
+        }
         if let Some(e) = &d.entry {
             let r = room("entry", Role::Dialog, e.title.clone());
             let at = s.room(s.frame, &r);
@@ -967,6 +970,41 @@ impl Studio {
             }
         }
         Some(found)
+    }
+    /// The window for colours: three numbers, the fixed colours and what comes
+    /// out of it, which is told by its name as well.
+    fn tell_mixing(&self, s: &mut Sheet, m: &colors::Mixing) -> Focus {
+        use colors::{Part, Row as R};
+        let r = room("mixing", Role::Dialog, m.title.clone());
+        let at = s.room(s.frame, &r);
+        s.tree.nodes[at].state |= State::MODAL;
+        s.tree.nodes[at].about = say::line(&format!("Now {}", m.says()));
+        for row in [R::Hue, R::Light, R::Strength] {
+            let mut n = s.node(&format!("mixing {row:?}"), Role::Slider, row.name());
+            n.value = say::value(&m.value(row));
+            n.number = Some(super::tree::Number {
+                low: 0.,
+                high: if row == R::Hue { 359. } else { 100. },
+                step: 1.,
+                now: m.number(row).into(),
+            });
+            n.about = row.about().into();
+            n.acts = vec![Act::Press, Act::Up, Act::Down];
+            s.put(at, n, Way::Tint(row));
+        }
+        let all = room("mixing fixed", Role::List, R::Fixed.name());
+        let chosen = (m.choice as usize <= colors::FIXED).then_some(m.choice as usize);
+        s.list(at, &all, colors::FIXED + 1, chosen, |n| {
+            let way = Way::Hit(Action::Mixing(Part::Fixed(n as u8)));
+            Row::new(format!("fixed {n}"), session::colors::name(n as u32), way)
+        });
+        let keep = ("Keep", "Gives it this color. Key: Enter");
+        let leave = ("Cancel", "Closes this and keeps the color from before. Key: Esc");
+        self.tell_choices(s, at, &[(0, keep), (1, leave)]);
+        Focus::Key(match m.row {
+            R::Fixed => format!("fixed {}", chosen.unwrap_or(0)),
+            row => format!("mixing {row:?}"),
+        })
     }
     fn tell_board(&self, s: &mut Sheet, b: &curves::Board) -> Option<Focus> {
         let (d, limits) = self.curves_shown()?;
@@ -1268,6 +1306,7 @@ impl Studio {
                 _ if d.dialog.is_some() => "dialog",
                 _ if d.editor.is_some() => "shortcuts",
                 _ if d.comment.is_some() => "comment",
+                _ if d.mixing.is_some() => "mixing",
                 _ => "entry",
             }
             .into(),

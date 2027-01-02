@@ -677,6 +677,15 @@ impl Studio {
     }
     /// A click on one of the lists. `d` is -1 for the right button.
     pub fn overlay_press(&mut self, spot: Spot, d: i32) -> Result<()> {
+        if let (Spot::Choice(n), 1.., false) = (spot, d, self.overlay()) {
+            if self.commenting() {
+                let key = if n == 0 { comment::Key::Keep } else { comment::Key::Cancel };
+                return self.comment_key(key);
+            }
+            if self.tinting() {
+                return self.color_answer(n);
+            }
+        }
         if self.desk.palette.is_none() && (self.desk.ask.is_some() || self.entering()) {
             return self.entry_press(spot, d);
         }

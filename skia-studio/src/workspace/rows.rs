@@ -458,7 +458,8 @@ pub(super) fn flags(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
         if x + w < axis.x {
             continue;
         }
-        let face = if on { HOT } else { mix(FLAG, TEXT, hot * 0.4) };
+        let plain = if f.color == 0 { FLAG } else { tint(f.color, 0) };
+        let face = if on { HOT } else { mix(plain, TEXT, hot * 0.4) };
         d.rect(x, y + 1., w, flag_h() - 3., 2., face);
         d.rect(x, y + 1., 2., flag_h() - 1., 0., mix(face, LIFT, 0.4));
         d.text(x + 6., y + 7., 10., &label, ink_on(face));

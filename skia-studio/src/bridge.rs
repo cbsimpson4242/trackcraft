@@ -2,7 +2,7 @@
 use crate::{
     session::{interchange::Fate, Session},
     studio::{
-        arrange, browser, carried, clip,
+        arrange, browser, carried, clip, colors,
         commands::Desk,
         controls::Sheet,
         curves, device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest,
@@ -63,6 +63,7 @@ pub enum Action {
     Piano(piano::Part),
     /// The window for drawn curves.
     Curves(curves::Part),
+    Mixing(colors::Part), // the window for colours
     /// The window for wavetables.
     Tables(tables::Part),
     /// What is only there for fingers.

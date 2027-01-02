@@ -256,6 +256,8 @@ pub enum Knob {
     /// Choose another pattern, and link clips that are equal.
     Pattern,
     Equal,
+    /// Opens the window for colours.
+    Mix,
     Curves,
     Automate,
     /// The automation of a folder's bus without its tracks.
@@ -1225,7 +1227,7 @@ impl Studio {
     }
     fn grid_color(&mut self, d: i32) -> Result<()> {
         let (i, j) = (self.grid_number(), self.live.slot);
-        let turn = |c: u8| (c as i32 + d).rem_euclid(MAX_COLOR as i32 + 1) as u8;
+        let turn = |c: u32| session::colors::turn(c, d, MAX_COLOR);
         ensure!(self.live.bus.is_none() || self.cue_on().is_some(), "This slot is empty");
         if self.live.head && self.cue_on().is_none() {
             return self.grid_change("Scene colour changed", |s| {
@@ -1236,7 +1238,7 @@ impl Studio {
         }
         self.slot_cue("Clip colour changed", i, j, |c| c.color = turn(c.color))
     }
-    fn slot_cue(
+    pub(super) fn slot_cue(
         &mut self,
         status: &str,
         i: usize,
@@ -1292,12 +1294,9 @@ impl Studio {
                 global,
             })
         };
-        let color = |c: u8| {
-            if c == 0 {
-                "Track".into()
-            } else {
-                c.to_string()
-            }
+        let color = |c: u32| match c {
+            0 => "Track".into(),
+            c => session::colors::short(c),
         };
         let named = |n: &str| if n.is_empty() { "-".into() } else { n.into() };
         let swept = self.sweep_shown();
@@ -1314,9 +1313,10 @@ impl Studio {
             add(Knob::SceneName, "Name", named(&scene.name), false, false);
             let hue = match scene.color {
                 0 => "None".into(),
-                n => n.to_string(),
+                n => session::colors::short(n),
             };
             add(Knob::SceneColor, "Color", hue, false, false);
+            add(Knob::Mix, "Any color", "Mix".into(), false, false);
             let then = scene.follow.map_or("Go on", |f| f.then.name());
             let set = scene.follow.is_some();
             add(Knob::SceneThen, "Then", then.into(), set, false);
@@ -1413,6 +1413,7 @@ impl Studio {
             }
             add(Knob::Name, "Name", named(&cue.name), false, false);
             add(Knob::Color, "Color", color(cue.color), false, false);
+            add(Knob::Mix, "Any color", "Mix".into(), false, false);
             if let Some(t) = &c.takes {
                 let now = t.whole().map_or("Comp".into(), |k| format!("{}", k + 1));
                 let text = format!("{now} of {}", t.takes.len());
@@ -1517,6 +1518,7 @@ impl Studio {
             Knob::Automate => self.sweep_open(),
             Knob::Name | Knob::SceneName => self.grid_name(),
             Knob::Color | Knob::SceneColor => self.grid_color(d),
+            Knob::Mix => self.color_open(self.color_cell()),
             Knob::SceneAdd => self.scene_insert(false),
             Knob::SceneCopy => self.duplicate(),
             Knob::SceneRemove => self.remove(),
@@ -2319,6 +2321,7 @@ impl Studio {
             }
             Knob::Pattern => return self.pattern_refusal(Aim::Slot),
             Knob::Equal => return self.equal_refusal(Aim::Slot),
+            Knob::Mix => return self.color_refusal(self.color_cell().as_ref()),
             Knob::Alone if self.live.folder.is_none() => return Some("Choose a folder first"),
             Knob::Alone | Knob::Curves | Knob::Ending => {
                 let none = self.sweep_here().is_none();

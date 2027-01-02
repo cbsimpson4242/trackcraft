@@ -239,7 +239,7 @@ impl Studio {
         Some(self.now.session.tracks.get(i)?.lane.slot(j)?.cue())
     }
     /// The same for the slot with the focus.
-    pub(super) fn cue_on(&self) -> Option<&Cue> {
+    pub(in crate::studio) fn cue_on(&self) -> Option<&Cue> {
         if self.live.head && self.sweep_here().is_none() {
             return None;
         }

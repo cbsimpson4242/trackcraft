@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod carried;
 mod cast;
 pub mod clips;
+pub mod colors;
 pub mod control;
 pub mod decode;
 pub mod dice;

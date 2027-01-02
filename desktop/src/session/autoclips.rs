@@ -53,7 +53,7 @@ fn even() -> u64 {
 fn is_even(x: &u64) -> bool {
     *x == EVEN
 }
-fn zero(x: &u8) -> bool {
+fn zero(x: &u32) -> bool {
     *x == 0
 }
 fn alone(x: &u32) -> bool {
@@ -70,7 +70,7 @@ pub struct Block {
     pub name: String,
     /// As for clips: 0 is that of the track.
     #[serde(default, skip_serializing_if = "zero")]
-    pub color: u8,
+    pub color: u32,
     #[serde(default, skip_serializing_if = "sequence::is_false")]
     pub muted: bool,
     /// The place in its content that its left edge is at, in parts of a quarter
@@ -105,7 +105,7 @@ impl Block {
             && self.at <= MAX_FRAMES
             && self.end() <= MAX_FRAMES
             && self.name.chars().count() <= 120
-            && self.color <= launcher::MAX_COLOR
+            && colors::valid(self.color, launcher::MAX_COLOR)
             && self.offset <= ROOM * 1024
             && (PACES.0..=PACES.1).contains(&self.pace)
             && self

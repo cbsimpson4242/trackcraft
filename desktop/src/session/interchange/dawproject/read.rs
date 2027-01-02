@@ -5,7 +5,7 @@ use crate::{
     session::{
         expression::{self, LIFE},
         interchange::{
-            nearest,
+            clip_hue,
             song::{
                 clean,
                 events::Inner,
@@ -218,8 +218,8 @@ fn unit_of(e: Element, inherited: bool) -> bool {
         None => inherited,
     }
 }
-fn hue(e: Element) -> u8 {
-    rgb(e).map_or(0, nearest)
+fn hue(e: Element) -> u32 {
+    rgb(e).map_or(0, clip_hue)
 }
 /// What is written about an element.
 fn remark(e: Element) -> String {
@@ -391,6 +391,9 @@ impl<'a> Read<'a> {
                 let comment = remark(m);
                 if !comment.is_empty() {
                     self.song.remarks.push((at, comment));
+                }
+                if hue(m) > 0 {
+                    self.song.hues.push((at, hue(m)));
                 }
             }
         }

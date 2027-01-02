@@ -34,7 +34,7 @@ pub(super) fn accent(g: &Group) -> u32 {
         None => SLATE,
         Some(t) => {
             let at = Type::ALL.iter().position(|x| x == t);
-            tint(at.unwrap_or(Type::ALL.len()) as u8 + 1, 0)
+            tint(at.unwrap_or(Type::ALL.len()) as u32 + 1, 0)
         }
     }
 }

@@ -865,7 +865,7 @@ impl<'a> Reach<'a> {
                 let Some(c) = rgb(&v.show()) else {
                     return Err("A color is written \"#ff8000\"".into());
                 };
-                let color = interchange::nearest_hue(c);
+                let color = interchange::track_hue(c);
                 if color != l.look.color {
                     let done = self.a.arrange_mark("Track color", |s| {
                         s.tracks[i].lane.look.color = color;

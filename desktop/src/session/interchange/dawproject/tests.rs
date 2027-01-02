@@ -1947,10 +1947,50 @@ fn remarked() -> Result<Session> {
         frame: 700_000,
         name: "Late".into(),
         comment: SAID.into(),
+        color: 4,
     });
     s.info.comments = SAID.into();
     super::super::song::check(&s)?;
     Ok(s)
+}
+/// Colours of one's own on everything that has one, and fixed ones beside them,
+/// with and without what this program adds for itself.
+#[test]
+fn any_color_returns() -> Result<()> {
+    use colors::own;
+    let dir = tempfile::tempdir()?;
+    let mut s = remarked()?;
+    let (folder, _) = s.fold_tracks(&[0, 1], "Both")?;
+    s.folder_mut(folder).unwrap().look.color = own(0xFEDCBA);
+    for (i, c) in [own(0x123456), 7].into_iter().enumerate() {
+        s.tracks[i].lane.look.color = c;
+        s.tracks[i].lane.clips[0].set_cue(|q| q.color = if c == 7 { own(0) } else { 3 });
+    }
+    s.cues = [own(0x3FAE9F), 0, 12]
+        .into_iter()
+        .enumerate()
+        .map(|(i, color)| range::Flag {
+            frame: i as u64 * 48_000,
+            name: format!("Marker {i}"),
+            color,
+            ..Default::default()
+        })
+        .collect();
+    s.scenes_mut();
+    let of = |s: &Session| {
+        let tracks = s.tracks.iter().map(|t| t.lane.look.color);
+        let clips = s.tracks.iter().map(|t| t.lane.clips[0].cue().color);
+        let both = s.folders.iter().filter(|f| f.name == "Both").map(|f| f.look.color);
+        let more = s.cues.iter().map(|f| f.color).chain(both);
+        tracks.take(2).chain(clips.take(2)).chain(more).collect::<Vec<_>>()
+    };
+    let want = of(&s);
+    let back = round(&s, dir.path(), |_| {})?.session;
+    assert_eq!(of(&back), want);
+    // As any other program writes it.
+    let back = round(&s, dir.path(), |all| all.retain(|e| e.0 != EXTRA))?.session;
+    assert_eq!(of(&back), want);
+    Ok(())
 }
 /// Clips of one track in the older form play the same notes, however much of
 /// the silence behind them each one shows.

@@ -38,7 +38,7 @@ pub const HEIGHTS: [u16; 7] = [50, 75, 100, 150, 200, 300, 400];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Look {
-    pub color: u8,
+    pub color: u32,
     /// Percent of the usual row height. Zero stands for a hundred.
     pub height: u16,
 }
@@ -47,7 +47,7 @@ impl Look {
         *self == Self::default()
     }
     pub fn valid(&self) -> bool {
-        self.color <= MAX_HUE && (self.height == 0 || (50..=400).contains(&self.height))
+        colors::valid(self.color, MAX_HUE) && (self.height == 0 || (50..=400).contains(&self.height))
     }
     pub fn percent(&self) -> u16 {
         if self.height == 0 {
@@ -421,7 +421,7 @@ impl Session {
     pub fn keep_colors(&mut self) {
         for (i, t) in self.tracks.iter_mut().enumerate() {
             if t.lane.look.color == 0 {
-                t.lane.look.color = launcher::MAX_COLOR + 1 + (i % HUES as usize) as u8;
+                t.lane.look.color = u32::from(launcher::MAX_COLOR) + 1 + (i % HUES as usize) as u32;
             }
         }
     }

@@ -101,7 +101,7 @@ fn folders_and_rows_line_up_open_and_folded() -> Result<()> {
     for size in ALL {
         let mut a = stage()?;
         for id in [1, 2] {
-            a.now.session.folder_mut(id).unwrap().look.color = 3 * id as u8;
+            a.now.session.folder_mut(id).unwrap().look.color = 3 * u32::from(id);
         }
         let open = look(&mut a, size);
         inside(&a, size);

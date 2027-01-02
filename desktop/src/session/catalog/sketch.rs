@@ -21,7 +21,7 @@ pub struct Line {
     /// Folders around it.
     pub depth: u8,
     /// Its chosen colour and its place, as the arrangement takes them.
-    pub color: (u8, usize),
+    pub color: (u32, usize),
     /// Where clips begin and end, as shares of the whole length.
     pub clips: Vec<(f32, f32)>,
 }

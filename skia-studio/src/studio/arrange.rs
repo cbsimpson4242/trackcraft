@@ -1040,9 +1040,8 @@ impl Studio {
             Key::Color(d) => {
                 let clips = self.picked();
                 let c = *clips.first().context("Select a clip first")?;
-                let most = session::launcher::MAX_COLOR as i32 + 1;
                 let now = self.now.session.tracks[c.0].lane.clips[c.1].cue().color;
-                let next = (now as i32 + d).rem_euclid(most) as u8;
+                let next = session::colors::turn(now, d, session::launcher::MAX_COLOR);
                 self.arrange_mark("Clip color", |s| {
                     for (i, j) in clips {
                         s.tracks[i].lane.clips[j].set_cue(|c| c.color = next);

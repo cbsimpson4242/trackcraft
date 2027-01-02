@@ -104,6 +104,8 @@ pub enum Context {
     Board,
     /// The window for wavetables.
     Bench,
+    /// The window for colours.
+    Mixing,
     /// The list that finds a parameter to automate.
     Chooser,
     /// The browser, while it takes the text.
@@ -156,6 +158,7 @@ impl Context {
             Self::Comment => "Comment field",
             Self::Board => "Curve window",
             Self::Bench => "Wavetable window",
+            Self::Mixing => "Color window",
             Self::Chooser => "Parameter list",
             Self::Browser => "Browser",
             Self::Start => "Start page",
@@ -197,6 +200,7 @@ impl Context {
             Self::Assigning => "Assign a modulator first",
             Self::Board => "Open the curve window first",
             Self::Bench => "Open the wavetable window first",
+            Self::Mixing => "Open the color window first",
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
             Self::Browser => "Open the browser first",
@@ -291,6 +295,8 @@ pub enum Run {
     Board(crate::studio::curves::Key),
     /// A key of the window for wavetables.
     Bench(crate::studio::tables::Key),
+    /// A key of the window for colours.
+    Tint(crate::studio::colors::Key),
     List(Step),
     /// A key of the help panel, the manual or the tour.
     Help(Pages),
@@ -450,6 +456,7 @@ fn build(r: &mut Rows) {
     keys(r);
     keysets::register(r);
     pins::register(r);
+    colors::register(r);
     hosted(r);
     focus(r);
     help(r);
@@ -2505,6 +2512,8 @@ pub struct Desk {
     held: Option<sdl2::keyboard::Keycode>,
     /// A comment being written, and words copied from one.
     pub comment: Option<comment::Writing>,
+    /// A colour that is being chosen.
+    pub mixing: Option<crate::studio::colors::Mixing>,
     /// The window for drawn curves.
     pub board: Option<crate::studio::curves::Board>,
     /// The window for wavetables.
@@ -2599,6 +2608,9 @@ impl Studio {
         }
         if self.commenting() {
             return vec![Context::Comment, Context::Global];
+        }
+        if self.tinting() {
+            return vec![Context::Mixing, Context::Global];
         }
         // Whichever of the help and the browser was given the keys last has
         // them. The help lies on top, so its own focus counts first.
@@ -2797,7 +2809,7 @@ impl Studio {
                 i.filter(|i| HELP.contains(&&*registry().list[*i].id))
             });
         }
-        if matches!(layers[0], Context::Board | Context::Bench) {
+        if matches!(layers[0], Context::Board | Context::Bench | Context::Mixing) {
             // Nothing behind the window changes by a key that is meant for it.
             return map.find(&layers[..1], chord).or_else(|| {
                 let i = map.find(&layers[1..], chord);
@@ -2943,6 +2955,7 @@ impl Studio {
             Run::Write(k) => self.comment_key(k),
             Run::Board(k) => self.curves_key(k),
             Run::Bench(k) => self.tables_key(k),
+            Run::Tint(k) => self.color_key(k),
             Run::Help(k) => self.help_key(k),
             Run::Text(_) | Run::List(_) => Ok(()),
         }
@@ -3504,6 +3517,7 @@ fn knob_action(knob: Knob) -> Option<usize> {
         Knob::Alone => return registry().find("launcher.alone"),
         Knob::Pattern => return registry().find("launcher.pattern"),
         Knob::Equal => return registry().find("launcher.same"),
+        Knob::Mix => return registry().find("color.edit"),
         Knob::Comp => return registry().find("launcher.takes"),
         _ => None,
     };

@@ -103,7 +103,7 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
     use inspector::Field as F;
     Some(match f {
         F::Name | F::ClipName => "What it is called",
-        F::Color | F::ClipColor => "Its color in all views",
+        F::Color | F::ClipColor | F::Hue => "Its color in all views",
         F::Channel => "Which MIDI channel the track listens to",
         F::Arm => "The track records when recording begins",
         F::Group => "A group of an older project",
@@ -496,6 +496,12 @@ impl Studio {
             Tool(i) => self.tool_card(i)?,
             Inspect(part) => match part {
                 inspector::Part::Row(n) => self.field_card(n)?,
+                inspector::Part::Mix(n) => {
+                    let mut c = self.field_card(n)?;
+                    (c.role, c.name, c.value, c.steps) = (Role::Button, "Any color".into(), String::new(), false);
+                    c.number = None;
+                    c
+                }
                 inspector::Part::Dial(k, dial) => self.dial_card(k, dial)?,
                 inspector::Part::Fold => plain("Inspector").on(self.layout.side_open()),
                 inspector::Part::Panel | inspector::Part::Edge => return None,
@@ -751,6 +757,8 @@ impl Studio {
                 | Spot::Button(_)
                 | Spot::Choice(_),
             ) => return None,
+            // Told as a whole, in `things`.
+            Action::Mixing(_) => return None,
             Action::Curves(part) => match part {
                 curves::Part::Do(k) => {
                     let mut all = commands::registry().list.iter();
@@ -944,11 +952,17 @@ impl Studio {
             room(format!("side {}", r.section), Role::Panel, r.section),
         ];
         let a = Inspect(inspector::Part::Row(at));
-        let text = match r.mixed {
-            true => "Several values",
-            false => r.value.as_str(),
-        };
         use inspector::Field;
+        // A colour of one's own is shown by its digits and told by its name.
+        let own = matches!(r.field, Field::Color | Field::ClipColor | Field::Hue)
+            .then(|| session::colors::parse(&r.value, session::folders::MAX_HUE).ok())
+            .flatten()
+            .map(session::colors::name);
+        let text = match (r.mixed, &own) {
+            (true, _) => "Several values",
+            (_, Some(name)) => name.as_str(),
+            _ => r.value.as_str(),
+        };
         if matches!(r.field, Field::Name | Field::ClipName | Field::Comment) {
             return Some(Card::new(Role::Button, &*r.label, rooms).value(text));
         }

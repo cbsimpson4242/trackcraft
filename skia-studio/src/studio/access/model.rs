@@ -64,6 +64,8 @@ pub(super) enum Way {
     Cycle(usize),
     /// An automation clip of the lane that has the keys.
     Block(usize),
+    /// A number in the window for colours.
+    Tint(colors::Row),
     /// A row of the stretch page, by its command.
     Stretch(&'static str),
     /// The search of the start page or the templates, and what they list.
@@ -694,6 +696,7 @@ impl Studio {
                 }
                 _ => return None,
             },
+            Action::Mixing(colors::Part::Fixed(n)) => format!("fixed {n}"),
             Action::Curves(curves::Part::Row(n)) => {
                 let top = self.desk.board.as_ref()?.top.get();
                 format!("picture {}", top * curves::COLUMNS + n as usize)

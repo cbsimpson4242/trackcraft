@@ -20,7 +20,7 @@ pub struct Saved {
     version: u32,
     pub name: String,
     #[serde(default, skip_serializing_if = "zero")]
-    pub color: u8,
+    pub color: u32,
     /// The kind of lane that it was made for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<Layer>,

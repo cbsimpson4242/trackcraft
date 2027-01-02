@@ -17,6 +17,7 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Row(_) => {
             "Drag or right-click changes it, double-click types a value. Shift makes small steps"
         }
+        Part::Mix(_) => "Choose any color, by hue, lightness and strength",
         Part::Dial(_, dial) => spread::describe(dial),
         Part::Panel => "Properties of what is selected. The wheel scrolls",
         Part::Fold => "Hide or show this panel",
@@ -220,6 +221,7 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
     let left = 12. + d.measure(&r.label, 11.) + 10.;
     let value = if r.mixed { "Mixed" } else { &r.value };
     let mut end = right;
+    let mut swatch = false;
     if let Some(t) = r.color {
         let c = match t {
             Tint::Track(c, place) => tint(c, place),
@@ -227,6 +229,9 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
             Tint::Folder(c) => tint(c, 0),
             Tint::Clip(0, track, place) => tint(track, place),
             Tint::Clip(c, ..) => launcher::swatch(c),
+            Tint::Scene(0) => FAINT,
+            Tint::Marker(0) => FLAG,
+            Tint::Scene(c) | Tint::Marker(c) => tint(c, 0),
         };
         d.rect(
             right - 14.,
@@ -237,6 +242,7 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
             if r.mixed { FAINT } else { c },
         );
         end -= 20.;
+        swatch = true;
     }
     let ink = match (r.mixed, r.on) {
         (true, _) => HOT,
@@ -246,4 +252,8 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
     let text = fit(d, value, 11., (end - left).max(20.));
     d.right(end, cy, 11., &text, ink);
     d.hit(a, 4., y, w - 10., line_h());
+    if swatch {
+        let wide = room::or(24., 40.);
+        d.hit(Action::Inspect(Part::Mix(k)), w - 6. - wide, y, wide, line_h());
+    }
 }
