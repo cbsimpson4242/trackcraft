@@ -15,7 +15,7 @@ const BAR: f32 = 42.;
 /// A label with a button at each side.
 fn stepper(d: &mut Draw<'_>, v: &View<'_>, (x, y, h): (f32, f32, f32), text: impl Show, parts: [Action; 2]) -> f32 {
     let text = &text.said();
-    let (bw, wide) = (room::LEAST, (d.measure(own(text), 11.) + 8.).ceil().max(66.));
+    let (bw, wide) = (room::LEAST, (d.measure(own(text), 11.) + 4.).ceil().max(66.));
     for (k, a) in parts.into_iter().enumerate() {
         let kx = x + k as f32 * (bw + wide);
         key(d, kx, y, bw, h, false, LIT, heat(v, a));
