@@ -106,7 +106,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Carried => "page.event-curves",
         Context::Blocks => "page.automation-clips",
         Context::Device => "page.device",
-        Context::Devices => "page.devices",
+        Context::Devices | Context::Cards => "page.devices",
         Context::Canvas => "page.modular",
         Context::Arrange => "page.arranger",
         Context::Takes => "panel.take-lanes",

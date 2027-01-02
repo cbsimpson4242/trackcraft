@@ -832,6 +832,7 @@ fn plugins_sit_in_the_chains_of_containers() -> Result<()> {
             way,
             item,
             to,
+            seat: None,
         });
         assert_eq!(a.plugin_goal(1), Owner::Track(0));
         a.plugin_place(owner, plugin(name), false)

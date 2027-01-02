@@ -68,6 +68,8 @@ pub enum Context {
     Devices,
     /// The list of every device of a track, on the same tab.
     Tree,
+    /// The cards of that row, while they have the keys.
+    Cards,
     /// Nodes and cables on the patch canvas.
     Canvas,
     /// The arrangement, once it was clicked or given the keys.
@@ -137,6 +139,7 @@ impl Context {
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
             Self::Tree => "List of devices",
+            Self::Cards => "Row of devices",
             Self::Canvas => "Patch canvas",
             Self::Arrange => "Arrangement",
             Self::Takes => "Take lanes",
@@ -183,6 +186,7 @@ impl Context {
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
             Self::Tree => "Give the list of devices the keys first",
+            Self::Cards => "Give the row of devices the keys first",
             Self::Canvas => "Open the patch canvas first",
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Takes => "Show the takes of a recorded clip first",
@@ -2665,6 +2669,7 @@ impl Studio {
             _ if self.start_shown() => Some(Context::Start),
             _ if self.stock_shown() => Some(Context::Stock),
             _ if self.tree_ready() => Some(Context::Tree),
+            _ if self.cards_ready() => Some(Context::Cards),
             _ if self.rows_ready() => Some(Context::Rows),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
             Page::Notes if self.events_shown() => Some(Context::Events),
@@ -2823,7 +2828,7 @@ impl Studio {
         }
         // Whatever key holds the gesture is still down.
         let escape = chord.key == sdl2::keyboard::Keycode::Escape;
-        if escape && (self.tool_cancel() || self.pull_cancel() || self.strips_dismiss()) {
+        if escape && (self.carry_cancel() || self.tool_cancel() || self.pull_cancel() || self.strips_dismiss()) {
             return Ok(());
         }
         let found = self.resolve(chord);

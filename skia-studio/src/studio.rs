@@ -650,6 +650,7 @@ impl Studio {
     }
     pub fn animating(&self) -> bool {
         self.bounce.is_some()
+            || self.carry_waits()
             || self.splitting()
             || self.mastering_busy()
             || self.exchange_pending()

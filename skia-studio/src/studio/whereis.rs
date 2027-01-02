@@ -270,6 +270,7 @@ const LINES: &[(&str, Is)] = &[
     ("rows.write", At(Sheet::NoteFx, "All rows", "Write to a clip")),
     ("stretch.*", Text("The rows of the page “Stretch modes and settings”")),
     ("nest.focus", Text("Click the list of devices")),
+    ("nest.row", Text("Click the row of devices beside its cards")),
     ("nest.add*", Text("“Add” below the list of devices")),
     ("nest.replace", Nothing("With the pointer, add the new device and remove the old one")),
     ("nest.wrap", Text("“Wrap” below the list of devices")),
@@ -339,6 +340,7 @@ fn rest(place: Context) -> Is {
         Context::Carried => Text("Click, drag or right-click the points, or use the buttons beside them"),
         Context::Device => Text("Drag the points in the picture of the device"),
         Context::Devices | Context::Tree => Text("Click, drag or right-click the rows of the list of devices"),
+        Context::Cards => Text("Click a card of the row of devices, a control on it, or the plus between two cards"),
         Context::Canvas => Text("Click and drag the modules and cables, or use the buttons above the canvas"),
         Context::Arrange | Context::Takes => {
             Text("Click, drag or right-click the clips, or change them in the inspector")

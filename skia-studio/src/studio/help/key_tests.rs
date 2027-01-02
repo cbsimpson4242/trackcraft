@@ -76,6 +76,10 @@ const PALETTE: Why = Keys(&[
 /// Topic, words that name the key, and why it is right.
 #[rustfmt::skip]
 const NAMED: &[(&str, &str, Why)] = &[
+    ("page.devices", "Enter puts the result exactly there", Keys(&[("Enter", "browse.use")])),
+    ("page.devices", "Esc leaves everything as it is", Keys(&[("Esc", "browse.close")])),
+    ("page.devices", "Hold Ctrl while you drag", Done("nest/drag_tests.rs", "a_card_is_dragged_along_the_row_and_copied_in_one_step_each")),
+    ("page.devices", "Esc ends the drag", Done("nest/drag_tests.rs", "a_card_is_dragged_along_the_row_and_copied_in_one_step_each")),
     ("page.files-out", "Hold Ctrl and Alt while you drag", OUT),
     ("page.files-out", "Escape gives up", OUT),
     ("page.display-system", "Escape ends the drag", Done("../display/outgoing/desk_tests.rs", "escape_cancels_and_a_drag_can_come_home_on_x11")),

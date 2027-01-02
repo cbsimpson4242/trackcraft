@@ -8,7 +8,7 @@
 //! plays all of them in turn with the notes of `phrases.rs`, `keep.rs`
 //! saves presets and describes them, and `slots.rs` takes over the numbered
 //! slots of earlier versions.
-use super::*;
+use super::{nest::seat::Opening, *};
 use crate::workspace::browser::{panel_rows, popup_rows, value_rows};
 use session::{
     library::{
@@ -236,6 +236,8 @@ pub struct Browser {
     pub marked: BTreeSet<String>,
     /// What a result will be put in place of.
     pub goal: Option<Goal>,
+    /// The gap in the row of devices that a result will be put into.
+    pub seat: Option<Opening>,
     pub form: Option<Form>,
     pub carry: Option<Carry>,
     /// The project that is looked into, in the place of the results.
@@ -294,6 +296,7 @@ impl Default for Browser {
             values: [(0, 0); RESULTS],
             marked: Default::default(),
             goal: None,
+            seat: None,
             form: None,
             carry: None,
             inside: None,
@@ -710,7 +713,7 @@ impl Studio {
         b.focus = RESULTS;
         b.sure = None;
         b.carry = None;
-        if place == Place::Popup || b.goal.is_some() {
+        if place == Place::Popup || b.goal.is_some() || b.seat.is_some() {
             // What was looked for last is no help with something else.
             b.filter = Default::default();
             b.marked.clear();
@@ -723,23 +726,33 @@ impl Studio {
         if goal.is_some() {
             b.inside = None;
         }
-        b.goal = goal;
+        (b.goal, b.seat) = (goal, None);
         b.fresh = !b.filter.text.is_empty();
         self.browser_ask();
         self.status = opened(place).into();
+        Ok(())
+    }
+    /// The window over everything, for a gap in the row of devices.
+    pub(super) fn browser_show_for(&mut self, open: Opening) -> Result<()> {
+        self.browser_show(Place::Popup, None)?;
+        open.narrow(&mut self.browser.filter);
+        self.browser.inside = None;
+        self.browser.seat = Some(open);
+        self.browser_ask();
         Ok(())
     }
     pub(super) fn browser_close(&mut self) -> Result<()> {
         self.trial_end();
         self.hear_stop();
         let b = &mut self.browser;
-        if b.goal.is_some() {
+        if b.goal.is_some() || b.seat.is_some() {
             // What fits one place would hide everything else the next time.
             b.filter = Default::default();
             b.marked.clear();
             (b.at, b.top, b.stay) = (0, 0, None);
         }
         (b.shown, b.keys, b.goal, b.carry) = (None, false, None, None);
+        b.seat = None;
         b.inside = None;
         self.status = "Browser closed".into();
         Ok(())
@@ -755,7 +768,7 @@ impl Studio {
         if self.browser.shown == Some(Place::Popup) {
             self.browser.shown = None;
         }
-        self.browser.goal = None;
+        (self.browser.goal, self.browser.seat) = (None, None);
     }
 
     // -------------------------------------------------------------- queries
@@ -1060,6 +1073,9 @@ impl Studio {
                 if let Some(g) = &self.browser.goal {
                     g.narrow(&mut self.browser.filter);
                 }
+                if let Some(o) = &self.browser.seat {
+                    o.narrow(&mut self.browser.filter);
+                }
                 self.browser_asks_anew();
                 self.status = "The search and all filters are cleared".into();
             }
@@ -1101,7 +1117,7 @@ impl Studio {
                 }
                 self.trial_end();
                 let place = self.browser_seat(place);
-                self.browser.goal = None;
+                (self.browser.goal, self.browser.seat) = (None, None);
                 (self.browser.shown, self.browser.keys) = (Some(place), true);
                 self.status = opened(place).into();
                 self.browser_step();

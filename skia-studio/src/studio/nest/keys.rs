@@ -25,6 +25,15 @@ fn chosen(a: &Studio) -> Option<&'static str> {
             .then_some("This track has no devices yet")
     })
 }
+fn before(a: &Studio) -> Option<&'static str> {
+    editing(a).or_else(|| why(a.card_gap(Some(false))))
+}
+fn behind(a: &Studio) -> Option<&'static str> {
+    editing(a).or_else(|| why(a.card_gap(Some(true))))
+}
+fn inside(a: &Studio) -> Option<&'static str> {
+    editing(a).or_else(|| why(a.card_gap(None)))
+}
 /// What an edit would answer now, if it cannot be done.
 fn why<T>(done: anyhow::Result<T>) -> Option<&'static str> {
     let told = |e: anyhow::Error| e.downcast_ref::<&'static str>().copied();
@@ -58,6 +67,9 @@ fn twin(a: &Studio) -> Option<&'static str> {
 fn named(a: &Studio) -> Option<&'static str> {
     chosen(a).or_else(|| why(a.nest_named()))
 }
+fn replaced(a: &Studio) -> Option<&'static str> {
+    chosen(a).or_else(|| a.swap_refusal())
+}
 fn switched(a: &Studio) -> Option<&'static str> {
     chosen(a).or_else(|| why(a.nest_switchable(&a.chosen_devices())))
 }
@@ -66,6 +78,12 @@ fn cut(a: &Studio) -> Option<&'static str> {
 }
 fn removed(a: &Studio) -> Option<&'static str> {
     chosen(a).or_else(|| why(a.nest_free()))
+}
+fn above(a: &Studio) -> Option<&'static str> {
+    chosen(a).or_else(|| why(a.aside_to(-1)))
+}
+fn below(a: &Studio) -> Option<&'static str> {
+    chosen(a).or_else(|| why(a.aside_to(1)))
 }
 fn within(a: &Studio) -> Option<&'static str> {
     chosen(a).or_else(|| (!a.nest_unwraps(false)).then_some(NO_HOLDER))
@@ -99,7 +117,8 @@ fn plain_edit(a: &Studio) -> Option<&'static str> {
 #[rustfmt::skip]
 pub(super) fn all(r: &mut Rows) {
     r.section("Devices in devices", Context::Global, 0);
-    r.add("nest.focus", &["Ctrl+Shift+1"], "Keys to the list of devices", "Show every device of the track, and what containers hold, and move through it with the arrows", Call(Studio::tree_enter)).when(looking);
+    r.add("nest.focus", &["Ctrl+Shift+1"], "Keys to the list of devices", "Show every device of the track, and what containers hold, and move through it with the arrows", Call(Studio::nest_keys)).when(looking);
+    r.add("nest.row", &[], "Keys to the row of devices", "Move from card to card with the arrows, and add, move and change devices right there", Call(Studio::card_enter)).when(looking);
     r.add("nest.add", &["Alt+Insert"], "Add device or container", "Search all devices and add one behind the chosen one", Call(|a| a.nest_list(Where::Behind))).when(editing);
     r.add("nest.add-inside", &["Alt+Shift+Insert"], "Add device into container", "Search all devices and put one into the chosen container", Call(|a| a.nest_list(Where::Inside))).when(chosen);
     r.add("nest.replace", &[], "Replace device", "Search all devices and put one in the place of the chosen one", Call(|a| a.nest_list(Where::Instead))).when(chosen);
@@ -146,4 +165,34 @@ pub(super) fn all(r: &mut Rows) {
     r.add("tree.knob-more-fine", &["Ctrl+Shift+Right"], "Raise plain knob slightly", "Turn the knob with the keys up by a fine step", Call(|a| a.plain_turn(1, true))).when(plain_edit).repeats();
     r.add("tree.knob-less-fine", &["Ctrl+Shift+Left"], "Lower plain knob slightly", "Turn the knob with the keys down by a fine step", Call(|a| a.plain_turn(-1, true))).when(plain_edit).repeats();
     r.add("tree.leave", &["Esc"], "Leave the list of devices", "Give the keys back to the arrangement", Call(Studio::tree_leave)).loose(SHIFT | CTRL);
+
+    r.section("Row of devices", Context::Cards, 0);
+    r.add("row.right", &["Right"], "Next card", "Choose the device to the right", Call(|a| a.card_move(1, false))).repeats();
+    r.add("row.left", &["Left"], "Previous card", "Choose the device to the left", Call(|a| a.card_move(-1, false))).repeats();
+    r.add("row.right-too", &["Shift+Right"], "Choose next card too", "Take the device to the right along, if it is in the same chain", Call(|a| a.card_move(1, true))).repeats();
+    r.add("row.left-too", &["Shift+Left"], "Choose previous card too", "Take the device to the left along, if it is in the same chain", Call(|a| a.card_move(-1, true))).repeats();
+    r.add("row.first", &["Home"], "First card", "Choose the first device of the row", Call(|a| a.card_move(-10_000, false)));
+    r.add("row.last", &["End"], "Last card", "Choose the last device of the row", Call(|a| a.card_move(10_000, false)));
+    r.add("row.in", &["Down"], "Inside this card", "Unfold a container, or go to the first device in it", Call(Studio::card_in)).repeats();
+    r.add("row.out", &["Up"], "Out of this chain", "Go to the card of the container around", Call(Studio::card_out)).repeats();
+    r.add("row.open", &["Enter", "Keypad Enter"], "Open page of this card", "Show all settings of the chosen device", Call(Studio::nest_open));
+    r.add("row.after", &["Insert", "Ctrl+Right"], "Add after this card", "Search everything that can stand right behind the chosen device, and put it there", Call(|a| a.card_add(Some(true)))).when(behind);
+    r.add("row.before", &["Ctrl+Left"], "Add before this card", "Search everything that can stand right ahead of the chosen device, and put it there", Call(|a| a.card_add(Some(false)))).when(before);
+    r.add("row.inside", &["Ctrl+Insert", "Ctrl+Down"], "Add inside this card", "Search everything that can stand in the chosen container, and put it at the end of its chain", Call(|a| a.card_add(None))).when(inside);
+    r.add("row.switch", &["Shift+Enter", "Shift+Keypad Enter"], "Card on or off", "Switch the chosen devices off, or on again", Call(Studio::nest_power)).when(switched);
+    r.add("row.fold", &["Ctrl+Up"], "Fold or unfold card", "Show what a container holds or put it away, and make the card of any other device narrow or wide", Call(Studio::card_fold)).when(chosen);
+    r.add("row.replace", &["Shift+Insert"], "Replace device of this card", "Search all devices for one in its place. What would be lost is told first", Call(Studio::card_replace)).when(replaced);
+    r.add("row.remove", &["Delete", "Backspace"], "Remove devices of cards", "Take the chosen devices away with everything in them", Call(Studio::nest_delete)).when(removed);
+    r.add("row.duplicate", &["Ctrl+D"], "Duplicate devices of cards", "Put a copy of the chosen devices behind them", Call(Studio::nest_duplicate)).when(twin);
+    r.add("row.rename", &["Ctrl+F2"], "Name device of this card", "Give the chosen device, layer or container a name", Call(Studio::nest_rename)).when(named);
+    r.add("row.copy", &["Ctrl+C"], "Copy devices of cards", "Copy the chosen devices with everything in them, also for another project", Call(Studio::nest_copy)).when(copies);
+    r.add("row.cut", &["Ctrl+X"], "Cut devices of cards", "Copy the chosen devices and remove them", Call(Studio::nest_cut)).when(cut);
+    r.add("row.paste", &["Ctrl+V"], "Paste devices after card", "Put the copied devices behind the chosen one, or into the chosen chain", Call(Studio::nest_paste)).when(copied);
+    r.add("row.earlier", &["Alt+Left"], "Move card left", "Move the chosen devices towards the start of their chain", Call(|a| a.nest_shift(-1))).when(earlier).repeats();
+    r.add("row.later", &["Alt+Right"], "Move card right", "Move the chosen devices towards the end of their chain", Call(|a| a.nest_shift(1))).when(later).repeats();
+    r.add("row.outside", &["Alt+Up"], "Move card out of container", "Move the chosen devices behind the container they are in", Call(Studio::nest_out)).when(outside);
+    r.add("row.into", &["Alt+Down"], "Move card into the one beside it", "Move the chosen devices into the container next to them", Call(Studio::nest_into)).when(into);
+    r.add("row.to-next", &["Alt+Shift+Down"], "Move card to next track", "Take the chosen devices to the track below, behind the devices there", Call(|a| a.card_aside(1))).when(below);
+    r.add("row.to-previous", &["Alt+Shift+Up"], "Move card to previous track", "Take the chosen devices to the track above, behind the devices there", Call(|a| a.card_aside(-1))).when(above);
+    r.add("row.leave", &["Esc"], "Leave the row of devices", "Give the keys back to the arrangement", Call(Studio::tree_leave)).loose(SHIFT | CTRL);
 }

@@ -2092,6 +2092,7 @@ impl Studio {
             || self.drag.is_none() && self.arrange.carries_row()
             || self.mixer.carried().is_some()
             || self.mixer.borne().is_some()
+            || self.nest.carry.as_ref().is_some_and(|c| c.begun)
     }
     /// The pane of this program under a point of window `w`, in the same
     /// window or in another, if what is dragged can be let go there.
@@ -2100,6 +2101,10 @@ impl Studio {
             let inside = self.browser.inside.as_ref();
             if self.browser.carry.is_some() || inside.is_some_and(|i| i.carried().is_some()) {
                 // It says by itself what it can be put on.
+                return true;
+            }
+            if self.nest.carry.is_some() {
+                // So does a card of the row of devices.
                 return true;
             }
             let own = self.windows.seat == Some((w, p));

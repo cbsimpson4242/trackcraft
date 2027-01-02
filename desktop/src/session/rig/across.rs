@@ -4,7 +4,7 @@
 //! automation clips, the modulators that live on it, copies of those beside it
 //! that move it, its pages of remote controls, and controllers mapped to it.
 use super::{
-    moves::{addresses, module, Names, GONE, LAYER},
+    moves::{addresses, module, note, Berth, Names, GONE, LAYER},
     parcel::Parcel,
     *,
 };
@@ -82,8 +82,69 @@ impl Session {
         addresses(new.context(GONE)?, &mut fresh);
         let names: Names = old.into_iter().zip(fresh).collect();
 
+        lost += self.follow_across(from, to, &|p| module(p, &names))?;
+        Ok((there, lost))
+    }
+    /// The same for a note effect, from track to track. The other track needs
+    /// notes of its own by then.
+    pub fn carry_note_across(
+        &mut self,
+        from: (usize, Way),
+        id: u16,
+        to: (usize, Way),
+        at: Berth,
+    ) -> Result<(u16, usize)> {
+        ensure!(from.0 != to.0, "Both places are on the same track");
+        let t = self.tracks.get_mut(from.0).context("This track is gone")?;
+        let l = t.lane.within_mut(from.1.path()).context(LAYER)?;
+        automation::settle_notes(l);
+        let parcel = Parcel::of_notes(l, &[id])?;
+        let mut lost = parcel.left.len();
+        let ids = |d: &notefx::Device| {
+            let one = notefx::Chain(vec![d.clone()]);
+            one.all().iter().map(|d| d.id).collect::<Vec<_>>()
+        };
+        let old = ids(parcel.notes.first().context(GONE)?);
+        let fx = &mut l.sequence.as_mut().context(GONE)?.fx;
+        let place = fx.place(id).context(GONE)?;
+        let (list, i) = notefx::nest::locate(&mut fx.0, place).context(GONE)?;
+        list.remove(i);
+        automation::settle_notes(l);
+        let living = |m: &crate::audio::modulation::Modulator| {
+            matches!(m.home, Home::Notes(id) if old.contains(&id)).then_some(m.id)
+        };
+        let living: Vec<u16> = l.modulation.list.iter().filter_map(living).collect();
+        for id in living {
+            l.modulation.remove(id);
+        }
+
+        let t = self.tracks.get_mut(to.0).context("This track is gone")?;
+        let there = t.put_notes(to.1, at, &parcel)?;
+        let l = t.lane.within(to.1.path()).context(LAYER)?;
+        let fx = &l.sequence.as_ref().context(GONE)?.fx;
+        let new = fx.place(there).and_then(|i| fx.get(i)).context(GONE)?;
+        let names: Names = old.into_iter().zip(ids(new)).collect();
+        let (from, to) = ((Owner::Track(from.0), from.1), (Owner::Track(to.0), to.1));
+        lost += self.follow_across(from, to, &|p| note(p, &names))?;
+        Ok((there, lost))
+    }
+    /// Put copies of sound devices there. Returns the address of the first one
+    /// and how many routes could not come along.
+    pub fn put_across(&mut self, p: &Parcel, to: Rack, at: Spot) -> Result<(u16, usize)> {
+        let (sound, movers) = self.rack_mut(to)?;
+        p.put_sound(sound, movers, at)
+    }
+    /// Have everything that knows a device find it on another strip. `name`
+    /// says what its settings are called there. Returns how many could not.
+    fn follow_across(
+        &mut self,
+        from: Rack,
+        to: Rack,
+        name: &dyn Fn(&Param) -> Option<Param>,
+    ) -> Result<usize> {
+        let mut lost = 0;
         // What its settings are called now, for those that are its own.
-        let own = |p: &Param| p.past(from.1).and_then(|p| module(&p, &names));
+        let own = |p: &Param| p.past(from.1).and_then(|p| name(&p));
         let turn = |p: &Param| p.through(|p| own(p).map(|p| p.under(to.1)));
         let mut moved = vec![];
         self.curves_of(from.0)?.retain(|c| match turn(&c.param) {
@@ -175,7 +236,7 @@ impl Session {
                 lost += cut(&mut l.modulation, around);
             }
         }
-        Ok((there, lost))
+        Ok(lost)
     }
     fn curves_of(&mut self, owner: Owner) -> Result<&mut Vec<Curve>> {
         match owner {

@@ -259,6 +259,22 @@ impl Studio {
             Some(_) => outer(0),
         }
     }
+    /// Where a sound device would go on a strip: ahead of the insert at this
+    /// place, or behind all.
+    pub(in crate::studio) fn strip_spot(&self, m: u16, at: (f32, f32)) -> Option<(Owner, Way, Place)> {
+        let strip = self.mixer.strips.get(usize::from(m))?;
+        let (owner, _) = self.strip_rack(strip.lane)?;
+        let over = self.hits.iter().find_map(|h| match h.action {
+            Action::Strip(mixer::Part::Insert(s, k)) if s == m => {
+                let inside = at.0 >= h.x && at.0 < h.x + h.w && at.1 >= h.y && at.1 < h.y + h.h;
+                inside.then_some(k)
+            }
+            _ => None,
+        });
+        let slot = over.and_then(|k| strip.inserts.get(usize::from(k))).map(|i| i.slot);
+        let (way, spot) = self.insert_spot(strip.lane, slot);
+        Some((owner, way, spot))
+    }
     /// The insert with the focus goes to the next strip that can have it.
     pub fn insert_aside(&mut self, d: i32) -> Result<()> {
         let n = self.mixer.at;

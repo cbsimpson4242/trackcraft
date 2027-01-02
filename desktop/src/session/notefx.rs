@@ -583,6 +583,10 @@ pub struct Spec {
     show: Show,
 }
 impl Spec {
+    /// How its values read.
+    pub fn manner(&self) -> Show {
+        self.show
+    }
     pub fn show(&self, value: i16) -> String {
         match self.show {
             Show::Number => value.to_string(),

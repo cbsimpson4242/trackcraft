@@ -6,7 +6,7 @@
 //! to. The project follows what is done in the plug-in's own window at once,
 //! and the instance follows what is done here. Whatever a plug-in has besides
 //! its parameters is fetched once it has come to rest, and before a save.
-use super::nest::{edits::Where, tree::Item};
+use super::nest::{edits::Where, row::Seat as DeviceSeat, tree::Item};
 use super::*;
 use session::listening::Who as Listening;
 use crate::{
@@ -125,6 +125,8 @@ pub(super) struct Within {
     pub way: Way,
     pub item: Item,
     pub to: Where,
+    /// A gap of the row of devices, which comes before all that.
+    pub seat: Option<DeviceSeat>,
 }
 impl Rack {
     pub fn active(&self) -> bool {
@@ -1423,7 +1425,41 @@ impl Studio {
             way,
             item,
             to: Where::Behind,
+            seat: None,
         });
+    }
+    /// The same for a gap in the row of devices.
+    pub(super) fn plugin_seat(&mut self, seat: DeviceSeat) {
+        self.hosted.within = Some(Within {
+            track: seat.track,
+            way: seat.way,
+            item: Item::Instrument,
+            to: Where::Behind,
+            seat: Some(seat),
+        });
+    }
+    /// The same for the place of a device that is there.
+    pub(super) fn plugin_instead(
+        &mut self,
+        site: session::preset::Site,
+        which: session::preset::rack::Which,
+    ) -> Result<()> {
+        let l = self.lane_of(site).context(NONE)?;
+        let item = super::browser::take::row_of(l, which).context(NONE)?;
+        let Owner::Track(track) = site.owner else {
+            anyhow::bail!("Choose a device of a track");
+        };
+        self.hosted.within = Some(Within {
+            track,
+            way: site.way,
+            item,
+            to: Where::Instead,
+            seat: None,
+        });
+        Ok(())
+    }
+    pub(super) fn plugin_twin(&self, p: &Plugin) -> Option<(PathBuf, String)> {
+        self.census().twin(p).map(|t| (t.path, t.id))
     }
     pub(super) fn plugin_preset_load(&mut self, uid: u64, preset: Preset) -> Result<()> {
         use plugins::presets::From;
@@ -1600,6 +1636,7 @@ impl Studio {
             way,
             item,
             to: Where::Behind,
+            seat: None,
         })
     }
     /// Check one plug-in of a file, and put it on the channel on show.
@@ -1647,6 +1684,7 @@ impl Studio {
                 way,
                 item,
                 to,
+                seat: None,
             });
         }
         if let Some(within) = within {
@@ -1707,6 +1745,7 @@ impl Studio {
             way,
             item,
             to,
+            seat: None,
         });
         let name = match to {
             Where::Instead => "in its place",
@@ -1730,6 +1769,17 @@ impl Studio {
             p.is_some_and(|p| hosted::role(p) == hosted::role(&plugin))
         });
         self.now.track = w.track;
+        if let (Where::Instead, None) = (w.to, old) {
+            // What would be lost is told first.
+            let found = self.device_in(w.track, (w.way, w.item)).context(NONE)?;
+            ensure!(
+                super::nest::swap::matches(found.1, &plugin),
+                "This plug-in does something else than the device there"
+            );
+            self.hosted.placed = Some(uid);
+            self.hosted.uid = uid;
+            return self.swap_ready(super::nest::swap::Pending::hosted(found, plugin));
+        }
         let label = format!("Insert {}", plugin.name());
         let placed = self.hosted.placed;
         self.nest_change(&label, |t, around| {
@@ -1746,6 +1796,9 @@ impl Studio {
             }
             if let Some(seat) = old {
                 super::nest::edits::remove(t, seat.way, seat_item(seat))?;
+            }
+            if let Some(seat) = w.seat {
+                return t.seat_plugin(seat, plugin, around.pace()).map(Some);
             }
             t.put_plugin(w.way, w.item, w.to, plugin, around.pace())
                 .map(Some)

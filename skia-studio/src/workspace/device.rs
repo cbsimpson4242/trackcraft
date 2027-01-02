@@ -1218,7 +1218,7 @@ fn handle(
 
 // ------------------------------------------------------------------ the row
 
-/// A module as a card on the Devices tab.
+/// A module as a card on the Devices tab, with the lowest `low` of it kept free.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn module_card(
     d: &mut Draw<'_>,
@@ -1228,6 +1228,7 @@ pub(super) fn module_card(
     y: f32,
     w: f32,
     h: f32,
+    low: f32,
 ) {
     let track = shown_lane(v);
     let Some(m) = track.sound.module(index) else {
@@ -1243,7 +1244,7 @@ pub(super) fn module_card(
     // A long name gets smaller, and then the room of the word on the switch.
     let title = device_name(m);
     let ways = [(66., 12.), (66., 11.), (66., 10.), (36., 11.), (36., 10.)];
-    let way = ways.iter().find(|(left, size)| left + d.measure_bold(&title, *size) + 12. <= w);
+    let way = ways.iter().find(|(left, size)| left + d.measure_bold(&title, *size) + 24. <= w);
     let (left, size) = *way.unwrap_or(&ways[0]);
     key(d, x + 9., y + 6., left - 20., 18., false, RED, heat(v, a));
     lamp(d, x + if left < 66. { 17. } else { 20. }, y + 15., on);
@@ -1252,12 +1253,15 @@ pub(super) fn module_card(
     }
     d.hit(open, x, y, w, h);
     d.hit(a, x + 6., y + 3., left - 14., 24.);
+    let h = h - low;
+    // The arrow at the right end is drawn with the row.
+    let end = w - 24.;
     let shown = v.device.module(index);
     let preset = shown.and_then(|s| {
         let all = crate::audio::sound::presets::list(s.module.kind);
         Some(all.get(s.preset?)?.0)
     });
-    let name = fit_bold(d, &title, size, w - left - 12.);
+    let name = fit_bold(d, &title, size, end - left);
     d.bold(x + left, y + 15., size, &name, if on { TEXT } else { MID });
     let long = d.measure_bold(&name, size);
     let used = left + 12. + long;
@@ -1271,9 +1275,9 @@ pub(super) fn module_card(
         (_, _, Routing::Parallel) => "",
         (_, _, r) => r.name(),
     };
-    let note = fit(d, note, 11., w - used - 14.);
+    let note = fit(d, note, 11., end - used - 2.);
     if note.chars().count() > 3 {
-        d.right(x + w - 12., y + 15., 11., &note, DIM);
+        d.right(x + end, y + 15., 11., &note, DIM);
     }
     if let Some(p) = &m.hosted {
         return hosted::card(d, v, p, m.id, x + 14., y + 38., w - 28., h - 46.);
@@ -1302,7 +1306,7 @@ pub(super) fn module_card(
     }
 }
 /// Case shared by all devices of the row.
-fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, heat: f32) {
+pub(super) fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, heat: f32) {
     let ((sx, sy, sw, sh), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     let (ix, iw) = (sx + ux, sw - 2. * ux);
     d.rect(sx, sy + uy, sw, sh + uy, 6., INK);
@@ -1314,215 +1318,8 @@ fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, heat: f32) {
     d.rect(ix, ry + uy, iw, uy, 0., GLINT);
 }
 
-/// Widths of all devices of a track, and the first and last whole ones in
-/// view: the modules of its sound, then the inserts, as the signal goes.
-struct Row {
-    widths: Vec<f32>,
-    /// Left edge of the first device and right edge of the view.
-    from: f32,
-    to: f32,
-    first: usize,
-    last: usize,
-    scrolls: bool,
-}
-const GAP: f32 = 12.;
-impl Row {
-    fn new(v: &View<'_>, left: f32, w: f32) -> Self {
-        let lane = shown_lane(v);
-        let inserts = lane.chain.iter().map(|x| match x.fx {
-            Fx::Filter => 3.3f32,
-            Fx::Drive => 2.3,
-            _ => 4.2,
-        });
-        let sound = (0..lane.sound.len()).map(|_| 2.5);
-        let weights: Vec<f32> = sound.chain(inserts).collect();
-        let count = weights.len();
-        let gaps = left + 24. + GAP * count.saturating_sub(1) as f32;
-        let unit = ((w - gaps) / weights.iter().sum::<f32>()).min(190.);
-        let scrolls = count > 0 && unit < 84.;
-        let unit = if scrolls { 108. } else { unit };
-        let (from, to) = if scrolls {
-            (left + 40., w - 40.)
-        } else {
-            (left + 12., w - 12.)
-        };
-        // The widest one is in view as a whole in a narrow pane, too.
-        let most = (to - from).max(200.);
-        let widths = weights.iter().map(|x| (x * unit).min(most));
-        let widths: Vec<f32> = widths.collect();
-        let fits = |first: usize| {
-            let mut x = from;
-            let mut n = 0;
-            for w in &widths[first..] {
-                x += w;
-                if x > to + 0.5 {
-                    break;
-                }
-                x += GAP;
-                n += 1;
-            }
-            n
-        };
-        let limit = (0..count).find(|&i| i + fits(i) >= count).unwrap_or(0);
-        v.device.limit.set(limit);
-        let first = v.device.scroll.min(limit);
-        let last = first + fits(first).max(1);
-        v.device.room.set(last - first);
-        Self {
-            widths,
-            from,
-            to,
-            first,
-            last,
-            scrolls,
-        }
-    }
-}
-/// "Devices 2 to 4 of 9" once there are more than fit.
-pub(super) fn range(v: &View<'_>, w: f32) -> Option<String> {
-    let r = Row::new(v, nest::width(w), w);
-    let count = r.widths.len();
-    r.scrolls.then(|| {
-        format!(
-            "Devices {} to {} of {count}",
-            r.first + 1,
-            r.last.min(count)
-        )
-    })
-}
 /// The chain whose devices are in the row: that of the track, or of a layer.
-fn shown_lane<'a>(v: &View<'a>) -> &'a crate::session::Lane {
+pub(super) fn shown_lane<'a>(v: &View<'a>) -> &'a crate::session::Lane {
     let top = &v.session.tracks[v.selected].lane;
     v.studio.lane().unwrap_or(top)
-}
-/// The device behind the last one that there is room for. Half its dials would
-/// only be in the way, so it says its name and comes into view with a click.
-fn ahead(d: &mut Draw<'_>, v: &View<'_>, name: &str, (x, y, w, h): (f32, f32, f32, f32)) {
-    if w < 40. {
-        return;
-    }
-    let a = Action::Device(Part::Scroll(1));
-    let hot = heat(v, a);
-    d.bezel(x, y, w, h, 6., PLATE_RIM, PLATE);
-    d.hit(a, x, y, w, h);
-    let lines = palette::wrap(d, name, 11., w - 12.);
-    let top = y + h / 2. - (lines.len() as f32 - 1.) * 7.;
-    for (n, line) in lines.iter().enumerate() {
-        let ink = if hot > 0. { TEXT } else { MID };
-        d.center(x + w / 2., top + n as f32 * 14., 11., line, ink);
-    }
-}
-/// The devices of the chain on show, between two edges.
-pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: f32) {
-    let lane = shown_lane(v);
-    // Dials follow their curves.
-    let own = v
-        .auto
-        .chain
-        .as_ref()
-        .filter(|_| v.studio.way().path().is_empty());
-    let chain = own.unwrap_or(&lane.chain);
-    // What stands at a place of the row, if it is one of the inserts.
-    let insert = |i: usize| {
-        let n = i.checked_sub(lane.sound.len())?;
-        Some((n, chain.get(n)?))
-    };
-    let r = Row::new(v, left, w);
-    let count = r.widths.len();
-    if count == 0 {
-        let (title, body) = match v.studio.way().path().is_empty() {
-            true => (
-                "No devices on this track",
-                "“Add” at the left puts one here. Ctrl+B looks for sounds and effects.",
-            ),
-            false => (
-                "No sound devices in this layer",
-                "Add puts one behind its instrument.",
-            ),
-        };
-        let x = (left + w) / 2.;
-        d.center(x, y + h / 2. - 9., 14., title, TEXT);
-        d.center(x, y + h / 2. + 12., 11., body, MID);
-        return;
-    }
-    let chosen = v.studio.chosen_card();
-    put(d, Part::Row, left, y, w - left, h);
-    if r.scrolls {
-        d.clip(r.from - 2., y, r.to - r.from + 4., h);
-    }
-    let mut x = r.from;
-    for i in r.first..count {
-        if x >= r.to {
-            break;
-        }
-        if i > r.first {
-            // Signal path between units.
-            d.rect(x - GAP, y + h / 2. - 1., GAP, 2., 0., FAINT);
-        }
-        let mut cw = r.widths[i];
-        let room = r.to - x;
-        // The last one draws in a little before it gives up its dials. In a
-        // window below the smallest display it is cut, or they would be far.
-        if i > r.first && room < cw && room > cw * 0.6 {
-            cw = room;
-        }
-        if i > r.first && w > 1000. && x + cw > r.to + 0.5 {
-            let name = match insert(i) {
-                Some((_, dev)) => fx_name(dev.fx).to_string(),
-                None => lane.sound.module(i).map(device_name).unwrap_or_default(),
-            };
-            ahead(d, v, &name, (x, y + 9., r.to - x, h - 18.));
-            break;
-        }
-        let hits = d.hits.len();
-        match insert(i) {
-            Some((n, dev)) => device(d, v, n, dev, x, y + 9., cw, h - 18.),
-            None => module_card(d, v, i, x, y + 9., cw, h - 18.),
-        }
-        if chosen == Some(i) {
-            d.rect(x + 2., y + 4., cw - 4., 2., 1., hue(v, v.selected));
-        }
-        // Nothing beyond the edge can be touched.
-        for hit in &mut d.hits[hits..] {
-            hit.w = hit.w.min(r.to - hit.x).max(0.);
-        }
-        let mut at = 0;
-        d.hits.retain(|hit| {
-            at += 1;
-            at <= hits || hit.w > 0.
-        });
-        x += cw + GAP;
-    }
-    if !r.scrolls {
-        return;
-    }
-    d.restore();
-    for (step, x, more) in [
-        (-1, left + 10., r.first > 0),
-        (1, w - 34., r.first < v.device.limit.get()),
-    ] {
-        let a = Action::Device(Part::Scroll(step));
-        let (top, tall) = (y + 9., h - 18.);
-        key(
-            d,
-            x,
-            top,
-            24.,
-            tall,
-            false,
-            RED,
-            if more { heat(v, a) } else { 0. },
-        );
-        let (cx, cy, s) = (x + 12., top + tall / 2., step as f32);
-        let c = if more { TEXT } else { FAINT };
-        d.poly(
-            &[
-                (cx - 3. * s, cy - 6.),
-                (cx + 4. * s, cy),
-                (cx - 3. * s, cy + 6.),
-            ],
-            c,
-        );
-        d.hit(a, x, top, 24., tall);
-    }
 }

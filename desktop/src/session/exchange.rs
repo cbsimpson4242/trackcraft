@@ -17,7 +17,7 @@ use control::Goal;
 
 /// The parameters of two plug-ins that are called the same. Of several with one
 /// name the first goes with the first, and so on.
-fn pairs(old: &Plugin, new: &Plugin) -> Vec<(u32, u32)> {
+pub(super) fn pairs(old: &Plugin, new: &Plugin) -> Vec<(u32, u32)> {
     let plain = |s: &str| s.trim().to_lowercase();
     let mut taken = vec![false; new.params().len()];
     let mut out = vec![];
@@ -97,14 +97,6 @@ impl Session {
             }
             Some(p)
         };
-        // The same by the whole address, as it is kept outside of the chain.
-        let outer = |p: &Param| {
-            p.through(|p| match p.past(seat.way) {
-                Some(inner) => turn(&inner).map(|n| n.under(seat.way)),
-                None => Some(p.clone()),
-            })
-        };
-        let change = |p: &mut Param| outer(p).map(|n| *p = n).is_some();
         new.remotes = old.remotes.clone();
         for slot in new.remotes.0.iter_mut().flat_map(|p| &mut p.slots) {
             if let Some(s) = slot {
@@ -114,17 +106,35 @@ impl Session {
                 }
             }
         }
-        let owner = seat.owner.host();
+        self.readdress_at((seat.owner, seat.way), &turn)?;
+        *self.plugin_mut(seat).context(GONE)? = new;
+        Ok(lost.into_inner())
+    }
+    /// Have everything that names a setting of one chain find it under another
+    /// address: curves of every sort, routes, controllers and the pages of
+    /// remote controls. What `turn` has no answer for is forgotten. It is asked
+    /// with addresses as they are in that chain.
+    pub(in crate::session) fn readdress_at(
+        &mut self,
+        (owner, way): (Owner, rig::Way),
+        turn: &dyn Fn(&Param) -> Option<Param>,
+    ) -> Result<()> {
+        const GONE: &str = "This device is gone";
+        // The same by the whole address, as it is kept outside of the chain.
+        let outer = |p: &Param| {
+            p.through(|p| match p.past(way) {
+                Some(inner) => turn(&inner).map(|n| n.under(way)),
+                None => Some(p.clone()),
+            })
+        };
+        let change = |p: &mut Param| outer(p).map(|n| *p = n).is_some();
+        let owner = owner.host();
         match owner {
             Owner::Slot(..) => bail!(GONE),
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let t = self.tracks.get_mut(i).context(GONE)?;
-                t.lane.readdress(&outer);
-                // Chains have modulators and carried curves of their own.
-                if seat.way != Default::default() {
-                    let l = t.lane.within_mut(seat.way.path()).context(GONE)?;
-                    l.readdress(&turn);
-                }
+                // Every chain on the way has modulators and curves of its own.
+                t.rename(way, turn)?;
             }
             Owner::Bus(id) => {
                 let at = self.routing.index(id).context(GONE)?;
@@ -151,7 +161,6 @@ impl Session {
             _ => true,
         });
         self.repage(owner, &outer);
-        *self.plugin_mut(seat).context(GONE)? = new;
-        Ok(lost.into_inner())
+        Ok(())
     }
 }

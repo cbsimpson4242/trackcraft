@@ -45,6 +45,8 @@ pub mod twins;
 #[path = "automation/dice.rs"]
 pub mod dice;
 pub mod lilt;
+#[path = "automation/means.rs"]
+mod means;
 #[path = "automation/merge.rs"]
 mod merge;
 #[path = "automation/relative.rs"]

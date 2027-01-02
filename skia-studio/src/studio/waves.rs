@@ -417,7 +417,8 @@ impl Studio {
             }
             T::Track(i, _) | T::Slot(i, _) => (Some(i), Way::default()),
             T::Row(i, way, _) => (Some(i), way),
-            T::Device(site, _) | T::Channel(site) => match site.owner {
+            T::Seat(seat) => (Some(seat.track), seat.way),
+            T::Device(site, _) | T::Swap(site, _) | T::Channel(site) => match site.owner {
                 Owner::Track(i) => (Some(i), site.way),
                 _ => (None, Way::default()),
             },

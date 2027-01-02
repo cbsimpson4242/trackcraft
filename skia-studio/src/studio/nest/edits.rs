@@ -241,10 +241,7 @@ impl Track {
                     }
                     _ => module_spot(l, way, item, to)?,
                 };
-                let l = lane(self, home)?;
-                l.sound.enabled |= l.sound.is_empty();
-                let at = l.sound.put(spot, vec![Module::host(plugin)])?;
-                Ok((home, own_module(l, at)?))
+                host_module(self, home, spot, plugin)
             }
             hosted::Role::Instrument => {
                 if to != Where::Instead && matches!(item, Item::Rig | Item::Cell(_)) {
@@ -961,30 +958,8 @@ impl Studio {
 
     pub(in crate::studio) fn nest_lift(&self) -> Result<Parcel> {
         let rows = self.chosen_devices();
-        let row = rows.first().context(NOTHING)?;
         let track = self.now.session.tracks.get(self.now.track);
-        let track = track.context(commands::NO_TRACKS)?;
-        let l = self.lane_at(row.way)?;
-        let ids: Vec<u16> = rows
-            .iter()
-            .filter_map(|r| match r.item {
-                Item::Module(id) | Item::Notes(id) | Item::Cell(id) => Some(id),
-                _ => None,
-            })
-            .collect();
-        match row.item {
-            Item::Module(_) => Parcel::of_modules(&l.sound, &l.modulation, &ids),
-            Item::Notes(_) => {
-                let mut l = l.clone();
-                auto::settle_notes(&mut l);
-                Parcel::of_notes(&l, &ids)
-            }
-            Item::Cell(_) => Parcel::of_cells(track, row.way, &ids),
-            Item::Instrument | Item::Rig => Parcel::of_instrument(track, row.way),
-            Item::Plugin if l.instrument().is_some() => Parcel::of_instrument(track, row.way),
-            Item::Chain(..) => anyhow::bail!("Choose the devices in this chain, or its container"),
-            _ => anyhow::bail!("Alt+E copies this one with all devices of the track"),
-        }
+        lift(track.context(commands::NO_TRACKS)?, &rows)
     }
     pub fn nest_copy(&mut self) -> Result<()> {
         let mut new = self.nest_lift()?;
@@ -1070,56 +1045,8 @@ impl Studio {
         let label = format!("Move {names}");
         let mut lost = 0;
         self.nest_change(&label, |t, _| {
-            let mut next = None;
-            for (n, r) in rows.iter().enumerate() {
-                let own = match (r.item, to) {
-                    (Item::Module(id), Place::Module(way, spot)) => {
-                        let spot = module_step(t, r.way, id, way, spot, n)?;
-                        let (id, gone) = t.carry_module(r.way, id, way, spot)?;
-                        lost += gone;
-                        (way, Item::Module(id))
-                    }
-                    (Item::Notes(id), Place::Notes(way, berth)) => {
-                        let berth = note_step(t, r.way, id, way, berth, n)?;
-                        let (id, gone) = t.carry_note(r.way, id, way, berth)?;
-                        lost += gone;
-                        (way, Item::Notes(id))
-                    }
-                    (Item::Cell(id), Place::Cell(way, at)) => {
-                        let mut at = at + n;
-                        if r.way == way {
-                            // It counts without the one that moves.
-                            let i = rig_at(t, way)?.index(id).context(GONE)?;
-                            at = if i < at { at - n - 1 } else { at };
-                        }
-                        let new = t.carry_cell(r.way.then(id), way, at)?;
-                        let (home, id) = new.out().context(LAYER)?;
-                        (home, Item::Cell(id))
-                    }
-                    (Item::Insert(from), Place::Insert(at)) => {
-                        let l = &mut t.lane;
-                        ensure!(rows.len() == 1, "Move these one at a time");
-                        let d = l.chain.remove(from);
-                        let at = if from < at { at - 1 } else { at };
-                        let at = at.min(l.chain.len());
-                        l.chain.insert(at, d);
-                        (r.way, Item::Insert(at))
-                    }
-                    (Item::Player(from), Place::Player(way, at)) => {
-                        ensure!(rows.len() == 1, "Move these one at a time");
-                        let at = if way == r.way && from < at {
-                            at - 1
-                        } else {
-                            at
-                        };
-                        let (at, gone) = t.carry_player(r.way, from, way, at)?;
-                        lost += gone;
-                        (way, Item::Player(at))
-                    }
-                    _ => anyhow::bail!("This does not fit there"),
-                };
-                next.get_or_insert(own);
-            }
+            let (next, gone) = carry_rows(t, &rows, to)?;
+            lost = gone;
             Ok(next)
         })?;
         if lost > 0 {
@@ -1462,6 +1389,18 @@ impl Studio {
     }
 }
 /// The new device rather than the layer that it may have got around it.
+/// Put a hosted effect among the sound devices.
+pub(super) fn host_module(
+    t: &mut Track,
+    way: Way,
+    spot: Spot,
+    plugin: Plugin,
+) -> Result<(Way, Item)> {
+    let l = lane(t, way)?;
+    l.sound.enabled |= l.sound.is_empty();
+    let at = l.sound.put(spot, vec![Module::host(plugin)])?;
+    Ok((way, own_module(l, at)?))
+}
 fn own_module(l: &Lane, at: usize) -> Result<Item> {
     let mut m = l.sound.module(at).context(GONE)?;
     // Between layers a device has got a layer of its own.
@@ -1484,7 +1423,7 @@ fn place_note(l: &mut Lane, berth: Berth, mut d: notefx::Device) -> Result<u16> 
 /// The oldest projects have their notes in another form until these are
 /// changed for the first time. A track of audio gets a place for notes at a
 /// tempo, beside its audio.
-fn with_notes(t: &mut Track, bpm: session::Bpm) -> Result<()> {
+pub(super) fn with_notes(t: &mut Track, bpm: session::Bpm) -> Result<()> {
     if !t.takes_notes() {
         t.make_room(session::mixed::Kind::Notes, bpm)?;
     }
@@ -1493,6 +1432,131 @@ fn with_notes(t: &mut Track, bpm: session::Bpm) -> Result<()> {
         t.lane.notes.clear();
     }
     Ok(())
+}
+/// Copies of devices that stand in one list.
+pub(super) fn lift(track: &Track, rows: &[Row]) -> Result<Parcel> {
+    let row = rows.first().context(NOTHING)?;
+    let l = track.lane.within(row.way.path()).context(LAYER)?;
+    let ids: Vec<u16> = rows
+        .iter()
+        .filter_map(|r| match r.item {
+            Item::Module(id) | Item::Notes(id) | Item::Cell(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    match row.item {
+        Item::Module(_) => Parcel::of_modules(&l.sound, &l.modulation, &ids),
+        Item::Notes(_) => {
+            let mut l = l.clone();
+            auto::settle_notes(&mut l);
+            Parcel::of_notes(&l, &ids)
+        }
+        Item::Cell(_) => Parcel::of_cells(track, row.way, &ids),
+        Item::Instrument | Item::Rig => Parcel::of_instrument(track, row.way),
+        Item::Plugin if l.instrument().is_some() => Parcel::of_instrument(track, row.way),
+        Item::Chain(..) => anyhow::bail!("Choose the devices in this chain, or its container"),
+        _ => anyhow::bail!("Alt+E copies this one with all devices of the track"),
+    }
+}
+/// Take devices of a track to another place of it. Returns where the first one
+/// is then, and how many routes could not follow.
+pub(super) fn carry_rows(
+    t: &mut Track,
+    rows: &[Row],
+    to: Place,
+) -> Result<(Option<(Way, Item)>, usize)> {
+    let mut lost = 0;
+    let mut next = None;
+    for (n, r) in rows.iter().enumerate() {
+        let own = match (r.item, to) {
+            (Item::Module(id), Place::Module(way, spot)) => {
+                let spot = module_step(t, r.way, id, way, spot, n)?;
+                let (id, gone) = t.carry_module(r.way, id, way, spot)?;
+                lost += gone;
+                (way, Item::Module(id))
+            }
+            (Item::Notes(id), Place::Notes(way, berth)) => {
+                let berth = note_step(t, r.way, id, way, berth, n)?;
+                let (id, gone) = t.carry_note(r.way, id, way, berth)?;
+                lost += gone;
+                (way, Item::Notes(id))
+            }
+            (Item::Cell(id), Place::Cell(way, at)) => {
+                let mut at = at + n;
+                if r.way == way {
+                    // It counts without the one that moves.
+                    let i = rig_at(t, way)?.index(id).context(GONE)?;
+                    at = if i < at { at - n - 1 } else { at };
+                }
+                let new = t.carry_cell(r.way.then(id), way, at)?;
+                let (home, id) = new.out().context(LAYER)?;
+                (home, Item::Cell(id))
+            }
+            (Item::Insert(from), Place::Insert(at)) => {
+                let l = &mut t.lane;
+                ensure!(rows.len() == 1, "Move these one at a time");
+                let d = l.chain.remove(from);
+                let at = if from < at { at - 1 } else { at };
+                let at = at.min(l.chain.len());
+                l.chain.insert(at, d);
+                (r.way, Item::Insert(at))
+            }
+            (Item::Player(from), Place::Player(way, at)) => {
+                ensure!(rows.len() == 1, "Move these one at a time");
+                let at = if way == r.way && from < at {
+                    at - 1
+                } else {
+                    at
+                };
+                let (at, gone) = t.carry_player(r.way, from, way, at)?;
+                lost += gone;
+                (way, Item::Player(at))
+            }
+            _ => anyhow::bail!("This does not fit there"),
+        };
+        next.get_or_insert(own);
+    }
+    Ok((next, lost))
+}
+/// Put copies at an exact place, which the kinds of the devices have to fit.
+pub(super) fn place_parcel(
+    t: &mut Track,
+    new: &Parcel,
+    to: Place,
+    seed: u32,
+) -> Result<(Way, Item)> {
+    match to {
+        Place::Module(way, spot) if !new.modules.is_empty() => {
+            let l = lane(t, way)?;
+            l.sound.enabled |= l.sound.is_empty();
+            let (id, _) = new.put_sound(&mut l.sound, &mut l.modulation, spot)?;
+            Ok((way, Item::Module(id)))
+        }
+        Place::Notes(way, berth) if !new.notes.is_empty() => {
+            auto::settle_notes(lane(t, way)?);
+            let id = t.put_notes(way, berth, new)?;
+            seeded(t, seed);
+            Ok((way, Item::Notes(id)))
+        }
+        Place::Cell(way, at) if !new.cells.is_empty() => {
+            let before = at.checked_sub(1).and_then(|i| rig_at(t, way).ok()?.cells.get(i));
+            let before = before.map(|c| c.id);
+            let first = t.put_cells(way, before, new)?;
+            if before.is_some() {
+                return Ok((way, Item::Cell(first)));
+            }
+            // They came in at the end, and each goes to the front in turn.
+            let from = rig_at(t, way)?.index(first).context(GONE)?;
+            let ids: Vec<u16> = rig_at(t, way)?.cells[from..].iter().map(|c| c.id).collect();
+            let mut own = None;
+            for (k, id) in ids.into_iter().enumerate() {
+                let new = t.carry_cell(way.then(id), way, k)?.out().context(LAYER)?;
+                own.get_or_insert((new.0, Item::Cell(new.1)));
+            }
+            own.context(GONE)
+        }
+        _ => anyhow::bail!("This does not fit there"),
+    }
 }
 /// Places in the same list count without the device that moves, and the
 /// following ones go behind the first.

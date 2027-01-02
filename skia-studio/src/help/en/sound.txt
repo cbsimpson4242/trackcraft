@@ -147,8 +147,37 @@ title: Devices of a track
 see: page.sound, page.device, page.modulation, page.plugins, page.mixer
 The devices of the selected track, side by side, in the order in which the sound passes them. Each shows a graph of what it does and a few of its knobs.
 Drag a knob or a point in the graph. Click the title of a device to open its page with all settings, and its switch to turn it off. Scroll the row with the wheel. A device that is switched off passes the sound on unchanged.
-Order matters: a compressor before an equalizer hears other levels than one behind it. To add, move and remove devices, use the [page.sound|Sound page].
+Order matters: a compressor before an equalizer hears other levels than one behind it. The [page.device-list|list of devices] at the left shows the same devices from top to bottom, and what is chosen in one is chosen in the other.
+What a container holds stands behind its card on a ground of its own. The layers of an instrument each have a row of their own: click the card of a layer to see its row, and the first card of that row to come back.
+## Add a device in place
+Between two cards, ahead of the first and behind the last there is a gap, and so there is in every chain that the row shows. Bring the pointer close to one and a plus appears. Fingers see it all the time.
+- Click the plus. The [page.browser|browser] opens for that place and lists only what can stand there: note effects ahead of the instrument, an instrument where none plays yet, sound devices behind it, and instruments between layers.
+- Type to search. Enter puts the result exactly there, as one step. Esc leaves everything as it is.
+- Presets, chains and plug-ins go in the same way. What is dragged from the browser can be dropped on a gap as well.
+- A place that can take nothing has a line in place of the plus and says why: a container that is full, or chains that lie inside each other as deep as they can.
+With the keys, <row.after>, <row.before> and <row.inside> open the browser for the place behind the card with the focus, ahead of it, or at the end of what it holds.
+## Move and copy a device
+Drag a card by its title or its picture. A line shows where it would land, and the status line says it in words. In the middle of a container it goes inside, at its sides it goes beside.
+- Hold Ctrl while you drag to leave the device where it is and take a copy along. Esc ends the drag, and nothing has moved.
+- Drop it on a track, or on a strip of the mixer, to take it there. Hold it for a moment on the tab of the mixer to open that page, on another track to see its row and choose the place, or on an arrow of the row to scroll.
+- A place that would refuse it says why: a kind that cannot stand there, a container that is full, or a bus that would hear itself.
+- Automation curves, modulation, controllers and everything that listens to the device go with it. An instrument and its layers stay on their track; a copy of them can go to another one.
+With the keys, <row.earlier> and <row.later> move the chosen card, <row.into> puts it into the container beside it and <row.outside> behind the one around it. <row.to-next> and <row.to-previous> take it to the track below or above.
+## Replace a device
+“Replace” on a card, or <row.replace>, opens the browser for what shall stand in its place. The new device keeps the position, whether it is on, and what lies inside where it can hold that.
+A setting goes over if both devices call it by the same name and count it in the same unit: with its automation curves, modulation and controllers, and with its value if the new device is not a preset.
+If something would be lost, such as an automation curve of a setting that the new device does not have, a list of it comes first and nothing happens until you agree. A plug-in that is exchanged for its other format keeps what <plugin.exchange> keeps.
+## With the keys
+- <nest.focus> gives the keys to the list of devices, and once more to this row. <row.leave> gives them back to the arrangement.
+- <row.right> and <row.left> go from card to card, <row.first> and <row.last> to the ends. <row.in> goes into a container or a layer, <row.out> to the card around.
+- <row.open> opens the page of a device, and <row.switch> turns it on or off.
+## Controls of a card
+Along the foot of a card are “Replace”, “Remove”, “Duplicate” and “Rename”, as many as there is room for. All of them have keys, and are in the [panel.palette|command palette].
+The arrow at the right of the title folds a card: a container puts away what it holds, and any other device gets a narrow card. This is only how the row looks, and nothing that you hear.
+## Everywhere
 ! device.row-next device.row-previous
+## While the row has the keys
+! row.*
 
 # page.sound
 title: Sound page

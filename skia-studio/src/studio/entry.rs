@@ -141,6 +141,8 @@ pub enum Matter {
     Plain(usize),
     /// Delete a set of shortcuts.
     KeySet(String),
+    /// Put another device in the place of one, although something is lost.
+    Device,
 }
 pub struct Ask {
     pub matter: Matter,
@@ -358,6 +360,7 @@ impl Studio {
             Matter::EmptyTrash => self.trash_answer(n),
             Matter::Plain(k) => self.plain_answer(k, n),
             Matter::KeySet(name) => self.keysets_answer(&name, n),
+            Matter::Device => self.swap_answer(n),
             other => self.save_answer(&other, n),
         }
     }
