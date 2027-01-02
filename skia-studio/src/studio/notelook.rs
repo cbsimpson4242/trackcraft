@@ -311,6 +311,6 @@ impl Studio {
 #[rustfmt::skip]
 pub(super) fn commands(r: &mut commands::Rows) {
     use commands::Run::Call;
-    r.add("view.note-colors", &[], "Next colors of notes", "Color notes in this window like their clip, or by channel, pitch class, velocity, layer or pad", Call(|a| a.note_tint(1)));
+    r.add("view.note-colors", &[], "Colors of notes", "Color notes in this window like their clip, or by channel, pitch class, velocity, layer or pad", Call(|a| a.note_tint(1)));
     r.add("view.note-colors-back", &[], "Previous colors of notes", "Go back to the choice before for the colors of notes in this window", Call(|a| a.note_tint(-1)));
 }

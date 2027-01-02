@@ -982,7 +982,7 @@ impl Studio {
             if self.midi.roll.mods.ctrl && self.solo_ends() && self.solo_button(hit.action) {
                 return self.solo_adding(|a| a.press(x, y));
             }
-            if let Overlay(_) | Action::Command(_) = hit.action {
+            if let Overlay(_) | Action::Command(_) | Action::Step(_) = hit.action {
                 return self.action(hit.action);
             }
             if let Action::Window(part) = hit.action {
@@ -1475,6 +1475,7 @@ impl Studio {
     pub fn action(&mut self, a: Action) -> Result<()> {
         match a {
             Action::Command(i) => return self.command_by_hand(i as usize),
+            Action::Step(i) => return choices::by_steps(|| self.perform(i as usize)),
             Action::Hand(part) => return self.tool_action(part),
             Overlay(spot) => return self.overlay_press(spot, 1),
             Tab(tab) if tab != Tab::Mixer && self.layout.mixing() => {

@@ -103,7 +103,7 @@ fn roomy(a: Action) -> bool {
         Mute(_) | Solo(_) | Volume(_) | Pan(_) | Tab(_) | Action::Resize => true,
         Action::Project(_) | Action::Pins(_) => true,
         // Rows of the stretch page are as high as there is room for all.
-        Action::Command(c) => !commands::registry().list[usize::from(c)].id.starts_with("stretch."),
+        Action::Command(c) | Action::Step(c) => !commands::registry().list[usize::from(c)].id.starts_with("stretch."),
         Action::Hand(_) | Action::Inspect(_) => true,
         Action::Arrange(p) => matches!(
             p,

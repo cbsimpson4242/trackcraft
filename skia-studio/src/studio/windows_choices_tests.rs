@@ -19,7 +19,17 @@ fn seen(a: &mut Studio) {
 }
 
 /// What a press steps all the same, and why.
-const STEPS: [(&str, &str); 17] = [
+const STEPS: [(&str, &str); 27] = [
+    ("Grid Comp Mark", "a button, which adds a mark"),
+    ("Command snap.coarser", ARROW),
+    ("Command snap.finer", ARROW),
+    ("Step", ARROW),
+    ("Command keys.bank-", ARROW),
+    ("Command stretch.formants.lower", ARROW),
+    ("Command stretch.tail.lower", ARROW),
+    ("Command stretch.gaps.lower", ARROW),
+    ("Command stretch.usual.lower", ARROW),
+    ("Overlay Row", "a command of the palette that says that it goes to the next"),
     ("Folder / Empty", "a button, which asks whether that is meant"),
     ("Edit knob / Touch", "a button: the next control that is clicked is bound"),
     ("Folder / Open folder", "a button, with what is in there"),
@@ -38,6 +48,7 @@ const STEPS: [(&str, &str); 17] = [
     ("To keys / First key", KEY),
     ("Detail / Key", KEY),
 ];
+const ARROW: &str = "an arrow beside the value, which has the list";
 const KEY: &str = "a number, though keys are written with letters";
 
 /// What the page says and how far the project is.
@@ -123,6 +134,7 @@ fn label(a: &Studio, action: Action) -> String {
             let r = a.inspector.rows.get(i);
             r.map_or("?".into(), |r| format!("Inspector {} / {}", r.section, r.label))
         }
+        Action::Command(i) => format!("Command {}", commands::registry().list[i as usize].id),
         a => format!("{a:?}").split(['(', ' ']).take(3).collect::<Vec<_>>().join(" "),
     }
 }
@@ -147,7 +159,9 @@ fn walk(what: &str, open: &dyn Fn() -> Result<Studio>, found: &mut Found) -> Res
             continue;
         }
         let (before, held) = (state(&a), own_state(&a, *action));
+        choices::stepped();
         let _ = touch(&mut a, *at);
+        let passed = choices::stepped();
         let mut fresh = false;
         // The notes of the inspector say beforehand which rows have a list.
         if let Action::Inspect(inspector::Part::Row(i)) = *action {
@@ -179,6 +193,9 @@ fn walk(what: &str, open: &dyn Fn() -> Result<Studio>, found: &mut Found) -> Res
         } else {
             a.windows_settle();
             seen(&mut a);
+            if passed {
+                found.steps.insert(format!("{name}: stepped through a choice, {}", a.status));
+            }
             if let Tool(k) = *action {
                 let now = state(&a).2;
                 let value = |i: usize| a.panel.tools.get(i).map(|t| t.value.clone());

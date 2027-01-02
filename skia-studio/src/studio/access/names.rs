@@ -401,7 +401,7 @@ impl Studio {
         };
         let spoken = || say::name(&crate::workspace::said(v, a));
         Some(match a {
-            Action::Command(i) => {
+            Action::Command(i) | Action::Step(i) => {
                 self.command_card(i as usize)?
             }
             Play => plain("Play").on(self.play.is_some()),

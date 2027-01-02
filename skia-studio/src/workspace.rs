@@ -2920,7 +2920,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
         let mut text = match a {
             _ if sync_mark::at(a) => sync_mark::describe(v),
             // These are registered actions, which say it better.
-            Action::Command(_) | Action::Tab(_) => String::new(),
+            Action::Command(_) | Action::Step(_) | Action::Tab(_) => String::new(),
             Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),
             Action::Hand(p) if p != crate::studio::tools::Part::Strip => String::new(),
             a => hands::use_of(v, a).map_or_else(|| spoken(v, a), Into::into),

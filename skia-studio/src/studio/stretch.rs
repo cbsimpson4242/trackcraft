@@ -888,7 +888,7 @@ pub(super) fn register(r: &mut Rows) {
     }
     let usual = Row::Usual.about();
     let busy = |a: &Studio| a.capturing().then_some(commands::TAKING).or(a.live.running.then_some(commands::LIVE));
-    r.add("stretch.usual", &[], "Next stretch mode for new clips", usual, Call(|a| a.stretch_usual(1))).when(busy);
+    r.add("stretch.usual", &[], "Stretch mode for new clips", usual, Call(|a| a.stretch_usual(1))).when(busy);
     r.add("stretch.usual.lower", &[], "Previous stretch mode for new clips", usual, Call(|a| a.stretch_usual(-1))).when(busy);
     r.section("Stretch page", Place::Stretch, 0);
     r.add("stretch.down", &["Down"], "Next row", "Mark the row below", Call(|a| a.stretch_move(1))).repeats();

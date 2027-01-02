@@ -2407,6 +2407,17 @@ const HELP: [&str; 6] = [
     "help.tour-back",
     "help.tour-leave",
 ];
+/// Commands that stand on a control with the value of a choice.
+const CHOICES: [&str; 8] = [
+    "keys.strike",
+    "snap.division",
+    "stretch.cycle-follow",
+    "stretch.formants",
+    "stretch.gaps",
+    "stretch.tail",
+    "stretch.usual",
+    "view.note-colors",
+];
 /// Whether a command uses a control as a click does, and so asks for the list
 /// of what that can be. Its key is Enter, or one that somebody gave it. Those
 /// beside Enter go one step, as Right does. `None` is a button.
@@ -2415,6 +2426,9 @@ fn asks(c: &Command, chord: Option<Chord>) -> bool {
     let enter = |k: &Chord| matches!(k.key, K::RETURN | K::KP_ENTER) && k.mods == 0;
     if matches!(c.run, Run::Control(_, _, _, d) if d > 0) || c.id == "mixer.add-send" {
         return true;
+    }
+    if CHOICES.contains(&&*c.id) {
+        return chord.is_none_or(|k| !c.defaults.contains(&k));
     }
     c.defaults.iter().any(enter)
         && chord.is_none_or(|k| enter(&k) || !c.defaults.contains(&k))
@@ -3511,7 +3525,7 @@ pub(super) fn action_of(a: Action) -> Option<usize> {
         _ => false,
     };
     match a {
-        Action::Command(i) => Some(i as usize),
+        Action::Command(i) | Action::Step(i) => Some(i as usize),
         Action::Pins(pins::Part::Button(i)) => Some(i as usize),
         Action::Pins(pins::Part::Add) => registry().find("pins.add"),
         Action::Pins(_) => None,

@@ -21,5 +21,5 @@ pub(super) fn touch(r: &mut Rows) {
     r.add("keys.bank-previous", &[], "Previous bank of pads", "Go to the sixteen pads before, on the page of the drum machine, for fingers and on controllers", Call(|a| a.pad_bank_step(-1)))
         .when(no_kit);
     r.add("keys.slides", &[], "Slides on the Keys page", "A finger bends its note and changes its timbre, or plays every key it comes to", Call(Studio::board_slides));
-    r.add("keys.strike", &[], "Next velocity of touched keys", "By the place on a key, by pressure where the screen has it, or that of the letters", Call(|a| a.board_strike(1)));
+    r.add("keys.strike", &[], "Velocity of touched keys", "By the place on a key, by pressure where the screen has it, or that of the letters", Call(|a| a.board_strike(1)));
 }

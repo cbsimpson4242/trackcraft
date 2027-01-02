@@ -96,6 +96,16 @@ enum Way {
 thread_local! {
     static WAY: RefCell<Option<Way>> = const { RefCell::new(None) };
 }
+#[cfg(test)]
+thread_local! {
+    /// A choice went on by a step.
+    static STEPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Whether a choice went on by a step since this was asked last.
+#[cfg(test)]
+pub(super) fn stepped() -> bool {
+    STEPPED.with(|s| s.replace(false))
+}
 /// Puts back how choices are made, however `f` ends.
 struct Held(Option<Way>);
 impl Held {
@@ -152,6 +162,8 @@ pub(super) fn choose<R: Into<Row>>(
             })
         }
     });
+    #[cfg(test)]
+    STEPPED.with(|s| s.set(s.get() || found.is_none()));
     found.unwrap_or_else(step)
 }
 /// The same where the steps go round.

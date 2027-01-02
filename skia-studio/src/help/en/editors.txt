@@ -310,7 +310,7 @@ Quantize moves notes toward lines of a grid. Less strength keeps some of the pla
 title: Colors of notes
 see: page.piano, page.note-tools, page.layers, page.tools, guide.sound-behind
 Notes have the color of their clip or track. They can show something else instead: the channel that they are sent on, their pitch class, how hard they are played, or the layer, the pad or the zone that plays them.
-<view.note-colors> goes to the next way and <view.note-colors-back> to the one before. The View page of the [page.note-tools|note tools] has the same as “Colors”. The choice counts for the piano roll and for every small picture of notes: in clips, in the launcher and in the lanes of takes. Each window keeps its own, and nothing in the project changes.
+<view.note-colors> lists the ways, and <view.note-colors-back> goes to the one before. The View page of the [page.note-tools|note tools] has the same as “Colors”. The choice counts for the piano roll and for every small picture of notes: in clips, in the launcher and in the lanes of takes. Each window keeps its own, and nothing in the project changes.
 - Channel: the channel of the MIDI output of the track, or the one that its note effects “To channel” send the note to.
 - Pitch: C is always the same color, in every octave.
 - Velocity: soft notes have a cool color and loud ones a warm one.

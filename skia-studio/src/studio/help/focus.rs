@@ -411,7 +411,7 @@ impl Studio {
         let page = Place::topic;
         let command = |id: &str| of_command(commands::index(id));
         match a {
-            Action::Command(i) => of_command(i as usize),
+            Action::Command(i) | Action::Step(i) => of_command(i as usize),
             Tool(i) => self.help_tool(i),
             Tab(tab) => self.help_tab(tab),
             Action::Nest(part) => self.help_nest(part),
