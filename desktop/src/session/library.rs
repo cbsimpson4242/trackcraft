@@ -19,6 +19,7 @@ use std::{fs, time::UNIX_EPOCH};
 pub mod book;
 pub mod factory;
 pub mod query;
+pub mod supplied;
 pub mod scan;
 #[cfg(test)]
 mod tests;
