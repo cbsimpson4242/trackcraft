@@ -265,7 +265,8 @@ fn every_device_has_a_picture_and_sound_handles() {
                     let count = if kind.layered() {
                         layers
                     } else {
-                        m.chains.len()
+                        // A place that came later has no chain while it is empty.
+                        m.chains.len().max(kind.slots().len())
                     };
                     assert_eq!(parts.len(), count);
                     vec![]
