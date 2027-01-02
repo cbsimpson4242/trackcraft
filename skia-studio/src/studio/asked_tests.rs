@@ -12,7 +12,7 @@ use crate::studio::{
 use anyhow::{Context as _, Result};
 
 /// A question, the commands that answer it and the topics that do.
-const NEWCOMER: [(&str, &str, &str); 52] = [
+const NEWCOMER: [(&str, &str, &str); 57] = [
     ("how do I make it louder", "go.mixer", "page.mixer"),
     ("why is there no sound", "go.audio", "guide.no-sound"),
     ("record my voice", "transport.record", "page.recording guide.audio-hardware"),
@@ -43,6 +43,7 @@ const NEWCOMER: [(&str, &str, &str); 52] = [
     ("remove noise", "nest.add", "device.Gate"),
     ("too loud", "go.mixer", "page.mixer device.Limiter"),
     ("red light", "go.mixer", "page.mixer page.mixer-meters"),
+    ("change the colour of a track", "track.color-next color.edit color.track", "panel.colors panel.track-head"),
     ("crackling", "go.audio", "page.audio-device"),
     ("delay when I play", "go.audio", "page.audio-device guide.playing"),
     ("metronome", "transport.click", "page.transport"),
@@ -60,6 +61,10 @@ const NEWCOMER: [(&str, &str, &str); 52] = [
     ("automation", "go.automate go.automation", "page.automation"),
     ("turn volume down over time", "go.automate go.automation", "page.automation guide.fade-out"),
     ("sidechain", "nest.add source.choose", "guide.listening"),
+    ("filter the sidechain", "go.key-devices", "device.ChannelKey"),
+    ("make the reverb tail darker", "nest.add", "guide.devices-inside"),
+    ("export my sampler", "instrument.export", "page.sampler"),
+    ("play only if the previous note was another one", "notes.condition-next", "page.operators"),
     ("mute a track", "track.mute", "panel.track-head page.mixer"),
     ("delete a track", "track.delete", "panel.track-head page.arranger"),
     ("start over", "file.new", "page.files guide.first-song"),

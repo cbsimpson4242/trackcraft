@@ -178,6 +178,10 @@ const ASKED: &[Line] = &[
         "page.automation page.lanes guide.fade-out",
     ),
     ("wobble, lfo, modulate, modulation, move itself", "go.modulators", "page.modulation panel.modulators panel.assigning"),
+    ("filter sidechain, filter key, sidechain filter, key filter, eq sidechain", "go.key-devices nest.add", "device.ChannelKey guide.devices-inside"),
+    ("shimmer, reverb gets darker, effect inside reverb, devices in reverb, tail darker", "nest.add", "guide.devices-inside device.ReverbPlus"),
+    ("export sampler, save sampler, share samples, sampler file, multisample", "instrument.export", "page.sampler"),
+    ("same note again, repeated note, note before, previous note", "notes.condition-next", "page.operators"),
     // --------------------------------------------------------------- tracks
     ("mute, silence track, turn off track", "track.mute mixer.mute rest.track", "panel.track-head page.mixer page.rest"),
     ("solo, only one track, hear one", "track.solo track.solo-only track.clear-solos", "panel.track-head page.mixer"),
@@ -185,7 +189,7 @@ const ASKED: &[Line] = &[
     ("send track, send reverb, send echo, send bus, reverb bus, share reverb", "mixer.add-send go.routing", "page.buses page.mixer"),
     ("group, folder, submix, bus", "track.group go.routing mixer.add-send", "page.folders page.buses"),
     ("rename, name track", "track.rename arrange.name", "panel.track-head panel.inspector"),
-    ("color, colour", "track.color-next arrange.color-next view.note-colors", "panel.track-head guide.note-colors"),
+    ("color, colour", "track.color-next arrange.color-next color.edit view.note-colors", "panel.track-head panel.colors guide.note-colors"),
     ("pan, left right, one side, balance", "go.mixer view.mix", "page.mixer page.device-list"),
     // --------------------------------------------------------------- files
     (
