@@ -58,6 +58,9 @@ f41b517b13f0496f factory:device:Expander:Open with the key
 9121717f9004b021 factory:device:TruePeak:Streaming
 f8b956259330f621 factory:device:TruePeak:Safety
 033f631b9edafc61 factory:device:TruePeak:Louder
+aa4b04afd63ea021 factory:device:ChannelKey:Hear the key
+aa4b04afd63ea021 factory:device:ChannelKey:In step
+aa4b04afd63ea021 factory:device:ChannelKey:In step, key heard
 5fc99155c6b528cd factory:device:ReverbPlus:Small room
 443c45366210632c factory:device:ReverbPlus:Vocal plate
 2e228cdbf82d72b8 factory:device:ReverbPlus:Concert hall

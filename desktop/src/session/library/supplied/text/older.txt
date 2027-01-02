@@ -266,6 +266,10 @@ Open with the key | hard club narrower darker | Sounds only while the key plays
 Streaming | safe mix | Ends one decibel below full scale
 Safety | safe mix | Only in case something jumps out
 Louder | loud mix | Six decibels more against a limit
+== device:ChannelKey
+Hear the key | tool | What the dynamics of the strip listen to, in place of the track
+In step | tool | The track waits for its key, so that both meet
+In step, key heard | tool | Both of it, for setting up the devices in the key
 == device:ReverbPlus
 Small room | roomy drums wider | Walls close by
 Vocal plate | tail voice wider moving | Begins a moment after the word

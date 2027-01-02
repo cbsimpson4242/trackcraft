@@ -12,6 +12,9 @@ factory:device:DeEsser:Soft voice | changes
 factory:device:DeEsser:Cymbals | changes
 factory:device:TruePeak:Streaming | changes
 factory:device:TruePeak:Safety | changes
+factory:device:ChannelKey:Hear the key | changes
+factory:device:ChannelKey:In step | changes
+factory:device:ChannelKey:In step, key heard | changes
 factory:device:DelayPlus:Never ending | it never comes to rest
 factory:device:Saturator:Clip the peaks | changes
 factory:device:Saturator:Broken | louder, peak

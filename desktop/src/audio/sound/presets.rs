@@ -1397,6 +1397,11 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Double speed", &[("Ticks", 3.)]),
             ("Ticks alone", &[("Transport", 0.)]),
         ],
+        Kind::ChannelKey => &[
+            ("Hear the key", &[("SC listen", 1.)]),
+            ("In step", &[("Line up", 1.)]),
+            ("In step, key heard", &[("SC listen", 1.), ("Line up", 1.)]),
+        ],
         _ => &[],
     }
 }
