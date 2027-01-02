@@ -128,6 +128,29 @@ fn sounds_the_same(chosen: Rate, seeds: u64) -> Result<usize> {
     Ok(count)
 }
 
+/// The song with nothing to be heard of its reverbs, which are all still there and
+/// as late. None if there are none.
+fn without_rooms(s: &Session) -> Option<Session> {
+    use crate::audio::sound::{rounds, Module};
+    fn hush(list: &mut [Module]) -> bool {
+        let mut any = false;
+        for m in list {
+            if rounds::roams(m.kind) {
+                let at = m.kind.specs().iter().position(|s| s.name == "Mix");
+                at.into_iter().for_each(|at| m.params[at] = 0.);
+                any |= at.is_some();
+            }
+            any |= m.chains.iter_mut().map(|c| hush(c)).fold(false, |a, b| a | b);
+        }
+        any
+    }
+    let mut s = s.clone();
+    let tracks = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
+    let buses = s.routing.buses.iter_mut().map(|b| &mut b.effects);
+    let any = tracks.chain(buses).map(|p| hush(&mut p.modules)).fold(false, |a, b| a | b);
+    any.then_some(s)
+}
+
 #[test]
 fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
     let (mut whole, mut softly, mut voiced) = (0, 0, 0);
@@ -137,9 +160,9 @@ fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
         let other = (some + 1) % s.tracks.len();
         // What is live from the beginning, and then after so many frames.
         type Plan = (Vec<usize>, Vec<(usize, Vec<usize>)>);
-        let hear = |(begin, then): &Plan| -> Result<Vec<Frame>> {
+        let play = |s: &Session, (begin, then): &Plan| -> Result<Vec<Frame>> {
             let hz = s.rate.hz();
-            let (p, mut out) = Playback::simulated_roll(&s, 0, false, hz, None, live(begin))?;
+            let (p, mut out) = Playback::simulated_roll(s, 0, false, hz, None, live(begin))?;
             let (mut all, mut next) = (vec![], lengths(seed));
             let mut then = then.iter().peekable();
             while all.len() < 50_000 && !p.done() {
@@ -147,7 +170,7 @@ fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
                     // With a full queue it is the same frame each time at
                     // which the song goes over.
                     out.settle();
-                    assert!(p.replace_live(&s, false, played)?);
+                    assert!(p.replace_live(s, false, played)?);
                 }
                 let n = next();
                 out.waits(n);
@@ -157,6 +180,7 @@ fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
             assert_eq!(out.front().map_or(0, |f| f.missed()), 0, "seed {seed}");
             Ok(all)
         };
+        let hear = |plan: &Plan| play(&s, plan);
         let before = hear(&(vec![], vec![]))?;
         let plans: [Plan; 3] = [
             (vec![], vec![(9_000, vec![some])]),
@@ -179,7 +203,8 @@ fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
             // are as if nothing had been.
             // Where it waits otherwise, that ends softly and is over soon.
             if most >= 5e-3 {
-                let played = &plan.1[0].1;
+                // All that get live, one after the other.
+                let played: Vec<usize> = plan.1.iter().flat_map(|t| t.1.clone()).collect();
                 // Voices are not to the bit what was stored of them, and where
                 // a wave is steep its edges lie a frame apart. Then the song
                 // is another one from its beginning on.
@@ -187,9 +212,22 @@ fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
                     voiced += 1;
                     continue;
                 }
-                assert!(waits_otherwise(&s, played)?, "seed {seed}, {plan:?}: {most}");
+                assert!(waits_otherwise(&s, &played)?, "seed {seed}, {plan:?}: {most}");
                 let end = plain.len().min(b.len());
-                let rest = far(&plain[end - 8_000..end], &b[end - 8_000..end]);
+                let last = end - 8_000..end;
+                let mut apart = [most, far(&plain[last.clone()], &b[last.clone()])];
+                if let Some(dry) = without_rooms(&s).filter(|_| apart[1] >= 1e-3) {
+                    // A room rings on, and holds its older place for as long as
+                    // it does. It is as loud as it was, and the rest of the song
+                    // is held to the same as ever.
+                    let level = |x: &[Frame]| x.iter().flatten().map(|x| x * x).sum::<f32>();
+                    let share = level(&b[last.clone()]) / level(&plain[last.clone()]);
+                    assert!((0.9..1.1).contains(&share), "seed {seed}, {plan:?}: {share}");
+                    let same = plan.1.iter().map(|t| (t.0, vec![])).collect();
+                    let (x, y) = (play(&dry, &(vec![], same))?, play(&dry, plan)?);
+                    apart = [far(&x, &y), far(&x[last.clone()], &y[last])];
+                }
+                let [most, rest] = apart;
                 assert!(most < 1e-2 && rest < 1e-3, "seed {seed}, {plan:?}: {most}, then {rest}");
                 softly += 1;
             }

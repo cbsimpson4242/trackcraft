@@ -668,22 +668,40 @@ impl Rack {
             }
             return true;
         }
-        let same = (self.held.frames(), self.latency) == (old.held.frames(), old.latency)
-            && self.key.is_some() == old.key.is_some()
-            && self.ears().eq(old.ears());
+        let near = self.hears_like(old);
+        let same = near && self.held.frames() == old.held.frames();
         // One like it goes on as it is, with all that is under way in it.
         if same && self.made.is_some() && self.made == old.made && self.resume(old) {
             self.notes.go_on();
             return true;
         }
-        if same {
+        // One that waits otherwise now gets its sound at another moment, and that
+        // leads over softly. What rings in the devices goes on all the same.
+        if near {
             self.follow_pads(old);
             self.held.adopt(&mut old.held, 0);
             std::mem::swap(&mut self.key, &mut old.key);
             self.adopt_ears(old);
             self.keep_devices(old, true);
         }
-        same
+        near
+    }
+    /// It listens to the same with devices that are as late, however long it waits
+    /// for that.
+    fn hears_like(&self, old: &Self) -> bool {
+        self.latency == old.latency
+            && self.key.is_some() == old.key.is_some()
+            && self.ears().eq(old.ears())
+    }
+    /// In the next block, what comes in ends softly if `new` waits otherwise for
+    /// what it listens to. True if it does.
+    pub(in crate::audio) fn finish_held(&mut self, new: &Self) -> bool {
+        let waits = self.held.frames() > 0 && new.held.frames() > 0;
+        let moves = waits && new.held.leaps(&self.held, 0) && new.hears_like(self);
+        if moves {
+            self.held.finish();
+        }
+        moves
     }
     /// Go on with what still waits behind the plug-ins of another rack.
     pub(in crate::audio) fn follow_pads(&mut self, old: &mut Self) {

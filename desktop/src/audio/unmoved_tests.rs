@@ -235,6 +235,57 @@ fn devices_come_and_go_without_a_click() -> Result<()> {
     Ok(())
 }
 
+/// A track that hears another one waits for that as long as it is late. Where
+/// that changes, what rings in the devices of the track goes on, and nobody hears
+/// a click of what comes in at another moment.
+#[test]
+fn what_rings_goes_on_where_a_track_waits_otherwise_for_its_key() -> Result<()> {
+    for kind in [Kind::Reverb, Kind::ReverbPlus, Kind::Echo] {
+        for ends in [true, false] {
+            let mut s = song(Rate::FILE)?;
+            let key = routing::track_key(&mut s, 1)?;
+            s.tracks[1].lane.volume = 0.;
+            let l = &mut s.tracks[0].lane;
+            l.sound = sounding(&[kind, Kind::CompPlus]);
+            if kind == Kind::Echo {
+                let id = l.sound.modules[0].id;
+                l.sound.modules[0] = Module { id, ..soon() };
+            }
+            l.routing.dynamics.key = key;
+            let (at, on) = Kind::CompPlus.key_setting().context("no key")?;
+            l.sound.modules[1].params[at] = on;
+            if ends {
+                // Only its tail is there when the other one gets late.
+                let c = &mut l.clips[0];
+                c.len = AT + 8 * BLOCK as u64 - c.start;
+            }
+            let mut next = s.clone();
+            next.tracks[1].lane.sound = sounding(&[Kind::TruePeak]);
+            assert!(next.tracks[1].lane.sound.latency() > 0);
+            let whole = tests::excerpt(&s, AT, PARTS * BLOCK)?;
+            let usual = steepest(&whole);
+            let (mut out, mut seams) = (vec![], vec![]);
+            let mut graph = Graph::new(&s.at_own(), AT, false)?;
+            blocks(&mut graph, 12, &mut out)?;
+            for to in [&next, &s] {
+                seams.push(out.len());
+                graph = hand_over(&mut graph, Graph::new(&to.at_own(), 0, false)?, &mut out)?;
+                blocks(&mut graph, 12, &mut out)?;
+            }
+            for from in seams {
+                let step = steepest(&out[from - 64..]) / usual;
+                assert!(step < 1.3, "{kind:?} {ends}: {step:.2} times as steep");
+                // Behind the block that ends and the one that begins.
+                let part = from + 6 * BLOCK..from + 16 * BLOCK;
+                let level = |x: &[f32]| x.iter().map(|x| x * x).sum::<f32>();
+                let share = level(&out[part.clone()]) / level(&whole[part]);
+                assert!((0.6..1.6).contains(&share), "{kind:?} {ends}: {share}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A chord that is held until long after the edit.
 fn chord() -> Result<session::Track> {
     let notes = vec![(0, 48, 100), (0, 55, 100), (0, 64, 100)];

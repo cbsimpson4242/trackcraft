@@ -992,10 +992,10 @@ impl Source {
         }
         self.guests.iter_mut().for_each(|g| g.source.catch_up(now));
     }
-    /// Devices that `new` does not have any more go in the next block. True if
-    /// there is one.
+    /// Devices that `new` does not have any more go in the next block, and where it
+    /// waits otherwise for a key the sound ends softly. True if anything does.
     pub(super) fn part(&mut self, new: &mut Source) -> bool {
-        let mut any = self.rack.part(&new.rack);
+        let mut any = self.rack.part(&new.rack) | self.rack.finish_held(&new.rack);
         for c in self.inner() {
             if let Some(n) = new.inner().find(|n| n.id == c.id) {
                 any |= c.source.part(&mut n.source);
