@@ -393,6 +393,8 @@ pub struct Roll {
     /// Note cursor as tick and key, and the corner an extended selection started from.
     pub cursor: (u32, u8),
     anchor: Option<(u32, u8)>,
+    /// Where an empty clip opens.
+    pub opens: u8,
     start: f64,
     span: f64,
     /// Key at the middle of the view, so resizing the panel keeps it in place.
@@ -458,6 +460,7 @@ impl Default for Roll {
             wanted: None,
             cursor: (0, 60),
             anchor: None,
+            opens: 60,
             start: 0.,
             span: BAR as f64 / (1. - MARGIN),
             middle: 66.,
@@ -626,9 +629,9 @@ impl Roll {
         keys.sort_unstable();
         let key = keys.get(keys.len() / 2).copied();
         let near = |k| i32::from(self.rows.near(k));
-        self.middle = self.rows.row(key.map_or_else(|| near(66), i32::from)) as f32;
+        self.middle = self.rows.row(key.map_or_else(|| near(self.opens + 6), i32::from)) as f32;
         self.middle += if key.is_some() { 0.5 } else { 0. };
-        self.cursor = (0, key.unwrap_or(self.rows.near(60)));
+        self.cursor = (0, key.unwrap_or(self.rows.near(self.opens)));
         self.start = 0.;
         self.span = self.ticks.min(BAR * 4) as f64 / (1. - MARGIN);
     }
