@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 const FOOT: f32 = crate::workspace::FOOT;
 /// How far from a number the thing may be that tells of it, in pixels.
 const NEAR: i32 = 90;
+/// The most that an edge between two parts of a window is wide.
+const EDGE: f32 = 10.;
 
 /// The words of a text as they are said, without their case.
 fn parts(text: &str) -> Vec<String> {
@@ -184,7 +186,11 @@ impl Studio {
     /// The group that something without a place of its own stands in: that of
     /// the control beside it.
     fn nearest(&self, s: &Sheet, first: usize, area: [f32; 4]) -> usize {
-        let all = s.met[first..].iter().filter_map(|m| Some((m, m.node?)));
+        // An edge that is dragged lies between two groups and says nothing about
+        // whose text is beside it.
+        let edge = |h: &Hit| h.w.min(h.h) <= EDGE && h.w.max(h.h) >= 10. * EDGE;
+        let all = s.met[first..].iter().filter(|m| !edge(&m.hit));
+        let all = all.filter_map(|m| Some((m, m.node?)));
         let best = all.min_by(|(a, _), (b, _)| {
             let far = |h: &Hit| gap([h.x, h.y, h.w, h.h], area);
             far(&a.hit).total_cmp(&far(&b.hit))

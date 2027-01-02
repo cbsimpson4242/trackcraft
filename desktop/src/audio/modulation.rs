@@ -21,12 +21,13 @@ use crate::{
     audio::wavetable::Own,
     session::{control::Book, notefx, rig::Way, Lane, Session},
 };
-use crate::lang::{say, Context};
+use crate::lang::{say, Context, Show};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub mod carried;
 mod cues;
+pub mod eased;
 pub mod fine;
 pub(super) mod follow;
 pub mod kernel;
@@ -341,6 +342,9 @@ const CHANCE: &[Spec] = &[
     BOTH,
     START,
     pick("Seed", &NUMBERS, 0),
+    // Numbers of its own, or the same ones wherever this is set alike.
+    lin("Fixed series", 0., eased::MOST_SERIES, 0., Unit::Steps(&eased::SERIES)),
+    lin("Own length", 0., 64., 0., Unit::Number),
 ];
 const FOLLOWER: &[Spec] = &[
     pick("Listen to", &["Own sound", "Another track"], 0).fixed(),
@@ -564,6 +568,9 @@ pub struct Route {
     /// It takes a share of a level instead of adding to it, see `fine`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub down: bool,
+    /// The setting of a sound device goes to it gently, see `eased`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub eased: bool,
 }
 /// Another modulator that a maths modulator takes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -865,6 +872,9 @@ impl Modulators {
             return String::new();
         };
         let m = &self.list[at];
+        if eased::NAMES.contains(&m.name.as_str()) {
+            return crate::lang::known(&m.name).show().into_owned();
+        }
         if !m.name.is_empty() {
             return m.name.clone();
         }
@@ -1091,6 +1101,7 @@ impl Modulators {
                     label: label.chars().take(200).collect(),
                     around: false,
                     down: false,
+                    eased: false,
                 });
             }
         })?;

@@ -10,7 +10,7 @@ use crate::audio::sound::{
     tap::{Tap, LEVELS},
     view, Spec, Unit, OUTLET,
 };
-use crate::audio::{automation as auto, routing::Key as Source};
+use crate::audio::{automation as auto, modulation::Modulators, routing::Key as Source};
 use envelope::Hold;
 use session::Rate;
 use session::listening::Who;
@@ -527,11 +527,11 @@ pub(super) fn edit(
         }
         8 => e.slot = cycle(e.slot, d, SLOTS),
         9 => {
-            store(dir, e.slot % SLOTS, &lone(m.clone()))?;
+            store(dir, e.slot % SLOTS, &(lone(m.clone()), Modulators::default()))?;
             return Ok(say("Device saved in ~/Music/TrackCraft/Skia/Sounds").into());
         }
         10 => {
-            let one = recall(dir, e.slot % SLOTS)?;
+            let one = recall(dir, e.slot % SLOTS)?.0;
             return Ok(take(e, p, at, one)?.into());
         }
         // A plain split chooses its routing here, as on the Modules page.

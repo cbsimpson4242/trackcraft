@@ -29,8 +29,8 @@ El orden importa: un compresor antes de un ecualizador oye otros niveles que uno
 # page.sound
 title: Página Sonido
 see: page.device, page.devices, page.modulation, page.buses, page.plugins
-Donde se añaden, se ordenan y se ajustan con números los dispositivos. Se abre con la hoja Dispositivo. «Página» pasa a las demás: Módulos, Modulación, Fuentes y Biblioteca.
+Donde se añaden, se ordenan y se ajustan con números los dispositivos. Se abre con la hoja Dispositivo. «Página» pasa a las demás: Módulos y Biblioteca.
 «Añadir o quitar» añade un dispositivo detrás del elegido. «Familia» y «Tipo» eligen entonces cuál es. «Sonido de» cambia entre la pista y los buses. La hoja Biblioteca carga sonidos terminados y guarda los tuyos.
 Una división envía el sonido por hasta cuatro cadenas en paralelo: todo, el centro y los lados, izquierda y derecha, o bandas de frecuencias. En cada cadena puede haber dispositivos, y hasta 16 contenedores pueden estar unos dentro de otros, u ocho con capas.
-Las hojas de modulación más antiguas, con dos LFO, un seguidor y macros, siguen funcionando. Los [page.modulation|moduladores] pueden más y son más fáciles de asignar.
+«Modular» en la hoja Módulos va al [page.modulation|modulador] que mueve el ajuste elegido, y añade un LFO si no hay ninguno. Un sonido de la biblioteca conserva los moduladores que lo mueven.
 ! go.sound

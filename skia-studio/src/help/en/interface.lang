@@ -4935,6 +4935,9 @@ plural other:
 # audio.modulation.there-and-back
 < There and back
 
+# audio.modulation.fixed-series
+< Fixed series
+
 # audio.modulation.listen-to
 < Listen to
 
@@ -5120,6 +5123,9 @@ plural other:
 
 # audio.modulation.carried.the-container-has-chosen-before-a-note
 < The container has chosen before a note sounds in a chain. A modulator moves this
+
+# audio.sound.macro
+< Macro {n}
 
 # audio.modulation.keyed.straight-line
 < Straight line
@@ -6431,9 +6437,6 @@ plural other:
 
 # audio.sound.low-high
 < Low / high
-
-# audio.sound.macro
-< Macro {n}
 
 # audio.sound.glue
 < Glue
@@ -11741,6 +11744,21 @@ plural other:
 
 # session.older.sine.the-track-has-as-many-modulators-as
 < the track has as many modulators as fit
+
+# session.older.sheet.its-random-series-has-a-number-that
+< its random series has a number that is too high
+
+# session.older.sheet.in
+< {name} in {track}
+
+# session.older.sheet.modulation-of-the-sound-of
+< Modulation of the sound of {title}
+
+# session.older.sheet.modulators-of-the-bus
+< {what}: modulators of the bus
+
+# session.older.sheet.modulators-of-the-track
+< {what}: modulators of the track
 
 # session.older.sine.another-modulator-moves-the-pan-of-the
 < another modulator moves the pan of the track as well
@@ -21256,8 +21274,8 @@ plural other:
 # commands.go-to-sound-page
 < Go to Sound page
 
-# commands.sound-modules-modulation-lfos-and-presets
-< Sound modules, modulation, LFOs and presets
+# commands.sound-modules-and-presets
+< Sound modules and presets
 
 # commands.go-to-device-page
 < Go to Device page
@@ -25179,6 +25197,12 @@ plural other:
 
 # commands.let-the-chosen-route-of-an-lfo
 < Let the chosen route of an LFO take a level down from where it stands, or move it up and down
+
+# commands.route-moves-gently-or-at-once
+< Route moves gently, or at once
+
+# commands.let-a-device-ease-towards-what-the
+< Let a device ease towards what the chosen route asks for, or be there at once
 
 # commands.key-curve-straight-line
 < Key curve: straight line
@@ -33388,8 +33412,8 @@ plural other:
 # controls.more-listeners
 < More listeners
 
-# controls.modules-modulation-sources-library-or-device
-< Modules, modulation, sources, library or device
+# controls.modules-library-or-device
+< Modules, library or device
 
 # controls.track-sound
 < Track sound
@@ -33544,8 +33568,8 @@ plural other:
 # controls.removes-its-modulation
 < removes its modulation
 
-# controls.let-an-lfo-or-other-source-move
-< Let an LFO or other source move this setting
+# controls.go-to-what-moves-this-setting-an
+< Go to what moves this setting. An LFO is added if nothing does
 
 # controls.removes-the-last-one
 < removes the last one
@@ -33559,93 +33583,6 @@ plural other:
 # controls.add-a-module-to-the-chosen-chain
 < Add a module to the chosen chain
 
-# controls.route
-< Route
-
-# controls.select-the-next-modulation-route
-< Select the next modulation route
-
-# controls.what-moves-the-setting
-< What moves the setting
-
-# controls.to-module
-< To module
-
-# controls.module-this-route-changes
-< Module this route changes
-
-# controls.to-parameter
-< To parameter
-
-# controls.setting-this-route-changes
-< Setting this route changes
-
-# controls.how-far-the-source-moves-the-setting
-< How far the source moves the setting
-
-# controls.fine-depth
-< Fine depth
-
-# controls.the-same-in-steps-of-one-percent
-< The same in steps of one percent
-
-# controls.turn-the-movement-upside-down
-< Turn the movement upside down
-
-# controls.removes-this-route
-< removes this route
-
-# controls.add-a-route-to-the-selected-setting
-< Add a route to the selected setting
-
-# controls.macros
-< Macros
-
-# controls.a-knob-that-routes-can-use-as
-< A knob that routes can use as their source
-
-# controls.switch-between-the-two-lfos
-< Switch between the two LFOs
-
-# controls.waveform-of-this-lfo
-< Waveform of this LFO
-
-# controls.speed-of-this-lfo-in-hz-or
-< Speed of this LFO, in Hz or note values
-
-# controls.where-in-its-cycle-this-lfo-starts
-< Where in its cycle this LFO starts
-
-# controls.how-fast-the-follower-reacts-to-level
-< How fast the follower reacts to level
-
-# controls.how-slowly-the-follower-lets-go
-< How slowly the follower lets go
-
-# controls.sensitivity-of-the-follower
-< Sensitivity of the follower
-
-# controls.reset-follower
-< Reset follower
-
-# controls.put-the-follower-back-to-its-defaults
-< Put the follower back to its defaults
-
-# controls.how-often-a-new-random-value-is
-< How often a new random value is drawn
-
-# controls.smoothness-between-random-values
-< Smoothness between random values
-
-# controls.choose-another-random-sequence
-< Choose another random sequence
-
-# controls.reset-random
-< Reset random
-
-# controls.put-the-random-source-back-to-its
-< Put the random source back to its defaults
-
 # controls.load-this-sound-it-replaces-the-current
 < Load this sound. It replaces the current one
 
@@ -33656,7 +33593,7 @@ plural other:
 < Copy sound
 
 # controls.copy-this-sound-for-another-track
-< Copy this sound for another track
+< Copy this sound, with its modulators, for another track
 
 # controls.paste-sound
 < Paste sound
@@ -33664,17 +33601,11 @@ plural other:
 # controls.replace-this-sound-with-the-copied-one
 < Replace this sound with the copied one
 
-# controls.reset-macros
-< Reset macros
-
-# controls.set-the-four-macros-to-zero
-< Set the four macros to zero
-
 # controls.clear-sound
 < Clear sound
 
 # controls.remove-every-module-and-route
-< Remove every module and route
+< Remove every module and what moves them
 
 # controls.section
 < Section
@@ -33958,6 +33889,9 @@ plural other:
 # controls.choose-knobs-that-this-modulator-moves
 < Choose knobs that this modulator moves
 
+# controls.route
+< Route
+
 # controls.choose-the-next-setting-that-it-moves
 < Choose the next setting that it moves
 
@@ -33970,6 +33904,9 @@ plural other:
 # controls.how-far-it-moves-the-setting-up
 < How far it moves the setting, up or down
 
+# controls.the-same-in-steps-of-one-percent
+< The same in steps of one percent
+
 # controls.active
 < Active
 
@@ -33978,6 +33915,9 @@ plural other:
 
 # controls.add-route-or-remove
 < Add route or remove
+
+# controls.removes-this-route
+< removes this route
 
 # controls.add-a-route-assigning-on-a-device
 < Add a route. Assigning on a device page is quicker
@@ -33993,6 +33933,9 @@ plural other:
 
 # controls.whether-the-lfo-moves-the-level-up
 < Whether the LFO moves the level up and down, or only takes it down from where it stands
+
+# controls.gently-eases-towards-every-new-value-as
+< Gently eases towards every new value, as after a turn of its knob. At once is there straight away
 
 # controls.past-the-end
 < Past the end
@@ -34470,6 +34413,9 @@ plural other:
 
 # controls.how-far-lfo-2-moves-this
 < How far LFO 2 moves this
+
+# controls.waveform-of-this-lfo
+< Waveform of this LFO
 
 # controls.speed-of-this-lfo-when-it-runs
 < Speed of this LFO when it runs free
@@ -41189,6 +41135,9 @@ plural other:
 # modulation.the-midi-port-it-listens-to-or
 < The MIDI port it listens to, or every one that is open
 
+# controls.sensitivity-of-the-follower
+< Sensitivity of the follower
+
 # modulation.the-knob-itself-turn-it-automate-it
 < The knob itself. Turn it, automate it or learn a controller
 
@@ -41245,6 +41194,9 @@ plural other:
 
 # modulation.only-down
 < Only down
+
+# modulation.gently
+< Gently
 
 # modulation.on-every-frame
 < On every frame
@@ -41608,6 +41560,15 @@ plural other:
 
 # modulation-later.the-wave-moves-the-level-up-and
 < The wave moves the level up and down
+
+# modulation-later.the-device-eases-towards-every-new-value
+< The device eases towards every new value, as it does after a turn of its knob
+
+# modulation-later.the-device-is-at-every-new-value
+< The device is at every new value at once
+
+# modulation-later.only-a-setting-of-a-sound-device
+< Only a setting of a sound device is moved gently
 
 # modulation-later.only-an-lfo-on-the-gain-or
 < Only an LFO on the gain or volume of a track turns down
@@ -46245,8 +46206,11 @@ plural other:
 # solos.solo-layer
 < Solo layer
 
-# sound.sources
-< Sources
+# sound.this-sound-is-too-large
+< This sound is too large
+
+# sound.this-sound-has-modulators-that-make-no
+< This sound has modulators that make no sense
 
 # sound.the-chosen-device-has-no-such-setting
 < The chosen device has no such setting
@@ -46305,9 +46269,6 @@ plural other:
 # sound.routed
 < Routed
 
-# sound.of
-< {number} of {routes}
-
 # sound.select-a-track-to-design-its-sound
 < Select a track to design its sound
 
@@ -46332,20 +46293,44 @@ plural other:
 # sound.sound
 < {owner_name} sound
 
+# sound.nothing-moves-this-setting
+< Nothing moves this setting
+
+# sound.take-away-modulation
+< Take away modulation
+
 # sound.this-channel-is-gone
 < This channel is gone
+
+# sound.add-modulation
+< Add modulation
+
+# sound.choose-what-moves-it-how-fast-and
+< Choose what moves it, how fast and how far
+
+# sound.factory-sound-loaded
+< Factory sound loaded
+
+# sound.sound-saved-in-music-trackcraft-skia-sounds
+< Sound saved in ~/Music/TrackCraft/Skia/Sounds
+
+# sound.sound-copied-select-another-track-to-paste
+< Sound copied. Select another track to paste it
+
+# sound.copy-a-sound-first
+< Copy a sound first
+
+# sound.sound-pasted
+< Sound pasted
+
+# sound.sound-cleared
+< Sound cleared
 
 # sound.module-added-choose-its-type
 < Module added. Choose its type
 
 # sound.module-removed
 < Module removed
-
-# sound.parameter-modulation-removed
-< Parameter modulation removed
-
-# sound.choose-a-source-and-depth
-< Choose a source and depth
 
 # sound.the-parts-of-this-split-are-fixed
 < The parts of this split are fixed
@@ -46370,42 +46355,6 @@ plural other:
 
 # sound.module-added-inside-the-split
 < Module added inside the split
-
-# sound.a-sound-has-up-to-32-routes
-< A sound has up to 32 routes
-
-# sound.route-added-to-the-selected-parameter
-< Route added to the selected parameter
-
-# sound.add-a-route-first
-< Add a route first
-
-# sound.missing-module
-< Missing module
-
-# sound.route-removed
-< Route removed
-
-# sound.factory-sound-loaded
-< Factory sound loaded
-
-# sound.sound-saved-in-music-trackcraft-skia-sounds
-< Sound saved in ~/Music/TrackCraft/Skia/Sounds
-
-# sound.sound-copied-select-another-track-to-paste
-< Sound copied. Select another track to paste it
-
-# sound.copy-a-sound-first
-< Copy a sound first
-
-# sound.sound-pasted
-< Sound pasted
-
-# sound.macros-reset
-< Macros reset
-
-# sound.sound-cleared
-< Sound cleared
 
 # sources.choose-a-device-that-listens-to-a
 < Choose a device that listens to a key first
@@ -53165,6 +53114,9 @@ plural other:
 
 # workspace.modulation.drag-knobs-to-let-move-them-ends
 < Drag knobs to let {title} move them. {leave} ends
+
+# workspace.modulation.an-older-kind-of-modulation-moves-this
+< An older kind of modulation moves this sound. “Bring project up to date” shows it
 
 # workspace.modulation.nothing-moves-by-itself-here-yet
 < Nothing moves by itself here yet

@@ -244,6 +244,15 @@ pub fn addresses(s: &Session, owner: Owner) -> Vec<(String, Param)> {
             }
         }
     }
+    // Macros that a sound had to itself are found where they always were.
+    for p in s.older_macros(owner) {
+        if let Some(info) = crate::lang::plainly(|| auto::info(s, owner, &p)) {
+            let at = format!("{}/{}", slug(&info.group), slug(&info.name));
+            if out.iter().all(|x| x.0 != at) {
+                out.push((at, p));
+            }
+        }
+    }
     out
 }
 

@@ -371,6 +371,42 @@ impl Studio {
         .into();
         Ok(())
     }
+    /// Have the chosen route ease a device towards where it leads, or not.
+    pub(in crate::studio) fn sway_gently(&mut self) -> Result<()> {
+        if let Some(why) = self.sway_gently_refusal() {
+            bail!(why);
+        }
+        let route = self.sway_route().context("This route is gone")?;
+        let id = self.sway_id().context(NONE)?;
+        let mut on = false;
+        self.sway_edit(|all| {
+            let m = all.get_mut(id).context(NONE)?;
+            let r = m.routes.iter_mut().find(|r| r.id == route);
+            let r = r.context("This route is gone")?;
+            r.eased = !r.eased;
+            on = r.eased;
+            Ok(())
+        })?;
+        self.status = say(match on {
+            true => "The device eases towards every new value, as it does after a turn of its knob",
+            false => "The device is at every new value at once",
+        })
+        .into();
+        Ok(())
+    }
+    pub(in crate::studio) fn sway_gently_refusal(&self) -> Option<&'static str> {
+        let Some(m) = self.sway_chosen() else {
+            return Some(NONE);
+        };
+        let route = self.sway_route().and_then(|id| m.route(id));
+        match route {
+            None => Some("Assign it to a knob first"),
+            Some(r) if !model::eased::meets(&r.to) => {
+                Some("Only a setting of a sound device is moved gently")
+            }
+            Some(_) => self.sway_locked(false),
+        }
+    }
     pub(in crate::studio) fn sway_down_refusal(&self) -> Option<&'static str> {
         let Some(m) = self.sway_chosen() else {
             return Some(NONE);

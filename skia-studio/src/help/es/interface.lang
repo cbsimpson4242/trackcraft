@@ -5415,7 +5415,7 @@ plural other:
 
 # audio.modular.kinds.moves
 < Moves
-> Movimientos
+> Mueve
 
 # audio.modular.kinds.jump
 < Jump
@@ -6636,6 +6636,10 @@ plural other:
 < There and back
 > Ida y vuelta
 
+# audio.modulation.fixed-series
+< Fixed series
+> Serie fija
+
 # audio.modulation.listen-to
 < Listen to
 > Escuchar a
@@ -6888,6 +6892,10 @@ plural other:
 < The container has chosen before a note sounds in a chain. A modulator moves this
 ; not sound
 > El contenedor ha elegido antes de que suene una nota en una cadena. Esto lo mueve un modulador
+
+# audio.sound.macro
+< Macro {n}
+> Macro {n}
 
 # audio.modulation.keyed.straight-line
 < Straight line
@@ -8648,10 +8656,6 @@ plural other:
 # audio.sound.low-high
 < Low / high
 > Graves / agudos
-
-# audio.sound.macro
-< Macro {n}
-> Macro {n}
 
 # audio.sound.glue
 < Glue
@@ -15766,6 +15770,26 @@ plural other:
 # session.older.sine.the-track-has-as-many-modulators-as
 < the track has as many modulators as fit
 > la pista tiene tantos moduladores como caben
+
+# session.older.sheet.its-random-series-has-a-number-that
+< its random series has a number that is too high
+> su serie aleatoria tiene un número demasiado alto
+
+# session.older.sheet.in
+< {name} in {track}
+> {name} en {track}
+
+# session.older.sheet.modulation-of-the-sound-of
+< Modulation of the sound of {title}
+> Modulación del sonido de {title}
+
+# session.older.sheet.modulators-of-the-bus
+< {what}: modulators of the bus
+> {what}: moduladores del bus
+
+# session.older.sheet.modulators-of-the-track
+< {what}: modulators of the track
+> {what}: moduladores de la pista
 
 # session.older.sine.another-modulator-moves-the-pan-of-the
 < another modulator moves the pan of the track as well
@@ -28547,9 +28571,9 @@ plural other:
 < Go to Sound page
 > Ir a la página Sonido
 
-# commands.sound-modules-modulation-lfos-and-presets
-< Sound modules, modulation, LFOs and presets
-> Módulos de sonido, modulación, LFO y presets
+# commands.sound-modules-and-presets
+< Sound modules and presets
+> Módulos de sonido y presets
 
 # commands.go-to-device-page
 < Go to Device page
@@ -33788,6 +33812,14 @@ plural other:
 # commands.let-the-chosen-route-of-an-lfo
 < Let the chosen route of an LFO take a level down from where it stands, or move it up and down
 > Dejar que la ruta elegida de un LFO baje un nivel desde donde está, o lo mueva arriba y abajo
+
+# commands.route-moves-gently-or-at-once
+< Route moves gently, or at once
+> La ruta mueve con suavidad o de inmediato
+
+# commands.let-a-device-ease-towards-what-the
+< Let a device ease towards what the chosen route asks for, or be there at once
+> Que un dispositivo vaya con suavidad hacia lo que pide la ruta elegida, o llegue de inmediato
 
 # commands.key-curve-straight-line
 < Key curve: straight line
@@ -44821,9 +44853,9 @@ plural other:
 < More listeners
 > Más oyentes
 
-# controls.modules-modulation-sources-library-or-device
-< Modules, modulation, sources, library or device
-> Módulos, modulación, fuentes, biblioteca o dispositivo
+# controls.modules-library-or-device
+< Modules, library or device
+> Módulos, biblioteca o dispositivo
 
 # controls.track-sound
 < Track sound
@@ -45030,9 +45062,9 @@ plural other:
 < removes its modulation
 > quita su modulación
 
-# controls.let-an-lfo-or-other-source-move
-< Let an LFO or other source move this setting
-> Que un LFO u otra fuente mueva este ajuste
+# controls.go-to-what-moves-this-setting-an
+< Go to what moves this setting. An LFO is added if nothing does
+> Ir a lo que mueve este ajuste. Si no hay nada, se añade un LFO
 
 # controls.removes-the-last-one
 < removes the last one
@@ -45050,122 +45082,6 @@ plural other:
 < Add a module to the chosen chain
 > Añadir un módulo a la cadena elegida
 
-# controls.route
-< Route
-> Ruta
-
-# controls.select-the-next-modulation-route
-< Select the next modulation route
-> Seleccionar la siguiente ruta de modulación
-
-# controls.what-moves-the-setting
-< What moves the setting
-> Qué mueve el ajuste
-
-# controls.to-module
-< To module
-> A módulo
-
-# controls.module-this-route-changes
-< Module this route changes
-> Módulo que cambia esta ruta
-
-# controls.to-parameter
-< To parameter
-> A parámetro
-
-# controls.setting-this-route-changes
-< Setting this route changes
-> Ajuste que cambia esta ruta
-
-# controls.how-far-the-source-moves-the-setting
-< How far the source moves the setting
-> Cuánto mueve la fuente el ajuste
-
-# controls.fine-depth
-< Fine depth
-> Profundidad fina
-
-# controls.the-same-in-steps-of-one-percent
-< The same in steps of one percent
-> Lo mismo en pasos de un uno por ciento
-
-# controls.turn-the-movement-upside-down
-< Turn the movement upside down
-> Poner el movimiento boca abajo
-
-# controls.removes-this-route
-< removes this route
-> quita esta ruta
-
-# controls.add-a-route-to-the-selected-setting
-< Add a route to the selected setting
-> Añadir una ruta al ajuste seleccionado
-
-# controls.macros
-< Macros
-> Macros
-
-# controls.a-knob-that-routes-can-use-as
-< A knob that routes can use as their source
-> Un mando que las rutas pueden usar como fuente
-
-# controls.switch-between-the-two-lfos
-< Switch between the two LFOs
-> Cambiar entre los dos LFO
-
-# controls.waveform-of-this-lfo
-< Waveform of this LFO
-> Forma de onda de este LFO
-
-# controls.speed-of-this-lfo-in-hz-or
-< Speed of this LFO, in Hz or note values
-> Velocidad de este LFO, en Hz o valores de nota
-
-# controls.where-in-its-cycle-this-lfo-starts
-< Where in its cycle this LFO starts
-> En qué punto de su ciclo empieza este LFO
-
-# controls.how-fast-the-follower-reacts-to-level
-< How fast the follower reacts to level
-> Con qué rapidez reacciona el seguidor al nivel
-
-# controls.how-slowly-the-follower-lets-go
-< How slowly the follower lets go
-> Con cuánta lentitud suelta el seguidor
-
-# controls.sensitivity-of-the-follower
-< Sensitivity of the follower
-> Sensibilidad del seguidor
-
-# controls.reset-follower
-< Reset follower
-> Restablecer seguidor
-
-# controls.put-the-follower-back-to-its-defaults
-< Put the follower back to its defaults
-> Devolver el seguidor a sus valores predeterminados
-
-# controls.how-often-a-new-random-value-is
-< How often a new random value is drawn
-> Cada cuánto se saca un nuevo valor aleatorio
-
-# controls.smoothness-between-random-values
-< Smoothness between random values
-> Suavidad entre valores aleatorios
-
-# controls.choose-another-random-sequence
-< Choose another random sequence
-> Elegir otra secuencia aleatoria
-
-# controls.reset-random
-< Reset random
-> Restablecer azar
-
-# controls.put-the-random-source-back-to-its
-< Put the random source back to its defaults
-> Devolver la fuente aleatoria a sus valores predeterminados
-
 # controls.load-this-sound-it-replaces-the-current
 < Load this sound. It replaces the current one
 > Cargar este sonido. Reemplaza el actual
@@ -45179,8 +45095,8 @@ plural other:
 > Copiar sonido
 
 # controls.copy-this-sound-for-another-track
-< Copy this sound for another track
-> Copiar este sonido para otra pista
+< Copy this sound, with its modulators, for another track
+> Copiar este sonido, con sus moduladores, para otra pista
 
 # controls.paste-sound
 < Paste sound
@@ -45190,21 +45106,13 @@ plural other:
 < Replace this sound with the copied one
 > Reemplazar este sonido por el copiado
 
-# controls.reset-macros
-< Reset macros
-> Restablecer macros
-
-# controls.set-the-four-macros-to-zero
-< Set the four macros to zero
-> Poner a cero las cuatro macros
-
 # controls.clear-sound
 < Clear sound
 > Quitar sonido
 
 # controls.remove-every-module-and-route
-< Remove every module and route
-> Quitar todos los módulos y rutas
+< Remove every module and what moves them
+> Quitar todos los módulos y lo que los mueve
 
 # controls.section
 < Section
@@ -45582,6 +45490,10 @@ plural other:
 < Choose knobs that this modulator moves
 > Elegir mandos que mueve este modulador
 
+# controls.route
+< Route
+> Ruta
+
 # controls.choose-the-next-setting-that-it-moves
 < Choose the next setting that it moves
 > Elegir el siguiente ajuste que mueve
@@ -45598,6 +45510,10 @@ plural other:
 < How far it moves the setting, up or down
 > Cuánto mueve el ajuste, arriba o abajo
 
+# controls.the-same-in-steps-of-one-percent
+< The same in steps of one percent
+> Lo mismo en pasos de un uno por ciento
+
 # controls.active
 < Active
 > Activa
@@ -45609,6 +45525,10 @@ plural other:
 # controls.add-route-or-remove
 < Add route or remove
 > Añadir o quitar ruta
+
+# controls.removes-this-route
+< removes this route
+> quita esta ruta
 
 # controls.add-a-route-assigning-on-a-device
 < Add a route. Assigning on a device page is quicker
@@ -45629,6 +45549,10 @@ plural other:
 # controls.whether-the-lfo-moves-the-level-up
 < Whether the LFO moves the level up and down, or only takes it down from where it stands
 > Si el LFO mueve el nivel arriba y abajo, o solo lo baja desde donde está
+
+# controls.gently-eases-towards-every-new-value-as
+< Gently eases towards every new value, as after a turn of its knob. At once is there straight away
+> «Con suavidad» se acerca poco a poco a cada valor nuevo, como al girar su mando. «De inmediato» llega al instante
 
 # controls.past-the-end
 < Past the end
@@ -46265,6 +46189,10 @@ plural other:
 # controls.how-far-lfo-2-moves-this
 < How far LFO 2 moves this
 > Cuánto mueve esto el LFO 2
+
+# controls.waveform-of-this-lfo
+< Waveform of this LFO
+> Forma de onda de este LFO
 
 # controls.speed-of-this-lfo-when-it-runs
 < Speed of this LFO when it runs free
@@ -55287,6 +55215,10 @@ plural other:
 < The MIDI port it listens to, or every one that is open
 > El puerto MIDI que escucha, o todos los que están abiertos
 
+# controls.sensitivity-of-the-follower
+< Sensitivity of the follower
+> Sensibilidad del seguidor
+
 # modulation.the-knob-itself-turn-it-automate-it
 < The knob itself. Turn it, automate it or learn a controller
 > El mando mismo. Girarlo, automatizarlo o aprender un controlador
@@ -55362,6 +55294,11 @@ plural other:
 # modulation.only-down
 < Only down
 > Solo hacia abajo
+
+# modulation.gently
+< Gently
+> Con suavidad
+~ Suave
 
 # modulation.on-every-frame
 < On every frame
@@ -55847,6 +55784,18 @@ plural other:
 # modulation-later.the-wave-moves-the-level-up-and
 < The wave moves the level up and down
 > La onda mueve el nivel arriba y abajo
+
+# modulation-later.the-device-eases-towards-every-new-value
+< The device eases towards every new value, as it does after a turn of its knob
+> El dispositivo se acerca poco a poco a cada valor nuevo, como al girar su mando
+
+# modulation-later.the-device-is-at-every-new-value
+< The device is at every new value at once
+> El dispositivo llega de inmediato a cada valor nuevo
+
+# modulation-later.only-a-setting-of-a-sound-device
+< Only a setting of a sound device is moved gently
+> Solo un ajuste de un dispositivo de sonido se mueve con suavidad
 
 # modulation-later.only-an-lfo-on-the-gain-or
 < Only an LFO on the gain or volume of a track turns down
@@ -62076,9 +62025,13 @@ plural other:
 < Solo layer
 > Solo de capa
 
-# sound.sources
-< Sources
-> Fuentes
+# sound.this-sound-is-too-large
+< This sound is too large
+> Este sonido es demasiado grande
+
+# sound.this-sound-has-modulators-that-make-no
+< This sound has modulators that make no sense
+> Este sonido tiene moduladores sin sentido
 
 # sound.the-chosen-device-has-no-such-setting
 < The chosen device has no such setting
@@ -62156,10 +62109,6 @@ plural other:
 < Routed
 > Enrutado
 
-# sound.of
-< {number} of {routes}
-> {number} de {routes}
-
 # sound.select-a-track-to-design-its-sound
 < Select a track to design its sound
 > Seleccionar una pista para diseñar su sonido
@@ -62192,9 +62141,49 @@ plural other:
 < {owner_name} sound
 > Sonido de {owner_name}
 
+# sound.nothing-moves-this-setting
+< Nothing moves this setting
+> Nada mueve este ajuste
+
+# sound.take-away-modulation
+< Take away modulation
+> Quitar modulación
+
 # sound.this-channel-is-gone
 < This channel is gone
 > Este canal ya no existe
+
+# sound.add-modulation
+< Add modulation
+> Añadir modulación
+
+# sound.choose-what-moves-it-how-fast-and
+< Choose what moves it, how fast and how far
+> Elegir qué lo mueve, con qué rapidez y hasta dónde
+
+# sound.factory-sound-loaded
+< Factory sound loaded
+> Sonido de fábrica cargado
+
+# sound.sound-saved-in-music-trackcraft-skia-sounds
+< Sound saved in ~/Music/TrackCraft/Skia/Sounds
+> Sonido guardado en ~/Music/TrackCraft/Skia/Sounds
+
+# sound.sound-copied-select-another-track-to-paste
+< Sound copied. Select another track to paste it
+> Sonido copiado. Seleccionar otra pista para pegarlo
+
+# sound.copy-a-sound-first
+< Copy a sound first
+> Copiar antes un sonido
+
+# sound.sound-pasted
+< Sound pasted
+> Sonido pegado
+
+# sound.sound-cleared
+< Sound cleared
+> Sonido vaciado
 
 # sound.module-added-choose-its-type
 < Module added. Choose its type
@@ -62203,14 +62192,6 @@ plural other:
 # sound.module-removed
 < Module removed
 > Módulo quitado
-
-# sound.parameter-modulation-removed
-< Parameter modulation removed
-> Modulación del parámetro quitada
-
-# sound.choose-a-source-and-depth
-< Choose a source and depth
-> Elegir fuente y profundidad
 
 # sound.the-parts-of-this-split-are-fixed
 < The parts of this split are fixed
@@ -62243,54 +62224,6 @@ plural other:
 # sound.module-added-inside-the-split
 < Module added inside the split
 > Módulo añadido dentro de la división
-
-# sound.a-sound-has-up-to-32-routes
-< A sound has up to 32 routes
-> Un sonido tiene hasta 32 rutas
-
-# sound.route-added-to-the-selected-parameter
-< Route added to the selected parameter
-> Ruta añadida al parámetro seleccionado
-
-# sound.add-a-route-first
-< Add a route first
-> Añadir antes una ruta
-
-# sound.missing-module
-< Missing module
-> Falta el módulo
-
-# sound.route-removed
-< Route removed
-> Ruta quitada
-
-# sound.factory-sound-loaded
-< Factory sound loaded
-> Sonido de fábrica cargado
-
-# sound.sound-saved-in-music-trackcraft-skia-sounds
-< Sound saved in ~/Music/TrackCraft/Skia/Sounds
-> Sonido guardado en ~/Music/TrackCraft/Skia/Sounds
-
-# sound.sound-copied-select-another-track-to-paste
-< Sound copied. Select another track to paste it
-> Sonido copiado. Seleccionar otra pista para pegarlo
-
-# sound.copy-a-sound-first
-< Copy a sound first
-> Copiar antes un sonido
-
-# sound.sound-pasted
-< Sound pasted
-> Sonido pegado
-
-# sound.macros-reset
-< Macros reset
-> Macros restablecidos
-
-# sound.sound-cleared
-< Sound cleared
-> Sonido vaciado
 
 # sources.choose-a-device-that-listens-to-a
 < Choose a device that listens to a key first
@@ -71378,6 +71311,10 @@ plural other:
 # workspace.modulation.drag-knobs-to-let-move-them-ends
 < Drag knobs to let {title} move them. {leave} ends
 > Arrastrar mandos para que los mueva {title}. {leave} termina
+
+# workspace.modulation.an-older-kind-of-modulation-moves-this
+< An older kind of modulation moves this sound. “Bring project up to date” shows it
+> Un tipo antiguo de modulación mueve este sonido. «Poner el proyecto al día» la muestra
 
 # workspace.modulation.nothing-moves-by-itself-here-yet
 < Nothing moves by itself here yet

@@ -283,3 +283,59 @@ fn a_device_still_knows_which_keys_are_down() -> Result<()> {
     }
     Ok(())
 }
+
+/// A device that a follower, a random series, a wave and a knob move gently, and
+/// the same with the sheet of an older project that they stand for.
+fn gently(kind: Kind) -> Result<[Session; 2]> {
+    use sound::{Clock, Follower, Random, Route, Source};
+    let mut p = sounding(&[kind, Kind::Saturator, Kind::Reverb]);
+    p.macros[0] = 0.3;
+    p.follower = Follower { gain_db: 12., ..Default::default() };
+    p.random = Random { clock: Clock::Beats(0.25), smooth: 0.5, seed: 7 };
+    let module = p.modules[0].id;
+    let all = [(Source::Lfo1, 0.1), (Source::Follower, 0.2), (Source::Random, 0.15), (Source::Macro1, 0.1)];
+    p.routes = all.map(|(source, depth)| Route { source, module, param: 0, depth }).into();
+    let mut sheet = song(Rate::FILE)?;
+    sheet.tracks[0].lane.sound = p;
+    let mut today = sheet.clone();
+    let said = today.bring_up_to_date();
+    assert!(said.kept.is_empty() && today.tracks[0].lane.modulation.list.len() == 4, "{said:?}");
+    Ok([sheet, today])
+}
+#[test]
+fn what_moves_gently_notices_no_edit_elsewhere() -> Result<()> {
+    for kind in [Kind::Gain, Kind::EqPlus] {
+        for mut s in gently(kind)? {
+            let next = elsewhere(&mut s);
+            assert_eq!(apart(&s, &next)?, 0., "{kind:?}");
+        }
+    }
+    Ok(())
+}
+/// Where its own chain is edited it goes on as the sheet does. A device that is
+/// taken out of a chain has nothing of a sheet any more, so those are left out.
+#[test]
+fn what_moves_gently_goes_on_in_a_chain_that_is_edited() -> Result<()> {
+    for kind in [Kind::Gain, Kind::EqPlus] {
+        let away = ["into a container", "the first one gone", "all of them gone", "one for another"];
+        for (name, change) in DEVICES.into_iter().filter(|d| !away.contains(&d.0)) {
+            let heard = gently(kind)?.map(|s| {
+                let mut next = s.clone();
+                change(&mut next.tracks[0].lane.sound);
+                let mut out = vec![];
+                let mut graph = Graph::new(&s.at_own(), AT, false)?;
+                for to in [&next, &s] {
+                    blocks(&mut graph, 10, &mut out)?;
+                    graph = hand_over(&mut graph, Graph::new(&to.at_own(), 0, false)?, &mut out)?;
+                }
+                blocks(&mut graph, 20, &mut out)?;
+                Ok::<_, anyhow::Error>(out)
+            });
+            let [old, new] = heard;
+            let (old, new) = (old?, new?);
+            let far = old.iter().zip(&new).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
+            assert!(old.iter().any(|x| x.abs() > 0.01) && far == 0., "{kind:?}, {name}: {far}");
+        }
+    }
+    Ok(())
+}

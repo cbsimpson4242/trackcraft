@@ -33,7 +33,7 @@ fn refusal(s: &Session, i: usize) -> Option<&'static str> {
     PARTS.iter().find_map(|p| stuck(s, i, p))
 }
 /// The place of a length among those that an LFO can choose from.
-fn length(beats: f32) -> Option<f32> {
+pub(super) fn length(beats: f32) -> Option<f32> {
     let mut all = notefx::RATES.iter();
     let at = all.position(|r| r.0 as f32 / sequence::PPQ as f32 == beats)?;
     Some(at as f32)
@@ -80,6 +80,7 @@ pub(super) fn renew(s: &mut Session, i: usize, out: &mut Report) {
         label: String::new(),
         around: false,
         down,
+        eased: false,
     };
     if turns[0] {
         m.routes.push(route(1, Param::Gain, l.depth, true));

@@ -12,7 +12,7 @@
 //!
 //! In English nothing waits, and every text is drawn as it always was.
 use super::*;
-use crate::lang::own;
+use crate::lang::{own, say};
 use skia_safe::{IRect, Matrix};
 use std::cell::RefCell;
 
@@ -66,6 +66,8 @@ struct Page {
     cut: Vec<(String, String)>,
     /// Texts that come with the room that they have, in points.
     rooms: Vec<(String, f32)>,
+    /// The same of those that may reach over the box that they are on.
+    free: Vec<(String, f32)>,
     cuts: Vec<Cut>,
 }
 thread_local! {
@@ -145,6 +147,16 @@ pub fn smaller_fits(text: &str, size: f32, room: f32, wide: impl Fn(&str, f32) -
         p.rooms.push((text.into(), room));
     });
     true
+}
+/// The caption of a picture that is narrower than its words has this much room,
+/// whatever it is drawn on.
+pub fn caption(text: &'static str, room: f32) {
+    page(|p| {
+        if p.free.len() > 100 {
+            p.free.remove(0);
+        }
+        p.free.push((say(text).into(), room));
+    });
 }
 /// Smaller ones than this that can still be read beside it.
 fn sizes(first: f32) -> impl Iterator<Item = f32> {
@@ -330,7 +342,12 @@ pub(super) fn put(d: &Draw<'_>, line: &Line) -> bool {
             1. => new.ink.right <= clip.right as f32 + SLACK * s,
             _ => new.ink.left >= clip.left as f32 - SLACK * s,
         };
-        if seen.width() > 0. && seen.height() > 0. && begins {
+        let free = p.free.iter().rposition(|r| r.0 == new.line.label);
+        if let Some((_, room)) = free.map(|i| p.free.remove(i)) {
+            if !new.smaller(d, room * s) {
+                new.squeeze(d, room * s);
+            }
+        } else if seen.width() > 0. && seen.height() > 0. && begins {
             let (low, high) = bounds(p, &new);
             let most = between(&new, low, high);
             let edge = if crate::lang::english(&new.line.label).is_some() { EDGE } else { 0. };
