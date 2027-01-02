@@ -20,17 +20,40 @@ pub const MODELS: [Model; 3] = [Model::Fizz, Model::Grit, Model::Ripple];
 pub const STATE: usize = 10;
 /// Ripples below the cutoff.
 const RIPPLES: usize = 4;
-/// How fast the middle goes back to zero: at some two hertz.
-pub(super) const LEAK: f32 = 1.5e-4;
-/// The same for a frame at another rate.
-pub fn leak(rate: Rate) -> f32 {
-    rate.ease(LEAK)
+/// What a frame does by itself, whatever comes in.
+#[derive(Clone, Copy, Debug)]
+pub struct Pace {
+    /// How fast the middle goes back to zero: at some two hertz.
+    leak: f32,
+    /// How much of a limit each frame gives to what goes round.
+    firm: f32,
+}
+impl Pace {
+    pub(super) const FILE: Self = Self {
+        leak: 1.5e-4,
+        firm: 1.,
+    };
+    pub fn at(rate: Rate) -> Self {
+        Self {
+            leak: rate.ease(Self::FILE.leak),
+            firm: rate.step(1.),
+        }
+    }
 }
 
 /// Keeps a value within three of zero without bending small ones much.
 #[inline(always)]
 fn tame(x: f32) -> f32 {
     3. * dsp::soft(x * (1. / 3.))
+}
+/// The same for what goes round in a loop, where every frame limits it again.
+/// The share makes that as much in the same time at any rate.
+#[inline(always)]
+pub(super) fn held(x: f32, firm: f32) -> f32 {
+    match firm == 1. {
+        true => tame(x),
+        false => x + (tame(x) - x) * firm,
+    }
 }
 /// The warped cutoff at twice the rate, from the one at the plain rate.
 #[inline(always)]
@@ -55,13 +78,12 @@ pub struct Tune {
     turns: [[f32; 4]; RIPPLES],
     /// What a frame leaves of the loop around them.
     whole: f32,
-    leak: f32,
+    pace: Pace,
 }
 impl Tune {
     /// `g` is the warped cutoff at twice the rate. Resonance goes from 0 to 1,
-    /// and so does the edge, which for ripples goes from -1 to 1. `leak` is
-    /// what the function of that name gives for the rate.
-    pub fn new(model: Model, g: f32, resonance: f32, edge: f32, leak: f32) -> Self {
+    /// and so does the edge, which for ripples goes from -1 to 1.
+    pub fn new(model: Model, g: f32, resonance: f32, edge: f32, pace: Pace) -> Self {
         let r = resonance.clamp(0., 1.);
         let mut t = Self {
             model,
@@ -73,7 +95,7 @@ impl Tune {
             heard: 0.,
             turns: [[0.; 4]; RIPPLES],
             whole: 1.,
-            leak,
+            pace,
         };
         match model {
             Model::Fizz => {
@@ -124,8 +146,8 @@ impl Tune {
         match self.model {
             Model::Fizz => {
                 let (band, low) = svf(s, tame(x), &self.outer);
-                s[0] = tame(s[0]);
-                s[1] = tame(s[1]);
+                s[0] = held(s[0], self.pace.firm);
+                s[1] = held(s[1], self.pace.firm);
                 // A sine folds the resonance over as soon as it gets loud.
                 let folded = dsp::sin(band * self.hard * (0.5 / std::f32::consts::PI));
                 low + self.heard * folded / self.hard.sqrt()
@@ -143,7 +165,7 @@ impl Tune {
                 s[1] = flush(s[1] + 2. * v);
                 let y = low + self.heard * back * self.hard.sqrt();
                 // Both sides are bent in different ways, which moves the middle.
-                s[2] = flush(s[2] + (y - s[2]) * self.leak);
+                s[2] = flush(s[2] + (y - s[2]) * self.pace.leak);
                 y - s[2]
             }
             Model::Ripple => {
@@ -194,7 +216,7 @@ impl Tune {
                 let by = self.heard * self.back * self.hard.sqrt();
                 let y = over([low[0] + by * band[0], low[1] + by * band[1]], rest);
                 // Without what stands still.
-                let slow = self.leak / 2. / at;
+                let slow = self.pace.leak / 2. / at;
                 over(y, [1., -slow])
             }
             Model::Ripple => {
@@ -216,7 +238,7 @@ impl Tune {
 }
 /// What a filter makes of a quiet tone, for the pictures.
 pub fn response(model: Model, hz: f32, [cutoff, resonance, edge]: [f32; 3], rate: Rate) -> [f32; 2] {
-    let tune = Tune::new(model, place(cutoff, rate.f32()), resonance, edge, leak(rate));
+    let tune = Tune::new(model, place(cutoff, rate.f32()), resonance, edge, Pace::at(rate));
     tune.answer(place(hz, rate.f32()))
 }
 /// A frequency as a warped number at twice the rate.
@@ -271,7 +293,7 @@ impl super::Work<'_> {
                 Some(tune) if now == last => tune,
                 old => {
                     last = now;
-                    old.insert(Tune::new(model, doubled(now[0]), now[1], now[2], self.fixed.leak))
+                    old.insert(Tune::new(model, doubled(now[0]), now[1], now[2], self.fixed.pace))
                 }
             };
             for ch in 0..io.chans {

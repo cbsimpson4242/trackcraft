@@ -121,7 +121,7 @@ pub(super) fn launch(c: &mut Cell, io: &Io, way: f32, from: f32, seed: u64, step
         return;
     }
     c.n[3] = 1;
-    let frame = io.now.moment(io.a);
+    let frame = io.now.draw(io.a);
     let more = match way as u8 {
         0 => 0.,
         1 => (random(seed, frame) as f64 + 1.) / 2.,
