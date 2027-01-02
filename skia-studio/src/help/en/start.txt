@@ -162,7 +162,7 @@ Some pages did the same as a newer one and are gone. Your projects have lost not
 ## Comp groups
 “Comp group” and “Comp region” on the [page.clip|Clip page]: they chose between takes on tracks of their own. A clip keeps its takes itself now, see [panel.take-lanes|take lanes] and <arrange.takes>. Tracks with one number become one track, whose clips have the takes and the same comp. That needs tracks that are mixed alike and have no effects or notes; others stay as they are, with their silenced clips.
 ## Modulation inside a sound
-Every sound had two LFOs, a follower, a random source and four macros of its own, on the sheets “Modulation” and “Sources” of the [page.sound|Sound page]. They are [page.modulation|modulators] now, called “LFO 1”, “LFO 2”, “Follower”, “Random” and “Macro 1” to “Macro 4”.
+- “Modulation” and “Sources” on the [page.sound|Sound page]: the LFOs, the follower, the random source and the macros that a sound had for itself are [page.modulation|modulators] now and keep their names.
 - “Route”, “Source”, “To module”, “To parameter” and “Depth”: the routes of a modulator, with “Moves” at “Gently”.
 - “Rate”, “Step” and “Seed”: “Rate” or “Length”, and “Fixed series”.
 - “Reset macros”: a right click on the value of each macro.
