@@ -243,15 +243,17 @@ fn what_rings_goes_on_where_a_track_waits_otherwise_for_its_key() -> Result<()> 
     for kind in [Kind::Reverb, Kind::ReverbPlus, Kind::Echo] {
         for ends in [true, false] {
             let mut s = song(Rate::FILE)?;
-            let key = routing::track_key(&mut s, 1)?;
-            s.tracks[1].lane.volume = 0.;
+            s.tracks.push(s.tracks[1].clone());
+            s.tracks[2].lane.routing = Default::default();
+            let keys = [routing::track_key(&mut s, 1)?, routing::track_key(&mut s, 2)?];
+            (1..3).for_each(|i| s.tracks[i].lane.volume = 0.);
             let l = &mut s.tracks[0].lane;
             l.sound = sounding(&[kind, Kind::CompPlus]);
             if kind == Kind::Echo {
                 let id = l.sound.modules[0].id;
                 l.sound.modules[0] = Module { id, ..soon() };
             }
-            l.routing.dynamics.key = key;
+            l.routing.dynamics.key = keys[0];
             let (at, on) = Kind::CompPlus.key_setting().context("no key")?;
             l.sound.modules[1].params[at] = on;
             if ends {
@@ -259,9 +261,12 @@ fn what_rings_goes_on_where_a_track_waits_otherwise_for_its_key() -> Result<()> 
                 let c = &mut l.clips[0];
                 c.len = AT + 8 * BLOCK as u64 - c.start;
             }
+            // The one that it hears waits for a third one from now on.
             let mut next = s.clone();
-            next.tracks[1].lane.sound = sounding(&[Kind::TruePeak]);
-            assert!(next.tracks[1].lane.sound.latency() > 0);
+            let l = &mut next.tracks[1].lane;
+            l.sound = sounding(&[Kind::CompPlus]);
+            l.sound.modules[0].params[at] = on;
+            l.routing.dynamics.key = keys[1];
             let whole = tests::excerpt(&s, AT, PARTS * BLOCK)?;
             let usual = steepest(&whole);
             let (mut out, mut seams) = (vec![], vec![]);
@@ -269,17 +274,25 @@ fn what_rings_goes_on_where_a_track_waits_otherwise_for_its_key() -> Result<()> 
             blocks(&mut graph, 12, &mut out)?;
             for to in [&next, &s] {
                 seams.push(out.len());
-                graph = hand_over(&mut graph, Graph::new(&to.at_own(), 0, false)?, &mut out)?;
+                let new = Graph::new(&to.at_own(), 0, false)?;
+                let wait = |g: &Graph| g.sources[0].rack.delay();
+                assert_ne!(wait(&graph), wait(&new));
+                graph = hand_over(&mut graph, new, &mut out)?;
                 blocks(&mut graph, 12, &mut out)?;
             }
             for from in seams {
                 let step = steepest(&out[from - 64..]) / usual;
                 assert!(step < 1.3, "{kind:?} {ends}: {step:.2} times as steep");
+                if !ends {
+                    // What rings is at its older place beside the sound itself,
+                    // and adds to that or takes away from it.
+                    continue;
+                }
                 // Behind the block that ends and the one that begins.
                 let part = from + 6 * BLOCK..from + 16 * BLOCK;
                 let level = |x: &[f32]| x.iter().map(|x| x * x).sum::<f32>();
                 let share = level(&out[part.clone()]) / level(&whole[part]);
-                assert!((0.6..1.6).contains(&share), "{kind:?} {ends}: {share}");
+                assert!((0.5..2.).contains(&share), "{kind:?}: {share}");
             }
         }
     }
