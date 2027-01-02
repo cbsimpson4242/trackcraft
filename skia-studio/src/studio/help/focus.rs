@@ -150,6 +150,9 @@ impl Studio {
             let row = self.inspector.at;
             return Some(Action::Inspect(inspector::Part::Row(row)));
         }
+        if let Some(a) = self.plain_focus() {
+            return Some(a);
+        }
         if self.arrange.focus {
             if self.help_within().is_some() {
                 return None;
@@ -364,9 +367,13 @@ impl Studio {
             },
         };
         let Some((id, at)) = spot else { return none() };
-        let Some(node) = p.node(id) else {
-            return none();
-        };
+        match p.node(id) {
+            Some(node) => Self::help_part(node, at),
+            None => none(),
+        }
+    }
+    /// The same for a socket or setting of a module.
+    pub(in crate::studio) fn help_part(node: &crate::audio::modular::Node, at: At) -> Place {
         let info = node.kind.info();
         let name = match at {
             At::Body => None,

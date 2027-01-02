@@ -31,12 +31,24 @@ impl Studio {
     /// A button that runs a command of the list.
     pub(super) fn command_card(&self, i: usize) -> Option<Card> {
         let c = commands::registry().list.get(i)?;
-        let card = Card::new(Role::Button, &*c.name, vec![room("bar", Role::Panel, "Transport")]);
+        let card = Card::new(Role::Button, &*c.name, self.command_rooms(&c.id));
         Some(match switched(self, i) {
             Some(on) => card.on(on),
             None if c.id == "snap.division" => card.value(&self.snap_name()),
             None => card,
         })
+    }
+
+    /// Where a button of a command stands.
+    fn command_rooms(&self, id: &str) -> Vec<Room> {
+        let own = |name: &str| room(format!("tools {name}"), Role::Panel, name);
+        vec![match id.split('.').next().unwrap_or_default() {
+            "snap" | "help" | "go" | "project" | "display" => room("bar", Role::Panel, "Transport"),
+            "view" => own("Overview"),
+            "arrange" | "edit" | "range" | "bounce" => own("What is selected"),
+            "track" | "key" => own("Arrangement"),
+            _ => self.page_room(),
+        }]
     }
 
     // -------------------------------------------------------------- tools
@@ -117,7 +129,8 @@ impl Studio {
             row
         });
         let turn = if r.more { "Back to the first half" } else { "More actions" };
-        let b = s.node(&format!("ring {}", ring::AROUND), Role::Button, turn);
+        let mut b = s.node(&format!("ring {}", ring::AROUND), Role::Button, turn);
+        b.about = "The ring has room for half of the actions at once".into();
         s.put(at, b, way(ring::AROUND));
         Some(Focus::Key(match r.pick {
             Some(n) => format!("ring {n}"),
@@ -127,7 +140,7 @@ impl Studio {
 
     // ------------------------------------------------------- event curves
 
-    fn carried_rooms(&self) -> Vec<Room> {
+    pub(super) fn carried_rooms(&self) -> Vec<Room> {
         let own = room("event curves", Role::Panel, "Event curves");
         vec![self.page_room(), own]
     }
@@ -282,11 +295,13 @@ impl Studio {
             let own = room(format!("folder column {id}"), Role::Panel, format!("{}, folder", f.name));
             Some((f, vec![self.page_room(), own]))
         };
+        let line = |id: u16| {
+            let k = s.folders.iter().position(|f| f.id == id);
+            k.map(launch::groups::Row::Folder)
+        };
         Some(match part {
             G::Group(id, j) => {
-                let (f, mut rooms) = head(id)?;
-                let list = room(format!("folder slots {id}"), Role::List, format!("Slots of {}", f.name));
-                rooms.push(list);
+                let (f, _) = head(id)?;
                 let all = launch::groups::numbers(s, Some(id));
                 let clips = s.folder_tracks(id).filter(|i| !s.slot_free(*i, j));
                 let own = s.sweep(Rail::Bus(f.bus), j).filter(|_| f.bus != 0);
@@ -306,12 +321,12 @@ impl Studio {
                     None => held,
                 };
                 let name = say::list([&*format!("Scene {}", j + 1), &held, &state]);
-                let mut c = Card::new(Role::ListItem, name, rooms);
+                let mut c = self.in_grid(name, line(id), Some(j));
                 c.chosen = self.live.head && self.live.folder == Some(id) && self.live.slot == j;
                 c.about = say::name(&workspace::said(v, Grid(part)));
                 c
             }
-            G::GroupLabel(id) => Card::new(Role::Button, "Select its scenes", head(id)?.1),
+            G::GroupLabel(id) => self.in_grid(format!("{}, folder", head(id)?.0.name), line(id), None),
             G::GroupFold(id) => {
                 let (f, rooms) = head(id)?;
                 let mut c = Card::new(Role::Button, "Fold this folder", rooms);
@@ -325,7 +340,7 @@ impl Studio {
     }
     /// The row of a bus in the launcher, or a slot of a track with automation.
     pub(super) fn rail_card(&self, v: &View<'_>, part: launch::Part) -> Option<Card> {
-        use launch::Part as G;
+        use launch::{groups::Row as Line, Part as G};
         let s = &self.now.session;
         let (rail, j) = match part {
             G::Cell(i, j) => (Rail::Track(i), Some(j)),
@@ -336,18 +351,19 @@ impl Studio {
         let (row, name) = (rail.number(), self.rail_name(rail));
         let Some(j) = j else {
             let own = room(format!("column {row}"), Role::Panel, format!("{name}, launcher"));
+            if let (G::RailLabel(_), Rail::Bus(id)) = (part, rail) {
+                return Some(self.in_grid(format!("{name}, bus"), Some(Line::Bus(id)), None));
+            }
             let label = match part {
-                G::RailLabel(_) => "Select this bus",
                 G::RailStop(_) => "Stop the automation",
                 _ => "Back to the lanes",
             };
             return Some(Card::new(Role::Button, label, vec![self.page_room(), own]));
         };
-        let key = match rail {
-            Rail::Track(i) => i,
-            Rail::Bus(_) => row,
+        let line = match rail {
+            Rail::Track(i) => Line::Track(i),
+            Rail::Bus(id) => Line::Bus(id),
         };
-        let list = room(format!("slots {key}"), Role::List, format!("Slots of {name}"));
         let held = match s.sweep(rail, j) {
             Some(x) => {
                 let own = x.cue().name.as_str();
@@ -361,7 +377,7 @@ impl Studio {
             now => format!("{now:?}").to_lowercase(),
         };
         let name = say::list([&*format!("Scene {}", j + 1), &held, &state]);
-        let mut c = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
+        let mut c = self.in_grid(name, Some(line), Some(j));
         c.about = match self.live.read_out(row, j) {
             Some(turn) => turn,
             None => say::name(&workspace::said(v, Grid(part))),
