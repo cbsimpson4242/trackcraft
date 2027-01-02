@@ -70,8 +70,10 @@ see: page.browser, page.previews, page.presets, panel.preset-form, page.collecti
 De una búsqueda a un sonido tuyo que vuelves a encontrar. Lleva unos minutos y funciona también en un proyecto vacío.
 ## Buscar
 Abre el [page.browser|navegador] con <file.library> y escribe lo que buscas, por ejemplo bajo. Cada letra acorta la lista. Para más, ve a los [panel.browser-filters|filtros] con <browse.side>: elige por ejemplo Instrumento bajo Clase, y vuelve con la misma tecla. <browse.wipe> empieza de nuevo.
+## Qué hay
+Bajo Fábrica, en la columna Lugar, están los sonidos que vienen con el programa: instrumentos, baterías, patches, efectos, cadenas de dispositivos y de efectos de notas, y moduladores. Cada uno tiene una categoría, como Bajo o Pad, y etiquetas para su carácter, su uso, su brillo y su movimiento: prueba cálido, club, oscuro o en movimiento. La parte de abajo del navegador dice en una línea para qué está pensado. Un [page.modular|patch] tiene además textos en su lienzo que dicen en inglés cómo funciona.
 ## Oír un resultado
-Recorre la lista con las flechas y pulsa <browse.hear> para [page.previews|oír] el elegido. Si quieres oírlos todos al pasar, activa «Oír al elegir» con <browse.auto>.
+Recorre la lista con las flechas y pulsa <browse.hear> para [page.previews|oír] el elegido. Si quieres oírlos todos al pasar, activa «Oír al elegir» con <browse.auto>. <browse.all> los toca solo, uno tras otro.
 ## Usarlo
 Pulsa <browse.use>. El sonido queda en la pista seleccionada, o en una nueva con <browse.use-new>. <browse.close> devuelve las teclas al proyecto. Después cambia el sonido en su página hasta que te guste. Para compararlo con otros en la canción, pulsa allí <preset.replace>.
 ## Guardarlo con etiquetas
@@ -83,9 +85,10 @@ Si cambias siempre el mismo ajuste cuando añades cierto dispositivo, ajústalo 
 
 # guide.screen-reader
 title: Usar un lector de pantalla
-see: guide.keyboard, panel.palette, guide.help, page.settings
-El programa dice a un lector de pantalla qué tiene el foco: el nombre, qué clase de control es, su valor en palabras como 1,2 kilohercios, si está activado y qué dice la ayuda sobre él. Las listas dicen cuántas filas tienen y en cuál estás. Los mensajes de error interrumpen. La línea de abajo, reproducir, grabar y detener se dicen cuando no se está diciendo otra cosa.
+see: guide.pictures, guide.keyboard, panel.palette, guide.help, page.settings
+El programa dice a un lector de pantalla qué tiene el foco: el nombre, qué clase de control es, su valor en palabras como 1,2 kilohercios, si está activado, qué lo mueve además de ti y qué dice la ayuda sobre él. Las listas dicen cuántas filas tienen y en cuál estás. Los mensajes de error interrumpen. La línea de abajo, reproducir, grabar y detener se dicen cuando no se está diciendo otra cosa.
 No hay que preparar nada. «Compatibilidad» bajo «Lector de pantalla» en la [page.settings|página de ajustes] es automática: espera a un lector de pantalla, también a uno que inicies más tarde. Ponla en Activado para un lector u otro programa que no diga que está ahí. Desactivado no responde a nadie. «Escuchando», al lado, dice si algo escucha ahora.
+Se puede leer todo lo que muestra una página: cada texto, valor y control, y cada imagen como una lista. [guide.pictures|Imágenes como listas] dice cómo se lee y se cambia cada clase de imagen.
 Todo se dice en el idioma del programa, y el lector de pantalla se entera de cuál es.
 ## Las teclas más importantes
 - <help.palette> abre la [panel.palette|paleta de comandos]. Escribe parte de lo que quieres, escucha cuánto se encontró, recórrelo con Arriba y Abajo y pulsa Intro. En ella está todo lo que el programa puede hacer, y también dice las teclas.
@@ -93,24 +96,49 @@ Todo se dice en el idioma del programa, y el lector de pantalla se entera de cu�
 - <view.switch> lleva las teclas al arreglo y de vuelta al panel de abajo. <view.inspect> las lleva al [panel.inspector|inspector], que tiene en una lista las propiedades de una pista, un clip o una nota. <nest.focus> las lleva a la [page.devices|lista de dispositivos].
 - <focus.next> y <focus.previous> recorren los controles de una página. <focus.raise> sube uno o lo pulsa, y <focus.lower> lo baja.
 - <go.devices>, <go.mixer>, <go.notes> y <go.settings> abren páginas, y cada una dice su nombre al abrirse.
-## Qué funciona
-- Las páginas con filas de controles, el mezclador, el inspector, la cadena de dispositivos, los menús y las preguntas, los campos de texto, la paleta de comandos, los atajos, el navegador, el manual y el recorrido.
-- El arreglo: pistas, carpetas y clips con sus nombres y sus lugares en compases. Las tomas, el tiempo marcado y el punto elegido en un [page.lanes|carril de automatización].
-- Los eventos de un clip de audio, con su lugar, su ganancia y si están silenciados, y los puntos de una [panel.curves|curva dibujada] en su ventana grande.
-- Los ciclos de una [panel.wavetable|tabla de ondas], los lugares de su onda y sus armónicos con sus niveles y fases.
-- El [page.piano|piano roll]: la nota bajo el cursor con tono, lugar, duración y velocidad, o qué hay allí si no hay ninguna.
-- El [page.modular|lienzo del patch]: el módulo, la toma o el mando con el foco, y todos los módulos en una lista.
-- Con el lector puedes pulsar, subir y bajar controles, fijar un valor, elegir filas y cambiar el texto de un campo. Hace lo mismo que la tecla o un clic, y un paso de deshacer lo quita.
-## Qué no funciona todavía
-- Las imágenes no dicen nada: formas de onda, medidores de nivel, espectros y la forma de una curva de automatización o de una curva dibujada, salvo el punto elegido.
-- Qué cables unen los módulos de un patch se dice solo de la toma con el foco.
-- Las zonas y los pads dibujados en un mapa, la forma de onda del sampler y los gráficos de los dispositivos se dicen en parte. Sus páginas tienen filas de controles para casi todo.
+Lo que se abre sobre una página toma el foco, y al cerrarse el foco vuelve a donde estaba.
+## Qué se dice por sí solo
+Los niveles y la posición cambian todo el tiempo, así que no se dice cada cambio. Pregunta por ellos: los medidores de un canal están en su grupo, y la posición está en lo alto de la ventana. Sin que preguntes se dice solo lo importante: un nivel que pasa de la escala completa, un corte en el sonido porque el ordenador va lento, y el final de un trabajo largo como una exportación. Cada cosa se dice una vez, cuando empieza.
+«Anunciado» bajo «Lector de pantalla» en la página de ajustes elige cuánto se dice. Todo es lo normal. Lo importante deja fuera la línea de abajo y los interruptores que se cambiaron en otro sitio. Errores es solo para los errores y para lo que encuentra una búsqueda.
+## Qué puede hacer el lector
+Con el lector puedes pulsar, subir y bajar controles, fijar un valor, elegir filas y cambiar el texto de un campo. Hace lo mismo que la tecla o un clic, y un paso de deshacer lo quita.
+## Qué no se dice
 - Las ventanas de los [page.plugins|plug-ins] son de los plug-ins. Sus ajustes están en filas en la página, y esos sí se dicen.
-- Los mandos del filtro, la saturación y el delay sencillos en la [page.devices|página Dispositivos] no toman el foco. El inspector tiene el principal del dispositivo elegido. La forma propia del lector de recorrer la ventana los encuentra todos y puede ajustarlos.
 - Lo que solo está bajo el puntero no se dice. Ve allí con las teclas, o recorre la ventana a la manera del lector.
 ## Sin lector de pantalla
 <help.speak> dice el nombre, el valor y la ayuda de lo que tiene el foco, si el escritorio tiene un servicio de voz. También está en la [guide.help|página Ayuda] y al principio no tiene tecla; dale una en la [panel.shortcuts|página de atajos].
 ! help.speak
+
+# guide.pictures
+title: Imágenes como listas
+see: guide.screen-reader, guide.keyboard, page.modular, page.sampler, page.automation
+Lo que dibuja el programa, un [guide.screen-reader|lector de pantalla] lo encuentra en el mismo sitio como una lista o una tabla. Elegir allí una fila elige la cosa en la imagen, y las teclas de la página la cambian después. Las teclas funcionan igual sin un lector.
+## Cables de un patch
+El [page.modular|lienzo del patch] tiene una lista de sus módulos y una lista de sus cables, cada uno de una toma a otra con su cantidad. Las tomas y los ajustes del módulo con el foco están en un grupo con el nombre del módulo.
+- <patch.left>, <patch.right>, <patch.up> y <patch.down> van de módulo en módulo, y <patch.next> recorre las tomas y los ajustes de uno.
+- <patch.enter> en una toma empieza un cable, y en una segunda las une. <patch.escape> lo deja.
+- <patch.next-cable> toma un cable de esta toma o de este módulo, y luego el siguiente. <patch.follow-cable> va por él hasta la toma del otro extremo, y otra vez vuelve.
+- <patch.raise> y <patch.lower> cambian la cantidad del cable tomado o el ajuste con el foco. <patch.unplug> quita el cable.
+## Zonas de un sampler
+El mapa del [page.sampler|sampler] es una tabla con una fila para cada zona: su nombre, la tecla más grave y la más aguda, la velocidad más suave y la más fuerte, la tecla en la que suena como se grabó, y más. Subir o bajar una celda la cambia.
+- <zones.next> y <zones.previous> eligen una zona y la tocan.
+- <zones.low-down>, <zones.low-up>, <zones.high-down> y <zones.high-up> mueven su tecla más grave y la más aguda, <zones.soft-down>, <zones.soft-up>, <zones.loud-down> y <zones.loud-up> sus velocidades, y <zones.root-down> y <zones.root-up> su tecla fundamental.
+La página con la forma de onda de una zona tiene una lista de los marcadores de la grabación, cada uno con su tiempo: dónde empieza y acaba, su bucle y los cortes.
+- <sample.next-marker> y <sample.previous-marker> eligen un marcador, <sample.carry-left> y <sample.carry-right> lo mueven, y <sample.cut> corta en el cursor.
+La página «Segmentos» tiene una tabla con una fila para cada corte y sus tres valores. Subir o bajar una celda cambia el valor, y también lo hacen «Segmento» y de «Valor 1» a «Valor 3» entre los controles.
+## Curvas
+Una curva de automatización, una curva dibujada y una curva de evento son listas de puntos, cada uno con su lugar en el tiempo y su valor con la unidad.
+- En la [page.automation|página Automatización], <automation.next-point> y <automation.previous-point> eligen un punto, <automation.up> y <automation.down> cambian su valor, <automation.earlier> y <automation.later> su lugar, <automation.insert> añade uno en el cabezal y <automation.remove> lo quita.
+- En la ventana grande de una [panel.curves|curva dibujada] son <board.next>, <board.previous>, <board.up>, <board.down>, <board.add> y <board.remove>.
+- En las [page.event-curves|curvas de evento] son <curves.next-point>, <curves.previous-point>, <curves.up>, <curves.down>, <curves.add> y <curves.delete>.
+## Filtros y ecualizadores
+El gráfico de un ecualizador o de un filtro es una tabla de sus puntos: dónde está cada uno, cuánto sube o baja y qué ancho tiene. Subir o bajar una celda cambia el ajuste. Los mismos ajustes están en las filas de la página.
+Los filtros, saturaciones y retardos sencillos de la [page.devices|página Dispositivos] tienen mandos en vez de una página propia. <tree.knob-next> y <tree.knob-previous> los recorren, y <tree.knob-more> y <tree.knob-less> los giran.
+## Arreglo y lanzador
+El arreglo es una lista de pistas, y cada una tiene una lista de sus clips en el orden del tiempo. El lanzador es una tabla con una fila para cada pista y una columna para cada escena, y una ranura dice qué contiene y si está sonando.
+- <launcher.next-track> y <launcher.next> van a la pista siguiente y a la escena siguiente, y <launcher.launch> toca la ranura.
+## Canales y medidores
+Cada canal del [page.mixer|mezclador] es un grupo: sus controles, sus medidores y una lista de sus conexiones. Esa lista dice hacia dónde suena el canal, a qué envía y cuánto, qué entra, y quién escucha a quién. Elegir una conexión va a su otro extremo.
 
 # guide.help
 title: Usar la ayuda

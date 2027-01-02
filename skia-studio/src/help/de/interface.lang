@@ -72891,7 +72891,7 @@ plural other:
 
 # session.library.supplied.chains.turns-slowly-and-never-stands-in-front
 < Turns slowly and never stands in front of you
-> Dreht sich langsam und steht nie vor Ihnen
+> Dreht sich langsam und steht nie vor dir
 
 # session.library.supplied.chains.everything-that-was-ever-played-far-away
 < Everything that was ever played, far away
@@ -72943,7 +72943,7 @@ plural other:
 
 # session.library.supplied.chains.takes-off-for-as-long-as-you
 < Takes off for as long as you let it
-> Hebt ab, solange Sie es lassen
+> Hebt ab, solange du es lässt
 
 # session.library.supplied.chains.the-smallest-loudspeaker-in-the-house-at
 < The smallest loudspeaker in the house, at full volume
@@ -72971,7 +72971,7 @@ plural other:
 
 # session.library.supplied.chains.several-small-voices-that-talk-about-you
 < Several small voices that talk about you
-> Mehrere kleine Stimmen, die über Sie reden
+> Mehrere kleine Stimmen, die über dich reden
 
 # session.library.supplied.drum.round@tag
 < round
@@ -73025,7 +73025,7 @@ plural other:
 
 # session.library.supplied.drum.a-kick-with-a-modulated-front-closer
 < A kick with a modulated front, closer to a machine than to a drum
-> Eine Kick mit moduliertem Anfang, näher an einer Maschine als an einer Trommel
+> Eine Kick mit moduliertem Anfang, näher an einem Apparat als an einer Trommel
 
 # session.library.supplied.drum.folded-and-rumbling-for-slow-music
 < Folded and rumbling, for slow music
@@ -73587,7 +73587,7 @@ plural other:
 
 # session.library.supplied.effects.plays-between-the-notes-that-you-play
 < Plays between the notes that you play
-> Spielt zwischen den Noten, die Sie spielen
+> Spielt zwischen den Noten, die du spielst
 
 # session.library.supplied.effects.so-short-that-it-has-a-pitch
 < So short that it has a pitch
@@ -74166,7 +74166,7 @@ plural other:
 
 # session.library.supplied.effects.the-machine-hums-along-under-the-singer
 < The machine hums along under the singer
-> Die Maschine summt unter dem Gesang mit
+> Der Apparat summt unter dem Gesang mit
 
 # session.library.supplied.effects.edges-go-and-colours-stay
 < Edges go and colours stay
@@ -74802,7 +74802,7 @@ plural other:
 
 # session.library.supplied.kits.the-machine-with-the-long-kick-the
 < The machine with the long kick, the sharp snare and the bell that everyone knows
-> Die Maschine mit der langen Kick, der scharfen Snare und der Glocke, die alle kennen
+> Der Kasten mit der langen Kick, der scharfen Snare und der Glocke, die alle kennen
 
 # session.library.supplied.kits.digital@tag
 < digital
@@ -74842,7 +74842,7 @@ plural other:
 
 # session.library.supplied.kits.every-contact-crackles
 < Every contact crackles
-> Jeder Kontakt knistert
+> Jede Berührung knistert
 
 # session.library.supplied.kits.glass-chrome-and-a-very-quiet-street
 < Glass, chrome and a very quiet street
@@ -75600,7 +75600,7 @@ plural other:
 
 # session.library.supplied.notes.like-a-machine-that-has-never-heard
 < Like a machine that has never heard of touch
-> Wie eine Maschine, die nie von Anschlag gehört hat
+> Wie ein Apparat, der nie von Anschlag gehört hat
 
 # session.library.supplied.notes.every-note-is-a-sixteenth-however-long
 < Every note is a sixteenth, however long the key is down
@@ -75732,7 +75732,7 @@ plural other:
 
 # session.library.supplied.notes.somebody-repeats-what-you-said-an-octave
 < Somebody repeats what you said, an octave lower
-> Jemand wiederholt, was Sie sagten, eine Oktave tiefer
+> Jemand wiederholt, was du gesagt hast, eine Oktave tiefer
 
 # session.library.supplied.notes.a-quiet-octave-below-half-a-beat
 < A quiet octave below, half a beat behind
@@ -75862,7 +75862,7 @@ plural other:
 
 # session.library.supplied.older.your-sample-as-it-is
 < Your sample as it is
-> Ihr Sample, so wie es ist
+> Dein Sample, so wie es ist
 
 # session.library.supplied.older.takes-the-edge-off-the-front-of
 < Takes the edge off the front of a sample
@@ -76252,7 +76252,7 @@ plural other:
 
 # session.library.supplied.older.the-room-comes-up-only-where-you
 < The room comes up only where you leave a gap
-> Der Raum kommt nur hoch, wo Sie eine Lücke lassen
+> Der Raum kommt nur hoch, wo du eine Lücke lässt
 
 # session.library.supplied.older.goes-from-side-to-side
 < Goes from side to side
@@ -76260,7 +76260,7 @@ plural other:
 
 # session.library.supplied.older.the-louder-you-play-the-more-it
 < The louder you play, the more it is driven
-> Je lauter Sie spielen, desto mehr wird angezerrt
+> Je lauter du spielst, desto mehr wird angezerrt
 
 # session.library.supplied.older.chords-through-a-ladder-filter
 < Chords through a ladder filter
@@ -76292,7 +76292,7 @@ plural other:
 
 # session.library.supplied.older.a-row-of-steps-plays-a-figure
 < A row of steps plays a figure while you hold a key
-> Eine Reihe von Schritten spielt eine Figur, während Sie eine Taste halten
+> Eine Reihe von Schritten spielt eine Figur, während du eine Taste hältst
 
 # session.library.supplied.older.many-copies-of-one-voice
 < Many copies of one voice
@@ -76340,7 +76340,7 @@ plural other:
 
 # session.library.supplied.older.the-filter-opens-as-far-as-you
 < The filter opens as far as you play loud
-> Das Filter öffnet so weit, wie Sie laut spielen
+> Das Filter öffnet sich so weit, wie du laut spielst
 
 # session.library.supplied.older.notches-that-go-up-and-down
 < Notches that go up and down
@@ -76494,7 +76494,7 @@ plural other:
 
 # session.library.supplied.older.no-low-end-until-you-let-it
 < No low end until you let it back in
-> Keine Tiefen, bis Sie sie wieder hereinlassen
+> Keine Tiefen, bis du sie wieder hereinlässt
 
 # session.library.supplied.older.neither-floor-nor-top
 < Neither floor nor top
@@ -76538,7 +76538,7 @@ plural other:
 
 # session.library.supplied.older.listen-to-one-narrow-place-and-move
 < Listen to one narrow place and move it until you find what disturbs
-> Hören Sie eine schmale Stelle ab und verschieben Sie sie, bis Sie finden, was stört
+> Hör eine schmale Stelle ab und verschieb sie, bis du findest, was stört
 
 # session.library.supplied.older.lifts-only-the-very-top
 < Lifts only the very top
@@ -76603,7 +76603,7 @@ plural other:
 
 # session.library.supplied.older.opens-as-far-as-you-play-loud
 < Opens as far as you play loud
-> Öffnet so weit, wie Sie laut spielen
+> Öffnet sich so weit, wie du laut spielst
 
 # session.library.supplied.older.two-filters-that-go-in-opposite-directions
 < Two filters that go in opposite directions
@@ -76800,7 +76800,7 @@ plural other:
 
 # session.library.supplied.older.quiet-while-you-sing-and-there-in
 < Quiet while you sing, and there in the gaps
-> Leise, während Sie singen, und da in den Lücken
+> Leise, während du singst, und da in den Lücken
 
 # session.library.supplied.older.the-repeats-blur-into-a-room
 < The repeats blur into a room
@@ -76812,7 +76812,7 @@ plural other:
 
 # session.library.supplied.older.goes-on-until-you-turn-it-down
 < Goes on until you turn it down
-> Geht weiter, bis Sie es herunterdrehen
+> Geht weiter, bis du es herunterdrehst
 
 # session.library.supplied.older.each-repeat-has-more-of-its-octave
 < Each repeat has more of its octave in it
@@ -77044,7 +77044,7 @@ plural other:
 
 # session.library.supplied.older.speaks-on-the-notes-that-you-play
 < Speaks on the notes that you play
-> Spricht auf den Noten, die Sie spielen
+> Spricht auf den Noten, die du spielst
 
 # session.library.supplied.older.only-the-breath-of-the-words
 < Only the breath of the words
@@ -77057,7 +77057,7 @@ plural other:
 
 # session.library.supplied.older.stands-still-at-once-until-you-let
 < Stands still at once, until you let it go
-> Steht sofort still, bis Sie es loslassen
+> Steht sofort still, bis du es loslässt
 
 # session.library.supplied.older.what-was-played-dissolves
 < What was played dissolves
@@ -77482,7 +77482,7 @@ plural other:
 
 # session.library.supplied.older.only-this-track-until-you-turn-it
 < Only this track, until you turn it up
-> Nur diese Spur, bis Sie es aufdrehen
+> Nur diese Spur, bis du es aufdrehst
 
 # session.library.supplied.organ.the-first-three-bars-a-slow-speaker
 < The first three bars, a slow speaker and nothing else
@@ -77642,7 +77642,7 @@ plural other:
 
 # session.library.supplied.organ.the-contact-of-the-key-and-almost
 < The contact of the key and almost nothing else
-> Der Kontakt der Taste und fast nichts sonst
+> Das Schalten der Taste und fast nichts sonst
 
 # session.library.supplied.organ.the-speaker-turns-so-hard-that-the
 < The speaker turns so hard that the chord leans
@@ -77930,7 +77930,7 @@ plural other:
 
 # session.library.supplied.patch-effects.the-repeats-wait-until-you-have-finished
 < The repeats wait until you have finished
-> Die Wiederholungen warten, bis Sie fertig sind
+> Die Wiederholungen warten, bis du fertig bist
 
 # session.library.supplied.patch-effects.each-band-has-a-room-of-its
 < Each band has a room of its own size
@@ -77942,7 +77942,7 @@ plural other:
 
 # session.library.supplied.patch-effects.a-multiplier-that-is-tuned-to-what
 < A multiplier that is tuned to what you play
-> Ein Multiplikator, der auf das gestimmt ist, was Sie spielen
+> Ein Multiplikator, der auf das gestimmt ist, was du spielst
 
 # session.library.supplied.patch-effects.each-side-is-played-a-moment-later
 < Each side is played a moment later by the other
@@ -78007,7 +78007,7 @@ plural other:
 
 # session.library.supplied.patch-effects.four-strings-that-answer-whatever-you-play
 < Four strings that answer whatever you play near them
-> Vier Saiten, die antworten, was immer Sie in ihrer Nähe spielen
+> Vier Saiten, die antworten, was immer du in ihrer Nähe spielst
 
 # session.library.supplied.patch-effects.each-half-beat-is-played-from-its
 < Each half beat is played from its end to its start
@@ -78055,7 +78055,7 @@ plural other:
 
 # session.library.supplied.patch-notes.jumps-between-the-two-ends-of-what
 < Jumps between the two ends of what you hold
-> Springt zwischen den beiden Enden dessen, was Sie halten
+> Springt zwischen den beiden Enden dessen, was du hältst
 
 # session.library.supplied.patch-notes.counts-up-through-the-scale-from-the
 < Counts up through the scale from the key that you hold
@@ -78133,7 +78133,7 @@ plural other:
 # session.library.supplied.patches.a-sine-whose-cycle-leans-over-as
 < A sine whose cycle leans over as you play harder
 ; not cycle
-> Ein Sinus, dessen Schwingung sich neigt, wenn Sie härter spielen
+> Ein Sinus, dessen Schwingung sich neigt, wenn du härter spielst
 
 # session.library.supplied.patches.a-filter-that-is-fed-with-what
 < A filter that is fed with what it gave before
@@ -78157,7 +78157,7 @@ plural other:
 
 # session.library.supplied.patches.a-saw-that-restarts-a-second-one
 < A saw that restarts a second one, with the sweep on your finger
-> Ein Sägezahn, der einen zweiten neu startet, mit der Fahrt unter Ihrem Finger
+> Ein Sägezahn, der einen zweiten neu startet, mit der Fahrt unter deinem Finger
 
 # session.library.supplied.patches.noise-that-a-very-narrow-filter-turns
 < Noise that a very narrow filter turns into a note
@@ -78305,7 +78305,7 @@ plural other:
 
 # session.library.supplied.patches.the-pulse-gets-thinner-when-you-blow
 < The pulse gets thinner when you blow harder
-> Der Puls wird dünner, wenn Sie stärker blasen
+> Der Puls wird dünner, wenn du stärker bläst
 
 # session.library.supplied.patches.two-rows-one-a-little-sharp-and
 < Two rows, one a little sharp, and bellows that move both
@@ -78369,7 +78369,7 @@ plural other:
 
 # session.library.supplied.patches.a-carrier-that-slips-away-while-you
 < A carrier that slips away while you look for it
-> Ein Träger, der entgleitet, während Sie ihn suchen
+> Ein Träger, der entgleitet, während du ihn suchst
 
 # session.library.supplied.patches.five-strokes-spread-over-sixteen-steps-as
 < Five strokes spread over sixteen steps, as evenly as it goes
@@ -78377,7 +78377,7 @@ plural other:
 
 # session.library.supplied.patches.a-chord-that-is-cut-into-sixteenths
 < A chord that is cut into sixteenths, with holes where you draw them
-> Ein Akkord, in Sechzehntel geschnitten, mit Löchern, wo Sie sie zeichnen
+> Ein Akkord, in Sechzehntel geschnitten, mit Löchern, wo du sie zeichnest
 
 # session.library.supplied.patches.the-same-chord-told-at-two-speeds
 < The same chord told at two speeds at once
@@ -79454,7 +79454,7 @@ plural other:
 
 # session.library.supplied.wavetable.plays-a-little-tune-of-overtones-over
 < Plays a little tune of overtones over your chord
-> Spielt eine kleine Melodie aus Obertönen über Ihrem Akkord
+> Spielt eine kleine Melodie aus Obertönen über deinem Akkord
 
 # session.library.supplied.wavetable.sixteenths-with-splinters
 < Sixteenths with splinters

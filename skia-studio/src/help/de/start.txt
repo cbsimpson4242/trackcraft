@@ -70,8 +70,10 @@ see: page.browser, page.previews, page.presets, panel.preset-form, page.collecti
 Von der Suche zu einem eigenen Klang, den du wiederfindest. Das dauert ein paar Minuten und geht auch in einem leeren Projekt.
 ## Suchen
 Öffne mit <file.library> den [page.browser|Browser] und tipp, was du suchst, etwa Bass. Jeder Buchstabe macht die Liste kürzer. Für mehr geh mit <browse.side> zu den [panel.browser-filters|Filtern]: Wähl zum Beispiel unter Art Instrument und komm mit derselben Taste zurück. <browse.wipe> beginnt von vorn.
+## Was da ist
+Unter Werk in der Spalte Ort stehen die Klänge, die mit dem Programm kommen: Instrumente, Drumkits, Patches, Effekte, Ketten von Geräten und von Noteneffekten und Modulatoren. Jeder hat eine Kategorie, etwa Bass oder Pad, und Schlagwörter für Charakter, Verwendung, Helligkeit und Bewegung: Versuch warm, Club, dunkel oder bewegt. Der untere Teil des Browsers sagt in einer Zeile, wofür er gedacht ist. Ein [page.modular|Patch] hat außerdem Texte auf seiner Fläche, die auf Englisch sagen, wie er funktioniert.
 ## Ein Ergebnis hören
-Geh mit den Pfeilen durch die Liste und drück <browse.hear>, um das gewählte [page.previews|anzuhören]. Willst du im Vorbeigehen alle hören, schalte mit <browse.auto> „Beim Wählen anhören“ ein.
+Geh mit den Pfeilen durch die Liste und drück <browse.hear>, um das gewählte [page.previews|anzuhören]. Willst du im Vorbeigehen alle hören, schalte mit <browse.auto> „Beim Wählen anhören“ ein. <browse.all> spielt sie von selbst eine nach der anderen ab.
 ## Es benutzen
 Drück <browse.use>. Der Klang liegt auf der gewählten Spur, mit <browse.use-new> auf einer neuen. <browse.close> gibt die Tasten zurück an das Projekt. Dann ändere den Klang auf seiner Seite, bis er dir gefällt. Um ihn im Song mit anderen zu vergleichen, drück dort <preset.replace>.
 ## Mit Schlagwörtern speichern
@@ -83,9 +85,10 @@ Geh zurück zum Browser und finde dein Preset an einem seiner Schlagwörter. <br
 
 # guide.screen-reader
 title: Einen Screenreader benutzen
-see: guide.keyboard, panel.palette, guide.help, page.settings
-Das Programm sagt einem Screenreader, was den Fokus hat: den Namen, was für ein Regler es ist, seinen Wert in Worten wie 1,2 Kilohertz, ob er an ist, und was die Hilfe darüber sagt. Listen sagen, wie viele Zeilen sie haben und auf welcher du bist. Fehlermeldungen unterbrechen. Die Zeile ganz unten, Abspielen, Aufnehmen und Anhalten werden gesagt, wenn sonst nichts gesagt wird.
+see: guide.pictures, guide.keyboard, panel.palette, guide.help, page.settings
+Das Programm sagt einem Screenreader, was den Fokus hat: den Namen, was für ein Regler es ist, seinen Wert in Worten wie 1,2 Kilohertz, ob er an ist, was ihn außer dir bewegt, und was die Hilfe darüber sagt. Listen sagen, wie viele Zeilen sie haben und auf welcher du bist. Fehlermeldungen unterbrechen. Die Zeile ganz unten, Abspielen, Aufnehmen und Anhalten werden gesagt, wenn sonst nichts gesagt wird.
 Einzurichten ist nichts. „Unterstützung“ unter „Screenreader“ auf der [page.settings|Seite Einstellungen] ist automatisch: Sie wartet auf einen Screenreader, auch auf einen, den du später startest. Stell sie auf An für einen Screenreader oder ein anderes Programm, das nicht sagt, dass es da ist. Aus antwortet niemandem. „Hört zu“ daneben sagt, ob gerade etwas zuhört.
+Alles, was eine Seite zeigt, lässt sich lesen: jeder Text, jeder Wert und jeder Regler, und jedes Bild als Liste. [guide.pictures|Bilder als Listen] sagt, wie jede Art von Bild gelesen und geändert wird.
 Alles wird in der Sprache des Programms gesagt, und der Screenreader erfährt, welche es ist.
 ## Die wichtigsten Tasten
 - <help.palette> öffnet die [panel.palette|Befehlspalette]. Tipp einen Teil dessen, was du willst, hör, wie viel gefunden wurde, geh mit Auf und Ab hindurch und drück Enter. Alles, was das Programm kann, steht darin, und sie sagt auch die Tasten.
@@ -93,24 +96,49 @@ Alles wird in der Sprache des Programms gesagt, und der Screenreader erfährt, w
 - <view.switch> bringt die Tasten zum Arrangement und zurück zum Bereich darunter. <view.inspect> bringt sie zum [panel.inspector|Inspektor], der die Eigenschaften einer Spur, eines Clips oder einer Note als Liste hat. <nest.focus> bringt sie zur [page.devices|Liste der Geräte].
 - <focus.next> und <focus.previous> gehen durch die Regler einer Seite. <focus.raise> erhöht einen oder drückt ihn, und <focus.lower> senkt ihn.
 - <go.devices>, <go.mixer>, <go.notes> und <go.settings> öffnen Seiten, und jede sagt beim Öffnen ihren Namen.
-## Was geht
-- Seiten mit Zeilen von Reglern, der Mixer, der Inspektor, die Kette der Geräte, Menüs und Fragen, Textfelder, die Befehlspalette, die Tastenkürzel, der Browser, das Handbuch und die Tour.
-- Das Arrangement: Spuren, Ordner und Clips mit ihren Namen und Plätzen in Takten. Takes, markierte Zeit und der Punkt, der in einer [page.lanes|Automations-Lane] gewählt ist.
-- Die Events eines Audioclips mit Platz, Gain und ob sie stumm sind, und die Punkte einer [panel.curves|gezeichneten Kurve] in ihrem großen Fenster.
-- Die Zyklen einer [panel.wavetable|Wavetable], die Stellen ihrer Welle und ihre Obertöne mit Pegeln und Phasen.
-- Die [page.piano|Pianorolle]: die Note unter dem Cursor mit Tonhöhe, Platz, Länge und Anschlagstärke, oder was dort ist, wenn keine da ist.
-- Die [page.modular|Patch-Fläche]: das Modul, die Buchse oder der Drehregler mit dem Fokus, und alle Module in einer Liste.
-- Über den Screenreader kannst du Regler drücken, erhöhen und senken, einen Wert setzen, Zeilen wählen und den Text eines Felds ändern. Er tut, was die Taste oder ein Klick tut, und ein Schritt Rückgängig nimmt es zurück.
-## Was noch nicht geht
-- Bilder sagen nichts: Wellenformen, Pegelanzeigen, Spektren und die Form einer Automationskurve oder einer gezeichneten Kurve, außer dem gewählten Punkt.
-- Welche Kabel die Module eines Patches verbinden, wird nur für die Buchse mit dem Fokus gesagt.
-- Zonen und Pads, die auf eine Karte gezeichnet sind, die Wellenform des Samplers und die Kurven der Geräte werden nur zum Teil gesagt. Ihre Seiten haben für das meiste Zeilen von Reglern.
+Was sich über einer Seite öffnet, bekommt den Fokus, und beim Schließen geht er dorthin zurück, wo er war.
+## Was von selbst gesagt wird
+Pegel und Position ändern sich ständig, darum wird nicht jede Änderung gesagt. Frag stattdessen danach: Die Anzeigen eines Kanalzugs stehen in seiner Gruppe, und die Position steht oben im Fenster. Ungefragt wird nur gesagt, was zählt: ein Pegel, der über die Vollaussteuerung geht, eine Lücke im Klang, weil der Computer zu langsam ist, und das Ende einer längeren Arbeit wie eines Exports. Jedes wird einmal gesagt, wenn es beginnt.
+„Angesagt“ unter „Screenreader“ auf der Seite Einstellungen bestimmt, wie viel gesagt wird. Alles ist die übliche Wahl. Was zählt lässt die Zeile ganz unten weg und Schalter, die anderswo umgelegt wurden. Fehler sagt nur Fehler und was eine Suche findet.
+## Was der Screenreader kann
+Über den Screenreader kannst du Regler drücken, erhöhen und senken, einen Wert setzen, Zeilen wählen und den Text eines Felds ändern. Er tut, was die Taste oder ein Klick tut, und ein Schritt Rückgängig nimmt es zurück.
+## Was nicht gesagt wird
 - Fenster von [page.plugins|Plug-ins] gehören den Plug-ins. Ihre Einstellungen stehen in Zeilen auf der Seite, und die werden gesagt.
-- Die Drehregler des einfachen Filters, Drives und Delays auf der [page.devices|Seite Geräte] bekommen den Fokus nicht. Der Inspektor hat den wichtigsten des gewählten Geräts. Mit seiner eigenen Art, das Fenster abzusuchen, findet der Screenreader alle und kann sie einstellen.
 - Worauf nur der Zeiger ruht, wird nicht gesagt. Geh mit den Tasten hin, oder such das Fenster mit dem Screenreader ab.
 ## Ohne Screenreader
 <help.speak> sagt den Namen, den Wert und die Hilfe zu dem, was den Fokus hat, wenn der Desktop einen Sprachdienst hat. Es steht auch auf der [guide.help|Seite Hilfe] und hat anfangs keine Taste; gib ihm eine auf der [panel.shortcuts|Seite Tastenkürzel].
 ! help.speak
+
+# guide.pictures
+title: Bilder als Listen
+see: guide.screen-reader, guide.keyboard, page.modular, page.sampler, page.automation
+Was das Programm zeichnet, findet ein [guide.screen-reader|Screenreader] an derselben Stelle als Liste oder Tabelle. Eine Zeile dort zu wählen wählt das Ding im Bild, und die Tasten der Seite ändern es dann. Die Tasten tun ohne Screenreader dasselbe.
+## Kabel eines Patches
+Die [page.modular|Patch-Fläche] hat eine Liste ihrer Module und eine Liste ihrer Kabel, jedes von einer Buchse zur anderen mit seiner Stärke. Die Buchsen und Einstellungen des Moduls mit dem Fokus stehen in einer Gruppe mit dem Namen des Moduls.
+- <patch.left>, <patch.right>, <patch.up> und <patch.down> gehen von Modul zu Modul, und <patch.next> geht durch die Buchsen und Einstellungen von einem.
+- <patch.enter> auf einer Buchse beginnt ein Kabel, und auf einer zweiten verbindet es die beiden. <patch.escape> bricht ab.
+- <patch.next-cable> greift ein Kabel dieser Buchse oder dieses Moduls, dann das nächste. <patch.follow-cable> geht an ihm entlang zur Buchse am anderen Ende, und noch einmal gedrückt zurück.
+- <patch.raise> und <patch.lower> ändern die Stärke des gegriffenen Kabels oder die Einstellung mit dem Fokus. <patch.unplug> nimmt das Kabel weg.
+## Zonen eines Samplers
+Die Karte des [page.sampler|Samplers] ist eine Tabelle mit einer Zeile für jede Zone: ihr Name, die tiefste und die höchste Taste, die kleinste und die größte Anschlagstärke, die Taste, auf der sie wie aufgenommen klingt, und mehr. Eine Zelle zu erhöhen oder zu senken ändert sie.
+- <zones.next> und <zones.previous> wählen eine Zone und spielen sie.
+- <zones.low-down>, <zones.low-up>, <zones.high-down> und <zones.high-up> verschieben ihre tiefste und höchste Taste, <zones.soft-down>, <zones.soft-up>, <zones.loud-down> und <zones.loud-up> ihre Anschlagstärken, und <zones.root-down> und <zones.root-up> ihren Grundton.
+Die Seite mit der Wellenform einer Zone hat eine Liste der Marker der Aufnahme, jeder mit seiner Zeit: wo sie beginnt und endet, ihr Loop und die Schnitte.
+- <sample.next-marker> und <sample.previous-marker> wählen einen Marker, <sample.carry-left> und <sample.carry-right> verschieben ihn, und <sample.cut> schneidet am Cursor.
+Die Seite „Slices“ hat eine Tabelle mit einer Zeile für jedes Slice und seine drei Werte. Eine Zelle zu erhöhen oder zu senken ändert den Wert, und „Slice“ und „Wert 1“ bis „Wert 3“ bei den Reglern tun es auch.
+## Kurven
+Eine Automationskurve, eine gezeichnete Kurve und eine Event-Kurve sind Listen von Punkten, jeder mit seinem Platz in der Zeit und seinem Wert mit Einheit.
+- Auf der [page.automation|Seite Automation] wählen <automation.next-point> und <automation.previous-point> einen Punkt, <automation.up> und <automation.down> ändern seinen Wert, <automation.earlier> und <automation.later> seinen Platz, <automation.insert> fügt einen am Abspielkopf hinzu, und <automation.remove> entfernt ihn.
+- Im großen Fenster einer [panel.curves|gezeichneten Kurve] sind es <board.next>, <board.previous>, <board.up>, <board.down>, <board.add> und <board.remove>.
+- Auf der Seite [page.event-curves|Event-Kurven] sind es <curves.next-point>, <curves.previous-point>, <curves.up>, <curves.down>, <curves.add> und <curves.delete>.
+## Filter und Equalizer
+Das Bild eines Equalizers oder Filters ist eine Tabelle seiner Punkte: wo jeder liegt, wie viel er anhebt oder absenkt und wie breit er ist. Eine Zelle zu erhöhen oder zu senken ändert die Einstellung. Dieselben Einstellungen stehen in den Zeilen der Seite.
+Einfache Filter, Drives und Delays auf der [page.devices|Seite Geräte] haben Drehregler statt einer eigenen Seite. <tree.knob-next> und <tree.knob-previous> gehen hindurch, und <tree.knob-more> und <tree.knob-less> drehen sie.
+## Arrangement und Launcher
+Das Arrangement ist eine Liste von Spuren, und jede hat eine Liste ihrer Clips in der Reihenfolge der Zeit. Der Launcher ist eine Tabelle mit einer Zeile für jede Spur und einer Spalte für jede Szene, und ein Slot sagt, was er enthält und ob er spielt.
+- <launcher.next-track> und <launcher.next> gehen zur nächsten Spur und zur nächsten Szene, und <launcher.launch> spielt den Slot.
+## Kanalzüge und Anzeigen
+Jeder Kanalzug des [page.mixer|Mixers] ist eine Gruppe: seine Regler, seine Anzeigen und eine Liste seiner Verbindungen. Diese Liste sagt, wohin der Kanalzug spielt, wohin er sendet und wie viel, was hereinkommt, und wer auf wen hört. Eine Verbindung zu wählen geht zu ihrem anderen Ende.
 
 # guide.help
 title: Die Hilfe benutzen
