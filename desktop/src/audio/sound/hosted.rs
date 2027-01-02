@@ -629,7 +629,7 @@ impl Rack {
     }
     /// Know of every key that is down, whatever became of the log. `down` tells
     /// them for a track that had no devices.
-    pub(in crate::audio) fn recall(&mut self, old: &Self, down: &mut dyn FnMut(&mut dyn FnMut(u8))) {
+    pub(in crate::audio) fn recall(&mut self, old: &Self, down: &mut super::link::Down) {
         let log = old.made.is_some().then_some(&old.notes);
         self.notes.recall(log, down);
     }
