@@ -542,19 +542,19 @@ struct Single {
     echo: Loop,
     rough: [(Side, Tune); 2],
     rate: Rate,
-    leak: f32,
+    pace: rough::Pace,
 }
 impl Single {
     fn new(rate: Rate) -> Self {
-        let leak = rough::leak(rate);
+        let pace = rough::Pace::at(rate);
         Self {
             kind: 0,
             cells: Default::default(),
             ladder: Core::default(),
             echo: Loop::new(rate),
-            rough: [(); 2].map(|()| (Side::new(), Tune::new(MODELS[0], 0.1, 0., 0., leak))),
+            rough: [(); 2].map(|()| (Side::new(), Tune::new(MODELS[0], 0.1, 0., 0., pace))),
             rate,
-            leak,
+            pace,
         }
     }
     /// Start over in another shape, without a trace of the old one.
@@ -576,7 +576,7 @@ impl Single {
                 let (model, edge) = (MODELS[kind - TYPES.len()], edged(kind, edge));
                 for ((_, tune), hz) in self.rough.iter_mut().zip(hz) {
                     let g = rough::place(hz, self.rate.f32());
-                    *tune = Tune::new(model, g, resonance, edge, self.leak);
+                    *tune = Tune::new(model, g, resonance, edge, self.pace);
                 }
             }
             kind => {
