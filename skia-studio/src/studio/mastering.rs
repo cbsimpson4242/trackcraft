@@ -198,8 +198,8 @@ struct Worker {
     handle: JoinHandle<Result<Done>>,
     progress: Arc<Progress>,
     work: Work,
-    /// The new file or folder. None while only analyzing.
-    /// All files, if the export has several parts.
+    /// The new files or folders, several if the export has several parts. None
+    /// while only analyzing.
     files: Vec<PathBuf>,
     id: u64,
     settings: Settings,
@@ -874,15 +874,15 @@ mod tests {
         let mut a = Studio::new(None)?;
         let len = a.now.session.end();
         let tools = a.mastering_tools();
-        assert_eq!(tools.len(), 26);
+        assert_eq!(tools.len(), 28);
         let groups = tools.chunk_by(|a, b| a.group == b.group);
         let sizes: Vec<_> = groups.map(<[Tool]>::len).collect();
-        assert_eq!(sizes, [4, 4, 4, 5, 4, 2, 3]);
+        assert_eq!(sizes, [4, 4, 4, 5, 4, 2, 5]);
         let o = a.mastering.settings.options(len)?;
         assert_eq!((o.spec.format, o.spec.bits), (Format::Wav, 24));
         assert_eq!((o.spec.rate, o.spec.dither), (48_000, Dither::Off));
         assert_eq!((o.tail, o.target, o.range), (0, None, None));
-        assert!(a.mastering_tool(10, 1).is_err() && a.mastering_tool(26, 1).is_err());
+        assert!(a.mastering_tool(10, 1).is_err() && a.mastering_tool(28, 1).is_err());
 
         a.mastering_tool(6, 1)?;
         a.mastering_tool(16, 99)?;
@@ -1162,8 +1162,9 @@ mod tests {
         a.mastering_launch(Work::Master, vec![dir.path().join("clean.wav")])?;
         finish(&mut a)?;
         let start = "Exported WAV 24-bit 48 kHz • ";
-        let folder = "~/Music/TrackCraft/Skia/";
-        let want = format!("{start}{folder}clean.wav • ");
+        // It is said where the files really are.
+        let told = |name: &str| Studio::told_at(&dir.path().join(name));
+        let want = format!("{start}{} • ", told("clean.wav"));
         assert!(a.status.starts_with(&want), "{}", a.status);
         a.now.session.master = 8.;
         for (work, name) in [(Work::Master, "hot.wav"), (Work::Stems, "hot.stems")] {
@@ -1175,7 +1176,7 @@ mod tests {
                 .find(clipped)
                 .context("Clipping was not reported")?;
             assert!(a.status[..at].contains("WAV 24-bit 48 kHz • "));
-            assert!(a.status[at + clipped.len()..].starts_with(folder));
+            assert!(a.status[at + clipped.len()..].starts_with(&told(name)));
         }
         // Floating point keeps what is over.
         a.mastering_tool(6, 1)?;
