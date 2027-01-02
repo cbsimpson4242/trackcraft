@@ -341,7 +341,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     for (l, (name, sum)) in std::mem::take(&mut m.originals).into_iter().zip(&folder.originals) {
         let file = fs::canonicalize(dir.join(inside(name)?))
             .with_context(|| told!("{name} is missing", name))?;
-        ensure!(file.starts_with(&dir), "{name} leads out of the folder");
+        ensure!(file.starts_with(&dir), "{name} leads out of the folder", name);
         ensure!(
             file.is_file() && Some(file.metadata()?.len()) == l.frames.checked_mul(8),
             "{name} is not what was exported",

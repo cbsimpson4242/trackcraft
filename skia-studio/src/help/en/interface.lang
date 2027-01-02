@@ -13102,6 +13102,9 @@ plural other:
 # access.front.new-tracks-begin-like
 < New tracks begin like
 
+# access.front.plain
+< plain
+
 # access.front.like
 < like {first}
 
@@ -28196,14 +28199,23 @@ plural other:
 # control.words.about
 < about
 
+# control.words.client
+< client
+
 # control.words.error
 < error
 
 # control.words.file
 < file
 
+# control.words.folder
+< folder
+
 # control.words.here
 < here
+
+# control.words.moved
+< moved
 
 # controls.file-list
 < File list

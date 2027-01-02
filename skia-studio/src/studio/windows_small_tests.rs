@@ -416,6 +416,29 @@ pub(super) fn shown_in(profile: &str) -> Result<()> {
     }
     found.none()
 }
+/// A project without a track has words of its own on many pages.
+pub(super) fn empty_in(profile: &str) -> Result<()> {
+    let mut found = Found::default();
+    let mut a = in_layout(profile, Theme::Dark)?;
+    run(&mut a, "project.close")?;
+    ensure!(a.now.session.tracks.is_empty(), "There are tracks left");
+    let mut seen = 0;
+    let all = commands::registry().list.iter().enumerate();
+    for (i, c) in all.filter(|(_, c)| c.id.starts_with("go.")) {
+        if a.blocked_in(i, &a.layers()).is_none() {
+            a.perform(i).context(&c.id)?;
+            a.windows_settle();
+            found.look(&mut a, &format!("{} without a track {profile:?}", c.id));
+            seen += 1;
+        }
+    }
+    ensure!(seen > 15, "only {seen} pages");
+    found.none()
+}
+#[test]
+fn a_project_without_a_track_has_room() -> Result<()> {
+    PROFILES.iter().try_for_each(|p| empty_in(p))
+}
 /// A test for each arrangement, so that they run side by side.
 macro_rules! arrangements {
     ($($pages:ident $shown:ident $n:literal)*) => { $(

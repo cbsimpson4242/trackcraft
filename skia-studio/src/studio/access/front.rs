@@ -228,7 +228,7 @@ impl Studio {
         let list = room("usual", Role::List, "New tracks begin like");
         s.list(page, &list, Kind::ALL.len(), usual, |k| {
             let like = match t.usual(k) {
-                None => "plain".to_string(),
+                None => say("plain").to_string(),
                 Some(t) => match &t.sketch {
                     Some(k) => {
                         let first = k.lines.first().map_or(String::new(), |l| l.name.clone());

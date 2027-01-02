@@ -66,7 +66,7 @@ const _: [&str; 58] = crate::texts![
 ];
 
 /// What stands before a line about a station.
-const _: [&str; 4] = crate::texts!["about", "error", "file", "here"];
+const _: [&str; 7] = crate::texts!["about", "client", "error", "file", "folder", "here", "moved"];
 
 /// A text of a script, in the language of the program if it is one of these.
 pub fn told(text: &str) -> String {

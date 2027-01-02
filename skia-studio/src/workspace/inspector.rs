@@ -184,7 +184,9 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
         (t.lane.name.clone(), kind, hue(v, i), peak(v, i))
     } else {
         d.rect(0., y, w, 3., 0., EDGE);
-        d.bold(12., y + 21., 13., "No track selected", TEXT);
+        // The arrow that folds the inspector stands at the end of the line.
+        let none = fit_bold(d, "No track selected", 13., w - 36.);
+        d.bold(12., y + 21., 13., &none, TEXT);
         return;
     };
     d.rect(0., y + 2., w, 2., 0., c);

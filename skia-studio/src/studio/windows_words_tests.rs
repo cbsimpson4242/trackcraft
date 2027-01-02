@@ -22,6 +22,11 @@ fn every_text_of_a_panel_can_be_translated() -> Result<()> {
     holding(Some(made::marked()), || small::shown_in(""))
 }
 
+#[test]
+fn every_text_without_a_track_can_be_translated() -> Result<()> {
+    holding(Some(made::marked()), || small::empty_in(""))
+}
+
 fn shipped(name: &str) -> &'static lang::Tongue {
     let built = languages::BUILT.iter().find(|b| b.name == name).unwrap();
     languages::known(built.file).unwrap()
@@ -46,6 +51,11 @@ rooms! {
     panels_have_room_in_german shipped("Deutsch"), || small::shown_in("");
     questions_have_room_in_german shipped("Deutsch"), small::every_question_has_room;
     commands_have_room_in_german shipped("Deutsch"), small::whatever_a_command_opens_has_room;
+    nothing_yet_has_room_for_longer_words made::long(), || small::empty_in("");
+    nothing_yet_can_be_read_from_the_right made::backwards(), || small::empty_in("");
+    nothing_yet_has_room_in_german shipped("Deutsch"), || small::empty_in("");
+    nothing_yet_has_room_in_spanish shipped("Español"), || small::empty_in("");
+    nothing_yet_has_room_in_spanish_beside_the_mixer shipped("Español"), || small::empty_in("dual-mixer");
     help_has_room_in_german shipped("Deutsch"), small::what_explains_the_program_has_room;
     pages_have_room_in_spanish shipped("Español"), || small::pages_in("");
     panels_have_room_in_spanish shipped("Español"), || small::shown_in("");

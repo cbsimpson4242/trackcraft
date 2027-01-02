@@ -5128,6 +5128,7 @@ plural other:
 # audio.modular.kinds.record
 < Record
 > Aufnehmen
+~ Aufnahme
 
 # audio.modular.kinds.drawn-lfo
 < Drawn LFO
@@ -17555,6 +17556,10 @@ plural other:
 # access.front.new-tracks-begin-like
 < New tracks begin like
 > Neue Spuren beginnen wie
+
+# access.front.plain
+< plain
+> einfach
 
 # access.front.like
 < like {first}
@@ -37789,6 +37794,10 @@ plural other:
 < about
 > über
 
+# control.words.client
+< client
+> Client
+
 # control.words.error
 < error
 > Fehler
@@ -37797,9 +37806,17 @@ plural other:
 < file
 > Datei
 
+# control.words.folder
+< folder
+> Ordner
+
 # control.words.here
 < here
 > hier
+
+# control.words.moved
+< moved
+> bewegt
 
 # controls.file-list
 < File list

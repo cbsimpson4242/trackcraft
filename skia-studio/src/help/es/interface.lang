@@ -17567,6 +17567,10 @@ plural other:
 < New tracks begin like
 > Las pistas nuevas empiezan como
 
+# access.front.plain
+< plain
+> simple
+
 # access.front.like
 < like {first}
 > como {first}
@@ -37815,6 +37819,10 @@ plural other:
 < about
 > acerca de
 
+# control.words.client
+< client
+> cliente
+
 # control.words.error
 < error
 > error
@@ -37823,9 +37831,17 @@ plural other:
 < file
 > archivo
 
+# control.words.folder
+< folder
+> carpeta
+
 # control.words.here
 < here
 > aquí
+
+# control.words.moved
+< moved
+> movido
 
 # controls.file-list
 < File list
@@ -67348,7 +67364,7 @@ plural other:
 
 # workspace.open-midi-tools-then-for-the-note
 < Open MIDI tools, then {k} for the note grid
-> Abrir herramientas MIDI, y luego {k} para la cuadrícula de notas
+> Herramientas MIDI, luego {k}: cuadrícula de notas
 
 # workspace.import-audio-or-drop-a-file-here
 < Import audio, or drop a file here
@@ -68985,6 +69001,7 @@ plural other:
 # workspace.inspector.no-track-selected
 < No track selected
 > Ninguna pista seleccionada
+~ Sin pista elegida
 
 # workspace.inspector.spread.drag-to-move-all-values-together-double
 < Drag to move all values together, double-click to type where their average goes
