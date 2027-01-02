@@ -93,7 +93,11 @@ pub(in crate::audio) fn known(k: sound::Kind) -> usize {
 }
 /// The same for a modulator.
 pub(super) fn had(k: Mover) -> usize {
-    k.specs().len() - if k == Mover::Lfo { 2 } else { 0 }
+    k.specs().len() - if matches!(k, Mover::Lfo | Mover::Random) { 2 } else { 0 }
+}
+/// Something that only older projects have.
+pub(super) fn old(p: &automation::Param) -> bool {
+    session::older::is_old(p) || matches!(p.base(), automation::Param::Macro(_))
 }
 /// What can be moved there, without what came in the last round. The parts of
 /// older projects are still drawn, so that the rest of each song stays as it
@@ -117,9 +121,10 @@ pub(super) fn last(seed: u64, plain: bool, s: &mut Session) -> Result<()> {
     Ok(())
 }
 /// Waves that are worked out for every frame, have a length of their own or only
-/// turn down, and spaces that are added to the sound.
+/// turn down, rows of values with a number, devices that ease towards what moves
+/// them, and spaces that are added to the sound.
 fn waves(d: &mut Dice, s: &mut Session) {
-    use modulation::fine;
+    use modulation::{eased, fine};
     let tracks = s.tracks.iter_mut().map(|t| (&mut t.lane.modulation, &mut t.lane.sound));
     let buses = s.routing.buses.iter_mut().map(|b| (&mut b.modulation, &mut b.effects));
     for (all, sound) in tracks.chain(buses) {
@@ -129,6 +134,13 @@ fn waves(d: &mut Dice, s: &mut Session) {
             for r in m.routes.iter_mut().filter(|r| fine::meets(Mover::Lfo, &r.to)) {
                 r.down = d.one(2);
             }
+        }
+        for m in all.list.iter_mut().filter(|m| m.kind == Mover::Random) {
+            m.params[eased::FIXED] = if d.one(2) { (1 + d.of(3)) as f32 } else { 0. };
+            m.params[eased::LENGTH] = if d.one(3) { 0.1 + d.real() } else { 0. };
+        }
+        for r in all.list.iter_mut().flat_map(|m| &mut m.routes) {
+            r.eased = eased::meets(&r.to) && !r.around && d.one(2);
         }
         for m in sound.modules.iter_mut().filter(|m| m.kind == sound::Kind::Convolver) {
             m.params[sound::impulse::KEEP] = f32::from(d.one(2));
@@ -296,7 +308,7 @@ pub(super) fn circles(d: &mut Dice, s: &mut Session) -> Result<()> {
     owners.extend(s.routing.buses.iter().map(|b| Owner::Bus(b.id)));
     for owner in owners {
         let mut round = list(s, owner);
-        round.retain(|p| !session::older::is_old(p));
+        round.retain(|p| !old(p));
         round.retain(|p| {
             modulation::round::meets(p) && modulation::refusal(s, owner, p).is_none()
         });

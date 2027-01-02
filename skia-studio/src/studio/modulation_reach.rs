@@ -17,7 +17,7 @@ impl Studio {
         let mine = all.of(home).filter(|_| home != Home::Notes(0));
         mine.map(|m| (m, all.title(m.id))).collect()
     }
-    fn mover_change<T>(
+    pub(in crate::studio) fn mover_change<T>(
         &mut self,
         label: &str,
         edit: impl FnOnce(&mut Session) -> Result<T>,
