@@ -322,7 +322,8 @@ fn a_full_disk_leaves_the_earlier_snapshots_and_no_rubbish() -> Result<()> {
         let path = shelf.path();
         let done = write(&s, &path, &shelf.memory, &watch);
         if done.is_ok() {
-            assert!(fail > 8);
+            // Two pieces with five steps, and three of the snapshot.
+            assert_eq!(fail, 2 * 5 + 3);
             break;
         }
         if !path.exists() {
@@ -331,6 +332,8 @@ fn a_full_disk_leaves_the_earlier_snapshots_and_no_rubbish() -> Result<()> {
         assert!(shelf.store()?.iter().all(|n| n.ends_with(store::PIECE)));
         let _ = fs::remove_file(path);
         assert!(file(&Session::open(&one)?)? == was);
+        // What was written of it would be taken up again by the next one.
+        shelf.sweep()?;
     }
     Ok(())
 }
@@ -416,8 +419,8 @@ fn a_writer_that_is_killed_at_any_step_leaves_whole_snapshots() -> Result<()> {
             break;
         }
     }
-    // Two pieces with four steps, three of the snapshot, and two taken away.
-    assert_eq!((steps, written), (2 * 4 + 3 + 2, 4));
+    // Two pieces with five steps, three of the snapshot, and two taken away.
+    assert_eq!((steps, written), (2 * 5 + 3 + 2, 4));
     Ok(())
 }
 

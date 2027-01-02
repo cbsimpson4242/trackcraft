@@ -24,7 +24,7 @@ use crate::{
         stretch::Style,
         MAX_FRAMES, MAX_TRACKS, RATE,
     },
-    studio::{browser, history, keymap, pins, projects, tools::spray, windows},
+    studio::{browser, history, keymap, pins, projects, snapshots, tools::spray, windows},
 };
 
 /// The highest value of a setting, as its page has it.
@@ -70,7 +70,14 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("page.mixer-meters", "up to # at once", crate::audio::ears::EARS),
         ("page.mixer-layers", "up to # dB", crate::studio::strips::unfold::HIGH as usize),
         ("page.session", "last up to # hours", hours),
-        ("page.project", "Up to # are kept", crate::studio::snapshots::VERSIONS),
+        ("page.project", "Up to # are kept", snapshots::VERSIONS),
+        ("page.project", "take up to # GB", (snapshots::ROOM >> 30) as usize),
+        (
+            "page.project",
+            "needs more than # GB",
+            ((snapshots::ROOM - snapshots::MORE) >> 30) as usize,
+        ),
+        ("page.project", "add up to # GB", (snapshots::MORE >> 30) as usize),
         ("page.project", "up to # steps", history::HISTORY),
         ("page.previews", "up to # seconds", browser::files::START as usize),
         ("page.previews", "for # seconds each", browser::parade::EACH as usize),

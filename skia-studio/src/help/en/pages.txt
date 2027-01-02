@@ -252,7 +252,11 @@ title: Project page
 see: page.tabs, page.templates, page.session, page.settings
 Notes about the piece, its files on disk, templates, and the ways back to an earlier state.
 “Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away; the project stays in its own. Plug-ins themselves cannot be collected; the page names those that the project needs.
-A template is a project to start new ones from, with its tracks, devices and routing; the [page.templates|templates page] shows them all. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
+A template is a project to start new ones from, with its tracks, devices and routing; the [page.templates|templates page] shows them all. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file, and does not need it either.
+Snapshots share their audio, so one more costs what has changed since the last. Nothing waits while one is written. Together with that audio those of one project take up to 4 GB; where the latest alone needs more than 3 GB, older ones may add up to 1 GB to it. The list says what each takes by itself and what it shares.
+- The audio lies in the folder “Audio” beside the snapshots. Whoever copies a snapshot to another place has to take that folder along.
+- When a snapshot goes, so does the audio that no other needs. Only files that are still as the program wrote them are ever deleted.
+- If a part of the audio is missing or damaged, the snapshot says what it is and does not open. Snapshots of earlier versions of the program hold everything by themselves and open as before.
 Undo reaches back up to 1000 steps, and the history lists them with their names.
 ## The sample rate
 “Sample rate” is the rate at which the whole project is worked out: every instrument, effect and mix. A new project has 48 kHz. There are six rates, from 44,100 to 192,000 samples in a second. Double the rate is about double the work for the processor.
