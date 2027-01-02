@@ -1137,7 +1137,7 @@ impl Studio {
             let keys = match (r.switch(), self.listed(r.field)) {
                 (_, true) => "Enter opens the list   Shift+Enter goes back one",
                 (true, _) => "Enter changes it over",
-                _ => "Enter +   Shift+Enter −",
+                _ => "Enter uses it   Shift+Enter −",
             };
             self.status = format!("{} • {value}   {keys}{typed}", r.label);
         }

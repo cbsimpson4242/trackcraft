@@ -282,6 +282,8 @@ pub struct Choices {
     starts: Vec<usize>,
     folded: Vec<String>,
     again: Again,
+    /// The control, where a press opened the list.
+    pressed: Option<Hit>,
     /// What the page looked like to a click, and what it was about.
     hits: Vec<Hit>,
     serial: u64,
@@ -330,6 +332,7 @@ impl Choices {
             folded: vec![],
             rows: list.rows,
             again,
+            pressed: None,
             hits: vec![],
             serial: 0,
         };
@@ -576,6 +579,7 @@ impl Studio {
         let spot = spot.map(|s| s.map(|v| v / zoom));
         let mut c = Choices::new(list, title.unwrap_or_default(), spot, again);
         c.hits.clone_from(&self.hits);
+        c.pressed = hit.filter(|_| matches!(hand, Hand::Pointer(..)));
         c.serial = self.now.id;
         c.settle(c.room(self.windows.tall(self.desk.height)));
         self.hover = None;
@@ -668,6 +672,29 @@ impl Studio {
             _ => {}
         }
         Ok(())
+    }
+    /// The second press of a double click falls beside the list that the first
+    /// one opened. A row of the inspector has a use for both.
+    pub(super) fn choices_twice(&mut self, x: f32, y: f32) -> Result<bool> {
+        let Some(c) = self.desk.choices.as_ref().filter(|_| self.wave.twice()) else {
+            return Ok(false);
+        };
+        let Some(h) = c.pressed.filter(|h| {
+            (h.x..h.x + h.w).contains(&x) && (h.y..h.y + h.h).contains(&y)
+        }) else {
+            return Ok(false);
+        };
+        let Action::Inspect(part @ inspector::Part::Row(i)) = h.action else {
+            return Ok(false);
+        };
+        let beside = self.hit(x, y).is_some_and(|h| h.action == Overlay(Spot::Backdrop));
+        let typed = self.inspector.rows.get(i).is_some_and(|r| r.typed);
+        if !beside || !typed && self.inspect_open_refusal().is_some() {
+            return Ok(false);
+        }
+        self.desk.choices = None;
+        self.inspect_press(part, x, y)?;
+        Ok(true)
     }
     pub(super) fn choices_wheel(&mut self, up: f32) {
         let room = self.choices_room();

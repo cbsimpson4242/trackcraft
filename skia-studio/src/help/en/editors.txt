@@ -50,6 +50,26 @@ A note that is still held when its clip ends stops there. With <clips.ring> it g
 ## Take it elsewhere
 ! clips.to-slots clips.to-scene clips.export clips.export-track
 
+# panel.choices
+title: Lists of choices
+see: guide.pointer, guide.keyboard, panel.palette, panel.inspector, page.buses, page.mixer
+Some controls hold one of several things: an output, a kind of filter, a note value, the source of a key. A click on such a control, or <focus.raise> on it, opens a list of everything that it can be. The list lies at the control, and a tick marks what it is now.
+Click a row to take it. <list.down> and <list.up> move the mark, <list.page-down> and <list.page-up> go by pages, <list.first> and <list.last> to the ends, and <list.accept> takes the marked row. <list.close>, or a click beside the list, leaves everything as it was. Each choice is one step to undo, and the one that is marked already changes nothing.
+Type the first letters of a name to narrow the list. A long list shows the field for that from the start. <list.erase> and <list.wipe> take letters away again.
+Tracks, buses, folders and the connectors of the audio device stand in groups of their own.
+## What cannot be taken
+A row in gray cannot be taken now, and the line below it says why. A bus whose sound is in that of a track already cannot send to that track’s own source, for example, as the sound would go round.
+## Step by step
+Going on by one works as it always did, and the steps pass over what cannot be taken:
+- A right click, or <focus.lower>, goes one step back on most controls.
+- The arrows step where they change a value: in the mixer, in the inspector and in a dialog.
+- The wheel steps where it turns the control below the pointer.
+- Knobs and buttons of controllers, scripts and the network step and never open a list.
+- Commands whose name begins with Next or Previous step.
+A switch that is only on or off changes over with every click, and a button does what it says. Neither has a list.
+## Sends
+“Add send” lists the buses that the strip does not send to yet, with a new bus at the top. Where several tracks are selected and the strip is one of them, all of them get the same send, in one step to undo. An output of such a strip goes for all of them, too.
+
 # panel.patterns
 title: Patterns
 see: page.clips, page.launcher, page.piano, page.events
@@ -152,7 +172,7 @@ Several pieces of sound inside one clip. Each event has a place, a gain, a pan, 
 <events.split> cuts the event under the cursor, <events.slice> cuts at every attack and <events.slice-grid> on the grid. The pieces stay in the clip. Drag an event to move it, drag an edge to trim it, and drag an edge with Ctrl held to stretch it against its neighbour. A drag at its top sets the gain, and at an upper corner the fade.
 Where there is no event the clip is silent. Events that lie on each other are both heard. With a crossfade the change from one to the next is smooth, and new cuts can get one by themselves.
 ## Curves of events
-“Edit” steps through what is on show: the events, or their gain, pan, pitch and formants, the settings of their [page.stretch-modes|stretch mode], or their onsets. In a curve, a click adds a point and a right click removes it. Such a curve belongs to its event and goes wherever that goes.
+“Edit” lists what can be on show: the events, or their gain, pan, pitch and formants, the settings of their [page.stretch-modes|stretch mode], or their onsets. In a curve, a click adds a point and a right click removes it. Such a curve belongs to its event and goes wherever that goes.
 An event can also carry [page.event-curves|event curves] for any setting of its track, and [page.event-operators|operators] decide how likely and how often it plays. <events.panel> goes through the pages beside the events.
 ## Back to one recording
 <events.join> makes one event of the chosen ones. Pieces of the same recording that belong together become one again, others are printed. <events.bounce> prints the whole clip. The recording itself is never changed.
@@ -295,7 +315,7 @@ Notes have the color of their clip or track. They can show something else instea
 - Velocity: soft notes have a cool color and loud ones a warm one.
 - Layer or pad: the first layer, pad, sample zone or slice that takes the note. Notes that none of them takes are gray, and so are all notes of a track without any.
 ## Names of the colors
-A line above the notes names the colors that are there. A click on it goes to the next way, and a right click to the one before. “Names of colors” on the View page hides the line.
+A line above the notes names the colors that are there. A click on it lists the ways to choose colors, and a right click goes to the one before. “Names of colors” on the View page hides the line.
 ! view.note-colors view.note-colors-back
 
 # guide.sound-behind

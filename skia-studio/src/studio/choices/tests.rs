@@ -71,7 +71,7 @@ fn a_list_marks_what_it_is_and_takes_one_by_pointer_and_keys() -> Result<()> {
     assert_eq!(output(&a), Output::Bus(bus(&a, "Room")));
     assert!(a.desk.choices.is_none());
     assert_eq!(steps(&a), 1);
-    // By keys: the arrows, Home and End go through it, and Escape leaves it.
+    // By keys: the arrows, Home and End go through it, and Esc leaves it.
     see(&mut a);
     key(&mut a, "Enter")?;
     assert_eq!(open(&a).now, Some(2));
@@ -79,7 +79,7 @@ fn a_list_marks_what_it_is_and_takes_one_by_pointer_and_keys() -> Result<()> {
     assert_eq!(open(&a).at, 4);
     keys(&mut a, "Down")?;
     assert_eq!(open(&a).at, 0, "it goes round");
-    keys(&mut a, "End Home Escape")?;
+    keys(&mut a, "End Home Esc")?;
     assert!(a.desk.choices.is_none());
     assert_eq!((output(&a), steps(&a)), (Output::Bus(bus(&a, "Room")), 1));
     // What it is already is no edit.
@@ -159,7 +159,7 @@ fn several_tracks_get_the_same_send_in_one_step() -> Result<()> {
     a.now.session.tracks[1].lane.routing.sends.push(Send { bus: bus_, level, pre });
     a.rebuild()?;
     a.undo.clear();
-    a.pick_clips(vec![(0, 0), (1, 0), (2, 0)]);
+    a.pick_tracks(vec![0, 1, 2]);
     see(&mut a);
     click(&mut a, Strip(Part::AddSend(0)))?;
     take(&mut a, "Echo")?;
@@ -212,7 +212,7 @@ fn what_cannot_be_taken_says_why() -> Result<()> {
         a.type_text("echo")?;
         key(&mut a, "Enter")?;
         assert!(a.desk.choices.is_some());
-        key(&mut a, "Escape")?;
+        key(&mut a, "Esc")?;
         assert_eq!(steps(&a), 0);
     }
     // No more sends or buses than there can be.
@@ -250,7 +250,14 @@ fn ten_tracks_are_routed_by_keys_alone() -> Result<()> {
         see(a);
         Ok(())
     };
-    press(&mut a, "Ctrl+A 2 Ctrl+Home")?;
+    press(&mut a, "Ctrl+Home")?;
+    a.action(Select(0))?;
+    a.arrange.focus = true;
+    for _ in 1..10 {
+        press(&mut a, "Shift+Down")?;
+    }
+    assert_eq!(a.chosen().0.len(), 10);
+    press(&mut a, "2")?;
     let find = |a: &Studio| a.mixer.spot == mixer::Spot::Output;
     for _ in 0..12 {
         if find(&a) {
@@ -259,7 +266,11 @@ fn ten_tracks_are_routed_by_keys_alone() -> Result<()> {
         press(&mut a, "Tab")?;
     }
     assert!(find(&a));
-    press(&mut a, "Enter D Enter N E Enter")?;
+    press(&mut a, "Enter")?;
+    a.type_text("d")?;
+    press(&mut a, "Enter N")?;
+    a.type_text("e")?;
+    press(&mut a, "Enter")?;
     let (drums, echo) = (bus(&a, "Drums"), bus(&a, "Echo"));
     for i in 0..10 {
         let r = &a.now.session.tracks[i].lane.routing;
@@ -267,8 +278,9 @@ fn ten_tracks_are_routed_by_keys_alone() -> Result<()> {
         assert_eq!(sends(&a, i), [echo], "track {i}");
     }
     assert_eq!(steps(&a), 2);
-    println!("{used} keys");
-    assert!(used <= 14, "{used} keys");
+    // And the two letters.
+    println!("{} keys", used + 2);
+    assert!(used <= 22, "{} keys", used + 2);
     Ok(())
 }
 
@@ -303,9 +315,39 @@ fn a_list_of_a_large_project_opens_and_narrows_at_once() -> Result<()> {
             let next = took.elapsed().as_secs_f64() * 1000.;
             println!("{tracks} tracks, {buses} buses, {part:?}: {first:.1} ms to open, {next:.1} ms to narrow");
             assert!(first < limit && next < limit);
-            key(&mut a, "Escape")?;
+            key(&mut a, "Esc")?;
             mixer::size_tests::frame(&mut a, &fonts)?;
         }
     }
+    Ok(())
+}
+
+/// The second press of a double click still types a value, though the first one
+/// opened a list.
+#[test]
+fn a_double_click_on_a_row_goes_through_its_list() -> Result<()> {
+    let mut a = song(3)?;
+    a.layout_show(layout::Kind::Arrange)?;
+    a.action(Select(0))?;
+    see(&mut a);
+    let row = |a: &Studio| {
+        let at = |r: &inspector::Row| r.label.trim() == "Stem type";
+        a.inspector.rows.iter().position(at).unwrap()
+    };
+    a.inspector.top = row(&a).saturating_sub(2);
+    see(&mut a);
+    let want = Action::Inspect(inspector::Part::Row(row(&a)));
+    let (x, y) = middle(find(&a, want));
+    a.wave_clicks(1);
+    a.press(x, y)?;
+    a.release()?;
+    assert!(a.desk.choices.is_some());
+    see(&mut a);
+    a.wave_clicks(2);
+    a.press(x, y)?;
+    a.release()?;
+    assert!(a.desk.choices.is_none());
+    assert!(a.desk.ask.is_some() || a.entering(), "{}", a.status);
+    assert_eq!(steps(&a), 0);
     Ok(())
 }

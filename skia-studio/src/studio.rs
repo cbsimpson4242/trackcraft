@@ -955,6 +955,9 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        if self.choices_twice(x, y)? {
+            return Ok(());
+        }
         let hit = self.hit(x, y);
         let Some(hit) = hit else { return self.press_on(x, y) };
         self.by_hand(choices::Hand::Pointer(hit, x, y), |a| {

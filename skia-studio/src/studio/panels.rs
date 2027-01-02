@@ -274,7 +274,7 @@ impl Studio {
                 .rem_euclid(len) as usize,
         );
         if let Some(t) = self.panel.tools.get(self.panel.focus.unwrap()) {
-            self.status = format!("{} • {}   Enter +   Shift+Enter −", t.label, t.value);
+            self.status = format!("{} • {}   Enter uses it   Shift+Enter −", t.label, t.value);
         }
     }
     pub fn adjust_at(&mut self, x: f32, y: f32, d: i32) -> Result<()> {

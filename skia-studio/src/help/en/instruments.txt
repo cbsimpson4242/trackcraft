@@ -361,8 +361,8 @@ share: filter, voices, stack
 see: instrument.Drums, drum.sweep-kick, page.instruments
 One drum voice on every key. Use it for a kick that plays a bass line, or give each drum a track with its own effects.
 = [Drum] Sound: The drum voice. It sets the names of the six knobs.
-= [Drum] Further sound: The drum voices that came later. The page steps through all of them with Sound; a curve has the two apart.
-= [Drum] Latest sound: The drum voices of the third round, such as the fold kick. Sound on the page steps through them as well.
+= [Drum] Further sound: The drum voices that came later. The page lists all of them under Sound; a curve has the two apart.
+= [Drum] Latest sound: The drum voices of the third round, such as the fold kick. Sound on the page lists them as well.
 = [Drum] Tune: Pitch in semitones.
 = [Drum] Fine: Pitch in cents.
 = [Drum] Decay: How long it rings.

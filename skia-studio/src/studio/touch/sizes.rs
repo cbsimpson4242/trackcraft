@@ -75,6 +75,11 @@ pub fn pages() -> Result<Vec<(String, Studio)>> {
     a.layout_show(layout::Kind::Mix)?;
     on("Mix layout", Tab::Mixer, a)?;
     let mut a = wide(6)?;
+    a.layout_show(layout::Kind::Mix)?;
+    shell_tests::see(&mut a);
+    shell_tests::click(&mut a, Strip(mixer::Part::AddSend(0)))?;
+    on("Choices of a send", Tab::Mixer, a)?;
+    let mut a = wide(6)?;
     a.slot_with_takes()?;
     a.slot_lanes_toggle()?;
     on("Takes of a slot", Tab::Tools(9), a)?;

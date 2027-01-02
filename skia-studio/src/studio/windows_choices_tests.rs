@@ -107,9 +107,9 @@ fn walk(what: &str, open: &dyn Fn() -> Result<Studio>, found: &mut Found) -> Res
                 found.wrong.push(format!("{what}, {name}: asking has changed something"));
             }
             let own = marked(&a);
-            press(&mut a, 0, "Escape")?;
+            press(&mut a, 0, "Esc")?;
             if a.desk.choices.is_some() || state(&a) != before {
-                found.wrong.push(format!("{what}, {name}: Escape does not put it back"));
+                found.wrong.push(format!("{what}, {name}: Esc does not put it back"));
             }
             if let (Tool(k), Some(own)) = (*action, own) {
                 if let Err(e) = compared(&mut a, k, *at, &own) {
@@ -154,7 +154,7 @@ fn compared(a: &mut Studio, k: usize, at: (f32, f32), own: &Row) -> Result<()> {
     let Some(next) = marked(a) else {
         return Ok(());
     };
-    press(a, 0, "Escape")?;
+    press(a, 0, "Esc")?;
     match stepped.1 .1 > first.1 {
         true => a.action(Undo)?,
         false if next != *own => {

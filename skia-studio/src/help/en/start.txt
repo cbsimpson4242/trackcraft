@@ -28,9 +28,9 @@ The master is the last stop before the audio device and before an [page.export|e
 
 # guide.keyboard
 title: Working with the keyboard
-see: guide.pointer, panel.palette, panel.shortcuts, panel.piano, page.arranger, guide.help
+see: guide.pointer, panel.choices, panel.palette, panel.shortcuts, panel.piano, page.arranger, guide.help
 Everything can be reached without the pointer. Most keys belong to the part of the window that has the focus, so one letter can mean different things in the arrangement and in the piano roll.
-<view.switch> takes the keys to the arrangement and back to the panel below. On a page of controls, <focus.next> and <focus.previous> move the focus from one control to the next. <focus.raise> raises the control with the focus or presses it, and <focus.lower> lowers it, like a right click.
+<view.switch> takes the keys to the arrangement and back to the panel below. On a page of controls, <focus.next> and <focus.previous> move the focus from one control to the next. <focus.raise> raises the control with the focus or presses it. Where the control holds a choice, it opens the [panel.choices|list of everything that it can be]. <focus.lower> lowers it or goes one step back, like a right click.
 The digits choose the [page.tools|tools] of the editor that has the keys, and with Shift, Ctrl and Alt they select, snap, zoom and choose layers.
 ## When you do not know the key
 - <help.palette> opens the [panel.palette|command palette]. Type part of a name, then Enter.
@@ -42,8 +42,8 @@ The digits choose the [page.tools|tools] of the editor that has the keys, and wi
 
 # guide.pointer
 title: Working with the pointer
-see: guide.keyboard, page.tools, guide.fingers, guide.pen, page.settings, panel.inspector, page.automation
-A left click raises a setting or takes the next choice. A right click lowers it or goes back one, or does what the line at the bottom of the window says. Knobs and faders turn when you drag them up and down, and pans when you drag them sideways.
+see: guide.keyboard, panel.choices, page.tools, guide.fingers, guide.pen, page.settings, panel.inspector, page.automation
+A left click raises a number and turns a switch on or off. On a control that holds a choice it opens the [panel.choices|list of everything that it can be]. A right click lowers a number or goes back one choice, or does what the line at the bottom of the window says. Knobs and faders turn when you drag them up and down, and pans when you drag them sideways.
 - Hold Ctrl on instrument and modulator pages for small steps.
 - Alt+click on a knob shows its automation curve.
 - Alt with a right click gives the value of a control to the same device in [guide.devices-inside|all other layers] of a container.
@@ -226,7 +226,7 @@ title: Stem types
 see: guide.stems, guide.stems-view, page.mixer, page.folders, page.export, panel.inspector
 A mark that says what part of the music a track, folder or bus is: drums, bass, voice, melody, harmony, effects, other, or a name of your own. It changes nothing about the sound by itself. With it you can select, solo, mute or color everything of one type at once, [guide.stems-view|mix] it with one fader, and [page.export|export] a file for each.
 ## Give something a type
-Select tracks or a folder, or the strip of a bus in the mixer, and use one of the commands in the palette, such as <stem.drums>. The inspector has the row “Stem type”: step through the types there, or type a name. <stem.name> asks for one, too, and <stem.none> takes the mark away.
+Select tracks or a folder, or the strip of a bus in the mixer, and use one of the commands in the palette, such as <stem.drums>. The inspector has the row “Stem type”: a click lists the types there, or type a name. <stem.name> asks for one, too, and <stem.none> takes the mark away.
 Two letters beside the name of a row or strip are its sign, such as Dr for drums. A bright one is a mark of its own, a dim one comes from what it is in.
 ## What counts as which type
 - A mark on a folder counts for everything in it, until something inside has a mark of its own.

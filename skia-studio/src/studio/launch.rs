@@ -2146,7 +2146,7 @@ impl Studio {
                 match self.live.chip.and_then(|k| chips.get(k)) {
                     Some(c) => {
                         self.status = format!(
-                            "{} • {}   Enter +   Shift+Enter −   Esc back to the grid",
+                            "{} • {}   Enter uses it   Shift+Enter −   Esc back to the grid",
                             c.label, c.value
                         )
                     }

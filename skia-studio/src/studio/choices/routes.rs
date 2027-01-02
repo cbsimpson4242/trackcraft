@@ -164,11 +164,11 @@ impl Goals {
         for lane in lanes {
             let sends = sends_mut(s, *lane)?.iter().map(|x| x.bus);
             let sends: Vec<u16> = sends.collect();
-            ensure!(
-                sends.len() < MAX_SENDS,
-                "{} has {MAX_SENDS} sends, which is as many as there can be",
-                strip_name(s, *lane)
-            );
+            if sends.len() >= MAX_SENDS {
+                // Of several, it is told which one is full.
+                ensure!(lanes.len() > 1, "Up to {MAX_SENDS} sends");
+                anyhow::bail!("Up to {MAX_SENDS} sends, which {} has", strip_name(s, *lane));
+            }
             sends.into_iter().for_each(|b| *known.entry(b).or_default() += 1);
         }
         let of: Vec<usize> = lanes.iter().filter_map(|l| node(s, *l)).collect();
