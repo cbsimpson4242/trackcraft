@@ -475,6 +475,26 @@ pub(super) fn bank(lane: &session::Lane) -> Vec<Option<Arc<Clip>>> {
         .map(|j| lane.launched(j).map(|c| Arc::new(c.into_owned())))
         .collect()
 }
+/// Where a graph begins and what it repeats. The length of the song is looked
+/// for once: to ask every clip of every track again for each deck took most of
+/// the time that a large song needed before it played.
+#[derive(Clone, Copy)]
+pub struct When {
+    start: u64,
+    cycle: bool,
+    lap: Lap,
+}
+impl When {
+    pub fn of(s: &Session, start: u64, cycle: bool) -> Self {
+        let lap = s.lap();
+        Self { start, cycle, lap }
+    }
+    /// The same moment in another song.
+    pub fn on(self, s: &Session) -> Self {
+        Self::of(s, self.start, self.cycle)
+    }
+}
+
 impl Deck {
     /// One that does the same from here on, and tells nobody.
     pub fn mirror(&mut self) -> Self {
@@ -488,31 +508,31 @@ impl Deck {
         deck.report = None;
         deck
     }
-    pub fn new(track: usize, s: &Session, start: u64, cycle: bool, map: Arc<[Section]>) -> Self {
+    pub fn new(track: usize, s: &Session, when: When, map: Arc<[Section]>) -> Self {
         let lane = &s.tracks[track].lane;
-        Self::alone(track, (bank(lane), lane.follow), s, start, cycle, map)
+        Self::alone(track, (bank(lane), lane.follow), s, when, map)
     }
     /// One with these slots, which need not be those of a track.
     pub fn alone(
         track: usize,
         (bank, follow): (Vec<Option<Arc<Clip>>>, u8),
         s: &Session,
-        start: u64,
-        cycle: bool,
+        when: When,
         map: Arc<[Section]>,
     ) -> Self {
+        let When { start, cycle, lap } = when;
         Self {
             track,
             rate: s.rate,
             shift: 0,
             time: start,
             begin: start,
-            lap: cycle.then(|| s.lap()),
+            lap: cycle.then_some(lap),
             bank,
             follow,
             quantum: s.launch_quantum(),
             play: s.play,
-            road: Road::of(s, cycle, &map),
+            road: Road::within(s, cycle.then_some(lap), &map),
             sections: map,
             state: State::Arrangement,
             rise: None,

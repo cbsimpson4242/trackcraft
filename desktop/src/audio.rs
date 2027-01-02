@@ -297,7 +297,7 @@ impl Source {
     fn made(
         s: &Session,
         i: usize,
-        when: (u64, bool),
+        when: deck::When,
         map: &Arc<[session::Section]>,
         mut own: (Vec<automation::Line>, Option<Box<modulation::run::Engine>>),
         inner: bool,
@@ -316,7 +316,7 @@ impl Source {
     fn around(
         s: &Session,
         i: usize,
-        when: (u64, bool),
+        when: deck::When,
         map: &Arc<[session::Section]>,
         (mut lines, modulation): (Vec<automation::Line>, Option<Box<modulation::run::Engine>>),
         inner: bool,
@@ -426,7 +426,7 @@ impl Source {
             played: None,
             lapped: false,
             moved_on: None,
-            deck: deck::Deck::new(i, s, when.0, when.1, map.clone()),
+            deck: deck::Deck::new(i, s, when, map.clone()),
             sections: map.clone(),
             group: 0,
             gain: 1.,
@@ -929,7 +929,8 @@ impl Graph {
         let mut tracks = vec![];
         let mut sources = vec![];
         let map: Arc<[session::Section]> = s.sections().into();
-        let movers = movers::all(s, start, cycle, &map);
+        let when = deck::When::of(s, start, cycle);
+        let movers = movers::all(s, when, &map);
         for (i, t) in s.tracks.iter().enumerate() {
             let _hands = live::hands::Open::enter(part.is_some_and(|p| p.plays(i)));
             let lane = &t.lane;
@@ -1013,7 +1014,7 @@ impl Graph {
                 gain: s.group_gain(lane.group),
                 bus: lane.bus,
                 duck: lane.duck,
-                ..*Source::made(s, i, (start, cycle), &map, (lines, modulation), false)?
+                ..*Source::made(s, i, when, &map, (lines, modulation), false)?
             });
         }
         let p = Project {

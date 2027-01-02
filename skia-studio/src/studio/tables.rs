@@ -140,7 +140,7 @@ const RIM: f32 = 6.;
 const NAME: f32 = 18.;
 const GONE: &str = "What played this wavetable is gone";
 pub(in crate::studio) const NONE: &str =
-    "Choose an oscillator, a module or a modulator that reads a wavetable first";
+    "Choose an oscillator, a module or a modulator that reads a wavetable on its page first";
 
 fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })

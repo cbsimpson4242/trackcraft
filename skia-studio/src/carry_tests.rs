@@ -92,6 +92,7 @@ struct Said {
     event: Option<(i32, i32)>,
     steps: usize,
     half: u64,
+    tour: Option<&'static str>,
 }
 thread_local!(static SAID: RefCell<Said> = RefCell::default());
 
@@ -109,6 +110,10 @@ pub fn tell(app: &Studio, screens: &Screens) {
         if said.steps != steps {
             said.steps = steps;
             println!("STEPS {steps}");
+        }
+        if said.tour != app.tour_at() {
+            said.tour = app.tour_at();
+            println!("TOUR {}", said.tour.unwrap_or("is over"));
         }
         if said.half != app.half() {
             said.half = app.half();

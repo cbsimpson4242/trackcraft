@@ -41,6 +41,7 @@ Short words and sentences that the help itself uses. Numbers in braces stand for
 = more: {0} for more
 = step: Step {0} of {1}
 = done: Done. The next step follows.
+= done-last: Done.
 = begin: Start
 = next: Next
 = finish: Finish

@@ -48,7 +48,7 @@ impl Guest {
     fn new(
         s: &Session,
         post: Post,
-        when: (u64, bool),
+        when: super::deck::When,
         map: &Arc<[session::Section]>,
     ) -> Result<Option<Self>> {
         let mut all = s.tracks.iter();
@@ -60,7 +60,7 @@ impl Guest {
         let owner = Owner::Track(track);
         let mut lines = automation::lines(&s, owner);
         let modulation = modulation::run::Engine::new(&s, owner, &mut lines);
-        let mut source = Source::made(&s, track, when, map, (lines, modulation), true)?;
+        let mut source = Source::made(&s, track, when.on(&s), map, (lines, modulation), true)?;
         let mut notes = notes::Notes::telling(&s, &s.tracks[track], map.clone())?;
         let mut lines = automation::lines(&s, owner);
         notes.dial(automation::note_lines(&s, track, &mut lines));
@@ -75,7 +75,7 @@ impl Guest {
     pub fn all(
         s: &Session,
         i: usize,
-        when: (u64, bool),
+        when: super::deck::When,
         map: &Arc<[session::Section]>,
     ) -> Result<Vec<Self>> {
         let q = s.tracks[i].lane.sequence.as_ref();

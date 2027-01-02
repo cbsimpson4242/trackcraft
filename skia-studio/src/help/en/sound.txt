@@ -3,7 +3,7 @@ order: 25
 
 # page.mixer
 title: Mixer
-see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation
+see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation, guide.fade-out
 A strip for every track, folder and bus, and the master at the right. Each has a fader, a pan, a meter, mute, solo, its output, sends and the devices that are inserted. The cue and the side of the [page.cue|crossfader] are there as well.
 Drag a fader up and down, and right-click it for 0 dB. The number above the meter is the highest peak so far. It turns red once the level went over 0 dB; a click clears it. Inserts are listed from top to bottom in the order in which the sound passes them. Click one to open it, drag it to another place, right-click it to switch it off.
 On the keyboard, <mixer.left> and <mixer.right> choose a strip, <mixer.next-part> goes through its controls, and Up and Down change them.
@@ -11,6 +11,7 @@ Leave some room below 0 dB on the master. A track that is too loud is better tur
 - “Stems” at the top of the master strip shows [guide.stems-view|one strip for each stem type] in place of all these, and goes back again.
 - The triangle on the strip of an instrument with [page.mixer-layers|layers or pads] shows a strip for each of them.
 - “Show” on the master strip opens a list of what else this mixer can show, such as [page.mixer-meters|tall meters], [page.mixer-devices|pictures of devices], [page.mixer-remotes|remote controls] or [page.mixer-lanes|automation lanes below the strips]. Each window chooses for itself and keeps its choice. <mixer.show> does the same.
+- <mixer.add-send> sends the strip to a bus. Where several tracks are selected, all of them go to the same one.
 - When a strip has more inserts or sends than there is room for, its last line counts those that are out of sight. Click it to see the next ones, or go through all of them with <mixer.next-part>.
 - The loudness of the mix is measured from the start of playback. It is what listeners notice, more than peaks.
 ! go.mixer
@@ -377,7 +378,7 @@ If notes hang, <midi.panic> lets go of all of them, here and on instruments outs
 
 # page.ports
 title: MIDI ports page
-see: page.controllers, page.mappings, page.track-midi, page.recording
+see: guide.no-sound, page.controllers, page.mappings, page.track-midi, page.recording
 Every MIDI port with what it is used for. A port can play notes, move the project as a control surface, give or take a clock, and lead to an instrument outside. One port can do several of these.
 Choose the port, then switch on what it is for. This is kept for the next time the device is connected. A profile says what the knobs and buttons of a known device do; you can add files of your own.
 Under Channels, set the zones of a keyboard that sends every note on a channel of its own, called MPE.
@@ -425,7 +426,7 @@ On the panel, a click lower on a key plays louder. It also shows the notes that 
 
 # guide.playing
 title: What you hear when you play
-see: panel.piano, page.ports, page.recording, page.audio-device, page.sound, page.settings
+see: guide.no-sound, panel.piano, page.ports, page.recording, page.audio-device, page.sound, page.settings
 What you play on a keyboard, with the letters or on the piano panel goes through a track as its own notes do: the note effects and modulators, the instrument, then the devices, the fader, the sends, and the buses and the master behind them. It does not matter whether the instrument is built in, a patch, a plug-in or a container with several of them.
 - The selected track hears the keys. As soon as tracks are armed for notes, all of them do, and only they, so that you hear what is recorded. “Heard” on the [page.takes|takes page] or in the [panel.inspector|inspector] makes a track listen always, or keeps it silent; <midi.heard> goes through the same. An armed track that is kept silent is recorded all the same.
 - To play two instruments at once, arm both. To split the keyboard, select two tracks and use <midi.split>, or set their parts on the [page.track-midi|Track MIDI page]. Ports and channels work the same way.
