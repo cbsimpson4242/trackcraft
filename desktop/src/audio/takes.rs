@@ -891,6 +891,10 @@ pub struct Roll {
     pub slip: f64,
     /// Clips and scenes that go on from another playback.
     pub carried: Option<super::carry::Carried>,
+    /// What opens is launched the second way.
+    pub second: bool,
+    /// Where clips stopped that were heard before.
+    pub places: super::performance::Places,
 }
 
 #[cfg(test)]

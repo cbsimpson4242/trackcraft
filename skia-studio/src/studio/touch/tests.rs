@@ -458,6 +458,42 @@ fn several_slots_launch_at_once_and_a_gate_plays_while_it_is_held() -> Result<()
     Ok(())
 }
 
+#[test]
+fn a_finger_launches_both_ways_and_lets_go() -> Result<()> {
+    use launch::{Now, Part as G};
+    use session::launcher::{Quantum, Release};
+    for second in [false, true] {
+        let mut a = wide(2)?;
+        a.now.session.set_slot(0, 0, Some(0))?;
+        a.now.session.edit_slot(0, 0, |c| {
+            c.set_cue(|c| {
+                // One of the ways alone does something when it is let go.
+                let ours = Some(Release::Stop);
+                match second {
+                    true => c.other.release = ours,
+                    false => c.release = ours,
+                }
+                (c.quantum, c.other.quantum) = (Some(Quantum::Off), Some(Quantum::Off));
+            })
+        })?;
+        a.action(Action::Tab(Tab::Tools(9)))?;
+        see(&mut a);
+        let h = find(&a, Grid(G::Cell(0, 0)));
+        let (x, y) = (h.x + h.w - 12., h.y + h.h / 2.);
+        let mut s = Stage::new(a)?;
+        s.a.modifiers(false, false, second);
+        // It plays from the moment that it is touched, and for as long.
+        s.hand(&format!("50 down finger 1 {x} {y}\n900 move finger 1 {x} {y}"))?;
+        assert_eq!(s.a.live.state(0, 0), Now::Playing, "{}", s.a.status);
+        let how = s.a.live.how(0, 0).unwrap();
+        assert_eq!((how.second, how.release), (second, Some(Release::Stop)));
+        s.hand(&format!("1000 up finger 1 {x} {y}\n4000 hover pen 9 1 1"))?;
+        assert_eq!(s.a.live.state(0, 0), Now::Idle);
+        assert!(s.a.live.owns(0) && s.a.live.held.is_empty());
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------- touch mode
 
 /// The window as a mouse uses it, with one event.

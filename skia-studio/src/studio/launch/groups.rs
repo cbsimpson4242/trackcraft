@@ -213,7 +213,7 @@ impl Studio {
         let f = self.now.session.folder(id);
         f.map_or(String::new(), |f| f.name.clone())
     }
-    fn group_filled(&self, id: u16, slot: usize) -> usize {
+    pub(super) fn group_filled(&self, id: u16, slot: usize) -> usize {
         let s = &self.now.session;
         let own = s.folder_tracks(id).filter(|i| !s.slot_free(*i, slot));
         own.count() + usize::from(self.group_sweep(id, slot).is_some())
@@ -247,11 +247,14 @@ impl Studio {
             self.take_make_way(Some(i), slot)?;
         }
         if !begun {
-            self.player()?.among(ends, bus, slot, false)?;
+            self.player()?.among(ends, bus, slot, false, self.live.second && slot.is_some())?;
         }
         let name = self.group_name(id);
         let what = match slot {
-            Some(j) => format!("Launching scene {} of {name}", j + 1),
+            Some(j) => {
+                let way = if self.live.second { " the second way" } else { "" };
+                format!("Launching scene {} of {name}{way}", j + 1)
+            }
             None => format!("Returning the tracks of {name}"),
         };
         self.live_status(&what);
@@ -271,7 +274,7 @@ impl Studio {
             self.take_make_way(Some(i), None)?;
         }
         let bus = self.group_bus(id);
-        self.player()?.among(ends, bus, None, true)?;
+        self.player()?.among(ends, bus, None, true, false)?;
         let name = self.group_name(id);
         self.live_status(&format!("Stopping the tracks of {name}"));
         Ok(())

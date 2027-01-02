@@ -22,7 +22,7 @@ use super::{
     help::Key as Pages,
     events::{self, Key as Inside},
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
-    launch::{Key as Clips, Knob},
+    launch::{ways, Key as Clips, Knob},
     layout::Kind,
     lists::Scope,
     mixer::Key as Desk_,
@@ -1750,6 +1750,10 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.page-right", &["Shift+Page Down"], "Scenes right", "Move right by as many scenes as are in view", G(Clips::Page(1, 0)));
     r.add("launcher.first", &["Ctrl+Home"], "First scene", "Choose the first scene", G(Clips::Edge(false))).loose(SHIFT);
     r.add("launcher.last", &["Ctrl+End"], "Last scene", "Choose the last scene", G(Clips::Edge(true))).loose(SHIFT);
+    r.add("launcher.next-block", &["Ctrl+Right"], "Next block of clips", "Choose the first clip of the next block, which is a run of full slots without an empty one", G(Clips::Block(1))).loose(SHIFT)
+        .when(|a| a.block_refusal(1));
+    r.add("launcher.previous-block", &["Ctrl+Left"], "Previous block of clips", "Choose the first clip of this block, or of the one before", G(Clips::Block(-1))).loose(SHIFT)
+        .when(|a| a.block_refusal(-1));
     r.add("launcher.next-setting", &["Tab"], "Next launcher setting", "Go through the settings under the grid. Enter raises, Shift+Enter lowers", G(Clips::Tab(1)));
     r.add("launcher.previous-setting", &["Shift+Tab"], "Previous launcher setting", "Go through the settings under the grid the other way", G(Clips::Tab(-1)));
     r.add("launcher.leave", &["Esc"], "Back to the grid", "Drop a drag, close the key list or leave the settings", G(Clips::Escape)).loose(SHIFT);
@@ -1758,6 +1762,9 @@ fn launcher(r: &mut Rows) {
     r.section("Clip launcher: play", here, 0);
     r.add("launcher.launch", &["Enter", "Keypad Enter"], "Launch, record or pin", "Launch this slot, or a folder's scene. An empty slot records if armed, or takes the selected clip", G(Clips::Enter(false)));
     r.add("launcher.scene", &["Shift+Enter", "Shift+Keypad Enter"], "Launch scene", "Launch the chosen scene on every track", G(Clips::Enter(true)));
+    r.add("launcher.second", &["Alt+Enter", "Alt+Keypad Enter"], "Launch the second way", "Launch this slot, or a folder's scene, with the second set of its launch settings", G(Clips::Second(false)))
+        .when(|a| a.second_refusal());
+    r.add("launcher.scene-second", &["Alt+Shift+Enter", "Alt+Shift+Keypad Enter"], "Launch scene the second way", "Launch the chosen scene on every track, each clip with the second set of its launch settings", G(Clips::Second(true)));
     r.add("launcher.stop", &["X"], "Stop launched clip", "Stop the launched clip on this track, or those of this folder, at the next launch point", G(Clips::Stop(false)));
     r.add("launcher.stop-all", &["Shift+X"], "Stop all launched clips", "Stop every launched clip at the next launch point", G(Clips::Stop(true)));
     r.add("launcher.return", &["B"], "Return track to arrangement", "Stop the launched clip and follow the arrangement. On a folder, all its tracks do", G(Clips::Back(false)));
@@ -1818,10 +1825,20 @@ type Setting = (
 );
 /// Settings under the grid that have no key of their own.
 #[rustfmt::skip]
-const KNOBS: [Setting; 28] = [
+const KNOBS: [Setting; 38] = [
     ("launcher.set.take", Some("launcher.set.take.lower"), Knob::Which, "Slot take", "Which of the takes in this slot plays"),
     ("launcher.set.length", Some("launcher.set.length.lower"), Knob::Length, "Slot length", "How much of the source this slot holds"),
     ("launcher.set.launch-at", Some("launcher.set.launch-at.lower"), Knob::Quantum, "Slot launch point", "Where a launch of this slot waits for. Default follows the project"),
+    ("launcher.set.starts", Some("launcher.set.starts.lower"), ways::START, "Slot start mode", "From where it plays: its beginning, the place of the clip before, where it stopped, or in step with the song"),
+    ("launcher.set.let-go", Some("launcher.set.let-go.lower"), ways::RELEASE, "Letting go of a slot", "What happens once the key, pad or button is let go: nothing, stop, back to what played, or the next action"),
+    ("launcher.set.second-at", Some("launcher.set.second-at.lower"), ways::AT_2, "Slot launch point, second way", "Where a launch the second way waits for. Default follows the project"),
+    ("launcher.set.second-starts", Some("launcher.set.second-starts.lower"), ways::START_2, "Slot start mode, second way", "From where a launch the second way plays"),
+    ("launcher.set.second-let-go", Some("launcher.set.second-let-go.lower"), ways::RELEASE_2, "Letting go of a slot, second way", "What happens once a slot is let go that was launched the second way"),
+    ("launcher.set.all-start", Some("launcher.set.all-start.lower"), ways::ALL_START, "Default start mode", "From where clips play that do not say it themselves"),
+    ("launcher.set.all-let-go", Some("launcher.set.all-let-go.lower"), ways::ALL_RELEASE, "Default for letting go", "What letting go does to clips that do not say it themselves"),
+    ("launcher.set.all-second-at", Some("launcher.set.all-second-at.lower"), ways::ALL_AT_2, "Default launch point, second way", "Where launches the second way wait for, unless a clip says otherwise"),
+    ("launcher.set.all-second-start", Some("launcher.set.all-second-start.lower"), ways::ALL_START_2, "Default start mode, second way", "From where clips play that are launched the second way, unless they say otherwise"),
+    ("launcher.set.all-second-let-go", Some("launcher.set.all-second-let-go.lower"), ways::ALL_RELEASE_2, "Default for letting go, second way", "What letting go does after a launch the second way, unless a clip says otherwise"),
     ("launcher.set.mode", Some("launcher.set.mode.lower"), Knob::Mode, "Slot launch mode", "Trigger starts, Gate plays while held, Toggle starts and stops"),
     ("launcher.set.loop", None, Knob::Loop, "Slot loop on or off", "Repeat the clip in this slot, or play it once"),
     ("launcher.set.loop-from", Some("launcher.set.loop-from.lower"), Knob::LoopFrom, "Slot loop start", "Where the loop of this slot begins"),
@@ -2871,7 +2888,7 @@ impl Studio {
             Run::Carried(k) => self.carried_key(k, repeat),
             Run::Patch(k) => self.patch_key(k, repeat),
             Run::Grid(k) => {
-                if let (Clips::Enter(_), false) = (k, repeat) {
+                if let (Clips::Enter(_) | Clips::Second(_), false) = (k, repeat) {
                     self.desk.held = Some(chord.key);
                 }
                 self.grid_key(k, repeat)

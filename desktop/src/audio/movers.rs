@@ -52,7 +52,7 @@ pub(super) fn moved(s: &Session, rail: Rail) -> Vec<Param> {
     out
 }
 
-pub(super) type Slots = Vec<Option<Arc<session::Clip>>>;
+pub(super) use super::deck::Slots;
 pub(super) fn slots(s: &Session, rail: Rail) -> Slots {
     let clip = |x: &session::launcher::Sweep| Arc::new(x.clip((s.bpm, s.rate)));
     let all = s.sweeps(rail).iter();
@@ -204,10 +204,10 @@ impl Graph {
             let mut all = old.movers.iter_mut();
             match all.find(|m| m.rail == new.rail) {
                 Some(old) => {
-                    let quantum = new.deck.quantum;
+                    let own = (new.deck.quantum, new.deck.habits);
                     let (slots, follow) = new.deck.surrender();
                     std::mem::swap(&mut new.deck, &mut old.deck);
-                    new.deck.quantum = quantum;
+                    (new.deck.quantum, new.deck.habits) = own;
                     new.install(slots, follow);
                 }
                 // Nothing of it was launched before.
@@ -227,19 +227,19 @@ impl Graph {
             m.deck.queue(None, false, m.deck.settled());
         }
     }
-    pub(super) fn open_movers(&mut self, opening: Opening, tx: &Report) {
+    pub(super) fn open_movers(&mut self, opening: Opening, second: bool, tx: &Report) {
         let Some((track, slot)) = opening else { return };
         let mine = |m: &&mut Mover| meant(m.rail, track) && m.deck.mode(slot).is_some();
         for m in self.movers.iter_mut().filter(mine) {
             m.deck.report = Some(tx.clone());
-            m.deck.queue(Some(slot), false, m.deck.begin);
+            m.deck.queue_by(Some(slot), false, m.deck.begin, second);
         }
     }
     pub(super) fn launch_movers(
         &mut self,
         track: Option<usize>,
         slot: Option<usize>,
-        stop: bool,
+        (stop, second): (bool, bool),
         tx: &Report,
     ) {
         let after = self.now + self.delay();
@@ -249,40 +249,56 @@ impl Graph {
                 Some(j) => deck.mode(j).is_some(),
                 None => deck.busy(),
             };
-            let frame = deck.boundary(after, deck.quantum_of(slot));
+            let frame = deck.boundary(after, deck.quantum_by(slot, second));
             if !there || deck.lap.is_none() && frame >= self.rate.most() {
                 continue;
             }
             deck.report = Some(tx.clone());
-            deck.queue(slot, stop, frame);
+            deck.queue_by(slot, stop, frame, second);
         }
     }
-    /// Press or let go of a slot with an automation clip. False if there is
-    /// none.
+    fn mover(&mut self, track: usize, slot: usize) -> Option<&mut Mover> {
+        let mine = |m: &&mut Mover| meant(m.rail, Some(track)) && m.deck.mode(slot).is_some();
+        self.movers.iter_mut().find(mine)
+    }
+    /// Press a slot with an automation clip. False if there is none.
     pub(super) fn press_mover(
         &mut self,
         track: usize,
         slot: usize,
-        down: bool,
+        second: bool,
         tx: &Report,
     ) -> bool {
-        let mine = |m: &&mut Mover| meant(m.rail, Some(track)) && m.deck.mode(slot).is_some();
-        let Some(m) = self.movers.iter_mut().find(mine) else {
+        let Some(m) = self.mover(track, slot) else {
             return false;
         };
-        let (row, mode) = (Some(m.rail.number()), m.deck.mode(slot));
+        let row = Some(m.rail.number());
         let on = m.deck.destined() == Some(slot);
-        match down {
-            true if on && mode == Some(Mode::Toggle) => self.launch_movers(row, None, true, tx),
-            true => self.launch_movers(row, Some(slot), false, tx),
-            false if on && mode == Some(Mode::Gate) => {
-                // Let go before it began: it never plays.
-                m.deck.cancel(None);
-                if m.deck.destined() == Some(slot) {
-                    self.launch_movers(row, None, true, tx);
-                }
-            }
-            false => {}
+        match on && m.deck.mode(slot) == Some(Mode::Toggle) {
+            true => self.launch_movers(row, None, (true, second), tx),
+            false => self.launch_movers(row, Some(slot), (false, second), tx),
+        }
+        true
+    }
+    /// Let go of one. False if there is none.
+    pub(super) fn let_go_mover(&mut self, track: usize, slot: usize, tx: &Report) -> bool {
+        let after = self.now + self.delay();
+        let Some(m) = self.mover(track, slot) else {
+            return false;
+        };
+        let Some(how) = m.deck.holding(slot).filter(|h| h.held()) else {
+            return true;
+        };
+        m.deck.report = Some(tx.clone());
+        if !how.gate {
+            m.deck.let_go(slot, after);
+            return true;
+        }
+        // Let go before it began: it never plays.
+        m.deck.cancel(None);
+        if let Some(second) = m.deck.held_by(slot) {
+            let row = Some(m.rail.number());
+            self.launch_movers(row, None, (true, second), tx);
         }
         true
     }

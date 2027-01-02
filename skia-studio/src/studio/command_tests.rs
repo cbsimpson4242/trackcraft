@@ -819,6 +819,12 @@ fn press_every_earlier_key() -> Result<()> {
                 });
                 // Enter turned controls there with Ctrl as well, in small steps.
                 let enter = matches!(k, K::RETURN | K::KP_ENTER) && bits & CTRL != 0;
+                let own = [
+                    "launcher.second",
+                    "launcher.scene-second",
+                    "launcher.next-block",
+                    "launcher.previous-block",
+                ];
                 if let Some(note) = note {
                     assert!(matches!(run, Some(Run::Note(n)) if *n == note), "{told}");
                 } else if let Some(want) = clips {
@@ -871,6 +877,10 @@ fn press_every_earlier_key() -> Result<()> {
                         _ => "instrument.lower-finely",
                     };
                     assert_eq!(now.map(id), Some(want), "{told}");
+                } else if place == "launcher" && now.is_some_and(|i| own.contains(&id(i))) {
+                    // These fell through to the keys of every page, which took
+                    // them as if neither Alt nor Ctrl were down.
+                    assert!(bits & (ALT | CTRL) != 0, "{told}");
                 } else if let Some(want) = before::special(k, m) {
                     assert_eq!(now.map(id), Some(want), "{told}");
                 } else if let Some(want) = before::shortcut(k, m) {
@@ -1270,6 +1280,8 @@ fn heavy(id: &str) -> bool {
             | "launcher.record"
             | "launcher.record-take"
             | "launcher.scene"
+            | "launcher.second"
+            | "launcher.scene-second"
             | "launcher.return"
             | "launcher.return-all"
             | "launcher.overdub"

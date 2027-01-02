@@ -2,9 +2,9 @@
 //! Clip launcher grid. Tracks run down, scenes run across, and the settings of
 //! the focused slot or scene lie below. `Layout` is shared with the input side.
 use super::*;
-use crate::session::launcher::sweeps::Rail;
+use crate::session::launcher::{sweeps::Rail, Cue, Release};
 use crate::studio::launch::groups::{numbers, rows_of, Row};
-use crate::studio::launch::{Chip, Knob, Layout, Live, Now, Part};
+use crate::studio::launch::{blocks, ways, Chip, Knob, Layout, Live, Now, Part};
 
 #[path = "launcher/comp.rs"]
 mod comp;
@@ -20,7 +20,7 @@ const PALETTE: [u32; 12] = [
 const REC: u32 = TAPE;
 
 /// Key list, shown over the grid. Mirrors `grid_key`.
-const KEYS: [roll::Line; 37] = [
+const KEYS: [roll::Line; 41] = [
     (
         &[
             "launcher.previous",
@@ -42,12 +42,20 @@ const KEYS: [roll::Line; 37] = [
     ),
     (&["launcher.first", "launcher.last"], "First or last scene"),
     (
+        &["launcher.previous-block", "launcher.next-block"],
+        "Block of clips before or after",
+    ),
+    (
         &["launcher.next-setting", "launcher.previous-setting"],
         "Settings below",
     ),
     (&["launcher.leave"], "Back to the grid"),
     (&["launcher.launch"], "Launch, record, pin, or raise"),
     (&["launcher.scene"], "Launch the scene, or lower"),
+    (
+        &["launcher.second", "launcher.scene-second"],
+        "Launch slot or scene the second way",
+    ),
     (
         &["launcher.stop", "launcher.stop-all"],
         "Stop track, or all",
@@ -104,6 +112,8 @@ const KEYS: [roll::Line; 37] = [
     (&[], "Drag to the timeline writes it there"),
     (&[], "Right-click for settings, again to clear"),
     (&[], "The play mark launches when pressed"),
+    (&[], "Alt+click launches the second way"),
+    (&[], "Brackets stand around each block of clips"),
     (&[], "Shift changes lengths by whole bars"),
 ];
 
@@ -215,6 +225,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
                 sweeps::label(d, v, id, (l.x, ry, l.row - 3.));
                 for j in cols.clone() {
                     let at = (l.col(j - left), ry, l.cell - 3., l.row - 3.);
+                    bracket(d, v, (Rail::Bus(id).number(), j), at);
                     sweeps::slot(d, v, (id, j), at);
                 }
                 continue;
@@ -233,6 +244,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let notes = score(&s.tracks[i], v.studio.note_look().tint);
         for j in cols.clone() {
             let at = (l.col(j - left), ry, l.cell - 3., l.row - 3.);
+            bracket(d, v, (i, j), at);
             slot(d, v, (i, j), notes.as_ref(), at);
         }
     }
@@ -439,6 +451,72 @@ fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
     }
 }
 
+/// Brackets in the gaps around a block of clips, and a bridge between those in
+/// it, so that one sees where the actions after a clip lead.
+fn bracket(d: &mut Draw<'_>, v: &View<'_>, (row, j): (usize, usize), at: (f32, f32, f32, f32)) {
+    let Some(b) = blocks::block(v.session, row, j) else { return };
+    let (x, y, w, h) = d.snap(at.0, at.1, at.2, at.3);
+    let (ux, uy) = d.unit();
+    let arm = 4. * uy;
+    if b.first == j {
+        d.rect(x - 2. * ux, y, ux, h, 0., KEY_EDGE);
+        for y in [y - uy, y + h] {
+            d.rect(x - 2. * ux, y, arm, uy, 0., KEY_EDGE);
+        }
+    }
+    if b.last == j {
+        d.rect(x + w + ux, y, ux, h, 0., KEY_EDGE);
+        for y in [y - uy, y + h] {
+            d.rect(x + w + 2. * ux - arm, y, arm, uy, 0., KEY_EDGE);
+        }
+    } else {
+        let (to, _, _, _) = d.snap(at.0 + at.2 + 3., at.1, at.2, at.3);
+        let cy = d.py(at.1 + at.3 / 2.);
+        d.rect(x + w, cy - uy, to - x - w, 2. * uy, 0., KEY_EDGE);
+    }
+}
+/// How a clip was launched that plays or waits, in signs: 2 for the second way,
+/// and what letting go of it does. Returns the room that it takes. While it is
+/// held that comes before its name, which is there again afterwards.
+fn signs(d: &mut Draw<'_>, how: Option<ways::How>, l: f32, r: f32, y: f32, c: u32) -> f32 {
+    let Some(how) = how else { return 0. };
+    let mut x = r;
+    if let Some(what) = how.release {
+        let word = match (how.gone, what) {
+            (true, _) => "let go",
+            (_, Release::Stop) => "stops",
+            (_, Release::Back) => "back",
+            (_, Release::Next) => "next",
+            (_, Release::Nothing) => "",
+        };
+        let room = d.measure(word, 9.) + 4.;
+        if !word.is_empty() && x - l >= room - 4. {
+            d.right(x, y, 9., word, c);
+            x -= room;
+        }
+    }
+    let least = if how.release.is_some() { 11. } else { 30. };
+    if how.second && x - l > least {
+        // A figure in a frame is no number of a round.
+        let (fx, fy, fw, fh) = d.snap(x - 10., y - 5.5, 10., 11.);
+        frame_of(d, (fx, fy, fw, fh), c);
+        d.bold(x - 7.8, y, 8., "2", c);
+        x -= 14.;
+    }
+    r - x
+}
+/// Whether there is no room left for the name of a clip that is held.
+fn taken_up(how: Option<ways::How>, room: f32) -> bool {
+    how.is_some_and(|h| h.release.is_some()) && room < 36.
+}
+fn frame_of(d: &mut Draw<'_>, (x, y, w, h): (f32, f32, f32, f32), c: u32) {
+    let (ux, uy) = d.unit();
+    d.rect(x, y, w, uy, 0., c);
+    d.rect(x, y + h - uy, w, uy, 0., c);
+    d.rect(x, y, ux, h, 0., c);
+    d.rect(x + w - ux, y, ux, h, 0., c);
+}
+
 fn slot(
     d: &mut Draw<'_>,
     v: &View<'_>,
@@ -464,6 +542,11 @@ fn slot(
     let ring = |d: &mut Draw<'_>| {
         if focus && live.chip.is_none() || landing {
             outline(d, bounds, TEXT);
+            if matches!(now, Now::Playing | Now::Stopping) {
+                // On a bright clip that plays, a dark line beside it shows it.
+                let (bx, by) = (2. * ux, 2. * uy);
+                outline(d, (sx + bx, sy + by, sw - 2. * bx, sh - 2. * by), INK);
+            }
         } else if focus {
             // The settings have the keys. Mark what they belong to.
             corners(d, bounds, FAINT);
@@ -612,6 +695,8 @@ fn slot(
         // How far it is stands at the end of the line, where it never moves
         // whatever is written before it.
         let r = r - turn(d, live.told(i, j), l, r, y + 8.5, ink);
+        let how = live.how(i, j);
+        let r = r - signs(d, how, l, r, y + 8.5, ink);
         let n = bars_long(v, c.len, c.start);
         let word = match now {
             Now::Queued => "Queued",
@@ -626,20 +711,22 @@ fn slot(
         } else {
             [format!("{n} bar{}", if n == "1" { "" } else { "s" }), n]
         };
-        let own = if c.linked() {
-            clips::link(d, l, y + 8.5, 9., ink, face)
-        } else {
-            0.
-        };
-        let kinds = c.curve_signs();
-        let own = match !kinds.is_empty() && r - l - own > 40. {
-            true => {
-                d.text(l + own, y + 8.5, 10., &kinds, ink);
-                own + d.measure(&kinds, 10.) + 4.
-            }
-            false => own,
-        };
-        say(d, &texts, l + own, y + 8.5, r - l - own, ink);
+        if !taken_up(how, r - l) {
+            let own = if c.linked() {
+                clips::link(d, l, y + 8.5, 9., ink, face)
+            } else {
+                0.
+            };
+            let kinds = c.curve_signs();
+            let own = match !kinds.is_empty() && r - l - own > 40. {
+                true => {
+                    d.text(l + own, y + 8.5, 10., &kinds, ink);
+                    own + d.measure(&kinds, 10.) + 4.
+                }
+                false => own,
+            };
+            say(d, &texts, l + own, y + 8.5, r - l - own, ink);
+        }
     }
     ring(d);
 }
@@ -788,9 +875,9 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
         let room = w - 13.;
         let label = fit(d, c.label, 9., room);
         d.text(x + 8., y + 10., 9., &label, DIM);
-        let value = fit(d, &c.value, 10., room);
+        let (value, size) = snug(d, &c.value, 10., room);
         let ink = if c.on { HOT } else { TEXT };
-        d.text(x + 8., y + 23., 10., &value, ink);
+        d.text(x + 8., y + 23., size, &value, ink);
         if let Knob::Color | Knob::SceneColor = c.knob {
             let i = v.selected;
             let slot = v.live.slot;
@@ -882,6 +969,22 @@ fn secondary(v: &View<'_>, rail: Rail, j: usize) -> &'static str {
         false => "right-click for settings",
     }
 }
+/// What letting go of a slot will do, and its place in its block.
+fn hold(v: &View<'_>, cue: &Cue, row: usize, j: usize) -> Option<String> {
+    let manner = v.session.manner(cue, false);
+    let what = match (manner.held() && !manner.gate, manner.release) {
+        (true, Release::Stop) => "letting go stops it, ",
+        (true, Release::Back) => "letting go brings back what played, ",
+        (true, Release::Next) => "letting go goes on to the next action, ",
+        _ => "",
+    };
+    let block = blocks::block(v.session, row, j).and_then(|b| b.told(j));
+    let block = block.map_or(String::new(), |b| format!("{b}, "));
+    (!what.is_empty() || !block.is_empty()).then(|| match what {
+        "" => format!("{block}drag to move, "),
+        what => format!("{what}{block}"),
+    })
+}
 /// Status line text for one part of the grid: what it does right now.
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let (s, live) = (v.session, v.live);
@@ -914,7 +1017,11 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                     None => is,
                 };
                 let more = secondary(v, Rail::Track(i), j);
-                format!("{is}{mode}, drag to move, {more}")
+                let more = match hold(v, c.cue(), i, j) {
+                    Some(hold) => format!("{hold}{more}"),
+                    None => format!("drag to move, {more}"),
+                };
+                format!("{is}{mode}, {more}")
             }
             (_, None) if live.armed(i) => "click to record".into(),
             (_, None) if pinnable(v, i) => "click to pin the selected clip".into(),
@@ -956,14 +1063,15 @@ fn about(knob: Knob, live: &Live) -> &'static str {
     match knob {
         Knob::Which => "Which of the takes in this slot plays",
         Knob::Length => "How much of the source this slot holds",
-        Knob::Quantum => "Where a launch waits for. Default follows the project",
+        Knob::Quantum => ways::about(ways::AT),
+        Knob::Way(_) => ways::about(knob),
         Knob::Mode => "Trigger starts, Gate plays while held, Toggle starts and stops",
         Knob::Loop => "Repeat the clip, or play it once",
         Knob::LoopFrom => "Start of the loop, Shift for whole bars",
         Knob::LoopFor => "Length of the loop, Shift for whole bars",
         Knob::Entry => "Where a launch starts to play, Shift for whole bars",
         Knob::Legato => "Go on from the position of the clip it replaces",
-        Knob::Then => "What follows after its plays, within neighbouring slots",
+        Knob::Then => "What follows after its plays, within its block of full slots",
         Knob::Plays => "How often it plays before that, if no time is set",
         Knob::Bars => "Bars before that, in place of plays",
         Knob::Beats => "Beats before that, on top of the bars",

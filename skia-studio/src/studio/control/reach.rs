@@ -54,6 +54,8 @@ pub struct Cursor {
     touched: Vec<(Owner, Param)>,
     /// Slots that are held down, by their place in the window.
     down: Vec<((usize, usize), (usize, usize))>,
+    /// Slots are pressed for the second way to launch.
+    second: bool,
     /// Keys that are held down.
     keys: Vec<u8>,
     /// The version of the project that this was put right for.
@@ -89,6 +91,7 @@ impl Default for Cursor {
             window: 0,
             touched: vec![],
             down: vec![],
+            second: false,
             keys: vec![],
             version: None,
             stay: Default::default(),
@@ -648,11 +651,14 @@ impl<'a> Reach<'a> {
             (Spot::ColumnClip | Spot::ColumnTurn(_), _) => self.c.extent.0,
             (Spot::CellTurn(_), 0) => self.c.extent.0,
             (Spot::CellTurn(_), _) => self.c.extent.1,
-            (Spot::SceneLaunch | Spot::SceneName | Spot::SceneState, _) => self.c.extent.1,
+            (
+                Spot::SceneLaunch | Spot::SceneSecond | Spot::SceneName | Spot::SceneState,
+                _,
+            ) => self.c.extent.1,
             (Spot::CellState | Spot::CellName | Spot::CellColor, 0) => self.c.extent.0,
-            (Spot::CellPress | Spot::CellDo(_), 0) => self.c.extent.0,
+            (Spot::CellPress | Spot::CellSecond | Spot::CellDo(_), 0) => self.c.extent.0,
             (Spot::CellState | Spot::CellName | Spot::CellColor, _) => self.c.extent.1,
-            (Spot::CellPress | Spot::CellDo(_), _) => self.c.extent.1,
+            (Spot::CellPress | Spot::CellSecond | Spot::CellDo(_), _) => self.c.extent.1,
             (Spot::DrumName | Spot::DrumKey | Spot::DrumLit | Spot::DrumHit, _) => {
                 audio::instruments::PADS
             }
@@ -1189,6 +1195,7 @@ impl World for Reach<'_> {
             Spot::GridScene => (self.c.grid.1 + 1).into(),
             Spot::GridWidth => self.c.extent.0.into(),
             Spot::GridHeight => self.c.extent.1.into(),
+            Spot::GridSecond => self.c.second.into(),
             Spot::CellState => {
                 let (i, j) = self.cell(at)?;
                 a.pad_state(i, j).name().into()
@@ -1500,7 +1507,9 @@ impl World for Reach<'_> {
                 }
                 self.c.settle(self.a);
             }
-            Spot::CellPress => {
+            Spot::GridSecond => self.c.second = number(v)? > 0.,
+            Spot::CellPress | Spot::CellSecond => {
+                let second = p.spot == Spot::CellSecond || self.c.second;
                 let here = (Self::nth(at, 0)?, Self::nth(at, 1)?);
                 let held = self.c.down.iter().position(|d| d.0 == here);
                 // Wherever the window is now, it lets go of what it pressed.
@@ -1511,7 +1520,7 @@ impl World for Reach<'_> {
                 if number(v)? > 0. {
                     let (i, j) = self.cell(at)?;
                     self.c.down.push((here, (i, j)));
-                    self.a.pad_press(i, j, true);
+                    self.a.by_way(second, |a| a.pad_press(i, j, true));
                 }
             }
             Spot::DrumFirst => {
@@ -1706,10 +1715,11 @@ impl World for Reach<'_> {
                     self.say(done);
                 }
             }
-            Spot::SceneLaunch => {
+            Spot::SceneLaunch | Spot::SceneSecond => {
                 let j = self.c.grid.1 + Self::nth(at, 0)?;
                 if self.there(0, j) {
-                    let done = self.a.launch_pad(j);
+                    let second = p.spot == Spot::SceneSecond;
+                    let done = self.a.by_way(second, |a| a.launch_pad(j));
                     self.say(done);
                 }
             }

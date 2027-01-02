@@ -18,9 +18,12 @@ use std::{
     borrow::Cow,
 };
 
+pub mod manner;
 pub mod road;
 pub mod rounds;
+pub mod step;
 pub mod sweeps;
+pub use manner::{Hand, Habits, Manner, Release, Start};
 pub use sweeps::{Ending, Rail, Sweep};
 
 /// Scenes a project shows until some are added or removed.
@@ -170,13 +173,13 @@ impl After {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Next => "Next",
-            Self::Previous => "Previous",
-            Self::First => "First",
-            Self::Last => "Last",
-            Self::Random => "Random",
-            Self::Other => "Other",
-            Self::RoundRobin => "Round robin",
+            Self::Next => "Next in block",
+            Self::Previous => "Previous in block",
+            Self::First => "First of block",
+            Self::Last => "Last of block",
+            Self::Random => "Any of block",
+            Self::Other => "Other of block",
+            Self::RoundRobin => "Round the block",
             Self::Stop => "Stop",
             Self::Return => "Arrange",
             Self::Again => "Again",
@@ -221,6 +224,16 @@ pub struct Cue {
     /// it did in earlier projects.
     #[serde(skip_serializing_if = "sequence::is_false")]
     pub grid: bool,
+    /// From where a launch starts, where `legato` does not say it already. None
+    /// follows the project. See `starts`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<Start>,
+    /// What letting go does. None follows the project, or the mode `Gate`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release: Option<Release>,
+    /// The second way to launch.
+    #[serde(skip_serializing_if = "Hand::is_plain")]
+    pub other: Hand,
     /// What the settings do that an automation clip has moved. It is kept with
     /// that clip and only stands here for whoever plays it.
     #[serde(skip)]
@@ -251,6 +264,13 @@ impl Cue {
         second: None,
         chance: 100,
         grid: false,
+        start: None,
+        release: None,
+        other: Hand {
+            quantum: None,
+            start: None,
+            release: None,
+        },
         end: Ending::Lane,
         round: 0,
         kept: None,
@@ -337,6 +357,14 @@ pub struct Launcher {
     /// each time.
     #[serde(skip_serializing_if = "follow::unseeded")]
     pub seed: u64,
+    /// From where clips start that do not say so themselves, what letting go
+    /// does to them, and how they are launched the second way.
+    #[serde(skip_serializing_if = "manner::beginning")]
+    pub start: Start,
+    #[serde(skip_serializing_if = "manner::nothing")]
+    pub release: Release,
+    #[serde(skip_serializing_if = "Hand::is_plain")]
+    pub other: Hand,
 }
 impl Launcher {
     pub(super) fn is_default(&self) -> bool {
@@ -394,6 +422,8 @@ pub struct Motion {
     b: u64,
     /// The exact cycle as a fraction of frames.
     lock: Option<(u64, u64)>,
+    /// The same for all of it from where a launch begins, without a loop.
+    whole: Option<(u64, u64)>,
 }
 impl Motion {
     /// `bpm` is the tempo where the clip was launched. Zero keeps no tempo.
@@ -408,8 +438,11 @@ impl Motion {
         let sixteenth = sixteenth(rate) * 1_000_000;
         let by = gcd(bpm, sixteenth).max(1);
         let (bpm, sixteenth) = (bpm / by, sixteenth / by);
-        let cycle = (b - a) * bpm;
-        let whole = (cycle + sixteenth / 2) / sixteenth * sixteenth;
+        let close = |len: u64| {
+            let cycle = len * bpm;
+            let whole = (cycle + sixteenth / 2) / sixteenth * sixteenth;
+            (whole > 0 && cycle.abs_diff(whole) < bpm).then_some((whole, bpm))
+        };
         if let (true, Some(count)) = (cue.round > 0, sixteenths(cue.round, bpm * by)) {
             // The engine's frames are no measure: they were rounded twice.
             let whole = count * sixteenth;
@@ -420,6 +453,7 @@ impl Motion {
                 a,
                 b: (a + whole.div_ceil(bpm)).min(c.len),
                 lock: Some((whole, bpm)),
+                whole: None,
             };
         }
         Self {
@@ -428,13 +462,36 @@ impl Motion {
             entry,
             a,
             b,
-            lock: (cue.round == 0 && whole > 0 && cycle.abs_diff(whole) < bpm)
-                .then_some((whole, bpm)),
+            lock: close(b - a).filter(|_| cue.round == 0),
+            whole: close(c.len - entry).filter(|_| !cue.looped),
         }
     }
     /// Where a launch starts to play.
     pub fn entry(&self) -> u64 {
         self.entry
+    }
+    /// Whether its rounds keep to the tempo.
+    pub fn locked(&self) -> bool {
+        self.lock.is_some()
+    }
+    /// Where a launch starts that has played for so many frames already. Rounds
+    /// that are over are counted into it, unless there is no loop: then it goes
+    /// round from where a launch begins to the end.
+    pub fn ahead(&self, gone: u64) -> u64 {
+        if self.looped {
+            return self.entry + gone;
+        }
+        let len = self.len - self.entry;
+        // As the loop that it would be, one that keeps the tempo the same way.
+        let round = Self {
+            looped: true,
+            a: self.entry,
+            b: self.len,
+            lock: self.whole,
+            ..*self
+        };
+        let step = round.at(self.entry, gone);
+        step.map_or(self.entry + gone % len, |s| s.pos)
     }
     /// Frames before cycle `k` starts.
     fn cycle(&self, k: u64) -> u64 {
@@ -499,6 +556,14 @@ impl Motion {
             return (from + age).saturating_sub(self.entry) / (self.len - self.entry) + 1;
         }
         self.lap((from + age).saturating_sub(self.a)) + 1
+    }
+    /// Rounds that a launch counts as over which starts at `from`, as one in step
+    /// with the song does. Any other starts in the first one.
+    pub fn over(&self, from: u64) -> u64 {
+        match self.looped {
+            true => self.round(from, 0) - 1,
+            false => 0,
+        }
     }
     /// The play that sounds `age` frames after a launch that started at `from`
     /// in a play that began at `open`, with `cycle` plays before that one.
@@ -1430,8 +1495,9 @@ fn mark(clips: &mut [Clip], heard: &[Option<Place>]) {
 enum Heard {
     Arrangement,
     Silence,
-    /// The last ones are the tempo it keeps, and where it was launched first.
-    Clip(Box<Clip>, Motion, (u64, u64, u32), Bpm, u64),
+    /// The last ones are the tempo it keeps, where it was launched first, and
+    /// the frame that its curves throw their dice by.
+    Clip(Box<Clip>, Motion, (u64, u64, u32), Bpm, (u64, u64)),
 }
 impl Heard {
     fn of(e: &Launch, lane: &Lane) -> Result<Self> {
@@ -1448,7 +1514,8 @@ impl Heard {
         };
         let motion = Motion::new(clip, e.bpm, e.rate);
         let from = (e.from, e.open, e.cycle);
-        Ok(Self::Clip(Box::new(clip.clone()), motion, from, e.bpm, e.first))
+        let first = (e.first, e.thrown());
+        Ok(Self::Clip(Box::new(clip.clone()), motion, from, e.bpm, first))
     }
     /// Clips that play frames `a..b`. `since` is when this began to sound.
     /// `places` tell for each original clip which play of its notes it is.
@@ -1472,7 +1539,7 @@ impl Heard {
                 Ok(())
             }
             Self::Silence => Ok(()),
-            Self::Clip(c, motion, from, bpm, first) => {
+            Self::Clip(c, motion, from, bpm, (first, thrown)) => {
                 let mut add = |part: Clip, place: Option<Place>| {
                     // Copies of the clip in the slot, which goes on without them.
                     let mut part = part.unlinked();
@@ -1481,7 +1548,7 @@ impl Heard {
                     }
                     // Its dice fall as they did in that round of that launch.
                     let round = motion.turn((from.0, from.0, 0), part.start - since);
-                    let pass = ground.gauge.launched(since).and(Pass::turn(round.cycle as u64));
+                    let pass = ground.gauge.launched(*thrown).and(Pass::turn(round.cycle as u64));
                     dice::curves_on(&mut part.curves, pass);
                     add(part, place.map(|p| p.on(ground.gauge.launched(*first))))
                 };

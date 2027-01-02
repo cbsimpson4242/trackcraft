@@ -137,6 +137,7 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Stretch => "How it is stretched when the tempo is not its own",
         F::LoopOn => "In the launcher it plays over and over",
         F::LaunchAt => "The launcher waits for this place to start it",
+        F::Way(way) => launch::ways::about(launch::Knob::Way(way)),
         F::LaunchMode => {
             "Whether the launcher starts it, plays it while held, or stops it with a second press"
         }
@@ -1201,7 +1202,10 @@ impl Studio {
                 let here = (self.now.track, self.live.slot) == (i, j) && !self.live.head;
                 let name = say::list([text.as_str(), state.as_str()]);
                 let mut card = self.in_grid(name, Some(Line::Track(i)), Some(j));
-                card.about = self.live.read_out(i, j).unwrap_or_default();
+                let block = launch::blocks::block(&self.now.session, i, j);
+                let block = block.and_then(|b| b.told(j)).unwrap_or_default();
+                let turn = self.live.read_out(i, j).unwrap_or_default();
+                card.about = say::list([turn.as_str(), block.as_str()]);
                 card.chosen(here)
             }
             G::Play(i, j) => {

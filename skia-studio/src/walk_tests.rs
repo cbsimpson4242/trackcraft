@@ -269,6 +269,42 @@ fn a_first_launch(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     let loudest = second.iter().fold(0f32, |m, x| m.max(x.abs()));
     assert!((0.05..0.2).contains(&loudest), "{loudest}");
 }
+/// A clip that is dropped in at once with Alt held, and that stops when the key
+/// is let go, however short that was.
+fn a_second_way(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    app.until("STATUS ");
+    press(&["F10", "i"]);
+    app.until("STEPS 1");
+    let choose = ["ctrl+k", "l", "e", "t", "t", "i", "n", "g", "space", "s", "e", "c", "o", "n", "d", "Return"];
+    press(&choose);
+    app.until("STEPS 2");
+    press(&choose);
+    app.until("STEPS 3");
+    press(&["ctrl+k", "p", "e", "r", "f", "o", "r", "m", "a", "n", "c", "e", "Return"]);
+    app.until("STATUS Print on stop");
+    press(&["alt+Return"]);
+    app.until("STATUS Launching Tone 1 the second way");
+    std::thread::sleep(Duration::from_millis(1_500));
+    press(&["space"]);
+    app.until("STATUS Performance printed");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    drop(app);
+
+    let s = Session::open(&home.join("mix.tcs")).unwrap();
+    let lane = &s.tracks[0].lane;
+    let cue = lane.slot(0).unwrap().cue();
+    assert_eq!(cue.other.release, Some(crate::session::launcher::Release::Stop));
+    assert_eq!(cue.release, None);
+    // It came at once, was heard for the least time at least, and was over long
+    // before the transport stopped. Keys of a person take longer than that.
+    let least = crate::session::launcher::manner::LEAST;
+    let (c, rest) = (&lane.clips[0], &lane.clips[1..]);
+    assert_eq!(c.start, 0);
+    assert!((least..RATE as u64).contains(&c.len), "{}", c.len);
+    // Behind it there is how it fades, and then nothing.
+    assert!(rest.iter().all(|c| c.start + c.len < RATE as u64), "{rest:?}");
+}
 /// A device with another one around it: kept in the library, moved by a
 /// modulator, put in again from the library, and the whole given away.
 fn a_first_device(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
@@ -951,6 +987,24 @@ fn a_slot_is_launched_and_printed_on_wayland() {
     let (home, mut hand) = (home.path(), hand(&mut w));
     let app = on_wayland(&w, home, Some(&tone(home)));
     a_first_launch(home, app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_slot_is_launched_the_second_way_and_let_go_on_x11() {
+    let (Some(x), Some((home, _))) = (Xvfb::open("1500x950x24"), home()) else {
+        return;
+    };
+    let home = home.path();
+    let app = on_x(&x, home, Some(&tone(home)));
+    a_second_way(home, app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_slot_is_launched_the_second_way_and_let_go_on_wayland() {
+    let (Some(mut w), Some((home, _))) = (Sway::sized(1500, 950), home()) else {
+        return;
+    };
+    let (home, mut hand) = (home.path(), hand(&mut w));
+    let app = on_wayland(&w, home, Some(&tone(home)));
+    a_second_way(home, app, |keys| by_hand(&mut hand, keys));
 }
 #[test]
 fn a_recording_is_cut_and_a_piece_is_pulled_slowly_on_x11() {

@@ -382,6 +382,8 @@ impl Studio {
             Some(turn) => turn,
             None => say::name(&workspace::said(v, Grid(part))),
         };
+        let block = launch::blocks::block(s, row, j).and_then(|b| b.told(j));
+        c.about = say::list([c.about.as_str(), block.unwrap_or_default().as_str()]);
         let here = match rail {
             Rail::Track(i) => i == self.now.track && !self.live.head,
             Rail::Bus(id) => self.live.bus == Some(id),

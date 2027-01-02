@@ -220,19 +220,13 @@ impl Studio {
                 }
             }
             Grid(part @ (Slot::Cell(i, j) | Slot::Play(i, j))) => match self.slot_gates(i, j) {
-                true => {
-                    self.slot_press(i, j, true)?;
-                    Held::Gate(i, j)
-                }
+                true => self.gate_down(i, j)?,
                 false => Held::Slot(part),
             },
             Grid(part @ Slot::Rail(id, j)) => {
                 let i = session::launcher::sweeps::Rail::Bus(id).number();
                 match self.slot_gates(i, j) {
-                    true => {
-                        self.slot_press(i, j, true)?;
-                        Held::Gate(i, j)
-                    }
+                    true => self.gate_down(i, j)?,
                     false => Held::Slot(part),
                 }
             }
@@ -541,7 +535,8 @@ impl Studio {
             }
             Held::Slot(part) if lifted && !g.moved => {
                 self.focus_panel();
-                self.grid_do(part)
+                let second = self.midi.roll.mods.alt;
+                self.by_way(second, |a| a.grid_do(part))
             }
             Held::Pointer => match lifted {
                 true => self.touch_end(&c),
@@ -624,10 +619,15 @@ impl Studio {
 
     // ------------------------------------------------------------- launcher
 
-    /// Whether a slot plays for as long as it is held.
+    /// Whether letting go of a slot does anything, so that it is launched at
+    /// once. With Alt of the ring it is launched the second way.
     fn slot_gates(&self, i: usize, j: usize) -> bool {
-        let cue = self.cue_at(i, j);
-        cue.is_some_and(|c| c.mode == session::launcher::Mode::Gate)
+        self.slot_holds(i, j, self.midi.roll.mods.alt)
+    }
+    fn gate_down(&mut self, i: usize, j: usize) -> Result<Held> {
+        let second = self.midi.roll.mods.alt;
+        self.by_way(second, |a| a.slot_press(i, j, true))?;
+        Ok(Held::Gate(i, j))
     }
     /// A finger leaves its slot. Beside other fingers it scrolls, and they do.
     fn grip_carry(&mut self, n: usize, mut g: Grip, part: Slot) -> Result<()> {

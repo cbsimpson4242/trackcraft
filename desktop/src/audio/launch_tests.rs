@@ -867,6 +867,7 @@ fn a_grid_of_every_size_opens_and_older_projects_keep_their_meaning() -> Result<
 
 mod again;
 mod curves;
+mod hand;
 mod latent;
 mod nodes;
 mod notes;

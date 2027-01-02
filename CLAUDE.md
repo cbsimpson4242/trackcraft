@@ -214,6 +214,10 @@ python3 -m unittest discover -s tools/tests
 - Words that people ask with and the program does not use stand in `skia-studio/src/studio/asked.rs`, for the command palette and the search of the help together. A name that is typed exactly comes before them. A new line there gets its question in `asked_tests.rs`, where the answer has to be among the first three.
 - A step of the tour is done by what the user made, whichever way they made it, and is followed in the whole program by `the_tour_is_followed_to_its_end_on_x11`.
 - What a row of the inspector is stands in `field` of `studio/access/names.rs`, for screen readers and for the note beside the pointer (`note_words`). A new row without a topic of its own gets its sentence there.
+- A clip has two sets of launch settings (`Cue.start`, `release`, `quantum` and `Cue.other`), the project a default for both, and `Session::manner` alone says what counts for a launch. Whatever launches the second way wraps what launches the first in `Studio::by_way` (`skia-studio/src/studio/launch/ways.rs`) or sends the `second` of a playback; a new way to launch does one of both and has a test in `launch/way_tests.rs` or `control/press_tests.rs`.
+- What letting go does is worked out in `audio/deck/hand.rs` alone: at the next point of that way's grid, and not before the clip has played `manner::LEAST`. Whoever presses a slot has to tell its release (`slot_press`, `pad_press`), also when the focus is elsewhere by then; who cannot let go launches without a hand.
+- Where a clip in step begins is asked of `session/launcher/step.rs`, in frames of the project, and turned to the rate last. A recording is never in step.
+- A block of the launcher is what `launch/blocks.rs` says for the editor and `Deck::successor` for the actions. Its ends are drawn as brackets, never by colour alone.
 - Do not stub or fake behaviour. If something cannot be finished, leave the code working and say exactly what is open.
 
 ## Commits, branches and privacy

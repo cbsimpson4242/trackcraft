@@ -24,6 +24,8 @@ pub(super) struct Turn {
     due: Option<u64>,
     /// Rounds before `wait` began, where the clip went to another slot.
     gone: u64,
+    /// The frame that its curves throw their dice by.
+    thrown: u64,
 }
 /// The time that playback runs in. It stays the same until it stops.
 #[derive(Default)]
@@ -52,6 +54,7 @@ impl Turn {
             open: e.open,
             due: e.on.and_then(|on| on.due),
             gone: 0,
+            thrown: e.thrown(),
         }
     }
     fn count(&self, now: u64) -> Count {
@@ -149,7 +152,7 @@ impl Live {
                 t.due = ways.due_after(t.clip.cue(), &t.motion, &mut t.wait, at);
             }
             if let Some(rail) = Rail::numbered(i) {
-                let began = (t.wait.at, t.wait.from);
+                let began = (t.wait.at, t.wait.from, t.thrown);
                 others.push((rail, at.max(t.wait.at), t.clip.clone(), t.motion, began));
             }
         }
@@ -300,6 +303,11 @@ impl Live {
     /// The same for a screen reader. What changes with every beat would be
     /// spoken without end, so a clip that waits has the place where it begins.
     pub fn read_out(&self, track: usize, slot: usize) -> Option<String> {
+        let how = self.how(track, slot).and_then(|h| h.told());
+        let all: Vec<String> = self.read_turn(track, slot).into_iter().chain(how).collect();
+        (!all.is_empty()).then(|| all.join(", "))
+    }
+    fn read_turn(&self, track: usize, slot: usize) -> Option<String> {
         if let Some((c, _)) = self.taken(track, slot) {
             return Some(match c.of {
                 Some(of) => format!("Records round {} of {of}", c.round),
@@ -343,6 +351,11 @@ impl Live {
     }
     /// The same as part of a sentence, for the status line.
     pub fn told_fully(&self, track: usize, slot: usize) -> Option<String> {
+        let how = self.how(track, slot).and_then(|h| h.told());
+        let all: Vec<String> = self.told_turn(track, slot).into_iter().chain(how).collect();
+        (!all.is_empty()).then(|| all.join(", "))
+    }
+    fn told_turn(&self, track: usize, slot: usize) -> Option<String> {
         let [text, _] = self.told(track, slot)?;
         Some(match self.state(track, slot) {
             _ if self.counted_out(track, slot) => format!("round {text}"),

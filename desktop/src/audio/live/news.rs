@@ -148,7 +148,9 @@ impl Command {
     pub fn twin(&self) -> Option<Self> {
         Some(match self {
             Self::Launch(track, slot) => Self::Launch(*track, *slot),
+            Self::Second(track, slot) => Self::Second(*track, *slot),
             Self::Press(track, slot) => Self::Press(*track, *slot),
+            Self::Other(track, slot) => Self::Other(*track, *slot),
             Self::Release(track, slot) => Self::Release(*track, *slot),
             Self::Return(track) => Self::Return(*track),
             Self::Halt(track) => Self::Halt(*track),
@@ -157,11 +159,13 @@ impl Command {
                 slot,
                 stop,
                 bus,
+                second,
             } => Self::Among {
                 tracks: *tracks,
                 slot: *slot,
                 stop: *stop,
                 bus: *bus,
+                second: *second,
             },
             Self::Plan {
                 track,
@@ -181,6 +185,7 @@ impl Command {
                 now: *now,
             },
             Self::Quantum(q) => Self::Quantum(*q),
+            Self::Habits(h) => Self::Habits(*h),
             Self::Scenes(all) => Self::Scenes(all.clone()),
             Self::Bank(_) | Self::Sweep(_) => return None,
         })

@@ -3,7 +3,8 @@
 //! be stepped, dragged and typed into. With several clips, notes or tracks
 //! selected, a row says whether they agree, and an edit reaches all of them.
 //! Stepping keeps the differences between them, typing makes them equal.
-use super::{arrange::On, clips::patterns::Aim, comment::brief, launch::Knob, Change as Operate, *};
+use super::{arrange::On, clips::patterns::Aim, comment::brief, launch::ways::{self, Way as Launch},
+    launch::Knob, Change as Operate, *};
 #[path = "inspector/spread.rs"]
 pub mod spread;
 use crate::audio::{
@@ -88,6 +89,8 @@ pub enum Field {
     Silent,
     LoopOn,
     LaunchAt,
+    /// The other launch settings, side by side for both ways.
+    Way(Launch),
     LaunchMode,
     /// The kind of a curve of the clip, or of the clip in the slot.
     ClipCurve(usize),
@@ -607,8 +610,8 @@ impl Studio {
                 row(on, Field::Comment, "Comment", (note(&text), false), true);
             }
             for chip in self.grid_chips() {
-                use Knob::{Bars, Beats, Chance, Plays, SceneBars, SceneThen, Second, Then};
-                if let Then | Plays | Bars | Beats | Chance | Second | SceneThen | SceneBars =
+                use Knob::{Bars, Beats, Chance, Plays, Quantum, SceneBars, SceneThen, Second, Then};
+                if let Knob::Way(_) | Quantum | Then | Plays | Bars | Beats | Chance | Second | SceneThen | SceneBars =
                     chip.knob
                 {
                     let field = Field::Follow(chip.knob);
@@ -749,6 +752,13 @@ impl Studio {
                 agree(all().map(|c| c.cue().quantum), at),
                 false,
             );
+            for knob in launch::WAYS {
+                let (Knob::Way(way), false) = (knob, knob == ways::AT) else { continue };
+                let set = agree(all().map(|c| ways::shown(c.cue(), way)), |v| {
+                    v.unwrap_or("Project").into()
+                });
+                row(L, Field::Way(way), way.label(), set, false);
+            }
             row(
                 L,
                 Field::LaunchMode,
@@ -1968,6 +1978,7 @@ impl Studio {
                 | Field::Silent
                 | Field::LoopOn
                 | Field::LaunchAt
+                | Field::Way(_)
                 | Field::LaunchMode
                 | Field::ClipActive
                 | Field::Through
@@ -2125,6 +2136,7 @@ impl Studio {
         // One answer for all of them, where a list of choices is stepped.
         let lead = &s.tracks[clips[0].0].lane.clips[clips[0].1];
         let (quantum, mode) = (lead.cue().quantum, lead.cue().mode);
+        let lead = lead.cue().clone();
         for &(i, j) in clips {
             let map = s.sections();
             let from = s.tracks[i].lane.clips[j].start;
@@ -2226,6 +2238,12 @@ impl Studio {
                     let at = at.map_or(0, |i| i + 1) as i32;
                     let next = (at + d).rem_euclid(all.len() as i32 + 1) as usize;
                     c.set_cue(|c| c.quantum = next.checked_sub(1).map(|i| all[i]));
+                }
+                Field::Way(way) => {
+                    let Change::Step(d, _) = change else { continue };
+                    let mut next = lead.clone();
+                    ways::turn_cue(&mut next, way, *d);
+                    c.set_cue(|c| ways::copy(&next, c, way));
                 }
                 Field::LaunchMode => {
                     let Change::Step(d, _) = change else { continue };

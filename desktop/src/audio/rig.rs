@@ -1015,7 +1015,7 @@ impl Source {
         if anew.is_none() {
             std::mem::swap(&mut self.deck, &mut old.deck);
             let (fresh, deck) = (&mut old.deck, &mut self.deck);
-            deck.quantum = fresh.quantum;
+            (deck.quantum, deck.habits) = (fresh.quantum, fresh.habits);
             deck.give_back(fresh);
             let (slots, follow) = fresh.surrender();
             deck.play = fresh.play;

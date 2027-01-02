@@ -80,6 +80,8 @@ impl Deck {
         };
         let then = Motion::new(was, e.bpm, e.rate);
         let mut new = self.event(Some(j), false, self.begin, None);
+        (new.second, new.under) = (e.second, e.under);
+        self.aim(&mut new, e.start, None);
         let motion = Motion::new(&now, new.bpm, self.rate);
         let place = e.reached(old.at).unwrap_or(At {
             pos: was.len,
@@ -87,13 +89,15 @@ impl Deck {
             open: e.open,
             first: e.first,
         });
-        new.from = match moved(place.pos, was, &now, self.rate) {
-            pos if now.cue().looped => motion.adopt(pos),
-            // It may be over.
-            pos => pos,
-        };
-        new.open = moved(place.open, was, &now, self.rate).min(new.from);
-        (new.cycle, new.first) = (place.cycle, place.first);
+        if e.start != Start::Step {
+            new.from = match moved(place.pos, was, &now, self.rate) {
+                pos if now.cue().looped => motion.adopt(pos),
+                // It may be over.
+                pos => pos,
+            };
+            new.open = moved(place.open, was, &now, self.rate).min(new.from);
+            (new.cycle, new.first) = (place.cycle, place.first);
+        }
         (new.joins, new.sought) = (true, true);
         // When something follows, by the time before.
         let road = Road::plain(old.map.into(), old.lap);
@@ -156,13 +160,16 @@ impl Deck {
     }
     /// Something that waits for its launch point.
     pub fn resume_waiting(&mut self, e: &Launch, old: &Before) {
-        let q = self.quantum_of(e.slot);
+        let q = self.quantum_by(e.slot, e.second);
         let (at, _) = old.frame(e.frame, self);
         let at = self.near_line(at, q);
         if e.slot.is_some_and(|j| self.slot(j).is_none()) {
             return;
         }
-        let mut new = self.event(e.slot, e.stop, at, self.position(at));
+        let mut new = self.event_by(e.slot, e.stop, at, self.position(at), e.second);
+        // What was let go before counts from the start of this one.
+        new.gone = e.gone.map(|_| self.begin);
+        (new.next, new.back, new.under) = (e.next, e.back, e.under);
         if let (true, Some(was), Some(now)) = (e.sought, &e.clip, &new.clip) {
             let from = moved(e.from, was, now, self.rate);
             new.seek(from);
@@ -174,7 +181,7 @@ impl Deck {
     /// and its clip begins as far in as it would be by now.
     pub(super) fn make_up(&mut self, e: &mut Launch) {
         let late = std::mem::take(&mut self.late);
-        if late == 0 || e.frame != self.begin {
+        if late == 0 || e.frame != self.begin || e.start == Start::Step {
             return;
         }
         if let Some(c) = &e.clip {

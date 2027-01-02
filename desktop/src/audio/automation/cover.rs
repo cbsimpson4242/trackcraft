@@ -31,6 +31,8 @@ enum Way {
         /// Launched on this performance frame, from this position.
         at: u64,
         entry: u64,
+        /// See `Scene`.
+        first: u64,
     },
 }
 /// What counts from performance frame `from` on.
@@ -116,6 +118,7 @@ impl Cover {
             motion,
             at: began,
             entry,
+            first: thrown,
         } = &s.way
         else {
             return match s.way {
@@ -128,7 +131,7 @@ impl Cover {
         if motion.at(*entry, age).is_none() {
             let from = (*began + clip.len.saturating_sub(*entry)).max(s.from);
             let last = || {
-                let t = self.throw(Pass::heard(*began, self.rate));
+                let t = self.throw(Pass::heard(*thrown, self.rate));
                 dice::value_on(points, clip.offset + clip.len - 1, t).unwrap_or(s.origin)
             };
             return match clip.cue().end {
@@ -139,19 +142,23 @@ impl Cover {
         }
         let round = motion.turn((*entry, *entry, 0), age);
         // As for clips with music: every launch and every round throws anew.
-        let pass = Pass::heard(*began, self.rate).and(Pass::turn(round.cycle as u64));
-        let start = began + age - round.since;
-        let to = start + round.to - round.from;
-        let (first, frame, last) = if at < to {
-            (start, clip.offset + round.from, to)
-        } else {
+        let pass = Pass::heard(*thrown, self.rate).and(Pass::turn(round.cycle as u64));
+        // It may have begun before the song did.
+        let start = (*began + age) as i64 - round.since as i64;
+        let to = (start + (round.to - round.from) as i64).max(0) as u64;
+        let (first, last) = match at < to {
+            true => (start.max(0) as u64, to),
             // The odd frame that keeps a loop in time repeats the last one.
-            (to, clip.offset + round.to - 1, to + 1)
+            false => (to, to + 1),
+        };
+        let here = match at < to {
+            true => clip.offset + round.from + round.since,
+            false => clip.offset + round.to - 1,
         };
         Part {
             from: first.max(s.from),
             to: last.min(end),
-            what: Read::Points(points, frame as i64 - first as i64, pass),
+            what: Read::Points(points, here as i64 - at as i64, pass),
         }
     }
     /// Put a span there. Whatever was to come from then on is forgotten.
@@ -189,6 +196,7 @@ impl Cover {
                     motion,
                     at,
                     entry,
+                    first,
                 },
                 Some(curve),
             ) => Way::Clip {
@@ -197,6 +205,7 @@ impl Cover {
                 motion: *motion,
                 at: *at,
                 entry: *entry,
+                first: *first,
             },
             _ => match back.map(|s| &s.way) {
                 Some(Way::Clip { clip, .. }) => match clip.cue().end {
@@ -224,6 +233,7 @@ fn scene(e: &Launch) -> Scene {
             motion: Motion::new(clip, e.bpm, e.rate),
             at: e.frame,
             entry: e.from,
+            first: e.thrown(),
         },
         (None, true) => Scene::Rest,
         _ => Scene::Arrangement,
@@ -265,13 +275,14 @@ impl Shown {
         self.turn(e.frame, &scene(e), lane);
     }
     /// The clip that plays has other curves from a frame on. `began` is the
-    /// frame of its launch, and the place in the clip where that went.
+    /// frame of its launch, the place in the clip where that went, and where its
+    /// dice count from.
     pub fn renew(
         &mut self,
         from: u64,
         clip: &Arc<Clip>,
         motion: Motion,
-        (at, entry): (u64, u64),
+        (at, entry, first): (u64, u64, u64),
         lane: f32,
     ) {
         let scene = Scene::Clip {
@@ -279,6 +290,7 @@ impl Shown {
             motion,
             at,
             entry,
+            first,
         };
         self.turn(from, &scene, lane);
     }

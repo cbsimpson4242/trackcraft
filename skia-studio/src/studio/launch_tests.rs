@@ -640,12 +640,13 @@ fn settings_step_both_ways_and_survive_reopening() -> Result<()> {
         ("1/16".into(), "15/16".into())
     );
     left(&mut app, "Start at")?;
-    left(&mut app, "Legato")?;
+    left(&mut app, "Starts")?;
+    left(&mut app, "Starts")?;
     app.grid_wheel(Part::Chip(at(&app, "Then")), 0., 1.)?;
     app.grid_wheel(Part::Chip(at(&app, "After")), 0., 1.)?;
     assert_eq!(
         (value(&app, "Then"), value(&app, "After")),
-        ("Next".into(), "2 plays".into())
+        ("Next in block".into(), "2 plays".into())
     );
     left(&mut app, "Color")?;
     app.grid_rename(Some(0), 0, "Hook")?;
@@ -1735,11 +1736,11 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
         keys(&mut app, if d > 0 { "Enter" } else { "Shift+Enter" })?;
         Ok(app.grid_chips().swap_remove(app.live.chip.unwrap()).value)
     };
-    assert_eq!(turn("Then", 1)?, "Next");
+    assert_eq!(turn("Then", 1)?, "Next in block");
     assert_eq!(turn("Or bars", 1)?, "1");
     assert_eq!(turn("And beats", 1)?, "1");
     assert_eq!(turn("Chance", -1)?, "95%");
-    assert_eq!(turn("Else", 1)?, "Next");
+    assert_eq!(turn("Else", 1)?, "Next in block");
     assert_eq!(turn("Seed", 1)?, "1");
     let c = app.now.session.tracks[0]
         .lane
@@ -1795,7 +1796,7 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
     look(&mut app, size);
     let mut seen = std::collections::HashSet::new();
     let n = steps(&app);
-    for _ in 0..4 {
+    for _ in 0..6 {
         let more = app.hits.iter().find_map(|h| match h.action {
             Grid(p @ Part::More(_)) => Some(p),
             _ => None,
@@ -1912,3 +1913,6 @@ mod again;
 mod taking;
 #[path = "launch/sweep_tests.rs"]
 mod sweeps;
+
+#[path = "launch/way_tests.rs"]
+mod way_tests;

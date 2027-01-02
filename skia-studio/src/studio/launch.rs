@@ -11,10 +11,16 @@ use crate::audio::automation as auto;
 use audio::Launch;
 use session::{
     follow::{Follow, Then, MAX_BARS, MAX_BEATS},
-    launcher::{After, Cue, Mode, Motion, Quantum, Rail, Scene as Info, Sweep, MAX_COLOR},
+    launcher::{
+        After, Cue, Mode, Motion, Quantum, Rail, Scene as Info, Start, Sweep, MAX_COLOR,
+    },
     Clip as Region,
 };
 use std::collections::BTreeMap;
+use ways::{
+    ALL_AT_2, ALL_RELEASE, ALL_RELEASE_2, ALL_START, ALL_START_2, AT, AT_2, RELEASE, RELEASE_2, START,
+    START_2,
+};
 
 #[path = "launch/again.rs"]
 mod again;
@@ -26,9 +32,18 @@ mod counts;
 pub mod groups;
 #[path = "launch/sweeps.rs"]
 pub mod sweeps;
+#[path = "launch/blocks.rs"]
+pub mod blocks;
+#[path = "launch/ways.rs"]
+pub mod ways;
 
 pub const INTRO: &str =
     "Arrows move • Enter launches • Tab goes to the settings • H lists all keys";
+
+/// The settings of both ways in the order in which they are shown: of a clip,
+/// and of the project.
+pub const WAYS: [Knob; 6] = [AT, AT_2, START, START_2, RELEASE, RELEASE_2];
+const ALL_WAYS: [Knob; 5] = [ALL_START, ALL_START_2, ALL_RELEASE, ALL_RELEASE_2, ALL_AT_2];
 
 const ONE_ROUND: &str = "A recording goes round once. Choose more rounds first";
 
@@ -81,8 +96,12 @@ pub enum Key {
     Move(i32, i32),
     Page(i32, i32),
     Edge(bool),
+    /// To the next block of filled slots, or to the one before.
+    Block(i32),
     Tab(i32),
     Enter(bool),
+    /// Launch the slot, or the scene, the second way.
+    Second(bool),
     Copy,
     Cut,
     Paste,
@@ -106,7 +125,7 @@ pub enum Key {
 impl Key {
     /// Keys that act again while held.
     fn repeats(self) -> bool {
-        matches!(self, Self::Move(..) | Self::Page(..) | Self::Tab(_))
+        matches!(self, Self::Move(..) | Self::Page(..) | Self::Tab(_) | Self::Block(_))
     }
 }
 /// Where everything in the grid lies. Drawing and input share it.
@@ -157,7 +176,7 @@ impl Layout {
     /// much room. That is the same for all of them, so that none moves away
     /// under the pointer when a choice brings others along.
     pub fn columns(room: f32, head: bool) -> usize {
-        let (least, most) = if head { (100., 8) } else { (70., 18) };
+        let (least, most) = if head { (100., 8) } else { (92., 18) };
         ((room / least) as usize).clamp(2, most)
     }
     /// Which of so many settings are on show, if `fit` of them have room. With
@@ -213,7 +232,10 @@ pub enum Knob {
     LoopFrom,
     LoopFor,
     Entry,
+    /// Whether the clip takes over the place of the one before it, as a switch.
     Legato,
+    /// The ways to launch, of a clip and of the project.
+    Way(ways::Way),
     Then,
     Plays,
     /// The next action waits for bars and beats instead of plays.
@@ -311,6 +333,8 @@ pub struct Grab {
     from: (f32, f32),
     pub at: (f32, f32),
     pub moved: bool,
+    /// It was pressed for the second way to launch.
+    second: bool,
     scrolled: Instant,
 }
 
@@ -363,8 +387,15 @@ pub struct Live {
     pub(super) written: Vec<auto::Written>,
     overflow: bool,
     pub(super) clipboard: Option<Clipboard>,
-    /// A gate slot held down, and whether by the pointer.
+    /// A slot held down that does something once it is let go, and whether by
+    /// the pointer.
     gate: Option<(usize, usize, bool)>,
+    /// Every slot that is held, by whatever launched it.
+    pub(super) held: Vec<(usize, usize)>,
+    /// What is launched now is launched the second way.
+    second: bool,
+    /// Where clips stopped.
+    places: BTreeMap<(usize, usize), ways::Stopped>,
     /// The session as the engine knows it.
     pub(super) base: Option<Session>,
     pub(super) take: Option<Take>,
@@ -390,6 +421,7 @@ impl Live {
         self.turn_on();
     }
     fn hear(&mut self, e: Launch) {
+        self.stopped_at(e.track, e.frame);
         self.leave_to(&e);
         self.turn_to(&e);
         if let Some(dub) = &mut self.dub {
@@ -781,6 +813,9 @@ impl Studio {
         if base.launch_quantum() != s.launch_quantum() {
             p.set_quantum(s.launch_quantum())?;
         }
+        if base.launcher.habits() != s.launcher.habits() {
+            p.set_habits(s.launcher.habits())?;
+        }
         self.live.base = Some(s.clone());
         Ok(true)
     }
@@ -879,6 +914,7 @@ impl Studio {
     ) -> Result<Playback> {
         roll.begin = self.meet_start(roll.intro, false);
         self.hand_roll(&mut roll);
+        (roll.second, roll.places) = (self.live.second, self.places());
         let alone = self.lanes_heard()?;
         let (at, cycle) = (self.cursor, self.looping);
         let s = alone.unwrap_or_else(|| self.now.session.clone());
@@ -910,12 +946,21 @@ impl Studio {
         } else if self.play.is_none() {
             return Ok(());
         }
+        self.live.held.retain(|h| *h != (i, j));
+        if down {
+            self.live.held.push((i, j));
+        }
         if !begun {
-            self.player()?.press(i, j, down)?;
+            let play = self.player()?;
+            match down && self.live.second {
+                true => play.press_second(i, j)?,
+                false => play.press(i, j, down)?,
+            }
         }
         if down {
             let name = self.slot_name(i, j);
-            self.live_status(&format!("Launching {name}"));
+            let way = if self.live.second { " the second way" } else { "" };
+            self.live_status(&format!("Launching {name}{way}"));
         }
         Ok(())
     }
@@ -932,12 +977,14 @@ impl Studio {
         self.take_make_way(track, slot)?;
         match slot {
             Some(_) if begun => {}
+            Some(j) if self.live.second => self.player()?.second(track, j)?,
             Some(_) => self.player()?.launch(track, slot)?,
             None => self.player()?.give_back(track)?,
         }
+        let way = if self.live.second { " the second way" } else { "" };
         let what = match (track, slot) {
-            (None, Some(j)) => format!("Launching scene {}", j + 1),
-            (Some(_), Some(j)) => format!("Launching slot {}", j + 1),
+            (None, Some(j)) => format!("Launching scene {}{way}", j + 1),
+            (Some(_), Some(j)) => format!("Launching slot {}{way}", j + 1),
             (Some(i), None) if i >= self.now.session.tracks.len() => "Returning this bus".into(),
             (Some(_), None) => "Returning this track".into(),
             _ => "Returning every track".into(),
@@ -1333,6 +1380,13 @@ impl Studio {
             if self.sweep_refusal().is_none() {
                 add(Knob::Automate, "Automation", "New".into(), false, false);
             }
+            // What clips do that say nothing themselves, as scenes are for all.
+            for knob in ALL_WAYS {
+                if let Knob::Way(way) = knob {
+                    let text = self.way_of_all(way);
+                    add(knob, way.label(), text.into(), false, false);
+                }
+            }
         } else if let Some(c) = clip {
             let (cue, at) = (c.cue(), s.section(c.start));
             let len = |x| span_text(x, at.bpm, at.measure());
@@ -1344,14 +1398,16 @@ impl Studio {
             };
             let [long, from, round, entry] = spans;
             add(Knob::Length, "Length", long, false, false);
-            let q = cue.quantum.map_or("Default", Quantum::name);
-            add(
-                Knob::Quantum,
-                "Launch at",
-                q.into(),
-                cue.quantum.is_some(),
-                false,
-            );
+            // Both ways stand side by side, in the same words.
+            for knob in WAYS {
+                let Knob::Way(way) = knob else { continue };
+                let own = ways::shown(cue, way);
+                let knob = match knob {
+                    AT => Knob::Quantum,
+                    knob => knob,
+                };
+                add(knob, way.label(), own.unwrap_or("Default").into(), own.is_some(), false);
+            }
             let mode = format!("{:?}", cue.mode);
             add(Knob::Mode, "Mode", mode, cue.mode != Mode::Trigger, false);
             let on = if cue.looped { "On" } else { "Off" };
@@ -1371,8 +1427,6 @@ impl Studio {
                 cue.entry > 0,
                 false,
             );
-            let on = if cue.legato { "On" } else { "Off" };
-            add(Knob::Legato, "Legato", on.into(), cue.legato, false);
             let follow = sweeps::follow_of(s, self.grid_number());
             let next = match (cue.next, follow) {
                 (Some(n), _) => n.name(),
@@ -1514,6 +1568,7 @@ impl Studio {
             }
         }
         match knob {
+            Knob::Way(way) => self.way_turn(way, d),
             Knob::Automate => self.sweep_open(),
             Knob::Name | Knob::SceneName => self.grid_name(),
             Knob::Color | Knob::SceneColor => self.grid_color(d),
@@ -1665,19 +1720,16 @@ impl Studio {
             _ => {
                 self.cue_on().context("This slot is empty")?;
                 self.slot_cue("Launch settings changed", own, j, |c| match knob {
-                    Knob::Quantum => {
-                        let at = c.quantum.map(|q| {
-                            let same = |x: &Quantum| *x == q;
-                            Quantum::ALL.iter().position(same).unwrap_or(5)
-                        });
-                        c.quantum = turn(at, Quantum::ALL.len()).map(|k| Quantum::ALL[k]);
-                    }
+                    Knob::Quantum => c.quantum = ways::turned(&Quantum::ALL, c.quantum, true, d),
                     Knob::Mode => {
                         let at = Mode::ALL.iter().position(|m| *m == c.mode).unwrap_or(0);
                         c.mode = Mode::ALL[(at as i32 + d).rem_euclid(3) as usize];
                     }
                     Knob::Loop => c.looped = !c.looped,
-                    Knob::Legato => c.legato = !c.legato,
+                    Knob::Legato => {
+                        let on = c.starts() == Some(Start::Legato);
+                        c.set_starts((!on).then_some(Start::Legato));
+                    }
                     Knob::Then => {
                         let at = c.next.and_then(|n| After::ALL.iter().position(|x| *x == n));
                         c.then(turn(at, After::ALL.len()).map(|k| After::ALL[k]));
@@ -1795,9 +1847,12 @@ impl Studio {
             Part::Rail(id, j) => Some((Rail::Bus(id).number(), j)),
             _ => None,
         };
-        let mode = slot.and_then(|(i, j)| self.cue_at(i, j)).map(|c| c.mode);
+        // With Alt it is launched the second way.
+        let second = self.midi.roll.mods.alt;
+        let filled = slot.is_some_and(|(i, j)| self.cue_at(i, j).is_some());
+        let holds = slot.filter(|(i, j)| self.slot_holds(*i, *j, second));
         let drags = match part {
-            Part::Cell(..) | Part::Rail(..) => mode.is_some_and(|m| m != Mode::Gate),
+            Part::Cell(..) | Part::Rail(..) => filled && holds.is_none(),
             Part::Scene(_) | Part::Group(..) | Part::Across | Part::Down => true,
             _ => false,
         };
@@ -1807,6 +1862,7 @@ impl Studio {
                 from: (x, y),
                 at: (x, y),
                 moved: false,
+                second,
                 scrolled: Instant::now(),
             });
             if matches!(part, Part::Across | Part::Down) {
@@ -1814,10 +1870,10 @@ impl Studio {
             }
             return Ok(());
         }
-        if let (Some((i, j)), Some(Mode::Gate)) = (slot, mode) {
-            self.live.gate = Some((i, j, true));
+        if let Some((i, j)) = holds {
+            self.live.gate = Some((self.slot_number(i, j), j, true));
         }
-        self.grid_do(part)
+        self.by_way(second, |a| a.grid_do(part))
     }
     /// Scroll so that a bar's thumb is centred on the pointer.
     fn grid_bar(&mut self, x: f32, y: f32) {
@@ -1894,7 +1950,7 @@ impl Studio {
         if !g.moved {
             return match g.part {
                 Part::Across | Part::Down => Ok(()),
-                part => self.grid_do(part),
+                part => self.by_way(g.second, |a| a.grid_do(part)),
             };
         }
         let target = self.hit(x, y).map(|h| h.action);
@@ -2119,6 +2175,7 @@ impl Studio {
                 self.grid_reveal();
                 self.grid_say();
             }
+            Key::Block(d) => self.block_go(d)?,
             Key::Tab(d) => {
                 let chips = self.grid_chips();
                 // The grid itself is one stop, then every setting.
@@ -2140,9 +2197,7 @@ impl Studio {
                 None if folder.is_some() && !shift => self.group_launch(folder, Some(j))?,
                 None if shift || self.live.whole() => self.launch(None, Some(j))?,
                 None => {
-                    if self.cue_on().is_some_and(|c| c.mode == Mode::Gate) {
-                        self.live.gate = Some((self.grid_number(), j, false));
-                    }
+                    self.key_holds(j, false);
                     match self.live.bus {
                         Some(_) => self.bus_act()?,
                         None => self.slot_act(i, j)?,
@@ -2176,6 +2231,7 @@ impl Studio {
             Key::Pin => self.pin(i, j)?,
             Key::Overdub => self.dub_toggle()?,
             Key::Record(over) => self.take_all(over)?,
+            Key::Second(scene) => self.launch_second(scene)?,
             Key::Help | Key::Escape => {}
         }
         Ok(())
@@ -2183,13 +2239,13 @@ impl Studio {
     /// The same as one complete gesture, from the palette. A slot that plays
     /// while it is held is launched like a scene, or it would stop at once.
     pub(super) fn grid_command(&mut self, k: Key) -> Result<()> {
-        if let Key::Enter(_) = k {
+        if let Key::Enter(_) | Key::Second(_) = k {
             self.live.chip = None;
-            let (i, j) = (self.grid_number(), self.live.slot);
-            let gate = self.cue_on().is_some_and(|c| c.mode == Mode::Gate);
-            if gate && self.live.folder.is_none() && k == Key::Enter(false) {
+            let second = k == Key::Second(false);
+            // Nobody holds it, so nothing of it is let go.
+            if let (true, Some((i, j))) = (second || k == Key::Enter(false), self.held_here(second)) {
                 self.release()?;
-                return self.launch(Some(i), Some(j));
+                return self.by_way(second, |a| a.launch(Some(i), Some(j)));
             }
         }
         self.grid_key(k, false)
@@ -2327,6 +2383,7 @@ impl Studio {
             // These belong to the track and to the whole launcher.
             Knob::TrackThen if self.live.head => return Some(sweeps::WHOLE),
             Knob::TrackThen | Knob::Pads | Knob::Clock => return None,
+            Knob::Way(way) if way.all => return None,
             Keeps if self.now.session.launcher.rounds.is_one() => {
                 return Some(ONE_ROUND);
             }
@@ -2417,6 +2474,11 @@ impl Studio {
     /// The transport has stopped. Print what was heard, if that is wanted.
     pub(super) fn finish_launch(&mut self, end: u64, cycle: bool) -> Result<()> {
         self.live.running = false;
+        let now = self.live.now;
+        for i in self.live.heard.keys().copied().collect::<Vec<_>>() {
+            self.live.stopped_at(i, now);
+        }
+        self.live.held.clear();
         self.live.heard.clear();
         self.live.left_at.clear();
         self.live.announced.clear();
