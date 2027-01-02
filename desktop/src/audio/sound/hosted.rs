@@ -617,6 +617,13 @@ impl Rack {
         let desk = self.hosted.iter_mut();
         desk.flat_map(|d| d.slots.iter_mut().map(|s| &mut s.host))
     }
+    /// Whether every plug-in in it is the one that runs in the other rack, and not
+    /// one that was started in its place.
+    pub(super) fn same_hosts(&self, old: &Self) -> bool {
+        let [new, old] = [self, old].map(|r| r.hosted.as_ref().map_or(&[][..], |d| &d.slots));
+        let runs = |s: &Slot| old.iter().any(|o| o.id == s.id && s.host.same(&o.host));
+        new.len() == old.len() && new.iter().all(runs)
+    }
     /// Whether it hears the same as the other one, just as late.
     pub(in crate::audio) fn stands(&self, old: &Self) -> bool {
         self.delay() == old.delay() && self.key.is_some() == old.key.is_some() && self.ears().eq(old.ears())

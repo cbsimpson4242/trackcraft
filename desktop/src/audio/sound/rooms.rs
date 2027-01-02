@@ -26,6 +26,7 @@ use super::{
     space::Mover,
     *,
 };
+use trackcraft_native::glide::rounded;
 
 /// Each side is the sum of eight lines. This is what each of them gets back of
 /// it.
@@ -130,7 +131,7 @@ impl Back {
                 _ => self.wait -= 1,
             }
         }
-        let share = SHARE * self.share * input;
+        let share = SHARE * rounded(self.share) * input;
         [0, 1].map(|ch| (back[ch] - own[ch]) * share)
     }
 }

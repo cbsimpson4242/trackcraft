@@ -13,6 +13,7 @@ use super::{
     hosted::Slot,
     *,
 };
+use trackcraft_native::glide::rounded;
 
 /// Whether it has to go on even where plug-ins are beside it, as it repeats what
 /// it heard or runs free. Of the reverbs, those with devices in their loop do, and
@@ -44,7 +45,7 @@ impl Brim {
     }
     fn gain(&self, i: usize) -> f32 {
         let [from, to] = self.gains;
-        from + (to - from) * (self.gone + i + 1).min(self.frames) as f32 / self.frames as f32
+        rounded(from + (to - from) * (self.gone + i + 1).min(self.frames) as f32 / self.frames as f32)
     }
     /// A device that comes hears what comes in from its first frame on, but
     /// softly, as an echo or a room would say a step again. `plain` is what it
@@ -129,8 +130,10 @@ impl Rack {
     /// It is for the same sound, and may go on as a whole.
     pub(in crate::audio) fn as_it_was(&self, old: &Self) -> bool {
         let Some(made) = &self.made else { return false };
-        let plain = self.hosted.is_none() && !self.outboard && !self.writes;
-        self.made == old.made && (plain || made.repeats())
+        // A plug-in that hears its last frames twice would have them twice in all
+        // that it holds, and a fade around its restart would be there too soon.
+        let plain = !self.outboard && !self.writes;
+        self.made == old.made && (plain || made.repeats()) && self.same_hosts(old)
     }
     /// Whether everything in it that is late goes on.
     fn steady(&self, old: &Self) -> bool {

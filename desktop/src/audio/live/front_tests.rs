@@ -238,6 +238,50 @@ fn a_song_goes_on_when_more_of_it_gets_live() -> Result<()> {
     Ok(())
 }
 
+/// A chord that a patch holds is not struck again when its track gets live, nor
+/// with an edit after that.
+#[test]
+fn a_held_chord_goes_on_when_its_track_gets_live() -> Result<()> {
+    use crate::audio::modular;
+    let notes = vec![(0, 48, 100), (0, 55, 100), (0, 64, 100)];
+    let mut t = crate::session::synth(120, notes, crate::session::Voice::Sine, 0)?;
+    let mut seq = t.sequence()?.clone();
+    seq.notes.iter_mut().for_each(|n| n.len = 4 * crate::session::sequence::PPQ);
+    t.lane.sequence = Some(seq);
+    let (mut wrong, mut sounding) = (vec![], 0);
+    for (i, name) in modular::PRESETS.iter().enumerate() {
+        if modular::preset_is_effect(i) || modular::preset_is_notes(i) {
+            continue;
+        }
+        let mut s = session(t.clone());
+        s.tracks[0].lane.modular = modular::Patch::preset(i);
+        let hear = |then: &[(usize, &[usize])]| -> Result<Vec<Frame>> {
+            let (p, mut out) = Playback::simulated_roll(&s, 0, false, s.rate.hz(), None, live(&[]))?;
+            let (mut all, mut then) = (vec![], then.iter().peekable());
+            while all.len() < 40_000 {
+                if let Some((_, played)) = then.next_if(|t| t.0 <= all.len()) {
+                    out.settle();
+                    assert!(p.replace_live(&s, false, played)?);
+                }
+                out.waits(BLOCK);
+                all.extend(out.frames(BLOCK));
+            }
+            assert_eq!(p.meter().1, 0, "{name}: the queue ran dry");
+            Ok(all)
+        };
+        let plain = hear(&[])?;
+        // A drum is over by now.
+        sounding += usize::from(far(&plain[9_000..20_000], &[[0.; 2]; 11_000]) > 1e-2);
+        let off = far(&plain, &hear(&[(9_000, &[0]), (20_000, &[])])?);
+        if off > 0. {
+            wrong.push((name, off));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(sounding > 10, "only {sounding} patches hold a chord");
+    Ok(())
+}
+
 /// One track that an instrument of the program can play, with no notes.
 fn silent(name: &str) -> Result<Session> {
     let mut s = session(track(name, Default::default())?);

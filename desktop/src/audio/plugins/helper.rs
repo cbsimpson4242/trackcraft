@@ -848,6 +848,7 @@ impl Player {
         }
         self.clock.playing = playing;
         self.clock.steady += MAX_FRAMES as i64;
+        effect.room().lull(effect.latency());
         done
     }
     pub fn set(&self, effect: &dyn Effect, data: &[u8]) -> Result<()> {
