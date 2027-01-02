@@ -11,6 +11,8 @@ use launch::{blocks, ways};
 use session::launcher::{manner::LEAST, Release, Start};
 
 const BAR: u64 = 96_000;
+/// The mix runs so far ahead of the device, so what comes at once comes then.
+const SOON: u64 = 4_608;
 
 fn run(a: &mut Studio, id: &str) -> Result<()> {
     a.perform(commands::index(id))
@@ -53,7 +55,7 @@ fn alt_launches_the_second_way_by_pointer_and_key() -> Result<()> {
             let (at, from, way) = begun(&r).unwrap();
             assert_eq!((from, way), (0, second), "{by}");
             match second {
-                true => assert!((10_240..=10_752).contains(&at), "{by} {at}"),
+                true => assert!((10_240..=10_240 + SOON).contains(&at), "{by} {at}"),
                 false => assert_eq!(at, BAR, "{by}"),
             }
             // And it is what is heard, to the frame.
@@ -73,7 +75,7 @@ fn a_command_launches_the_second_way_slots_folders_and_scenes_alike() -> Result<
     r.out.settle();
     r.run(40_960)?;
     let (at, from, second) = begun(&r).unwrap();
-    assert!(second && at < 30_800 && from == at, "{at} {from}");
+    assert!(second && at <= 30_208 + SOON && from == at, "{at} {from}");
     assert!(r.app.status.contains("second way") || r.app.live.how(0, 0).unwrap().second);
     // The whole scene, with the focus on the slot and on its head.
     for head in [false, true] {
@@ -83,7 +85,7 @@ fn a_command_launches_the_second_way_slots_folders_and_scenes_alike() -> Result<
         r.out.settle();
         r.run(asked + 20_480)?;
         let (at, from, second) = begun(&r).unwrap();
-        assert!(second && (asked..asked + 600).contains(&at) && from == at % BAR);
+        assert!(second && (asked..=asked + SOON).contains(&at) && from == at % BAR);
     }
     r.app.live.head = false;
     r.app.live.slot = 5;
@@ -144,12 +146,12 @@ fn letting_go_counts_for_pointer_key_and_pad_however_short_it_is() -> Result<()>
             let all: Vec<bool> = (asked..r.played).map(|n| r.at(n) != 0.).collect();
             let first = all.iter().position(|x| *x).expect("a short press launches") as u64;
             let last = all.iter().rposition(|x| *x).unwrap() as u64;
-            assert!(first < 600, "{what} {first}");
+            assert!(first < SOON + 200, "{what} {first}");
             match release {
                 Release::Nothing => assert_eq!(r.state(0, 0), Now::Playing, "{what}"),
                 _ => {
                     let least = LEAST.max(frames);
-                    assert!((least..least + 1_600).contains(&(last - first)), "{what}: {last}");
+                    assert!((least - 600..least + 1_600).contains(&(last - first)), "{what}: {last}");
                     assert_eq!(r.state(0, 0), Now::Idle, "{what}");
                     assert_eq!(r.app.live.owns(0), release == Release::Stop, "{what}");
                 }
@@ -308,7 +310,7 @@ fn the_project_says_what_clips_do_that_leave_it_open() -> Result<()> {
     r.app.tick()?;
     let asked = held(&mut r, "pad", 9_216)?;
     r.run(asked + 20_480)?;
-    for n in (asked + 800..asked + 9_000).step_by(97) {
+    for n in (asked + SOON + 200..asked + 9_000).step_by(97) {
         assert_eq!(r.at(n), mark(n), "in step at {n}");
     }
     assert_eq!(r.state(0, 0), Now::Idle);

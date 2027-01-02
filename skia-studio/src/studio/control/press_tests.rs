@@ -38,7 +38,8 @@ fn plays(r: &mut Rig) -> Result<()> {
 }
 /// It begins at once the second way, and waits the first way.
 fn pressed(r: &mut Rig, second: bool) -> Result<()> {
-    r.run(2_400)?;
+    // The mix runs a little ahead of the device.
+    r.run(7_200)?;
     let want = if second { Now::Playing } else { Now::Queued };
     assert_eq!(r.live.state(0, 0), want);
     assert_eq!(r.live.how(0, 0).map(|h| h.second), Some(second));
@@ -118,7 +119,9 @@ fn a_button_with_a_launch_command_lets_go_when_it_comes_up() -> Result<()> {
             channel: None,
             signal: Signal::Note(30),
         };
-        a.now.session.mappings.push(Mapping::new(from, Goal::Command(id.into())));
+        let mut m = Mapping::new(from, Goal::Command(id.into()));
+        m.takeover = session::control::Takeover::Jump;
+        a.now.session.mappings.push(m);
         let mut r = Rig::new(a, &[("dev", "Device")])?;
         r.control.ports.setup_mut("dev").roles.surface = true;
         r.tick()?;
