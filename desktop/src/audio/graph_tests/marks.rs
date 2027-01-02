@@ -171,7 +171,8 @@ fn waves(d: &mut Dice, s: &mut Session) {
 /// one, and in one more device that comes last on some track.
 pub(super) fn sweeps(d: &mut Dice, s: &mut Session) -> Result<()> {
     use sound::{rounds, Kind, Module};
-    let sweeps = |k: Kind| newest(k) > 0 && !rounds::loops(k) && k != Kind::Convolver;
+    let own = |k: Kind| k.specs().iter().any(|s| s.name == "Sync");
+    let sweeps = |k: Kind| newest(k) > 0 && !rounds::loops(k) && own(k);
     let kinds: Vec<_> = Kind::ALL.into_iter().filter(|k| sweeps(*k)).collect();
     let i = d.of(s.tracks.len());
     let own = &mut s.tracks[i].lane.sound;

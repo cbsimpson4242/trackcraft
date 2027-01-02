@@ -176,9 +176,10 @@ fn notes_go_by_the_one_before_in_every_round_of_a_slot() -> Result<()> {
     let s = stage(vec![(seq.clone(), vec![Some(clip(0, FULL))])], 3)?;
     let mut rig = Rig::new(&s, 0, false)?;
     rig.run(FULL + 12_000)?;
+    // It begins where it is sent, as nothing is waited for.
+    let at = rig.heard.len() as u64;
     rig.send(Command::Press(0, 0));
     rig.run(5 * FULL)?;
-    let at = rig.steps()[0].2;
     assert_eq!(play(&rig.heard, 0), heard);
     for k in 0..3 {
         assert_eq!(play(&rig.heard, at + k * FULL), heard, "{k}");

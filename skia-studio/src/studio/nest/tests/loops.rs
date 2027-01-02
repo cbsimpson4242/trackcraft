@@ -116,3 +116,61 @@ fn a_reverb_says_how_long_its_rounds_are() -> Result<()> {
     }
     Ok(())
 }
+/// The places in the loop of a reverb and in the key of dynamics are rows of the
+/// list like any other: devices are put in, dragged there, copied along with what
+/// holds them, and have lanes.
+#[test]
+fn places_in_loops_and_keys_work_like_any_other() -> Result<()> {
+    let named = |k: Sound| k.slots().iter().position(|s| matches!(*s, "Loop" | "Key"));
+    let all: Vec<_> = Sound::ALL.into_iter().filter(|k| named(*k).is_some()).collect();
+    assert!(all.len() >= 9, "{all:?}");
+    for kind in all {
+        let at = named(kind).unwrap();
+        let mut a = studio()?;
+        a.nest_add(New::Module(Sound::Highpass), Where::Behind)?;
+        a.nest_add(New::Module(kind), Where::Behind)?;
+        let (row, id) = (chosen(&a), a.now.session.tracks[0].lane.sound.modules[1].id);
+        a.tree_go(row.way, Item::Chain(id, at));
+        draw(&mut a, 1440., 900.)?;
+        let rows = a.tree();
+        let to = rows.iter().position(|r| r.item == Item::Chain(id, at)).context("no row")?;
+        assert_eq!(rows[to].name, kind.slots()[at], "{kind:?}");
+        // The filter ahead of it is dragged into the place, as one step.
+        let steps = a.undo.len();
+        let (f, t) = (hit(&a, Part::Row(1)), hit(&a, Part::Row(to)));
+        let x = f.x + f.w - 40.;
+        a.press(x, f.y + f.h / 2.)?;
+        a.motion(x, f.y + f.h / 2. + 8.);
+        a.motion(x, t.y + t.h / 2.);
+        draw(&mut a, 1440., 900.)?;
+        a.release()?;
+        assert_eq!(a.undo.len(), steps + 1, "{kind:?}");
+        let sound = |a: &Studio| a.now.session.tracks[0].lane.sound.clone();
+        assert_eq!(sound(&a).modules.len(), 1, "{kind:?}");
+        let inner = sound(&a).modules[0].chains[at][0].clone();
+        assert_eq!(inner.kind, Sound::Highpass, "{kind:?}");
+        // Its setting has a lane, and a copy takes everything along.
+        let param = |m: &crate::audio::sound::Module| Param::Module {
+            module: m.id,
+            kind: m.kind,
+            param: 0,
+        };
+        let point = |at, v| auto::Point::new(at, v, auto::Shape::Linear);
+        a.arrange_change("Curve", |s| {
+            auto::store(s, Owner::Track(0), &param(&inner), vec![point(0, 0.2), point(9_600, 0.6)])
+        })?;
+        a.tree_go(row.way, Item::Module(id));
+        press(&mut a, "Ctrl+D")?;
+        let both = sound(&a);
+        assert_eq!(both.modules.len(), 2, "{kind:?}");
+        let copy = &both.modules[1].chains[at][0];
+        assert!(copy.kind == inner.kind && copy.id != inner.id);
+        for m in [&inner, copy] {
+            let points = auto::points(&a.now.session, Owner::Track(0), &param(m));
+            assert_eq!(points.map(|p| p.len()), Some(2), "{kind:?}");
+        }
+        undo_all(&mut a, 3)?;
+        assert_eq!(sound(&a).modules.len(), 2);
+    }
+    Ok(())
+}

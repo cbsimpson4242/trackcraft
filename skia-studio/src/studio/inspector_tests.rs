@@ -282,12 +282,21 @@ fn selected_notes_show_and_take_their_values() -> Result<()> {
     typed(&mut a, Field::Chance, "40")?;
     typed(&mut a, Field::Repeats, "3")?;
     typed(&mut a, Field::NoteMute, "on")?;
+    typed(&mut a, Field::Sent, "15")?;
+    focus(&mut a, Field::Sent);
+    // Eight more are asked for, and sixteen is the last one.
+    keys(&mut a, &["Enter"; 8].join(" "))?;
+    assert_eq!(row(&a, Field::Sent).value, "16");
+    a.perform(commands::index("notes.channel-down"))?;
+    see(&mut a);
+    assert_eq!(row(&a, Field::Sent).value, "15");
     focus(&mut a, Field::When);
     keys(&mut a, "Enter")?;
     let all = notes(&a);
     assert_eq!(a.midi.roll.count(), all.len());
     for n in &all {
         assert_eq!((n.ops.chance, n.ops.repeats, n.ops.mute), (40, 3, true));
+        assert_eq!(n.ops.channel, 14);
         assert_eq!(n.ops.occurrence, session::notefx::Occurrence::First);
         assert!(n.len <= 960);
     }

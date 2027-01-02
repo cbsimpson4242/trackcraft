@@ -50,9 +50,9 @@ fn chords_are_one_moment() {
         (480, 64, when(SameKey)),
         (480, 67, when(OtherKey)),
         // Only 60 was.
+        (720, 60, when(OtherKey)),
         (720, 67, when(OtherKey)),
         (720, 67 + 12, when(OtherKey)),
-        (720, 60, when(OtherKey)),
     ]);
     assert_eq!(
         on(&s, 0),

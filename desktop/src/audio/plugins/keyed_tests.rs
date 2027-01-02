@@ -54,7 +54,9 @@ fn holding(kind: Kind, inside: Vec<Module>, line_up: bool) -> Module {
 fn a_late_plugin_in_the_key_keeps_the_sound_in_step() -> Result<()> {
     let _dir = setup();
     for kind in KEYED {
+        // An expander begins open and closes until something comes.
         let mut s = song(1, 30_000)?;
+        s.tracks[0].lane.clips[0].start = 48_000;
         let mut play = |inside: Vec<Module>, line_up: bool| -> Result<(Vec<f32>, usize)> {
             s.tracks[0].lane.sound = sound(vec![holding(kind, inside, line_up)]);
             s.settle_plugins();
@@ -178,11 +180,14 @@ fn dynamics_go_on_in_a_new_graph() -> Result<()> {
         all.extend(hear(&mut out, 20));
         Ok(all)
     };
+    // An edit keeps the files of a song, and another file would be faded to.
+    let song = song(3, 60_000)?;
     for kind in KEYED.into_iter().chain([Kind::ChannelKey]) {
         let with = |inside: Vec<Module>, more: bool| -> Result<Session> {
-            let mut s = song(3, 60_000)?;
+            let mut s = song.clone();
             let key = routing::track_key(&mut s, 1)?;
             s.tracks[1].lane.routing.output = Way::Off;
+            s.tracks[2].lane.routing.output = Way::Off;
             s.tracks[0].lane.sound = sound(vec![holding(kind, inside, false)]);
             if kind == Kind::ChannelKey {
                 let d = &mut s.tracks[0].lane.routing.dynamics;

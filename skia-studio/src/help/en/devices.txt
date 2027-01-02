@@ -95,7 +95,7 @@ For more bands, cuts and separate sides use the equalizer with sixteen bands.
 see: device.CompPlus, device.Limiter, device.Transient
 Turns loud passages down, so the quiet ones can be brought up afterwards. It follows the peaks of the louder side and moves both sides together.
 Lower the threshold until the gain meter moves on the loud notes, then add make-up.
-Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
+Devices in its key change what it hears without changing what you hear: a filter there makes it go by the bass alone, or not at all. See [guide.devices-inside|devices inside].
 = Mix
 = Threshold: Above this level the sound is turned down.
 = Ratio: How strongly. At 4:1 a peak four decibels over the threshold comes out one decibel over it.
@@ -274,7 +274,7 @@ For cleaner results use the spectral pitch shifter.
 # device.Gate
 see: device.Expander, device.Transient
 Closes when the sound falls below a threshold and opens when it returns. Use it to silence hum and spill between notes.
-Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
+With a filter among the [guide.devices-inside|devices in its key] it opens for the drum and not for the cymbal beside it.
 = Mix
 = Threshold: Above this the gate opens.
 = Hysteresis: How far below the threshold the sound must fall before the gate closes. More stops it from fluttering.
@@ -332,7 +332,7 @@ Set the threshold and the ratio first, then the attack and release by ear. To du
 - Opto lets go more slowly the longer it has been working.
 - Glue has a quick part on top of a slow one, which suits a whole mix.
 - Smooth goes through two stages, so its movement is never sudden.
-Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
+What it measures, its own sound or another track, can go through [guide.devices-inside|devices in its key] first.
 = Mix
 = Threshold: Above this level the compressor starts to work.
 = Ratio: How strongly it works above the threshold. The top is close to a limiter.
@@ -382,7 +382,7 @@ Solo a band with its state to hear it alone while you set it. All bands on Bypas
 see: device.CompPlus, device.Multiband
 Turns down sharp S sounds. It listens only to the treble and acts when that gets too loud.
 Switch SC listen on and move the frequency until you hear mostly the hiss. Then lower the threshold until the meter moves on every S.
-Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
+Its own frequency is not all: an equalizer among the [guide.devices-inside|devices in its key] chooses more exactly which hiss it acts on.
 = Mix
 = Frequency: Above this the device listens, and in the mode Split also acts.
 = Threshold: Loudness of the treble at which it starts to act.
@@ -399,7 +399,7 @@ Devices can stand in its key and change what it goes by, see [guide.devices-insi
 # device.UpDown
 see: device.CompPlus, device.Expander
 Works in both directions: loud passages are turned down and quiet ones are brought up. It makes a sound dense without flattening the peaks.
-Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
+The [guide.devices-inside|devices in its key] decide what counts as loud and as quiet. Both directions go by the same key.
 = Mix
 = Down thresh: Whatever is louder than this is turned down.
 = Down ratio: How strongly loud passages are turned down.
@@ -424,7 +424,7 @@ Devices can stand in its key and change what it goes by, see [guide.devices-insi
 # device.Expander
 see: device.Gate, device.UpDown
 Makes quiet passages quieter. It is a gentle gate: the further the sound falls below the threshold, the more it is turned down.
-Devices can stand in its key and change what it goes by, see [guide.devices-inside|devices inside].
+To let it follow only a part of what it hears, put an equalizer among the [guide.devices-inside|devices in its key].
 = Mix
 = Threshold: Below this level the sound is turned down.
 = Ratio: How strongly. High values work like a gate.
