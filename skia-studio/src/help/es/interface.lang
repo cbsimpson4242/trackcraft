@@ -15574,55 +15574,55 @@ plural other:
 
 # session.older.comp.has-notes-which-an-instrument-of-its
 < {name} has notes, which an instrument of its own plays
-?
+> {name} tiene notas, que toca un instrumento propio
 
 # session.older.comp.and-are-not-mixed-alike
 < {first} and {second} are not mixed alike
-?
+> {first} y {second} no se mezclan igual
 
 # session.older.comp.has-effects-which-would-hear-all-takes
 < {name} has effects, which would hear all takes in a row
-?
+> {name} tiene efectos, que oirían todas las tomas en fila
 
 # session.older.comp.has-clips-in-the-launcher
 < {name} has clips in the launcher
-?
+> {name} tiene clips en el lanzador
 
 # session.older.comp.something-listens-to
 < something listens to {name}
-?
+> algo escucha {name}
 
 # session.older.comp.a-clip-of-has-settings-that-a
 < a clip of {name} has settings that a take cannot keep
-?
+> un clip de {name} tiene ajustes que una toma no puede conservar
 
 # session.older.comp.two-of-its-takes-sound-at-once
 < two of its takes sound at once
-?
+> dos de sus tomas suenan a la vez
 
 # session.older.comp.no-takes
 < No takes
-?
+> No hay tomas
 
 # session.older.comp.a-clip-keeps-up-to-takes
 < a clip keeps up to {MAX_TAKES} takes
-?
+> un clip conserva hasta {MAX_TAKES} tomas
 
 # session.older.comp.the-comp-has-too-many-regions
 < the comp has too many regions
-?
+> el comp tiene demasiadas regiones
 
 # session.older.comp.it-was-the-only-track-with-its
 < {name}: it was the only track with its number for takes
-?
+> {name}: era la única pista con su número de tomas
 
 # session.older.comp.takes-on-tracks-with-the-number
 < Takes on tracks with the number {number}
-?
+> Tomas en pistas con el número {number}
 
 # session.older.comp.takes-in-the-clips-of
 < {what}: {count} takes in the clips of {name}
-?
+> {what}: {count} tomas en los clips de {name}
 
 # session.older.mix.this-device-is-not-here
 < This device is not here
@@ -17501,7 +17501,7 @@ plural other:
 
 # access.act.raise-or-lower-this-by-steps
 < Raise or lower this by steps
-?
+> Subir o bajar esto por pasos
 
 # access.act.it-is-out-of-view-or-something
 < It is out of view, or something lies over it
@@ -17533,111 +17533,111 @@ plural other:
 
 # access.answers.waits-for-one-more-key-for-the
 < Waits for one more key for the chosen action, which keeps the others
-?
+> Espera una tecla más para la acción elegida, que conserva las otras
 
 # access.answers.leaves-everything-as-it-was
 < Leaves everything as it was
-?
+> Lo deja todo como estaba
 
 # access.answers.waits-for-a-key-which-takes-the
 < Waits for a key, which takes the place of those that the chosen action has
-?
+> Espera una tecla, que sustituye a las que tiene la acción elegida
 
 # access.answers.goes-back-to-the-choice-of-a
 < Goes back to the choice of a file
-?
+> Vuelve a la elección de un archivo
 
 # access.answers.goes-back-to-the-field-for-the
 < Goes back to the field for the name
-?
+> Vuelve al campo del nombre
 
 # access.answers.goes-back-to-where-you-were
 < Goes back to where you were
-?
+> Vuelve a donde se estaba
 
 # access.answers.takes-it-away-this-cannot-be-undone
 < Takes it away. This cannot be undone
-?
+> Lo quita. Esto no se puede deshacer
 
 # access.answers.goes-on-without-what-was-changed-since
 < Goes on without what was changed since the project was saved
-?
+> Sigue sin lo que se cambió desde que se guardó el proyecto
 
 # access.answers.waits-for-a-key-and-lists-what
 < Waits for a key and lists what it does on every page
-?
+> Espera una tecla y da una lista de lo que hace en cada página
 
 # access.answers.new-ones-are-plain-again-as-they
 < New ones are plain again, as they come with the program
-?
+> Los nuevos vuelven a ser sencillos, como vienen con el programa
 
 # access.answers.writes-over-what-the-other-program-has
 < Writes over what the other program has saved
-?
+> Escribe sobre lo que guardó el otro programa
 
 # access.answers.keeps-a-button-for-the-chosen-action
 < Keeps a button for the chosen action on the bar of this window, or takes it away
-?
+> Mantiene un botón para la acción elegida en la barra de esta ventana, o lo quita
 
 # access.answers.plays-the-song-once-through-the-hardware
 < Plays the song once through the hardware and records it
-?
+> Toca la canción una vez a través del hardware y la graba
 
 # access.answers.opens-the-copy-that-was-kept
 < Opens the copy that was kept
-?
+> Abre la copia que se conservó
 
 # access.answers.leaves-the-chosen-action-without-a-key
 < Leaves the chosen action without a key
-?
+> Deja la acción elegida sin tecla
 
 # access.answers.writes-over-the-file-that-has-this
 < Writes over the file that has this name
-?
+> Escribe sobre el archivo que tiene este nombre
 
 # access.answers.gives-the-chosen-action-the-key-back
 < Gives the chosen action the key back that it came with
-?
+> Devuelve a la acción elegida la tecla con la que vino
 
 # access.answers.gives-every-action-the-key-back-that
 < Gives every action the key back that it came with
-?
+> Devuelve a cada acción la tecla con la que vino
 
 # access.answers.saves-the-project-first-and-then-goes
 < Saves the project first and then goes on
-?
+> Guarda primero el proyecto y luego sigue
 
 # access.answers.asks-for-a-new-name-and-leaves
 < Asks for a new name and leaves the file as it is
-?
+> Pide un nombre nuevo y deja el archivo como está
 
 # access.answers.opens-the-sets-of-keys-to-choose
 < Opens the sets of keys, to choose, keep or share one
-?
+> Abre los juegos de teclas, para elegir, conservar o compartir uno
 
 # access.answers.each-of-the-two-actions-gets-the
 < Each of the two actions gets the key of the other one
-?
+> Cada una de las dos acciones recibe la tecla de la otra
 
 # access.answers.saves-to-the-same-file-once-more
 < Saves to the same file once more
-?
+> Guarda otra vez en el mismo archivo
 
 # access.answers.the-other-action-loses-this-key
 < The other action loses this key
-?
+> La otra acción pierde esta tecla
 
 # access.answers.writes-a-file-with-every-action-and
 < Writes a file with every action and its keys
-?
+> Escribe un archivo con cada acción y sus teclas
 
 # access.answers.goes-on-with-this-file
 < Goes on with this file
-?
+> Sigue con este archivo
 
 # access.bands.point
 < Point {number}
-?
+> Punto {number}
 
 # access.names.graph
 < Graph
@@ -17645,7 +17645,7 @@ plural other:
 
 # access.bands.points-of
 < Points of {name}
-?
+> Puntos de {name}
 
 # takes.nothing
 < nothing
@@ -17653,31 +17653,31 @@ plural other:
 
 # access.bands.go-to-one-of-its-columns-to
 < Go to one of its columns to change it
-?
+> Ir a una de sus columnas para cambiarlo
 
 # access.cuts.markers-of
 < Markers of {name}
-?
+> Marcadores de {name}
 
 # access.cuts.one-step-moves-a-marker-by-a
 < One step moves a marker by a hundredth of what is in view
-?
+> Un paso mueve un marcador una centésima de lo que está a la vista
 
 # access.cuts.slice-to
 < Slice {number}, {from} to {to}
-?
+> Segmento {number}, {from} a {to}
 
 # access.cuts.slices-of
 < Slices of {name}
-?
+> Segmentos de {name}
 
 # access.cuts.what-modulators-and-effects-can-go-by
 < What modulators and effects can go by, for each slice. One step is five percent
-?
+> Lo que pueden seguir moduladores y efectos, para cada segmento. Un paso es un cinco por ciento
 
 # access.cuts.go-to-one-of-its-values-to
 < Go to one of its values to change it
-?
+> Ir a uno de sus valores para cambiarlo
 
 # access.front.keep-on-top
 < Keep on top:
@@ -17817,7 +17817,7 @@ plural other:
 
 # access.grid.tracks-and-scenes
 < Tracks and scenes
-?
+> Pistas y escenas
 
 # access.hands.tools-of-the-arrangement
 < Tools of the arrangement
@@ -17893,7 +17893,7 @@ plural other:
 
 # access.hands.the-ring-has-room-for-half-of
 < The ring has room for half of the actions at once
-?
+> El anillo tiene sitio para la mitad de las acciones a la vez
 
 # access.hands.settings-with-a-curve
 < Settings with a curve
@@ -18036,97 +18036,101 @@ plural other:
 
 # access.meters.nothing-measured
 < nothing measured
-?
+> nada medido
 
 # access.meters.highest-lately
 < highest lately {level}
-?
+> máximo reciente {level}
 
 # access.meters.average
 < average {level}
-?
+> media {level}
 
 # access.meters.clipped
 < clipped
-?
+> saturado
 
 # access.meters.how-loud-it-is-now-0-decibels
 < How loud it is now. 0 decibels is full scale
-?
+> Lo fuerte que suena ahora. 0 decibelios es la escala completa
 
 # access.meters.master-level
 < Master level
-?
+> Nivel máster
 
 # access.meters.gain-reduction
 < Gain reduction
-?
+> Reducción de ganancia
 
 # access.meters.how-far-the-first-dynamics-device-turns
 < How far the first dynamics device turns it down now
-?
+> Cuánto lo baja ahora el primer dispositivo de dinámica
 
 # access.meters.loudness-of-the-whole-mix-since-the
 < Loudness of the whole mix since the measuring began
-?
+> Sonoridad de toda la mezcla desde que empezó la medición
 
 # access.meters.short-loudness
 < Short loudness
-?
+> Sonoridad corta
 
 # access.meters.integrated-loudness
 < Integrated loudness
-?
+> Sonoridad integrada
 
 # access.meters.how-far-the-song-has-come
 < How far the song has come
-?
+> Hasta dónde ha llegado la canción
 
 # access.meters.minutes-seconds
 <one {place}, {n} minute {seconds} seconds
 <other {place}, {n} minutes {seconds} seconds
-?
+>one {place}, {n} minuto {seconds} segundos
+>many {place}, {n} de minutos {seconds} segundos
+>other {place}, {n} minutos {seconds} segundos
 
 # access.meters.late
 < {blocks} late
-?
+> {blocks} con retraso
 
 # access.meters.blocks
 <one {n} block
 <other {n} blocks
-?
+>one {n} bloque
+>many {n} de bloques
+>other {n} bloques
 
 # access.meters.percent
 < {number} percent
-?
+> {number} por ciento
 
 # access.meters.at-most-percent
 < at most {number} percent
-?
+> como máximo {number} por ciento
 
 # access.meters.load-of-the-engine
 < Load of the engine
-?
+> Carga del motor
 
 # access.meters.the-part-of-its-time-that-the
 < The part of its time that the mix takes, or what you play if that is more
-?
+> La parte de su tiempo que ocupa la mezcla, o lo que se toca si es más
 
 # access.meters.how-much-of-it-is-done
 < How much of it is done
-?
+> Cuánto está hecho
 
 # access.meters.loudness-of-the-last-three-seconds
 < Loudness of the last three seconds
-?
+> Sonoridad de los últimos tres segundos
 
 # access.meters.the-highest-level-between-the-samples-since
 < The highest level between the samples since the marks were cleared
-?
+> El nivel más alto entre las muestras desde que se borraron las marcas
 
 # access.model.part-of
 < Part {number} of {panes}
-?
+> Parte {number} de {panes}
 
 # audio.sound.catalog.tools
 < Tools
@@ -18142,31 +18146,31 @@ plural other:
 
 # access.movers.its-automation-curve
 < its automation curve
-?
+> su curva de automatización
 
 # access.movers.by
 < {name} by {amount}
-?
+> {name} en {amount}
 
 # access.movers.by-switched-off
 < {name} by {amount}, switched off
-?
+> {name} en {amount}, desactivado
 
 # access.movers.event-curves-by
 < event curves by {amount}
-?
+> curvas de evento en {amount}
 
 # access.movers.the-controller
 < the controller {from}
-?
+> el controlador {from}
 
 # access.movers.moved-by
 < Moved by {last}.
-?
+> Lo mueve: {last}.
 
 # access.movers.moved-by-and
 < Moved by {rest} and {last}.
-?
+> Lo mueven: {rest} y {last}.
 
 # access.names.what-it-is-called
 < What it is called
@@ -18535,7 +18539,7 @@ plural other:
 
 # access.names.track
 < {name}, track {number}
-?
+> {name}, pista {number}
 
 # access.names.stem-type
 < {name}, stem type
@@ -18684,7 +18688,7 @@ plural other:
 
 # access.names.place-of-this-panel
 < Place of this panel
-?
+> Lugar de este panel
 
 # access.names.panels-and-windows
 < Panels and windows
@@ -18762,7 +18766,7 @@ plural other:
 
 # access.names.no-setting-in-place
 < No setting in place {number}
-?
+> Ningún ajuste en el lugar {number}
 
 # access.names.several-values
 < Several values
@@ -18770,7 +18774,7 @@ plural other:
 
 # access.names.number
 < {label}, number {number}
-?
+> {label}, número {number}
 
 # access.names.select-this-strip
 < Select this strip
@@ -18929,11 +18933,11 @@ plural other:
 
 # access.names.earlier-scenes
 < Earlier scenes
-?
+> Escenas anteriores
 
 # access.names.later-scenes
 < Later scenes
-?
+> Escenas posteriores
 
 # access.names.launcher-2
 < Launcher
@@ -18973,7 +18977,7 @@ plural other:
 
 # access.names.deactivated-2
 < deactivated
-?
+> desactivado
 
 # access.names.level
 < level {number}
@@ -19098,51 +19102,51 @@ plural other:
 
 # access.news.clipped
 < Clipped: {names}{more}
-?
+> Saturado: {names}{more}
 
 # access.news.the-engine-is-late-the-sound-has
 < The engine is late. The sound has gaps
-?
+> El motor va con retraso. El sonido tiene cortes
 
 # access.pictures.random-range
 < random range {number}
-?
+> rango aleatorio {number}
 
 # access.pictures.point
 < Point {number}, {at}
-?
+> Punto {number}, {at}
 
 # access.pictures.automation-curve-of
 < Automation curve of {owner}, {name}
-?
+> Curva de automatización de {owner}, {name}
 
 # access.pictures.points-of-this-curve
 < Points of this curve
-?
+> Puntos de esta curva
 
 # access.pictures.warp-markers
 < Warp markers
-?
+> Marcadores de estiramiento
 
 # access.pictures.marker-at-holds-of-the-sound
 < Marker {number}, at {at}, holds {source} of the sound
-?
+> Marcador {number}, en {at}, sujeta {source} del sonido
 
 # access.pictures.point-2
 < Point {number}, {at}, {v}
-?
+> Punto {number}, {at}, {v}
 
 # access.pictures.cable-without-an-end
 < Cable without an end
-?
+> Cable sin un extremo
 
 # access.pictures.from-to
 < From {from} to {to}, {amount}
-?
+> De {from} a {to}, {amount}
 
 # access.pictures.cables-of-them-at
 < Cables, {count} of them at {name}
-?
+> Cables, {count} de ellos en {name}
 
 # modular.cables
 < Cables
@@ -19280,47 +19284,47 @@ plural other:
 
 # access.spots.points
 < {number} points
-?
+> {number} puntos
 
 # access.spots.play-surface
 < Play surface
-?
+> Superficie de juego
 
 # access.spots.parts-of-the-window
 < Parts of the window
-?
+> Partes de la ventana
 
 # access.spots.height-of-part
 < Height of part {number}
-?
+> Altura de la parte {number}
 
 # access.spots.height-of-the-page
 < Height of the page
-?
+> Altura de la página
 
 # access.spots.turned-by-steps
 < turned by steps
-?
+> se gira por pasos
 
 # access.spots.how-much-of-the-window-the-page
 < How much of the window the page below takes from what is above it
-?
+> Cuánta ventana quita la página de abajo a lo que tiene encima
 
 # access.spots.width-of-the-inspector
 < Width of the inspector
-?
+> Anchura del inspector
 
 # access.spots.how-much-of-the-window-the-inspector
 < How much of the window the inspector takes
-?
+> Cuánta ventana ocupa el inspector
 
 # access.spots.width-of-the-help
 < Width of the help
-?
+> Anchura de la ayuda
 
 # access.spots.how-much-of-the-window-the-help
 < How much of the window the help takes
-?
+> Cuánta ventana ocupa la ayuda
 
 # workspace.keys-page.to
 < {from} to {to}
@@ -19328,15 +19332,15 @@ plural other:
 
 # access.spots.part-of-the-song-in-view
 < Part of the song in view
-?
+> Parte de la canción a la vista
 
 # access.spots.play-position
 < Play position
-?
+> Posición de reproducción
 
 # access.spots.where-playing-begins-or-has-come-to
 < Where playing begins, or has come to. One step is a beat
-?
+> Dónde empieza la reproducción, o adónde ha llegado. Un paso es un pulso
 
 # control.station-pages.everything
 < Everything
@@ -19348,7 +19352,7 @@ plural other:
 
 # access.spots.kinds-of-actions
 < Kinds of actions
-?
+> Tipos de acciones
 
 # access.things.find
 < Find
@@ -19356,35 +19360,35 @@ plural other:
 
 # access.spots.keep-as-buttons
 < Keep as buttons
-?
+> Conservar como botones
 
 # access.spots.pin
 < Pin {name}
-?
+> Fijar {name}
 
 # access.spots.keeps-a-button-for-it-in-the
 < Keeps a button for it in the bar of pinned commands
-?
+> Mantiene un botón para ello en la barra de comandos fijados
 
 # access.spots.favorites-among-the-results
 < Favorites among the results
-?
+> Favoritos entre los resultados
 
 # access.spots.favorite-result
 < Favorite {name}, result {number}
-?
+> Favorito {name}, resultado {number}
 
 # access.spots.favorites-can-be-listed-alone-and-stand
 < Favorites can be listed alone, and stand first
-?
+> Los favoritos se pueden listar solos, y van primero
 
 # access.spots.only-results-with
 < Only results with
-?
+> Solo resultados con
 
 # access.spots.chosen
 < {name}, {number} chosen
-?
+> {name}, {number} elegidos
 
 # workspace.browser.choose-from-this-column-a-second-click
 < Choose from this column. A second click lets go of its filters
@@ -19392,39 +19396,39 @@ plural other:
 
 # access.spots.next-choice-for
 < Next choice for {name}
-?
+> Opción siguiente para {name}
 
 # access.spots.previous-choice-for
 < Previous choice for {name}
-?
+> Opción anterior para {name}
 
 # access.spots.puts-one-of-the-known-names-into
 < Puts one of the known names into the field
-?
+> Pone uno de los nombres conocidos en el campo
 
 # access.spots.pages-beside-the-events
 < Pages beside the events
-?
+> Páginas junto a los eventos
 
 # access.spots.shows-other-values-of-the-chosen-events
 < Shows other values of the chosen events
-?
+> Muestra otros valores de los eventos elegidos
 
 # access.spots.pass
 < Pass {number}
-?
+> Pasada {number}
 
 # access.spots.whether-the-chosen-events-play-in-this
 < Whether the chosen events play in this pass
-?
+> Si los eventos elegidos suenan en esta pasada
 
 # access.spots.beyond-the-passes-of-the-chosen-events
 < Beyond the passes of the chosen events
-?
+> Más allá de las pasadas de los eventos elegidos
 
 # access.spots.steps-of
 < Steps of {name}
-?
+> Pasos de {name}
 
 # notefx.step
 < Step {number}
@@ -19432,7 +19436,7 @@ plural other:
 
 # access.spots.how-far-this-step-moves-the-setting
 < How far this step moves the setting
-?
+> Cuánto mueve este paso el ajuste
 
 # access.steps.row
 < Row {number}, {what}
@@ -19452,7 +19456,7 @@ plural other:
 
 # access.things.notes-2
 < notes
-?
+> notas
 
 # access.things.takes
 <one {n} take
@@ -19475,7 +19479,7 @@ plural other:
 
 # access.things.clips-of-track
 < Clips of {name}, track {number}
-?
+> Clips de {name}, pista {number}
 
 # access.things.all-tracks
 < all tracks
@@ -19511,7 +19515,7 @@ plural other:
 
 # access.things.events
 < events
-?
+> eventos
 
 # access.things.event
 < Event {number}
@@ -19628,11 +19632,11 @@ plural other:
 
 # access.things.keeps-this-text-key-ctrl-enter
 < Keeps this text. Key: Ctrl+Enter
-?
+> Conserva este texto. Tecla: Ctrl+Intro
 
 # access.things.closes-this-and-keeps-the-text-from
 < Closes this and keeps the text from before. Key: Esc
-?
+> Cierra esto y conserva el texto de antes. Tecla: Esc
 
 # access.things.accept
 < Accept
@@ -19640,19 +19644,19 @@ plural other:
 
 # access.things.uses-what-is-written-key-enter
 < Uses what is written. Key: Enter
-?
+> Usa lo que está escrito. Tecla: Intro
 
 # access.things.closes-this-and-changes-nothing-key-esc
 < Closes this and changes nothing. Key: Esc
-?
+> Cierra esto y no cambia nada. Tecla: Esc
 
 # access.things.adds-the-number-to-each-of-the
 < Adds the number to each of the values. Key: Ctrl+Enter
-?
+> Suma el número a cada uno de los valores. Tecla: Ctrl+Intro
 
 # access.things.add-to-each
 < Add to each
-?
+> Sumar a cada uno
 
 # access.things.keys
 < keys {k}
@@ -19859,27 +19863,27 @@ plural other:
 
 # access.wires.goes-to
 < Goes to {name}
-?
+> Va a {name}
 
 # access.wires.sends-to
 < Sends to {name}, {level}{early}
-?
+> Envía a {name}, {level}{early}
 
 # access.wires.comes-in
 < {name} comes in
-?
+> Entra {name}
 
 # access.wires.sends-here
 < {name} sends here, {level}{early}
-?
+> {name} envía aquí, {level}{early}
 
 # access.wires.on-listens-to-it
 < {title} on {name} listens to it
-?
+> {title} en {name} lo escucha
 
 # access.wires.listens-to
 < {title} listens to {name}
-?
+> {title} escucha {name}
 
 # hosted.connections
 < Connections
@@ -19887,43 +19891,43 @@ plural other:
 
 # access.wires.its-strip-is-in-a-closed-folder
 < Its strip is in a closed folder, or is not shown
-?
+> Su canal está en una carpeta cerrada, o no se muestra
 
 # access.words.shows
 < Shows {text}
-?
+> Muestra {text}
 
 # access.zones.softest-velocity
 < Softest velocity
-?
+> Velocidad más suave
 
 # access.zones.loudest-velocity
 < Loudest velocity
-?
+> Velocidad más fuerte
 
 # access.zones.recorded-on
 < Recorded on
-?
+> Grabado en
 
 # access.zones.always
 < always
-?
+> siempre
 
 # access.zones.turn
 < turn {turn}
-?
+> turno {turn}
 
 # access.zones.zone
 < Zone {number} {name}
-?
+> Zona {number} {name}
 
 # access.zones.keys-to
 < keys {low} to {high}
-?
+> teclas {low} a {high}
 
 # access.zones.velocities-to
 < velocities {low} to {high}
-?
+> velocidades {low} a {high}
 
 # arrange.too-many-sound-devices
 < Too many sound devices
@@ -21428,7 +21432,7 @@ plural other:
 
 # browser.hear.no-modulator
 < No modulator
-?
+> Ningún modulador
 
 # browser.hear.its-plug-in-has-to-play-this
 < Its plug-in has to play this. Enter loads it
@@ -21890,27 +21894,27 @@ plural other:
 
 # browser.parade.stopped-after
 < Stopped after {what}
-?
+> Detenido tras {what}
 
 # browser.parade.here-each-result-is-tried-in-place
 < Here each result is tried in place of a device. Go through them with the arrows
-?
+> Aquí cada resultado se prueba en lugar de un dispositivo. Recorrerlos con las flechas
 
 # browser.parade.nothing-was-found-that-could-be-heard
 < Nothing was found that could be heard
-?
+> No se encontró nada que se pueda oír
 
 # browser.parade.none-of-these-results-can-be-heard
 < None of these results can be heard by itself
-?
+> Ninguno de estos resultados se puede oír por sí solo
 
 # browser.parade.of
 < {number} of {all}   •   {name}
-?
+> {number} de {all}   •   {name}
 
 # browser.parade.heard-that-was-the-last
 < {what} heard   •   That was the last
-?
+> {what} oídos   •   Ese fue el último
 
 # browser.slots.there-are-too-many-presets-called
 < There are too many presets called {name}
@@ -26464,11 +26468,11 @@ plural other:
 
 # commands.hear-all-results
 < Hear all results
-?
+> Oír todos los resultados
 
 # commands.play-what-the-filters-leave-one-after
 < Play what the filters leave one after the other, a few seconds each, or stop
-?
+> Tocar uno tras otro lo que dejan los filtros, unos segundos cada uno, o parar
 
 # commands.hear-while-choosing
 < Hear while choosing
@@ -28194,27 +28198,27 @@ plural other:
 
 # commands.next-way-to-hear-what-you-play
 < Next way to hear what you play
-?
+> Siguiente forma de oír lo que se toca
 
 # commands.hear-keys-on-the-selected-tracks-as
 < Hear keys on the selected tracks as they are armed, always, or never
-?
+> Oír las teclas en las pistas seleccionadas según estén armadas, siempre, o nunca
 
 # commands.split-the-keyboard
 < Split the keyboard
-?
+> Dividir el teclado
 
 # commands.the-first-of-two-selected-tracks-gets
 < The first of two selected tracks gets the keys below the one played last, the second the rest
-?
+> La primera de dos pistas seleccionadas recibe las teclas por debajo de la última tocada, la segunda el resto
 
 # commands.whole-keyboard-again
 < Whole keyboard again
-?
+> Otra vez todo el teclado
 
 # commands.the-selected-tracks-take-every-key-and
 < The selected tracks take every key and every velocity
-?
+> Las pistas seleccionadas aceptan todas las teclas y todas las velocidades
 
 # commands.next-remote-page
 < Next remote page
@@ -32810,11 +32814,11 @@ plural other:
 
 # commands.other-end-of-the-cable
 < Other end of the cable
-?
+> Otro extremo del cable
 
 # commands.go-along-the-picked-cable-or-the
 < Go along the picked cable, or the first one here, to the port at its other end
-?
+> Ir por el cable elegido, o el primero de aquí, hasta el puerto de su otro extremo
 
 # commands.settings-of-the-whole-patch
 < Settings of the whole patch
@@ -36089,7 +36093,7 @@ plural other:
 
 # control.pages.keys-it-takes
 < Keys it takes
-?
+> Teclas que acepta
 
 # control.pages.remote-control
 < Remote control {n}
@@ -40610,7 +40614,7 @@ plural other:
 
 # controls.less-stops-a-view-where-your-finger
 < Less stops a view where your finger lets go, and turns the page with the playhead instead of moving along
-?
+> Menos detiene una vista donde el dedo la suelta, y pasa de página con el cabezal en vez de moverse con él
 
 # controls.hints
 < Hints
@@ -40647,11 +40651,11 @@ plural other:
 
 # controls.announced
 < Announced
-?
+> Anunciado
 
 # controls.what-is-said-unasked-everything-what-matters
 < What is said unasked: everything, what matters, such as clipping, or errors
-?
+> Lo que se dice sin preguntar: todo, lo importante, como la saturación, o los errores
 
 # controls.whether-a-screen-reader-or-another-program
 < Whether a screen reader or another program is told now. Opens the help about it
@@ -41004,7 +41008,7 @@ plural other:
 
 # controls.hear-the-input-or-the-keys-that
 < Hear the input, or the keys that you play, always, never, or as the track is armed
-?
+> Oír la entrada, o las teclas que se tocan, siempre, nunca, o según esté armada la pista
 
 # controls.back-to-takes
 < Back to takes
@@ -41890,19 +41894,19 @@ plural other:
 
 # controls.the-track-takes-no-keys-below-this
 < The track takes no keys below this one, neither live nor in a recording
-?
+> La pista no acepta teclas por debajo de esta, ni en vivo ni en una grabación
 
 # controls.the-track-takes-no-keys-above-this
 < The track takes no keys above this one, neither live nor in a recording
-?
+> La pista no acepta teclas por encima de esta, ni en vivo ni en una grabación
 
 # controls.the-track-takes-no-keys-that-are
 < The track takes no keys that are struck softer than this
-?
+> La pista no acepta teclas pulsadas más suave que esto
 
 # controls.the-track-takes-no-keys-that-are-2
 < The track takes no keys that are struck harder than this
-?
+> La pista no acepta teclas pulsadas más fuerte que esto
 
 # controls.ports-mappings-remote-controls-this-track
 < Ports, mappings, remote controls, this track, scripts, or the network
@@ -49082,35 +49086,35 @@ plural other:
 
 # handplay.part.heard-while-armed-or-selected-with-nothing
 < Heard while armed, or selected with nothing armed
-?
+> Se oye si está armada, o seleccionada sin nada armado
 
 # handplay.part.always-heard-while-somebody-plays
 < Always heard while somebody plays
-?
+> Se oye siempre que alguien toca
 
 # handplay.part.recorded-when-armed-but-not-heard
 < Recorded when armed, but not heard
-?
+> Se graba si está armada, pero no se oye
 
 # handplay.part.select-two-tracks-that-take-notes-first
 < Select two tracks that take notes first
-?
+> Seleccionar antes dos pistas que acepten notas
 
 # handplay.part.below-from-on
 < {first} below {key}, {second} from {key} on
-?
+> {first} por debajo de {key}, {second} desde {key}
 
 # handplay.part.these-tracks-take-every-key-already
 < These tracks take every key already
-?
+> Estas pistas ya aceptan todas las teclas
 
 # handplay.part.whole-keyboard
 < Whole keyboard
-?
+> Todo el teclado
 
 # handplay.part.every-key-and-every-velocity
 < Every key and every velocity
-?
+> Todas las teclas y todas las velocidades
 
 # hearing.equal-parts
 < Equal parts
@@ -53841,7 +53845,7 @@ plural other:
 
 # mastering.files.puts-a-name-of-this-kind-into
 < Puts a name of this kind into the field below
-?
+> Pone un nombre de este tipo en el campo de abajo
 
 # mastering.files.number-and-name-of-the-track
 < Number and name of the track
@@ -56188,51 +56192,51 @@ plural other:
 
 # nest.keys.next-knob-of-plain-device
 < Next knob of plain device
-?
+> Siguiente mando del dispositivo sencillo
 
 # nest.keys.give-the-keys-to-the-next-knob
 < Give the keys to the next knob of the chosen filter, drive or delay
-?
+> Dar las teclas al siguiente mando del filtro, la saturación o el retardo elegido
 
 # nest.keys.previous-knob-of-plain-device
 < Previous knob of plain device
-?
+> Mando anterior del dispositivo sencillo
 
 # nest.keys.give-the-keys-to-the-knob-before
 < Give the keys to the knob before
-?
+> Dar las teclas al mando anterior
 
 # nest.keys.raise-plain-knob
 < Raise plain knob
-?
+> Subir mando sencillo
 
 # nest.keys.turn-the-knob-with-the-keys-up
 < Turn the knob with the keys up a step
-?
+> Girar un paso hacia arriba el mando que tiene las teclas
 
 # nest.keys.lower-plain-knob
 < Lower plain knob
-?
+> Bajar mando sencillo
 
 # nest.keys.turn-the-knob-with-the-keys-down
 < Turn the knob with the keys down a step
-?
+> Girar un paso hacia abajo el mando que tiene las teclas
 
 # nest.keys.raise-plain-knob-slightly
 < Raise plain knob slightly
-?
+> Subir un poco el mando sencillo
 
 # nest.keys.turn-the-knob-with-the-keys-up-2
 < Turn the knob with the keys up by a fine step
-?
+> Girar un paso fino hacia arriba el mando que tiene las teclas
 
 # nest.keys.lower-plain-knob-slightly
 < Lower plain knob slightly
-?
+> Bajar un poco el mando sencillo
 
 # nest.keys.turn-the-knob-with-the-keys-down-2
 < Turn the knob with the keys down by a fine step
-?
+> Girar un paso fino hacia abajo el mando que tiene las teclas
 
 # nest.keys.leave-the-list-of-devices
 < Leave the list of devices
@@ -56570,11 +56574,11 @@ plural other:
 
 # nest.plain.choose-a-plain-filter-drive-or-delay
 < Choose a plain filter, drive or delay in the list. Others have a page
-?
+> Elegir en la lista un filtro, una saturación o un retardo sencillo. Otros tienen una página
 
 # nest.plain.give-the-keys-to-the-list-of
 < Give the keys to the list of devices first
-?
+> Dar antes las teclas a la lista de dispositivos
 
 # nest.tree.pad
 < Pad {number}
@@ -56651,7 +56655,7 @@ plural other:
 
 # newtracks.what-it-plays-records-or-holds
 < What it plays, records or holds
-?
+> Lo que toca, graba o contiene
 
 # newtracks.leave-out-your-default-for-this-kind
 < Leave out your default for this kind
@@ -59409,15 +59413,15 @@ plural other:
 
 # record.input.what-is-played-for-this-track-is
 < What is played for this track is recorded, but not heard
-?
+> Lo que se toca para esta pista se graba, pero no se oye
 
 # record.input.always-heard-while-keys-are-played-needs
 < Always heard while keys are played   •   Needs MIDI cue on F4 or the piano
-?
+> Se oye siempre que se tocan teclas   •   Necesita el cue MIDI en F4 o el piano
 
 # record.input.heard-while-it-is-armed-or-selected
 < Heard while it is armed, or selected with nothing armed
-?
+> Se oye si está armada, o seleccionada sin nada armado
 
 # record.input.this-input-is-not-heard
 < This input is not heard
@@ -61497,11 +61501,11 @@ plural other:
 
 # settings.what-matters
 < What matters
-?
+> Lo importante
 
 # settings.errors
 < Errors
-?
+> Errores
 
 # settings.opposite
 < Opposite
@@ -68539,7 +68543,7 @@ plural other:
 
 # workspace.browser.all-in-turn
 < All in turn
-?
+> Todos por turno
 
 # workspace.browser.search-names-tags-creators-and-comments
 < Search names, tags, creators and comments
@@ -68603,7 +68607,7 @@ plural other:
 
 # workspace.browser.hear-all-results-one-after-the-other
 < Hear all results one after the other, or stop
-?
+> Oír todos los resultados uno tras otro, o parar
 
 # workspace.browser.hear-every-result-as-it-is-chosen
 < Hear every result as it is chosen
@@ -71184,7 +71188,7 @@ plural other:
 
 # workspace.patch.to-its-other-end
 < To its other end
-?
+> A su otro extremo
 
 # workspace.patch.unplug-port-or-cable
 < Unplug port or cable
