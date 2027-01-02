@@ -1528,6 +1528,32 @@ impl Engine {
                 }
             }
         }
+        // A track that gets later asks for a while what was there before.
+        let lend = |to: usize, from: usize| {
+            (first..=last).for_each(|tick| tide.put(tick, to, past.get(tick, from)));
+        };
+        let route = |p: &Plan, w: &u16| {
+            let w = &p.wires[*w as usize];
+            (p.units[w.from as usize].id, w.route)
+        };
+        for (i, w) in plan.eased.iter().enumerate() {
+            let before = was.eased.iter().position(|o| route(&was, o) == route(&plan, w));
+            if let Some(j) = before {
+                lend(plan.eases() + i, was.eases() + j);
+            }
+        }
+        let mut to = plan.nears();
+        for n in &plan.near {
+            let u = &plan.units[*n as usize];
+            let mut at = was.nears();
+            for o in was.near.iter().map(|o| &was.units[*o as usize]) {
+                if o.id == u.id {
+                    (0..u.count.min(o.count)).for_each(|i| lend(to + i, at + i));
+                }
+                at += o.count;
+            }
+            to += u.count;
+        }
         tide.first.store(first, Relaxed);
         tide.last.store(last, Relaxed);
         tide.since.store(past.since.load(Relaxed), Relaxed);
