@@ -274,14 +274,33 @@ fn modulators_beside_a_sheet_turn_it_over() -> Result<()> {
     a.sound.page = 0;
     see(&mut a);
     assert!(a.sway_older() && a.sway_chips().is_empty());
-    let (i, _) = a.sound_tools().iter().enumerate().find(|(_, t)| t.label == "Modulate").unwrap();
-    // It goes to the one that was there and adds none.
-    a.adjust(i, 1)?;
-    see(&mut a);
-    assert!(!a.now.session.has_old_parts() && !a.sway_older());
-    assert_eq!(a.undo.len(), 1, "{}", a.status);
-    a.action(Undo)?;
-    assert!(saved(&a)? == bytes && a.sway_older());
+    // To ask for what moves a setting goes to the modulator that it has now, or
+    // adds the first one, and turns the sheet over in the same step.
+    let (mut there, mut added) = (0, 0);
+    let mut new = a.now.session.clone();
+    new.bring_up_to_date();
+    let now = new.tracks[0].lane.modulation.list.len();
+    let modules = a.now.session.tracks[0].lane.sound.len();
+    for (module, param) in (0..modules).flat_map(|m| (0..4).map(move |p| (m, p))) {
+        (a.sound.module, a.sound.param) = (module, param);
+        see(&mut a);
+        let i = a.sound_tools().iter().position(|t| t.label == "Modulate").unwrap();
+        a.adjust(i, 1)?;
+        see(&mut a);
+        assert!(!a.now.session.has_old_parts() && !a.sway_older());
+        assert_eq!(a.undo.len(), 1, "{module} {param}: {}", a.status);
+        match a.now.session.tracks[0].lane.modulation.list.len() {
+            n if n == now => there += 1,
+            n => {
+                assert_eq!(n, now + 1);
+                added += 1;
+            }
+        }
+        a.action(Undo)?;
+        assert!(saved(&a)? == bytes && a.sway_older());
+        a.perform(index("go.sound"))?;
+    }
+    assert!(there > 0 && added > 0, "{there} {added}");
     // One more beside them brings the others to light, in the same step.
     let base = a.now.clone();
     let new = Modulator::new(Kind::Lfo, Home::Track);

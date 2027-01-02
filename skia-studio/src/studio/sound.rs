@@ -664,8 +664,10 @@ impl Studio {
     /// moves yet, or take all of it away.
     fn sound_modulate(&mut self, d: i32) -> Result<()> {
         let to = self.sound_setting().context("Add a module first")?;
-        if self.now.session.has_sheet(self.sound_owner(), self.sound_way()) {
-            // What it has from an older release moves it as well.
+        // What it has from an older release may move it as well. Otherwise it
+        // turns over in the step that adds the first modulator.
+        let old = self.sound_moved_before();
+        if old {
             self.renew_project()?;
         }
         let (owner, way, movers) = (self.sound_owner(), self.sound_way(), self.sound_movers());
@@ -689,9 +691,22 @@ impl Studio {
                 Ok(id)
             })?,
         };
+        // What became of the older part is said already.
+        let said = old.then(|| self.status.clone());
         self.show_modulator(owner, way, id)?;
-        self.status = "Choose what moves it, how fast and how far".into();
+        self.status = said.unwrap_or_else(|| "Choose what moves it, how fast and how far".into());
         Ok(())
+    }
+    /// A sheet of an older release moves the chosen setting.
+    fn sound_moved_before(&mut self) -> bool {
+        if !self.now.session.has_sheet(self.sound_owner(), self.sound_way()) {
+            return false;
+        }
+        let today = self.now.session.clone();
+        self.now.session.bring_up_to_date();
+        let moved = !self.sound_movers().is_empty();
+        self.now.session = today;
+        moved
     }
     /// This sound with the modulators that move it.
     fn sound_whole(&self) -> Result<Whole> {

@@ -1649,7 +1649,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Route", "Add route or remove", "removes this route", "Add a route. Assigning on a device page is quicker"),
             ("Route", "Uses", "goes back one", "Which of the values of the modulator this route takes"),
             ("Route", "Level goes", "=", "Whether the LFO moves the level up and down, or only takes it down from where it stands"),
-            ("Route", "Moves", "=", "Gently has the device ease towards every new value, as after a turn of its knob. At once is there straight away"),
+            ("Route", "Moves", "=", "Gently eases towards every new value, as after a turn of its knob. At once is there straight away"),
             ("Route", "Past the end", "=", "Whether a phase or a root that is moved past its end stops there or comes in at the other end"),
             ("Route", "Acts", "=", "Whether the setting follows a sound on every frame, or on every sixteenth"),
             ("Route", "Amount at step", "", "How far the step on show moves what this route moves"),
