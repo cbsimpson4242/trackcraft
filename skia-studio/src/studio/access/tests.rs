@@ -699,6 +699,9 @@ fn the_browser_tells_its_results_and_uses_one() {
     let said = s.run("file.library");
     assert_eq!(said, ["Browser: Search the browser, entry"]);
     assert_eq!(s.types("reverb"), ["insert: reverb"]);
+    // The sounds of the library are read and searched beside the program.
+    browser::tests::settle(&mut s.a).unwrap();
+    s.settle();
     let said = s.press("Down");
     let count = s.a.browser.count();
     assert!(said[0].ends_with(&format!(", 2 of {count}")), "{said:?}");

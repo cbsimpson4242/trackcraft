@@ -3,6 +3,7 @@
 //! then four short combs that feed each other. Every line of the right side is
 //! a little longer than the one of the left, so what was in the middle spreads.
 use super::{
+    even::Dull,
     kit::{pole64, Tape},
     *,
 };
@@ -38,7 +39,8 @@ pub(super) struct Blur {
     fresh: bool,
     rate: Rate,
     glide: f64,
-    kept: Kept,
+    damping: f32,
+    damp: Dull,
 }
 impl Blur {
     pub fn new(rate: Rate) -> Self {
@@ -52,7 +54,8 @@ impl Blur {
             fresh: true,
             rate,
             glide: pole64(rate, 70.),
-            kept: Kept::new(),
+            damping: 0.,
+            damp: Dull::kept(0., rate),
         }
     }
     /// One frame through the network, as loud as it came in.
@@ -77,17 +80,20 @@ impl Blur {
             line.write(put);
             x = [0, 1].map(|ch| old[ch] + g * put[ch]);
         }
-        let damp = self.kept.keep(self.rate, 0.8 * damping);
+        if self.damping != damping {
+            self.damping = damping;
+            self.damp = Dull::kept(0.8 * damping, self.rate);
+        }
         let mut y = [[0f32; 2]; COMBS];
+        let mut soft = [[0f32; 2]; COMBS];
         for (i, line) in combs.iter().enumerate() {
             for ch in 0..2 {
                 y[i][ch] = line.far(self.now[STAGES + i][ch], ch);
-                let dull = &mut self.dull[i][ch];
-                *dull = flush(y[i][ch] + (*dull - y[i][ch]) * damp);
+                soft[i][ch] = self.damp.next(&mut self.dull[i][ch], y[i][ch]);
             }
         }
         // Each comb hears all of them, turned so that nothing is gained.
-        let [a, b, c, d] = self.dull;
+        let [a, b, c, d] = soft;
         let turned = [0, 1].map(|ch| {
             let (s, t) = (a[ch] + b[ch], c[ch] + d[ch]);
             let (u, v) = (a[ch] - b[ch], c[ch] - d[ch]);

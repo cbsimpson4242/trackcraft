@@ -3,7 +3,13 @@
 //! envelopes, slow oscillators and noise. Tables are built once, before any
 //! voice exists. Nothing else here allocates, locks or fails.
 use crate::audio::exact::Exact;
-use crate::{audio::modulation::rush::runs, session::rate::Rate};
+use crate::{
+    audio::{
+        even::{self, Grain},
+        modulation::rush::runs,
+    },
+    session::rate::Rate,
+};
 use std::{
     f32::consts::{PI, TAU},
     sync::OnceLock,
@@ -738,6 +744,10 @@ pub struct Slow {
     pub fade: f32,
     /// Quarter notes a turn takes, if it keeps to them.
     pub beats: f32,
+    /// How many looks at it take as long as one at the rate of files. Only every
+    /// such one counts, and the others lie on the line between two of them, or a
+    /// jump would be a harder one at a higher rate.
+    pub fold: usize,
 }
 impl Slow {
     /// The wave after some turns, for its picture.
@@ -766,6 +776,7 @@ pub struct Lfo {
     turn: u32,
     seed: u32,
     age: f32,
+    looks: u8,
 }
 impl Lfo {
     /// `time` is the frame of the material a voice starts at, so that a free
@@ -785,16 +796,32 @@ impl Lfo {
             // Free running ones agree between voices.
             seed: if p.restart { seed } else { 0x51F0 },
             age: 0.,
+            looks: 0,
         }
     }
-    /// The value now, then move on.
-    pub fn next(&mut self, p: &Slow, frames: f32) -> f32 {
+    /// What it was so many frames ago.
+    fn back(&self, p: &Slow, ago: f32) -> f32 {
         let depth = if p.fade > 0. {
-            (self.age / p.fade).min(1.)
+            ((self.age - ago) / p.fade).min(1.)
         } else {
             1.
         };
-        let y = p.wave(self.phase as f32, self.turn, self.seed) * depth;
+        let at = self.phase - p.rate as f64 * ago as f64;
+        let turn = self.turn.wrapping_add(at.floor() as i64 as u32);
+        p.wave((at - at.floor()) as f32, turn, self.seed) * depth
+    }
+    /// The value now, then move on.
+    pub fn next(&mut self, p: &Slow, frames: f32) -> f32 {
+        let y = match p.fold {
+            0 | 1 => self.back(p, 0.),
+            all => {
+                // Not to before it began.
+                let n = self.looks as usize;
+                let [a, b] = [n + all, n].map(|k| self.back(p, (k as f32 * frames).min(self.age)));
+                self.looks = ((n + 1) % all) as u8;
+                even::between(a, b, n + 1, all)
+            }
+        };
         self.age += frames;
         self.phase += p.rate as f64 * frames as f64;
         let whole = self.phase.floor();
@@ -813,6 +840,10 @@ pub struct Noise {
     /// what the dark side takes on with every frame.
     level: f32,
     near: f32,
+    /// Above the rate of files numbers are drawn for every so many frames, for
+    /// each of the lines that it may be asked for.
+    fold: usize,
+    lines: [Grain; 2],
 }
 impl Noise {
     #[cfg(test)]
@@ -825,15 +856,52 @@ impl Noise {
             low: 0.,
             level: rate.noise(),
             near: rate.ease(0.1),
+            fold: rate.fold(),
+            lines: [Grain::NEW; 2],
         }
     }
     #[inline(always)]
     pub fn white(&mut self) -> f32 {
-        self.draw() * self.level
+        self.line(0)
     }
-    /// How much louder `white` is than `draw`.
-    pub fn level(&self) -> f32 {
-        self.level
+    /// The same for what asks twice in a frame, or for a second time in a block:
+    /// a line of its own.
+    #[inline(always)]
+    pub fn white_too(&mut self) -> f32 {
+        self.line(1)
+    }
+    #[inline(always)]
+    fn line(&mut self, n: usize) -> f32 {
+        self.made(n, |x| x) * self.level
+    }
+    /// What `make` leaves of numbers from -1 to 1, in one of the lines. It is as
+    /// loud in every part of the band as if it were done with every frame.
+    #[inline(always)]
+    fn made(&mut self, n: usize, make: impl Fn(f32) -> f32) -> f32 {
+        if self.fold == 1 {
+            return make(self.draw());
+        }
+        let mut line = self.lines[n];
+        let y = line.next(self.fold, || make(self.draw()));
+        self.lines[n] = line;
+        y
+    }
+    /// Single hits that `make` leaves, as often and as loud as at the rate of
+    /// files.
+    #[inline(always)]
+    pub fn hits(&mut self, n: usize, make: impl Fn(f32) -> f32) -> f32 {
+        match self.fold {
+            1 => make(self.draw()),
+            fold => self.made(n, make) * (fold as f32).sqrt(),
+        }
+    }
+    /// The noise of a number that was drawn and decides about something, too.
+    #[inline(always)]
+    pub fn hiss(&mut self, drawn: f32) -> f32 {
+        match self.fold {
+            1 => drawn * self.level,
+            _ => self.line(0),
+        }
     }
     /// A number from -1 to 1.
     #[inline(always)]
