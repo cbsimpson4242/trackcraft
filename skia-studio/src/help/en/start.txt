@@ -18,7 +18,7 @@ Three layouts share out the room. <view.arrange> shows the arrangement above a p
 
 # guide.sound-path
 title: The way of the sound
-see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
+see: guide.no-sound, page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
 A track plays clips, and every clip holds audio or notes. Notes go through the [page.notefx|note effects] of the track first, then to its [page.instruments|instrument], which turns them into sound. Audio skips both.
 From there the sound runs through the devices of the track in the order in which they stand, from left to right. After the last one come the fader and the pan. Then it goes to its output: the master, or a [page.buses|bus] that collects several tracks. Sends branch off a copy for another bus, before or after the fader.
 The master is the last stop before the audio device and before an [page.export|export]. What you hear is what is exported, apart from the metronome, the [page.cue|cue], the signals that you only monitor, and tracks that play to an [panel.track-ports|output of their own]. The levels of your [page.audio-monitors|speakers and headphones] come after all this.
@@ -53,7 +53,7 @@ Rest the pointer on a control for a moment, and a note with its name, value and 
 
 # guide.first-song
 title: A first song
-see: guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
+see: guide.no-sound, guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
 This is one way from an empty project to a file. The order is up to you, and every step can be undone.
 - Start a project with <file.new>. It opens in a tab of its own.
 - Open the MIDI page with <go.midi> and choose “New sequence”. This adds a track with an empty sequence and an instrument.
@@ -120,6 +120,38 @@ Put the playhead in the bar that is different and press <meter.add>. Type 7/8, f
 - Recordings keep their speed unless they follow the tempo. Turn that on for loops, with “Fit to tempo” on the [page.stretch|Stretch markers page].
 - Echoes, modulators and other timings that are set in beats follow the curve by themselves. Those in milliseconds or hertz, such as an arpeggio in free time, take as long as before.
 - Undo takes each step back, with everything that moved along.
+
+# guide.fade-out
+title: Fading out the whole song
+see: page.automation, page.mixer, page.buses, page.clips, page.export
+A song that gets quieter until it is gone needs one automation curve for everything. The fader of the master has none, so the whole mix goes through a bus of its own first.
+- Press <plugin.mix>. The whole mix now goes through the bus “Mix” on its way to the master.
+- Open the mixer with <go.mixer> and click the fader of “Mix” with Alt held. The [page.automation|automation page] shows its curve, which is still empty.
+- Click where the fade begins, at 0 dB. Click again where the song is to end, and drag that point to the bottom.
+- Listen to the end. <automation.shape> changes how the line between the two points bends.
+To fade a single clip, drag the handle at its upper corner instead. For one track, click its own fader with Alt held.
+
+# guide.no-sound
+title: Why is there no sound?
+see: guide.sound-path, page.audio-device, page.audio-monitors, page.mixer, page.ports, page.instruments, guide.playing
+Press <transport.play> and look at the meter of the master at the top right. It tells on which half of the way the sound gets lost.
+## The meter moves, and nothing is heard
+The song plays, but it does not reach your speakers.
+- Press <go.audio> and look at “Output device”. Choose the one that your speakers or headphones are connected to. The device can only be changed while nothing plays.
+- <audio.main> turns the main speakers on again, and <audio.phones> the headphones, if they were [page.audio-monitors|turned off here].
+- Turn up the volume of the computer and of the speakers themselves.
+## The meter stands still
+The song makes no sound of its own, or something keeps it back.
+- Is the playhead behind the last clip? <transport.stop> goes back to the start.
+- <track.clear-mutes> lets every track be heard again. <track.clear-solos> does the same if a solo somewhere silences all others.
+- Look at the faders with <go.mixer>, the one of the master too.
+- A track of notes needs an instrument, or its notes are kept and not heard. Choose one from the [page.browser|browser] with <file.library>.
+- A clip that says so behind its name is muted. Select it, and <arrange.mute> lets it be heard again.
+- A track that plays to an output of [panel.track-ports|its own] is heard there and not in the master.
+## The keys of a connected keyboard make no sound
+Press <go.ports>, choose your device under “Port” and switch on “Notes” under “Use it for”. Then select a track with an instrument. As soon as tracks are armed for notes, only those hear the keys. Without a device, <keys.piano> lets you play with the letters of the computer: if you hear those, the sound works and the port is what is missing. More about both is in [guide.playing|What you hear when you play].
+## It crackles or has gaps
+That is a buffer that is too small for what the computer has to do. Choose a larger one on the [page.audio-device|page of the audio device], or [guide.bounce|turn finished parts into audio].
 
 # guide.bounce
 title: Bouncing and freeing the computer
