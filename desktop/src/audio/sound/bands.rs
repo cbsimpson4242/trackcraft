@@ -214,7 +214,7 @@ impl Bands {
                 let h = sinc(linear_taps(rate), hz as f64 / rate.f64(), 70.);
                 h.into_iter().map(|x| x as f32).collect()
             };
-            let bank = Bank::new(&crossings(kind, p).map(filter));
+            let bank = Bank::new(&crossings(kind, p).map(filter), rate);
             return Self {
                 how: How::Linear(Box::new(bank), Wait::new(linear_late(rate))),
                 two: kind == Kind::TwoWay,

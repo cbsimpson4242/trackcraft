@@ -428,7 +428,7 @@ const ROUGH: [Kind; 3] = [Kind::Fizz, Kind::Grit, Kind::Ripple];
 /// every rate that the engine has and at several times that.
 #[test]
 fn rough_filters_answer_as_they_are_drawn() {
-    use crate::audio::modular::run::rough::{leak, place, response, Model, Side, Tune, MODELS};
+    use crate::audio::modular::run::rough::{place, response, Model, Pace, Side, Tune, MODELS};
     for own in [44_100, 48_000, 96_000, 192_000] {
         let own = Rate::try_from(own).unwrap();
         let rate = own.f32();
@@ -440,7 +440,7 @@ fn rough_filters_answer_as_they_are_drawn() {
                 (4000., 0.7, 0.2),
                 (900., 0.6, -0.7),
             ] {
-                let tune = Tune::new(model, place(cutoff, rate), resonance, edge, leak(own));
+                let tune = Tune::new(model, place(cutoff, rate), resonance, edge, Pace::at(own));
                 let mut side = Side::new();
                 let frames = 65536;
                 let x = |i| if i == 0 { 1e-3 } else { 0. };
@@ -506,14 +506,14 @@ fn rough_filters_answer_as_they_are_drawn() {
 /// falls silent when nothing does.
 #[test]
 fn rough_filters_stay_calm_and_fall_silent() {
-    use crate::audio::modular::run::rough::{leak, place, Side, Tune, MODELS};
+    use crate::audio::modular::run::rough::{place, Pace, Side, Tune, MODELS};
     let hiss = super::super::super::noise(12000);
     for rate in [44_100f32, 48_000., 96_000., 192_000., 384_000.] {
         for model in MODELS {
             for cutoff in [16., 200., 3000., 20000.] {
                 for resonance in [0., 0.6, 1.] {
                     for edge in [-1., 0., 0.5, 1.] {
-                        let tune = Tune::new(model, place(cutoff, rate), resonance, edge, leak(Rate::FILE));
+                        let tune = Tune::new(model, place(cutoff, rate), resonance, edge, Pace::at(Rate::FILE));
                         let mut side = Side::new();
                         let name = format!("{model:?} {cutoff} {resonance} {edge} at {rate}");
                         assert!((0..64).all(|_| side.run(&tune, 0.) == 0.), "{name}");
