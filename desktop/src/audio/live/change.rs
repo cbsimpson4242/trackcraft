@@ -266,6 +266,7 @@ impl Source {
         let mut fresh = std::mem::replace(&mut self.deck, old.deck.mirror());
         let (slots, follow) = fresh.surrender();
         (self.deck.quantum, self.deck.play) = (fresh.quantum, fresh.play);
+        self.deck.habits = fresh.habits;
         let (mut reel, mut clips) = (old.reel.mirror(), old.clips.clone());
         self.deck.restretch(slots, follow, &mut reel, (&mut clips, &self.clips));
     }

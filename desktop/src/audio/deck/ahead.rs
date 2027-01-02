@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     audio::{carry::Place, Graph},
-    session::stretch::Haste,
+    session::{launcher::step, stretch::Haste},
 };
 use std::time::Instant;
 
@@ -138,13 +138,24 @@ impl Deck {
                     }
                     coming(&v.clip, v.clip.offset + step.pos, step.run.min(reach), reel)?;
                 }
+                if let Some(at) = v.align.filter(|at| *at > now && at - now < reach) {
+                    let spot = step::spot(&self.road, &v.clip, v.bpm, at);
+                    let motion = Motion::new(&v.clip, spot.bpm, self.rate);
+                    if let Some(step) = motion.at(spot.from, 0) {
+                        reel.expect(&v.clip, v.clip.offset + step.pos, at - now)?;
+                    }
+                }
             }
         }
         for e in &self.pending {
             let far = e.frame.saturating_sub(now);
             let clip = e.clip.as_ref().or_else(|| self.slot(e.slot?));
             if let Some(c) = clip.filter(|_| far < reach) {
-                reel.expect(c, c.offset + e.from.min(c.len.saturating_sub(1)), far)?;
+                let from = match e.start == Start::Step {
+                    true => Motion::new(c, e.bpm, e.rate).at(e.from, 0).map_or(0, |s| s.pos),
+                    false => e.from,
+                };
+                reel.expect(c, c.offset + from.min(c.len.saturating_sub(1)), far)?;
             }
         }
         Ok(())

@@ -143,6 +143,9 @@ impl Cue {
             second: _,
             chance: _,
             grid: _,
+            start: _,
+            release: _,
+            other: _,
             end: _,
         } = self;
         let end = place(*loop_start + *loop_len);

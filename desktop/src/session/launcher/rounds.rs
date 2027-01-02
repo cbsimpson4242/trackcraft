@@ -94,7 +94,7 @@ impl Ways<'_> {
             self.road.after(w.since, cue.bars, cue.beats)
         } else {
             let plays = (cue.plays as u64 * (w.passed + 1)).saturating_sub(w.before);
-            let due = w.at + motion.plays(w.from, plays);
+            let due = w.at + motion.plays(w.from, plays.max(1) + motion.over(w.from));
             self.road.settle(due)
         };
         Some(self.on_grid(cue, due.max(w.since + 1)))
@@ -152,7 +152,7 @@ impl Wait {
         // Those before the last next action are over.
         let (base, before) = match self.since > self.at {
             true => (round(self.since + NEAR - 1) - 1, 0),
-            false => (0, self.before),
+            false => (motion.over(self.from), self.before),
         };
         let since = |at: u64| round(at).saturating_sub(base).max(1) + before;
         let counts = due.filter(|_| !cue.timed());

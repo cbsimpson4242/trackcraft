@@ -107,7 +107,7 @@ impl Live {
         from: u64,
         clip: &std::sync::Arc<session::Clip>,
         motion: Motion,
-        began: (u64, u64),
+        began: (u64, u64, u64),
     ) {
         self.leave_by(rail, from, |shown, lane| shown.renew(from, clip, motion, began, lane));
     }

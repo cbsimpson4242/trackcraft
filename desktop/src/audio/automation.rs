@@ -3064,12 +3064,14 @@ pub(super) enum Scene {
     Arrangement,
     /// Nothing, or a clip that is silent.
     Rest,
-    /// A clip launched on performance frame `at` from position `entry`.
+    /// A clip launched on performance frame `at` from position `entry`. Its dice
+    /// go by frame `first`, from where one in step with the song has played.
     Clip {
         clip: Arc<Clip>,
         motion: Motion,
         at: u64,
         entry: u64,
+        first: u64,
     },
 }
 #[derive(Clone)]
@@ -3082,6 +3084,7 @@ enum What {
         motion: Motion,
         at: u64,
         entry: u64,
+        first: u64,
     },
 }
 /// Which points are read from performance frame `from` on.
@@ -3315,6 +3318,7 @@ impl Line {
                 motion,
                 at,
                 entry,
+                first,
             } => {
                 let mut all = clip.curves.iter();
                 let mine = |c: &Curve| c.param == self.param && !c.points.is_empty();
@@ -3325,6 +3329,7 @@ impl Line {
                         motion: *motion,
                         at: *at,
                         entry: *entry,
+                        first: *first,
                     },
                     None => What::Own,
                 }
@@ -3403,6 +3408,7 @@ impl Line {
             motion,
             at: began,
             entry,
+            first: thrown,
             ..
         } = &r.what
         else {
@@ -3422,21 +3428,25 @@ impl Line {
             };
         }
         let round = motion.turn((*entry, *entry, 0), age);
-        let start = began + age - round.since;
-        let to = start + round.to - round.from;
-        let (first, at, last) = if at < to {
-            (start, clip.offset + round.from, to)
-        } else {
+        // It may have begun before the song did.
+        let start = (*began + age) as i64 - round.since as i64;
+        let to = (start + (round.to - round.from) as i64).max(0) as u64;
+        let (first, last) = match at < to {
+            true => (start.max(0) as u64, to),
             // The odd frame that keeps a loop in time repeats the last one.
-            (to, clip.offset + round.to - 1, to + 1)
+            false => (to, to + 1),
+        };
+        let here = match at < to {
+            true => clip.offset + round.from + round.since,
+            false => clip.offset + round.to - 1,
         };
         Stretch {
             from: first.max(from),
             to: last.min(end),
             run,
             over: false,
-            off: at as i64 - first as i64,
-            pass: Pass::heard(*began, self.rate).and(Pass::turn(round.cycle as u64)),
+            off: here as i64 - at as i64,
+            pass: Pass::heard(*thrown, self.rate).and(Pass::turn(round.cycle as u64)),
         }
     }
     fn read(&self, s: &Stretch) -> &[Point] {

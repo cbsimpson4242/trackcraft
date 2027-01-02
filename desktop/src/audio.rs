@@ -1827,6 +1827,8 @@ impl Playback {
             tenant: shared_by,
             lean,
             carried,
+            second,
+            places,
             ..
         } = roll;
         let tenant = shared_by.unwrap_or_else(plugins::live::fresh);
@@ -1884,9 +1886,10 @@ impl Playback {
         let board = Arc::new(performance::Board::new(road));
         board.recording.store(notes, Relaxed);
         let shared = board.clone();
+        graph.put_places(&places);
         match among.zip(opening) {
-            Some((rows, (_, slot))) => graph.open_among(rows, slot, &events),
-            None => graph.open_with(opening, &events),
+            Some((rows, (_, slot))) => graph.open_among(rows, slot, second, &events),
+            None => graph.open_by(opening, second, &events),
         }
         if let Some(carried) = &carried {
             graph.carry_on(carried, &(&events).into());
@@ -1941,9 +1944,10 @@ impl Playback {
             Some(graph) => {
                 line.set(live::front::Keys(struck));
                 let open = |g: &mut Graph, tx: &live::report::Report| {
+                    g.put_places(&places);
                     match among.zip(opening) {
-                        Some((rows, (_, slot))) => g.open_among(rows, slot, tx),
-                        None => g.open_with(opening, tx),
+                        Some((rows, (_, slot))) => g.open_among(rows, slot, second, tx),
+                        None => g.open_by(opening, second, tx),
                     }
                     if let Some(carried) = &carried {
                         g.carry_on(carried, tx);

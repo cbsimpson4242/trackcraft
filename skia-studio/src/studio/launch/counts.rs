@@ -24,6 +24,8 @@ pub(super) struct Turn {
     due: Option<u64>,
     /// Rounds before `wait` began, where the clip went to another slot.
     gone: u64,
+    /// The frame that its curves throw their dice by.
+    thrown: u64,
 }
 /// The time that playback runs in. It stays the same until it stops.
 #[derive(Default)]
@@ -52,6 +54,7 @@ impl Turn {
             open: e.open,
             due: e.on.and_then(|on| on.due),
             gone: 0,
+            thrown: e.thrown(),
         }
     }
     fn count(&self, now: u64) -> Count {
@@ -149,7 +152,7 @@ impl Live {
                 t.due = ways.due_after(t.clip.cue(), &t.motion, &mut t.wait, at);
             }
             if let Some(rail) = Rail::numbered(i) {
-                let began = (t.wait.at, t.wait.from);
+                let began = (t.wait.at, t.wait.from, t.thrown);
                 others.push((rail, at.max(t.wait.at), t.clip.clone(), t.motion, began));
             }
         }

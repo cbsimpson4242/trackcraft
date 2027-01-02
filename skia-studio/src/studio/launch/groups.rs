@@ -247,7 +247,7 @@ impl Studio {
             self.take_make_way(Some(i), slot)?;
         }
         if !begun {
-            self.player()?.among(ends, bus, slot, false)?;
+            self.player()?.among(ends, bus, slot, false, false)?;
         }
         let name = self.group_name(id);
         let what = match slot {
@@ -271,7 +271,7 @@ impl Studio {
             self.take_make_way(Some(i), None)?;
         }
         let bus = self.group_bus(id);
-        self.player()?.among(ends, bus, None, true)?;
+        self.player()?.among(ends, bus, None, true, false)?;
         let name = self.group_name(id);
         self.live_status(&format!("Stopping the tracks of {name}"));
         Ok(())
