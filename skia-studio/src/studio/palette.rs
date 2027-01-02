@@ -177,7 +177,9 @@ impl Studio {
         let at = self.list_start(scope);
         let shown = self.palette_shown();
         if let Some(p) = &mut self.desk.palette {
-            p.at = at.min(p.rows.len().saturating_sub(1));
+            if at > 0 {
+                p.at = at.min(p.rows.len().saturating_sub(1));
+            }
             follow(&mut p.top, p.at, shown, p.rows.len());
         }
     }
@@ -197,16 +199,33 @@ impl Studio {
     /// Rebuild the list for what is typed and possible now.
     fn palette_list(&mut self) {
         let Some(p) = &self.desk.palette else { return };
-        let query = p.query.trim().to_string();
-        let mut rows = match p.scope {
+        let (query, scope) = (p.query.trim().to_string(), p.scope);
+        let mut rows = match scope {
             Scope::All => self.palette_entries(&query),
             scope => self.list_entries(scope),
         };
+        self.palette_beside(&mut rows);
         if !query.is_empty() {
+            // Other words for what the program does, as people ask for it.
+            let asked: Vec<(usize, i32)> = match scope {
+                Scope::All => asked::commands(&query),
+                _ => vec![],
+            }
+            .into_iter()
+            .map(|(id, worth)| (index(id), worth))
+            .collect();
+            let plain = asked::plain(&query);
             let mut rated: Vec<_> = rows
                 .into_iter()
                 .filter_map(|e| {
-                    let s = score(&query, &e.name, &e.category, &e.keys, &e.about)?;
+                    let s = score(&query, &e.name, &e.category, &e.keys, &e.about);
+                    let named = || Some(score(&plain, &e.name, &e.category, "", "")? - 30);
+                    let s = s.or_else(|| named().filter(|_| !plain.is_empty() && plain != query));
+                    let meant = match e.pick {
+                        Pick::Command(i) => asked.iter().find(|a| a.0 == i),
+                        _ => None,
+                    };
+                    let s = s.max(meant.map(|a| a.1))?;
                     let recent = match e.pick {
                         Pick::Command(i) => self.desk.recent.contains(&i),
                         _ => false,
@@ -225,15 +244,50 @@ impl Studio {
                         _ => 0,
                     };
                     let s = s + if recent { 8 } else { 0 } - far;
-                    Some((s - if e.why.is_some() { 45 } else { 0 }, e))
+                    // Whoever types the very name of an action gets that one
+                    // first, and is told why it cannot run.
+                    let whole = far == 0 && e.name.to_lowercase() == query.to_lowercase();
+                    let s = if whole { s + 500 } else { s };
+                    let not = if meant.is_some() { 20 } else { 65 };
+                    Some((s - if e.why.is_some() { not } else { 0 }, e))
                 })
                 .collect();
             rated.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
             rows = rated.into_iter().map(|x| x.1).collect();
         }
+        // Before anything is typed, Enter takes the first one that it can take.
+        let can = rows.iter().take(6).position(|e| e.why.is_none());
+        let at = can.filter(|_| query.is_empty()).unwrap_or(0);
         if let Some(p) = &mut self.desk.palette {
-            (p.rows, p.at, p.top) = (rows, 0, 0);
+            (p.rows, p.at, p.top) = (rows, at, 0);
         }
+    }
+    /// Ask something as if the other half of the pane had the keys: the
+    /// arrangement while the page below it has them, and that page otherwise.
+    fn as_beside<T>(&mut self, ask: impl FnOnce(&Self, &[Context]) -> T) -> Option<T> {
+        if !self.arrangement_beside() || self.drawing() || self.milling() {
+            return None;
+        }
+        let was = (self.arrange.focus, self.inspector.focus);
+        (self.arrange.focus, self.inspector.focus) = (!was.0, false);
+        let layers = self.layers_behind();
+        let said = ask(self, &layers);
+        (self.arrange.focus, self.inspector.focus) = was;
+        Some(said)
+    }
+    /// What is chosen by its name for something that is in view gives it the
+    /// keys, so nobody has to click there first.
+    fn palette_beside(&mut self, rows: &mut [Entry]) {
+        let here = self.layers_behind();
+        self.as_beside(|a, layers| {
+            for e in rows {
+                let Pick::Command(i) = e.pick else { continue };
+                let own = registry().list[i].context;
+                if layers.contains(&own) && !here.contains(&own) {
+                    e.why = a.blocked_in(i, layers);
+                }
+            }
+        });
     }
     /// Without a search: recent choices, the page on show, everything global,
     /// then places to go. A search also looks at other pages.
@@ -317,8 +371,23 @@ impl Studio {
                     .or_else(|| self.capturing().then_some("Stop recording first"))
                     .or_else(|| self.missing(s, group, label))
             }
-            _ => self.blocked_in(i, &self.layers_behind()),
+            _ => {
+                let mut layers = self.layers_behind();
+                if self.turns_to_arrangement(i) {
+                    layers.insert(0, Context::Arrange);
+                }
+                self.blocked_in(i, &layers)
+            }
         }
+    }
+    /// A command of the arrangement that is chosen by its name, while the page
+    /// below has the keys: the arrangement is in view, so it gets them.
+    fn turns_to_arrangement(&self, i: usize) -> bool {
+        registry().list[i].context == Context::Arrange
+            && self.arrangement_beside()
+            && !self.layers_behind().contains(&Context::Arrange)
+            && !self.drawing()
+            && !self.milling()
     }
     /// Controls on show whose names change with the song: presets, macros,
     /// files, steps.
@@ -433,7 +502,16 @@ impl Studio {
                 }
             }
             Run::Knob(knob, _) => self.grid_knob(knob, d),
-            _ => self.perform(i),
+            _ => {
+                let own = registry().list[i].context;
+                let here = self.layers_behind().contains(&own);
+                if !here && self.as_beside(|_, layers| layers.contains(&own)) == Some(true) {
+                    self.release()?;
+                    self.inspector.focus = false;
+                    self.arrange.focus = !self.arrange.focus;
+                }
+                self.perform(i)
+            }
         }
     }
     /// The command of a row, which can be on the bar of pinned ones.
@@ -481,7 +559,8 @@ impl Studio {
         // The song may have moved on since the list was made.
         let now = self.palette_entries("all");
         let now = now.into_iter().find(|e| e.pick == pick);
-        let now = now.context("This is no longer available")?;
+        let mut now = now.context("This is no longer available")?;
+        self.palette_beside(std::slice::from_mut(&mut now));
         if let Some(why) = now.why {
             if let Some(e) = self
                 .desk

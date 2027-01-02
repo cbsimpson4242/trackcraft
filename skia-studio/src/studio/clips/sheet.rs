@@ -351,9 +351,25 @@ impl Studio {
                 Err(_) => return self.midi.roll.unload(),
             },
         };
+        self.midi.roll.opens = self.sheet_opens();
         self.midi.roll.load(source, notes, ticks);
         (self.midi.sheet.parts, self.midi.sheet.origins) = (parts, origins);
         self.midi.sheet.known = None;
+    }
+    /// The key where an empty clip opens: middle C, or the nearest one that the
+    /// zones of a sampler have a sound for. A drum machine has its bass drum at
+    /// the first pad.
+    fn sheet_opens(&self) -> u8 {
+        let patch = self.sheet_track().and_then(|t| t.lane.sequence.as_ref()?.patch.as_deref());
+        use crate::audio::instruments::Kind;
+        if let Some(p) = patch.filter(|p| p.kind == Kind::Drums) {
+            let pad = (0..16).find(|i| p.pad_name(*i).is_some());
+            return p.key_of(pad.unwrap_or(0));
+        }
+        let patch = patch.filter(|p| p.kind == Kind::Sampler);
+        let zones = patch.map_or(&[][..], |p| &p.zones);
+        let near = zones.iter().map(|z| 60.clamp(z.low, z.high.max(z.low)));
+        near.min_by_key(|k| k.abs_diff(60)).unwrap_or(60)
     }
     /// The clip with its source on ticks of the roll.
     fn sheet_clip(&self, look: Look) -> Option<Clip> {

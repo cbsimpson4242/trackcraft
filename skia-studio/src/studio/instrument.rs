@@ -1492,9 +1492,7 @@ impl Studio {
     fn inst_browse(&mut self, target: Target) -> Result<()> {
         ensure!(!self.midi.inst.loading(), "Wait for the last samples");
         let page = self.midi.inst.page;
-        let start = home()?.join("Music");
-        let start = if start.is_dir() { start } else { home()? };
-        self.browse(start)?;
+        self.browse(self.files_start()?)?;
         (self.midi.inst.wants, self.midi.inst.page) = (Some(target), page);
         self.status = match target {
             Target::Pad(i) => said!("Choose a sample for pad {number}", number = i + 1),
@@ -2210,6 +2208,8 @@ mod tests {
         finish(&mut a)?;
         assert_eq!(patch(&a).pad_name(8).unwrap(), "Clang");
         assert!(a.inst().is_some() && a.panel.browser.is_none());
+        // The next one is looked for where this one was.
+        assert_eq!(a.files_start()?, dir.path());
         // Clearing the pads drops their samples. Undo brings them back.
         for pad in [2, 7, 8] {
             a.inst_cell(pad)?;

@@ -4,7 +4,7 @@ order: 30
 
 # page.mixer
 title: Mezclador
-see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation
+see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation, guide.fade-out
 Un canal para cada pista, carpeta y bus, y el máster a la derecha. Cada uno tiene un fader, un panorama, un medidor, silencio, solo, su salida, envíos y los dispositivos insertados. También están ahí el cue y el lado del [page.cue|crossfader].
 Arrastra un fader arriba y abajo, y haz clic derecho en él para 0 dB. El número sobre el medidor es el pico más alto hasta ahora. Se pone rojo cuando el nivel pasó de 0 dB; un clic lo borra. Las inserciones están de arriba abajo en el orden en que el sonido pasa por ellas. Haz clic en una para abrirla, arrástrala a otro lugar, haz clic derecho para desactivarla.
 En el teclado, <mixer.left> y <mixer.right> eligen un canal, <mixer.next-part> recorre sus controles, y Arriba y Abajo los cambian.
@@ -12,6 +12,7 @@ Deja algo de espacio bajo 0 dB en el máster. Una pista demasiado fuerte se baja
 - «Stems», arriba en el canal del máster, muestra [guide.stems-view|un canal para cada tipo de stem] en lugar de todos estos, y vuelve atrás.
 - El triángulo en el canal de un instrumento con [page.mixer-layers|capas o pads] muestra un canal para cada uno de ellos.
 - «Mostrar», en el canal del máster, abre una lista de qué más puede mostrar este mezclador, como [page.mixer-meters|medidores altos], [page.mixer-devices|imágenes de los dispositivos], [page.mixer-remotes|controles remotos] o [page.mixer-lanes|carriles de automatización bajo los canales]. Cada ventana elige por su cuenta y conserva su elección. <mixer.show> hace lo mismo.
+- <mixer.add-send> envía el canal a un bus. Si hay varias pistas seleccionadas, todas van al mismo.
 - Cuando un canal tiene más inserciones o envíos de los que caben, su última línea cuenta los que no se ven. Haz clic en ella para ver los siguientes, o recórrelos todos con <mixer.next-part>.
 - La sonoridad de la mezcla se mide desde el inicio de la reproducción. Es lo que notan los oyentes, más que los picos.
 ! go.mixer

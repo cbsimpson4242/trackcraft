@@ -41,6 +41,7 @@ order: 0
 = more: {0} para más
 = step: Paso {0} de {1}
 = done: Hecho. Ahora viene el siguiente paso.
+= done-last: Hecho.
 = begin: Empezar
 = next: Siguiente
 = finish: Terminar

@@ -178,7 +178,7 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 ),
                 false => (s.bars as usize, "bar"),
             };
-            kind += &format!(", {}", lang::count(n, what));
+            kind = told!("{kind}, {count}", kind, count = own(&lang::count(n, what)));
         }
         let whole = told!("Track {number}, {kind}", number = i + 1, kind);
         // The number stands on the track as well, so it is the first to go
@@ -228,7 +228,7 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
     let part = share(d, &r.label, value, (11., 11.), right - 12. - if r.color.is_some() { 20. } else { 0. }, 10.);
     let label = fit(d, &r.label, 11., part);
     d.text(12., cy, 11., &label, MID);
-    let left = 12. + d.measure(&label, 11.) + 10.;
+    let left = 12. + d.measure(&label, 11.).min(part) + 10.;
     let mut end = right;
     if let Some(t) = r.color {
         let c = match t {

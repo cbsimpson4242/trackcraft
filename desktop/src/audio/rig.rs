@@ -494,7 +494,7 @@ impl Engine {
     pub fn new(
         s: &Session,
         track: usize,
-        when: (u64, bool),
+        when: deck::When,
         map: &Arc<[session::Section]>,
         lines: &mut Vec<Line>,
     ) -> Result<Option<Self>> {
@@ -538,7 +538,7 @@ impl Engine {
                 let lane = &own.tracks[track].lane;
                 let strip = Strip::new(lane, solo && !lane.solo, &mut lines, s.rate);
                 let outs = sends::Outs::new(c, &out.spouts, &mut lines, s.rate);
-                let source = Source::made(&own, track, when, map, (lines, modulation), true)?;
+                let source = Source::made(&own, track, when.on(&own), map, (lines, modulation), true)?;
                 Ok(Cell {
                     id: c.id,
                     names,

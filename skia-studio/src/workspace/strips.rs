@@ -349,7 +349,11 @@ fn cell(
     let now = say(v.studio.strand_now(owner, param));
     let wants = sign.filter(|s| matches!(s, Sign::Held | Sign::Off));
     let wants = wants.and_then(|_| v.studio.strand_wants(owner, param));
-    let text = fit(d, &now, 10., (right - left).max(0.));
+    // What a fader has is in decibels anyway, and a longer word on the switch
+    // leaves no room to say so.
+    let short = now.split_once(' ').filter(|_| d.measure(&now, 10.) > right - left);
+    let now = short.map_or(&*now, |s| s.0);
+    let text = fit(d, own(now), 10., (right - left).max(0.));
     d.text(left, cy, 10., &text, if held { AMBER_INK } else { TEXT });
     left += d.measure(&text, 10.) + 6.;
     if let Some(wants) = wants {

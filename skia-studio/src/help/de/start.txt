@@ -19,7 +19,7 @@ Drei Layouts teilen den Platz auf. <view.arrange> zeigt das Arrangement über ei
 
 # guide.sound-path
 title: Der Weg des Klangs
-see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
+see: guide.no-sound, page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
 Eine Spur spielt Clips, und jeder Clip enthält Audio oder Noten. Noten gehen zuerst durch die [page.notefx|Noteneffekte] der Spur und dann an ihr [page.instruments|Instrument], das sie zu Klang macht. Audio überspringt beides.
 Von dort läuft der Klang durch die Geräte der Spur, in der Reihenfolge, in der sie stehen, von links nach rechts. Nach dem letzten kommen der Fader und das Panorama. Dann geht er an seinen Ausgang: an den Master oder an einen [page.buses|Bus], der mehrere Spuren sammelt. Sends zweigen eine Kopie für einen anderen Bus ab, vor oder nach dem Fader.
 Der Master ist die letzte Station vor dem Audiogerät und vor einem [page.export|Export]. Was du hörst, wird auch exportiert, außer dem Metronom, dem [page.cue|Cue], den Signalen, die du nur mithörst, und Spuren, die an einen [panel.track-ports|eigenen Ausgang] spielen. Die Pegel deiner [page.audio-monitors|Lautsprecher und Kopfhörer] kommen nach all dem.
@@ -54,7 +54,7 @@ Ruht der Zeiger einen Moment auf einem Regler, erscheint ein Hinweis mit Name, W
 
 # guide.first-song
 title: Ein erster Song
-see: guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
+see: guide.no-sound, guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
 Das ist ein Weg vom leeren Projekt bis zur Datei. Die Reihenfolge ist dir überlassen, und jeder Schritt lässt sich rückgängig machen.
 - Beginn ein Projekt mit <file.new>. Es öffnet sich in einem eigenen Reiter.
 - Öffne mit <go.midi> die Seite MIDI und wähl „Neue Sequenz“. Das fügt eine Spur mit einer leeren Sequenz und einem Instrument hinzu.
@@ -163,3 +163,35 @@ Weitere Sprachen sind Ordner mit Textdateien im Ordner „languages“, der nebe
 ! panel.*
 ## Tasten des Handbuchs
 ! manual.*
+
+# guide.fade-out
+title: Den ganzen Song ausblenden
+see: page.automation, page.mixer, page.buses, page.clips, page.export
+Ein Song, der leiser wird, bis er weg ist, braucht eine einzige Automationskurve für alles. Der Fader des Masters hat keine, deshalb geht der ganze Mix zuerst durch einen eigenen Bus.
+- Drück <plugin.mix>. Der ganze Mix geht jetzt auf dem Weg zum Master durch den Bus „Mix“.
+- Öffne den Mixer mit <go.mixer> und klick mit gehaltener Alt-Taste auf den Fader von „Mix“. Die [page.automation|Automationsseite] zeigt seine Kurve, die noch leer ist.
+- Klick dort, wo das Ausblenden beginnt, bei 0 dB. Klick noch einmal dort, wo der Song enden soll, und zieh diesen Punkt ganz nach unten.
+- Hör dir den Schluss an. <automation.shape> ändert, wie sich die Linie zwischen den beiden Punkten biegt.
+Um einen einzelnen Clip auszublenden, zieh stattdessen den Griff an seiner oberen Ecke. Für eine Spur klick mit gehaltener Alt-Taste auf ihren eigenen Fader.
+
+# guide.no-sound
+title: Warum ist nichts zu hören?
+see: guide.sound-path, page.audio-device, page.audio-monitors, page.mixer, page.ports, page.instruments, guide.playing
+Drück <transport.play> und sieh dir die Pegelanzeige des Masters oben rechts an. Sie sagt, auf welcher Hälfte des Weges der Klang verloren geht.
+## Die Anzeige bewegt sich, und nichts ist zu hören
+Der Song spielt, erreicht aber deine Lautsprecher nicht.
+- Drück <go.audio> und sieh bei „Ausgabegerät“ nach. Wähl das, an dem deine Lautsprecher oder Kopfhörer hängen. Das Gerät lässt sich nur ändern, solange nichts spielt.
+- <audio.main> schaltet die Hauptlautsprecher wieder ein und <audio.phones> die Kopfhörer, falls sie [page.audio-monitors|hier ausgeschaltet] wurden.
+- Dreh die Lautstärke des Computers und die der Lautsprecher selbst auf.
+## Die Anzeige steht still
+Der Song macht von sich aus keinen Klang, oder etwas hält ihn zurück.
+- Steht der Abspielkopf hinter dem letzten Clip? <transport.stop> geht zurück an den Anfang.
+- <track.clear-mutes> lässt jede Spur wieder hören. <track.clear-solos> tut dasselbe, falls irgendwo ein Solo alle anderen stumm macht.
+- Sieh dir mit <go.mixer> die Fader an, auch den des Masters.
+- Eine Spur mit Noten braucht ein Instrument, sonst bleiben ihre Noten erhalten und sind nicht zu hören. Wähl eines im [page.browser|Browser] mit <file.library>.
+- Ein Clip, der es hinter seinem Namen sagt, ist stumm. Wähl ihn aus, und <arrange.mute> lässt ihn wieder hören.
+- Eine Spur, die an [panel.track-ports|einen eigenen Ausgang] spielt, ist dort zu hören und nicht im Master.
+## Die Tasten eines angeschlossenen Keyboards geben keinen Ton
+Drück <go.ports>, wähl dein Gerät bei „Port“ und schalte bei „Verwenden für“ „Noten“ ein. Wähl dann eine Spur mit einem Instrument. Sobald Spuren für Noten scharf sind, hören nur diese die Tasten. Ohne Gerät lässt dich <keys.piano> mit den Buchstaben des Computers spielen: Hörst du die, dann geht der Klang, und was fehlt, ist der Port. Mehr über beides steht in [guide.playing|Was du hörst, wenn du spielst].
+## Es knackt oder hat Lücken
+Dann ist der Puffer zu klein für das, was der Computer zu tun hat. Wähl einen größeren auf der [page.audio-device|Seite des Audiogeräts], oder [guide.bounce|mach fertige Teile zu Audio].

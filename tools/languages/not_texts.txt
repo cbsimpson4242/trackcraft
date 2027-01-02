@@ -169,18 +169,6 @@ text more
 text leave
 
 ; Names of commands, one after another
-text view.arrange tempo.curve
-text view.arrange arrange.takes
-text view.arrange clips.pattern
-text view.arrange lanes.open
-text view.arrange tool.pointer
-text go.notes notes.tools
-text go.notes layers.show
-text go.automation automation.choose
-text view.mix mixer.lanes
-text view.mix mixer.tall
-text view.mix mixer.pictures
-text view.mix mixer.knobs
 
 ; The form of the written manual, and a folder
 text Skia

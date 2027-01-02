@@ -280,9 +280,7 @@ impl Studio {
             "Stop recording first"
         );
         let page = self.midi.inst.page;
-        let start = home()?.join("Music");
-        let start = if start.is_dir() { start } else { home()? };
-        self.browse(start)?;
+        self.browse(self.files_start()?)?;
         self.midi.inst.page = page;
         self.midi.inst.waves.wants = Some(goal);
         self.status = say("Choose a file of single cycles, one after the other").into();

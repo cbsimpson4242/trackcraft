@@ -14,7 +14,8 @@
 //! # command.transport.play         the name of a text, which never changes
 //! < Play or pause                  the English that it was written for
 //! > Abspielen oder anhalten
-//! ~ Abspielen                      shorter, for where the other has no room
+//! ~ Abspielen                      shorter, for where the other has no room,
+//!                                  with the same places if there are any
 //!
 //! # hearing.moved-to
 //! < {name} was moved to {bus}      places may stand in any order
@@ -49,7 +50,7 @@ use super::{
 use crate::told;
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{Mutex, OnceLock},
 };
 
@@ -203,6 +204,10 @@ pub struct Tongue {
     numbered: Mutex<HashMap<String, Option<&'static str>>>,
     /// A shorter wording for a name that may have no room, by the name.
     short: HashMap<&'static str, &'static str>,
+    /// The same for texts with places, by their English.
+    brief: HashMap<&'static str, Vec<Part>>,
+    /// Texts that were put together and could be shorter, and how.
+    told: Mutex<HashMap<String, String>>,
     pub report: Report,
 }
 // SAFETY: the addresses are only compared.
@@ -242,6 +247,8 @@ impl Tongue {
             back: HashMap::new(),
             numbered: Mutex::default(),
             short: HashMap::new(),
+            brief: HashMap::new(),
+            told: Mutex::default(),
             report: Report::default(),
         };
         let last = t.forms.last();
@@ -359,8 +366,24 @@ impl Tongue {
     }
     fn shorten(&mut self, entry: &Entry, short: Option<&str>) -> Result<(), &'static str> {
         let Some(short) = short.map(str::trim) else { return Ok(()) };
-        let Some(Words::Plain(word)) = self.words.get(entry.key()) else {
-            return Err("only a text without places and forms can have a shorter wording");
+        let word = match self.words.get(entry.key()) {
+            Some(Words::Plain(word)) => word,
+            Some(Words::Parts(parts)) => {
+                let places = |parts: &[Part]| {
+                    let all = parts.iter().filter_map(|p| match p {
+                        Part::Place(name) => Some(name.clone()),
+                        Part::Text(_) => None,
+                    });
+                    all.collect::<BTreeSet<_>>()
+                };
+                let less = rules::parts(short);
+                if places(&less) != places(parts) || short.chars().count() >= written(parts).chars().count() {
+                    return Err("its shorter wording is not shorter, or has other places");
+                }
+                self.brief.insert(entry.key(), less);
+                return Ok(());
+            }
+            _ => return Err("a text with forms cannot have a shorter wording"),
         };
         if short.is_empty() || short.contains(['\n', '{', '}']) || short.chars().count() >= word.chars().count() {
             return Err("its shorter wording is not shorter");
@@ -368,8 +391,47 @@ impl Tongue {
         self.short.entry(word).or_insert_with(|| leak(short.into()));
         Ok(())
     }
-    pub(super) fn shorter(&self, word: &str) -> Option<&'static str> {
-        self.short.get(word).copied()
+    pub(super) fn shorter(&self, word: &str) -> Option<Cow<'static, str>> {
+        let told = || self.told.lock().unwrap().get(word).cloned().map(Cow::Owned);
+        self.short.get(word).copied().map(Cow::Borrowed).or_else(told)
+    }
+    /// Remember how a text that was put together would be shorter: in its own
+    /// wording, or with shorter words in its places.
+    pub(super) fn abridge<'a>(
+        &self,
+        key: &str,
+        parts: &[Part],
+        find: &dyn Fn(&str) -> Option<&'a str>,
+        whole: &str,
+    ) {
+        let brief = self.brief.get(key);
+        let places = parts.iter().filter_map(|p| match p {
+            Part::Place(name) => Some((name, self.shorter(find(name)?)?)),
+            Part::Text(_) => None,
+        });
+        let less: Vec<_> = places.collect();
+        if brief.is_none() && less.is_empty() {
+            return;
+        }
+        let less = |name: &str| less.iter().find(|l| l.0 == name).map(|l| &*l.1);
+        let parts = brief.map_or(parts, Vec::as_slice);
+        if self.told.lock().unwrap().contains_key(whole) {
+            return;
+        }
+        self.could_be(whole, || rules::fill(parts, &|name| less(name).or_else(|| find(name))));
+    }
+    pub(super) fn could_be(&self, whole: &str, short: impl FnOnce() -> String) {
+        let short = short();
+        let mut told = self.told.lock().unwrap();
+        let least = told.get(whole).map_or(whole, String::as_str);
+        if short.chars().count() >= least.chars().count() {
+            return;
+        }
+        // Times and positions come by all the time.
+        if told.len() >= MOST_NUMBERED {
+            told.clear();
+        }
+        told.insert(whole.into(), short);
     }
     pub(super) fn word(&self, text: &'static str) -> &'static str {
         if let Some(word) = self.twice.get(&text.as_ptr()).filter(|w| w.0 == text.len()) {
@@ -414,7 +476,11 @@ impl Tongue {
             numbers.get(at).map(String::as_str)
         };
         let word = match self.words.get(form.as_str()) {
-            Some(Words::Parts(parts)) => Some(rules::fill(parts, &find)),
+            Some(Words::Parts(parts)) => {
+                let word = rules::fill(parts, &find);
+                self.abridge(&form, parts, &find, &word);
+                Some(word)
+            }
             _ => None,
         };
         // Even one without words has a decimal sign, as "1.5 kHz" does.

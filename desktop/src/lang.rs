@@ -56,8 +56,14 @@ pub fn now() -> Option<&'static Tongue> {
     unsafe { NOW.load(Ordering::Acquire).as_ref() }
 }
 /// What to write for a word of the language now where it has no room.
-pub fn shorter(word: &str) -> Option<&'static str> {
+pub fn shorter(word: &str) -> Option<Cow<'static, str>> {
     now()?.shorter(word)
+}
+/// How a text that no macro puts together could be shorter.
+pub fn could_be(whole: &str, short: impl FnOnce() -> String) {
+    if let Some(tongue) = now() {
+        tongue.could_be(whole, short);
+    }
 }
 /// The first letters of a text whose control has room for so many in English. In
 /// another language it stays whole, and whoever draws it finds what has room.
@@ -670,12 +676,18 @@ pub fn fill(template: &Template, made: String) -> String {
     }
     let find = |name: &str| names.iter().position(|n| *n == name).map(|i| &*values[i]);
     match tongue.template(key) {
-        Some(parts) => rules::fill(parts, &find),
+        Some(parts) => {
+            let whole = rules::fill(parts, &find);
+            tongue.abridge(key, parts, &find, &whole);
+            whole
+        }
         None => {
             #[cfg(test)]
             made::missed(key);
             // A text without letters has no wording, as the sign says it all.
-            let made = rules::fill(&rules::parts(key), &find);
+            let parts = rules::parts(key);
+            let made = rules::fill(&parts, &find);
+            tongue.abridge(key, &parts, &find, &made);
             if key.contains("}%") { tongue.apart(made) } else { made }
         }
     }

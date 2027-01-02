@@ -1285,6 +1285,45 @@ fn a_note_comes_after_a_while_and_never_covers_its_control() -> Result<()> {
     }
     Ok(())
 }
+/// The rows of the inspector are handled alike. The note says first what one is.
+#[test]
+fn a_note_says_what_a_row_of_the_inspector_is() -> Result<()> {
+    let mut a = song()?;
+    a.desk.help.live = true;
+    for size in SIZES {
+        a.motion(1., size.1 as f32 - 1.);
+        look(&mut a, size);
+        let rows: Vec<Hit> = a
+            .hits
+            .iter()
+            .filter(|h| matches!(h.action, Action::Inspect(inspector::Part::Row(_))))
+            .copied()
+            .collect();
+        assert!(rows.len() > 10, "{} rows at {size:?}", rows.len());
+        for h in rows {
+            let Action::Inspect(inspector::Part::Row(n)) = h.action else {
+                unreachable!()
+            };
+            let (title, lines) = crate::workspace::note_words(&a.view(), h.action).unwrap();
+            let name = a.inspector.rows[n].label.trim().to_string();
+            assert_eq!(title, name);
+            let what = a.row_words(h.action).unwrap().1;
+            assert!(!what.is_empty(), "nothing says what {name} is");
+            assert_eq!(lines[0], what);
+            assert!(lines[1].starts_with("Drag"), "{lines:?}");
+            // And there is room for it beside the row.
+            let (x, y) = middle(h);
+            a.motion(x, y);
+            look(&mut a, size);
+            a.hint_wait_over();
+            look(&mut a, size);
+            assert_eq!(a.desk.help.hint.shown, Some(h.action), "{name}");
+            let n = note(&mut a, size).with_context(|| format!("no note for {name}"))?;
+            assert!(!over(&n, &h), "{n:?} lies over {name}, {h:?}");
+        }
+    }
+    Ok(())
+}
 /// The way of a real key press, with either Shift key and lock keys on.
 #[test]
 fn the_keys_for_help_arrive_as_the_window_sends_them() -> Result<()> {
@@ -1477,6 +1516,15 @@ fn the_tour_waits_for_the_user_to_do_the_thing() -> Result<()> {
     assert!(!done(&a));
     tap(&mut a, size, "Enter")?;
     assert!(done(&a), "{}", a.status);
+    // Whatever the browser has counts, also what is no device of the track.
+    to(&mut a, "tour.browser")?;
+    look(&mut a, size);
+    assert!(!done(&a));
+    a.midi_fx("An echo of notes", |c| {
+        c.0.push(session::notefx::Device::new(session::notefx::Kind::Echo))
+    })?;
+    look(&mut a, size);
+    assert!(done(&a), "{}", a.status);
     to(&mut a, "tour.palette")?;
     tap(&mut a, size, "Ctrl+K")?;
     assert!(done(&a));
@@ -1487,6 +1535,40 @@ fn the_tour_waits_for_the_user_to_do_the_thing() -> Result<()> {
     assert_eq!(a.desk.help.tour.as_ref().unwrap().id(), "tour.help");
     tap(&mut a, size, "Shift+F1")?;
     assert!(done(&a));
+    Ok(())
+}
+
+/// The program starts with the list of projects, and the tour goes on from
+/// there. What one step has started is not in the way of another.
+#[test]
+fn the_tour_shows_what_it_speaks_of() -> Result<()> {
+    let (mut a, size) = (Studio::new(None)?, SMALL);
+    a.open_start()?;
+    a.desk.help.tour = Some(tour::Tour::offer());
+    look(&mut a, size);
+    assert!(a.start_shown());
+    let to = |a: &mut Studio, id: &str| -> Result<()> {
+        while a.desk.help.tour.as_ref().context("over")?.id() != id {
+            tap(a, size, "Ctrl+Alt+Space")?;
+        }
+        Ok(())
+    };
+    to(&mut a, "tour.arranger")?;
+    assert!(!a.start_shown(), "the song is in sight");
+    assert!(a.hits.iter().any(|h| h.action == Action::Seek));
+    // Results of the browser are not under the card.
+    to(&mut a, "tour.browser")?;
+    let (card, field) = (find(&a, Action::Help(Part::Card)), a.tour_target(&a.hits).unwrap());
+    assert!(card.x + card.w <= field.x, "{card:?} {field:?}");
+    to(&mut a, "tour.mixer")?;
+    let (play, _out) = audio::Playback::simulated(&a.now.session, 0, false, session::RATE)?;
+    (a.play, a.live.running) = (Some(play), true);
+    to(&mut a, "tour.recording")?;
+    assert!(!a.live.running, "a recording can begin");
+    to(&mut a, "tour.help")?;
+    tap(&mut a, size, "Shift+F1")?;
+    let t = a.desk.help.tour.as_ref().unwrap();
+    assert!(t.is_done() && !a.desk.help.texts.word(t.done_word()).contains("next"));
     Ok(())
 }
 

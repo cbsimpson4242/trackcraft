@@ -186,6 +186,7 @@ plural other:
 # audio.automation.pan
 < Pan
 > Panorama
+~ Pan
 
 # audio.automation.pitch
 < Pitch
@@ -1700,6 +1701,7 @@ plural other:
 # audio.instruments.params.bars
 < {n} bars
 > {n} compases
+~ {n} c.
 
 # audio.instruments.params.rate
 < Rate
@@ -4367,10 +4369,12 @@ plural other:
 # audio.modular.kinds.left
 < Left
 > Izquierda
+~ Izq.
 
 # audio.modular.kinds.right
 < Right
 > Derecha
+~ Der.
 
 # audio.modular.kinds.join-l-r
 < Join L/R
@@ -10484,9 +10488,13 @@ plural other:
 < it needs one text and no forms
 > necesita un texto y no formas
 
+# lang.file.its-shorter-wording-is-not-shorter-or
+< its shorter wording is not shorter, or has other places
+> su versión corta no es más corta o tiene otros marcadores
+
 # lang.file.only-a-text-without-places-and-forms
-< only a text without places and forms can have a shorter wording
-> solo un texto sin marcadores ni formas puede tener una redacción más corta
+< a text with forms cannot have a shorter wording
+> un texto con formas no puede tener una versión corta
 
 # lang.file.its-shorter-wording-is-not-shorter
 < its shorter wording is not shorter
@@ -10625,6 +10633,10 @@ plural other:
 < Key
 > Señal clave
 
+# lang.twice.layers@list
+< Layers
+> Capas
+
 # lang.twice.space@key
 < Space
 > Espacio
@@ -10649,10 +10661,12 @@ plural other:
 # lang.twice.left@key
 < Left
 > Izquierda
+~ Izq.
 
 # lang.twice.right@key
 < Right
 > Derecha
+~ Der.
 
 # lang.twice.up@key
 < Up
@@ -20101,10 +20115,6 @@ plural other:
 < Clip color
 > Color del clip
 
-# arrange.mark-some-time-on-the-ruler-first
-< Mark some time on the ruler first
-> Marcar antes un tiempo en la regla
-
 # arrange.copy-something-first
 < Copy something first
 > Copiar antes algo
@@ -20279,6 +20289,354 @@ plural other:
 # arrange.row-height
 < Row height {zoom}%
 > Altura de fila {zoom} %
+
+# asked.louder-loud-volume-boost-turn-up-quiet
+< louder, loud, volume, boost, turn up, quiet, quieter, softer, level
+> más fuerte, fuerte, alto, volumen, subir volumen, más bajo, bajito, nivel, potenciar
+
+# asked.turn-down
+< turn down
+> bajar volumen, bajarlo
+
+# asked.too-loud-clip-red-clipping-red-light
+< too loud, clip red, clipping, red light, distort, distorted, distortion
+> demasiado fuerte, demasiado alto, satura, saturado, luz roja, en rojo, distorsiona, distorsionado, distorsión
+
+# asked.loudness-export-mastering-master-song
+< loudness export, mastering, master song
+> sonoridad exportar, mastering, masterizar, masterizar canción
+
+# asked.no-sound-hear-nothing-not-hear-cant
+< no sound, hear nothing, not hear, cant hear, silent, silence, no audio, mute everything
+> no hay sonido, sin sonido, no suena, no oigo, no se oye, no escucho, silencio, sin audio, todo silenciado
+
+# asked.sound-card-speaker-speakers-headphone
+< sound card, speaker, speakers, headphone, headphones, output
+> tarjeta de sonido, altavoz, altavoces, auriculares, cascos, salida
+
+# asked.crackle-crackling-crackles-stutter-stuttering
+< crackle, crackling, crackles, stutter, stuttering, glitch, glitches, dropout, dropouts, pops, clicks noise, gaps, slow computer, cpu, processor, lag, lagging
+> crujido, crujidos, chasquidos, cortes, entrecortado, se corta, petardeo, huecos, ordenador lento, CPU, procesador, se traba
+
+# asked.latency-delay-play-delay-hear-delay-key
+< latency, delay play, delay hear, delay key, delay when, late, behind
+> latencia, retraso, retraso tocar, retraso toco, retraso oír, tarde, atrasado
+
+# asked.record-recording-record-voice-sing-vocal
+< record, recording, record voice, sing, vocal, vocals, voice, record guitar
+> grabar, grabación, grabar voz, cantar, voz, voces, grabar guitarra
+
+# asked.microphone-mic-plug-in-plug-guitar-input
+< microphone, mic, plug in, plug guitar, input, guitar
+> micrófono, micro, conectar micrófono, conectar guitarra, enchufar, entrada, guitarra
+
+# asked.hear-myself-monitor-monitoring
+< hear myself, monitor, monitoring
+> oírme, escucharme, monitor, monitorización
+
+# asked.record-again-another-take-second-take
+< record again, another take, second take
+> grabar otra vez, grabar de nuevo, otra toma, segunda toma
+
+# asked.best-part-best-take-comp-comping
+< best part, best take, comp, comping
+> mejor parte, mejor toma, comp, comping
+
+# asked.count-in-count-in-countdown-precount
+< count in, count-in, countdown, precount
+> cuenta atrás, cuenta previa, contar antes, cuenta entrada
+
+# asked.click-track-click-metronome-beat-hear
+< click track, click, metronome, beat hear
+> pista de clic, claqueta, metrónomo, oír pulso
+
+# asked.connect-keyboard-midi-keyboard-keyboard
+< connect keyboard, midi keyboard, keyboard nothing, keyboard work, controller, midi device, usb keyboard
+> conectar teclado, teclado MIDI, teclado nada, teclado funciona, teclado suena, controlador, dispositivo MIDI, teclado USB
+
+# asked.computer-keyboard-play-keyboard-typing
+< computer keyboard, play keyboard, typing keyboard, play notes, play piano, piano, letters
+> teclado ordenador, teclado computadora, tocar teclado, tocar notas, tocar piano, piano, letras
+
+# asked.split-keyboard-two-instruments-both
+< split keyboard, two instruments, both instruments, layer instruments
+> dividir teclado, dos instrumentos, ambos instrumentos, superponer instrumentos
+
+# asked.stuck-note-note-hanging-hanging-panic-stop
+< stuck note, note hanging, hanging, panic, stop notes
+> nota colgada, nota pegada, nota se queda, pánico, parar notas
+
+# asked.drum-drums-beat-drum-beat-drum-machine
+< drum, drums, beat, drum beat, drum machine, kick, snare, hihat, hat
+> batería, ritmo, ritmo de batería, caja de ritmos, bombo, caja, platillo, tambor
+
+# asked.instrument-synth-synthesizer-sound-sounds
+< instrument, synth, synthesizer, sound, sounds, bass, strings, organ, sample, samples, preset, loops
+> instrumento, sinte, sintetizador, sonido, sonidos, bajo, cuerdas, órgano, muestra, muestras, preset, loops
+
+# asked.add-track-new-track-another-track-make
+< add track, new track, another track, make track
+> añadir pista, nueva pista, pista nueva, otra pista, crear pista
+
+# asked.effect-effects-fx-add-effect
+< effect, effects, fx, add effect
+> efecto, efectos, FX, añadir efecto
+
+# asked.reverb-room-hall-space-wet
+< reverb, room, hall, space, wet
+> reverb, reverberación, sala, espacio, eco de sala
+
+# asked.echo-delay-repeats
+< echo, delay, repeats
+> eco, delay, retardo, repeticiones
+
+# asked.eq-equalizer-equaliser-treble-muddy-tone
+< eq, equalizer, equaliser, treble, muddy, tone
+> EQ, ecualizador, ecualizar, agudos, graves, turbio, control de tono
+
+# asked.compressor-compress-compression-punch-punchy
+< compressor, compress, compression, punch, punchy
+> compresor, comprimir, compresión, pegada, más pegada
+
+# asked.limiter-limit
+< limiter, limit
+> limitador, limitar
+
+# asked.noise-remove-noise-hiss-hum-background-noise
+< noise, remove noise, hiss, hum, background, noise gate, gate
+> ruido, quitar ruido, siseo, zumbido, fondo, puerta de ruido, puerta
+
+# asked.chorus-flanger-phaser-tremolo-distortion-add
+< chorus, flanger, phaser, tremolo, distortion add, overdrive, filter, deesser, widen, wide, wider, vocoder
+> chorus, flanger, phaser, trémolo, añadir distorsión, overdrive, filtro, de-esser, más ancho, ancho, ensanchar, vocoder
+
+# asked.sidechain-side-chain-duck-ducking-pump
+< sidechain, side chain, duck, ducking, pump, pumping
+> cadena lateral, sidechain, ducking, atenuar, bombeo
+
+# asked.plugin-plugins-plug-in-vst-vst3-clap
+< plugin, plugins, plug-in, vst, vst3, clap
+> plug-in, plugin, plugins, complemento, VST, VST3, CLAP
+
+# asked.tune-tune-vocal-out-tune-false-note
+< tune, tune vocal, out tune, false note, wrong note, off key, pitch correct, pitch correction
+> afinar, afinar voz, desafinado, nota falsa, nota equivocada, corregir nota, corregir tono, corregir afinación
+
+# asked.transpose-pitch-up-pitch-down-pitch-higher
+< transpose, pitch up, pitch down, pitch, higher, lower note, octave
+> transponer, subir tono, bajar tono, tono, más agudo, más grave, altura, octava
+
+# asked.change-key-key-song-key-scale-which
+< change key, key song, key, scale, which key
+> cambiar tonalidad, tonalidad, escala, qué tonalidad
+
+# asked.slower-faster-speed-tempo-bpm-speed-up
+< slower, faster, speed, tempo, bpm, speed up, slow down
+> más lento, más rápido, velocidad, tempo, BPM, acelerar, ralentizar, ir más despacio
+
+# asked.speed-clip-slower-clip-stretch-stretch-clip
+< speed clip, slower clip, stretch, stretch clip, time stretch, fit tempo, match tempo
+> clip más rápido, clip más lento, estirar, estirar clip, ajustar al tempo, igualar tempo
+
+# asked.time-signature-3-4-6-8-waltz
+< time signature, 3/4, 6/8, waltz, meter, beats bar
+> compás, 3/4, 6/8, vals, tipo de compás, pulsos compás
+
+# asked.off-time-out-time-timing-in-time
+< off time, out time, timing, in time, quantise, quantize, tighten, on beat, sloppy
+> fuera de tiempo, a tiempo, a destiempo, cuantizar, ajustar ritmo, impreciso
+
+# asked.swing-groove-shuffle-human-humanize
+< swing, groove, shuffle, human, humanize
+> swing, groove, shuffle, humano, humanizar
+
+# asked.loop-loop-section-play-again-over-and
+< loop, loop section, play again, over and over
+> bucle, loop, repetir en bucle, una y otra vez, tocar otra vez
+
+# asked.repeat-repeat-section-duplicate-duplicate
+< repeat, repeat section, duplicate, duplicate section, same again, chorus again
+> repetir, repetir sección, duplicar, duplicar sección, lo mismo otra vez, repetir estribillo
+
+# asked.copy-paste-copy-paste
+< copy, paste, copy paste
+> copiar, pegar, copiar pegar
+
+# asked.undo-mistake-go-back-take-back-revert
+< undo, mistake, go back, take back, revert, oops
+> deshacer, error, volver atrás, atrás, revertir, equivocado
+
+# asked.yesterday-older-version-old-version-earlier
+< yesterday, older version, old version, earlier version, go back yesterday, backup, crash, crashed, lost, recover, restore
+> ayer, volver ayer, versión anterior, versión antigua, copia de seguridad, se cerró, bloqueo, perdido, recuperar, restaurar
+
+# asked.cut-cut-clip-split-chop-slice-divide
+< cut, cut clip, split, chop, slice, divide
+> cortar, cortar clip, dividir, trocear, partir, separar clip
+
+# asked.trim-shorten-shorter-clip-crop-length-clip
+< trim, shorten, shorter clip, crop, length clip
+> recortar, acortar, clip más corto, longitud clip
+
+# asked.move-clip-move-drag-shift
+< move clip, move, drag, shift
+> mover clip, mover, arrastrar, desplazar
+
+# asked.join-glue-merge-combine-consolidate
+< join, glue, merge, combine, consolidate
+> unir, pegar juntos, fusionar, combinar, consolidar
+
+# asked.remove-silence-delete-section-remove-section
+< remove silence, delete section, remove section, delete bars, shorten song, cut out
+> quitar silencio, borrar sección, quitar sección, borrar compases, acortar canción
+
+# asked.insert-silence-add-bars-make-room-empty
+< insert silence, add bars, make room, empty bars, longer song
+> insertar silencio, añadir compases, hacer sitio, compases vacíos, alargar canción
+
+# asked.verse-chorus-part-section-parts-marker-name
+< verse, chorus part, section, parts, marker, name part
+> estrofa, estribillo, sección, partes, marcador, nombrar parte
+
+# asked.backwards-backward-reverse
+< backwards, backward, reverse
+> al revés, hacia atrás, invertir
+
+# asked.fade-fade-out-fade-in-fadeout-end
+< fade, fade out, fade in, fadeout, end song, ending
+> fundido, fundido de salida, fundido de entrada, desvanecer, fade out, final canción, terminar canción
+
+# asked.crossfade-cross-fade-smooth-cut-blend
+< crossfade, cross fade, smooth cut, blend
+> fundido cruzado, crossfade, corte suave, mezclar cortes
+
+# asked.chord-chords-melody-write-notes-draw-notes
+< chord, chords, melody, write notes, draw notes, piano roll, midi notes, edit notes
+> acorde, acordes, melodía, escribir notas, dibujar notas, piano roll, notas MIDI, editar notas
+
+# asked.volume-over-time-turn-over-time-change
+< volume over time, turn over time, change over time, automate, automation, knob move
+> volumen tiempo, cambiar tiempo, automatizar, automatización, mover mando
+
+# asked.wobble-lfo-modulate-modulation-move-itself
+< wobble, lfo, modulate, modulation, move itself
+> ondular, oscilar, LFO, modular, modulación, moverse solo
+
+# asked.mute-silence-track-turn-off-track
+< mute, silence track, turn off track
+> silenciar, silenciar pista, callar pista, apagar pista
+
+# asked.solo-only-one-track-hear-one
+< solo, only one track, hear one
+> solo, solo una pista, oír una pista, escuchar una pista
+
+# asked.delete-track-remove-track
+< delete track, remove track
+> borrar pista, eliminar pista, quitar pista
+
+# asked.send-track-send-reverb-send-echo-send
+< send track, send reverb, send echo, send bus, reverb bus, share reverb
+> enviar pista, enviar reverb, enviar reverberación, enviar eco, enviar bus, bus de reverb, compartir reverb
+
+# asked.group-folder-submix-bus
+< group, folder, submix, bus
+> grupo, agrupar, carpeta, submezcla, bus
+
+# asked.rename-name-track
+< rename, name track
+> renombrar, cambiar nombre, nombrar pista
+
+# asked.color-colour
+< color, colour
+> color, colores, colorear
+
+# asked.pan-left-right-one-side-balance
+< pan, left right, one side, balance
+> panorama, pan, izquierda derecha, un lado, balance
+
+# asked.mp3-wav-flac-save-as-mp3-save
+< mp3, wav, flac, save as mp3, save as wav, bounce song, render, export, make file, finish song, audio file
+> MP3, WAV, FLAC, guardar como MP3, guardar como WAV, renderizar, exportar, crear archivo, terminar canción, archivo de audio
+
+# asked.share-share-song-send-song-send-friend
+< share, share song, send song, send friend, upload, burn
+> compartir, compartir canción, enviar canción, enviar amigo, subir canción, grabar disco
+
+# asked.stems-each-track-file-separate-tracks-export
+< stems, each track file, separate tracks, export tracks
+> stems, exportar stems, pistas separadas, cada pista, exportar pistas
+
+# asked.vocals-song-remove-vocal-karaoke-separate
+< vocals song, remove vocal, karaoke, separate song, instrumental
+> quitar voz, eliminar voz, karaoke, separar canción, instrumental
+
+# asked.midi-file-import-midi-open-midi-load
+< midi file, import midi, open midi, load midi
+> archivo MIDI, importar MIDI, abrir MIDI, cargar MIDI
+
+# asked.open-load-import-import-audio-open-wav
+< open, load, import, import audio, open wav, open mp3, load song, add song, add file, insert audio, load wav
+> abrir, cargar, importar, importar audio, abrir WAV, abrir MP3, cargar WAV, cargar canción, añadir archivo, insertar audio
+
+# asked.where-files-find-files-my-files-lost
+< where files, find files, my files, lost files, where saved, missing file, folder files, where project
+> dónde archivos, encontrar archivos, mis archivos, archivos perdidos, dónde guardado, falta archivo, carpeta archivos, dónde proyecto
+
+# asked.save-save-song-keep
+< save, save song, keep
+> guardar, guardar canción, conservar
+
+# asked.start-over-new-song-blank-begin-again
+< start over, new song, blank, begin again, empty project, new project
+> empezar de nuevo, empezar otra vez, canción nueva, nueva canción, proyecto vacío, proyecto nuevo, nuevo proyecto
+
+# asked.other-program-another-program-move-program
+< other program, another program, move program
+> otro programa, cambiar de programa, pasar programa
+
+# asked.dark-dark-mode-light-mode-bright-theme
+< dark, dark mode, light mode, bright, theme, colours program, skin
+> oscuro, modo oscuro, modo claro, claro, tema, colores programa, aspecto
+
+# asked.bigger-text-text-bigger-text-small-bigger
+< bigger text, text bigger, text small, bigger, font, too small, read, larger, tiny
+> texto más grande, letra más grande, letra pequeña, más grande, fuente, demasiado pequeño, leer, diminuto
+
+# asked.full-screen-fullscreen
+< full screen, fullscreen
+> pantalla completa
+
+# asked.two-screen-second-screen-second-monitor-two
+< two screen, second screen, second monitor, two monitor, two window
+> dos pantallas, segunda pantalla, segundo monitor, dos monitores, dos ventanas
+
+# asked.zoom-see-more-see-whole-whole-song
+< zoom, see more, see whole, whole song
+> zoom, acercar, alejar, ver más, ver todo, canción entera
+
+# asked.shortcut-shortcuts-hotkey-hotkeys-keys-list
+< shortcut, shortcuts, hotkey, hotkeys, keys list, which key, change shortcut
+> atajo, atajos, atajos de teclado, combinación de teclas, lista de teclas, qué tecla, cambiar atajo
+
+# asked.help-learn-tutorial-manual-how-start-beginner
+< help, learn, tutorial, manual, how start, beginner, first song, begin
+> ayuda, aprender, tutorial, manual, cómo empezar, principiante, primera canción, primeros pasos
+
+# asked.settings-preferences-options
+< settings, preferences, options
+> ajustes, preferencias, opciones, configuración
+
+# asked.tune-guitar-tuner
+< tune guitar, tuner
+> afinar guitarra, afinador
+
+# asked.live-perform-launch-launcher-jam
+< live, perform, launch, launcher, jam
+> en vivo, en directo, actuar, lanzar, lanzador, improvisar
+
+# asked.a-about-am-an-and-any-are
+< a, about, am, an, and, any, are, as, at, be, but, can, change, could, do, does, for, from, get, give, has, have, how, i, if, im, in, into, is, it, its, just, like, make, me, my, need, of, on, one, or, please, put, set, should, so, some, something, than, that, the, them, there, this, to, use, want, was, way, what, when, where, which, while, why, will, with, would, you, your
+> a, al, algo, alguna, alguno, cambiar, como, cómo, con, cuando, cuándo, de, del, el, ella, en, es, esa, ese, está, están, esta, estas, este, estos, esto, hace, hacer, hacerlo, hago, hay, la, las, le, lo, los, me, mi, mis, necesito, no, o, para, pero, poner, por, porque, puede, puedo, que, qué, quiero, se, ser, si, sin, son, su, sus, tengo, un, una, uno, unos, y, ya, yo
 
 # audio.instruments.parts.clips
 < Clips
@@ -28010,6 +28368,7 @@ plural other:
 # commands.dual-display-arranger-and-mixer
 < Dual display, arranger and mixer
 > Dos pantallas, arreglo y mezclador
+~ Dos pantallas
 
 # commands.arrangement-with-devices-and-a-window-with
 < Arrangement with devices, and a window with mixer and launcher
@@ -29871,8 +30230,8 @@ plural other:
 > Añadir envío del canal
 
 # commands.send-this-strip-to-the-next-bus
-< Send this strip to the next bus, or to a new return
-> Enviar este canal al bus siguiente, o a un retorno nuevo
+< Send this strip, or all selected tracks, to the next bus or to a new return
+> Enviar este canal, o todas las pistas seleccionadas, al bus siguiente o a un retorno nuevo
 
 # commands.remove-strip-send
 < Remove strip send
@@ -31073,6 +31432,7 @@ plural other:
 # commands.choose-the-row-above-which-is-a
 < Choose the row above, which is a track, a folder or a bus. Whole scenes come before the first one
 > Elegir la fila de arriba, que es una pista, una carpeta o un bus. Las escenas enteras van antes de la primera
+~ Elegir la fila de arriba: pista, carpeta o bus. Las escenas van antes de la primera
 
 # commands.next-launcher-track
 < Next launcher track
@@ -34245,6 +34605,14 @@ plural other:
 # commands.close-the-palette-or-the-shortcuts-page
 < Close the palette or the shortcuts page
 > Cerrar la paleta o la página de atajos
+
+# commands.the-master-has-no-curve-effects-on
+< The master has no curve. “Effects on the whole mix” puts a bus before it, whose fader has one
+> El máster no tiene curva. «Efectos en toda la mezcla» pone antes un bus cuyo fader sí la tiene
+
+# commands.mark-some-time-first-drag-along-the
+< Mark some time first: drag along the seconds under the bar numbers
+> Marcar antes un tiempo: arrastrar por los segundos bajo los números de compás
 
 # commands.wait-for-the-current-file-to-finish
 < Wait for the current file to finish
@@ -38540,6 +38908,7 @@ plural other:
 # control.words.white-on-the-last-beat-of-a
 < White on the last beat of a wait
 > Blanco en el último pulso de la espera
+~ Blanco al final
 
 # control.words.keyboard-with-8-knobs-and-8-pads
 < Keyboard with 8 knobs and 8 pads
@@ -39429,6 +39798,7 @@ plural other:
 # controls.the-part-of-this-page-device-monitors
 < The part of this page: device, monitors, connectors, hardware and more
 > La parte de esta página: dispositivo, monitores, conectores, hardware y más
+~ La parte de esta página
 
 # controls.back-to-settings
 < Back to settings
@@ -50860,10 +51230,6 @@ plural other:
 < Sound loaded
 > Sonido cargado
 
-# instrument.music
-< Music
-> Música
-
 # instrument.choose-a-sample-for-pad
 < Choose a sample for pad {number}
 > Elegir una muestra para el pad {number}
@@ -52912,6 +53278,7 @@ plural other:
 # launch.counts.bars
 < {bars} bars
 > {bars} compases
+~ {bars} c.
 
 # launch.counts.in-1-beat
 < in 1 beat
@@ -58003,6 +58370,10 @@ plural other:
 < Empty session  •  R record  •  Ctrl+I browse  •  Drop audio
 > Sesión vacía  •  R grabar  •  Ctrl+I explorar  •  Soltar audio
 
+# instrument.music
+< Music
+> Música
+
 # panels.file-list-changed
 < File list changed
 > Lista de archivos cambiada
@@ -59549,9 +59920,9 @@ plural other:
 < How takes are recorded   •   F2 returns to Takes
 > Cómo se graban las tomas   •   F2 vuelve a Tomas
 
-# record.page.mark-some-time-on-the-ruler-or
-< Mark some time on the ruler, or a loop, first
-> Marcar antes tiempo en la regla, o un bucle
+# record.page.mark-some-time-or-a-loop-first
+< Mark some time, or a loop, first: drag along the seconds under the bar numbers
+> Marcar antes un tiempo o un bucle: arrastrar por los segundos bajo los números de compás
 
 # record.page.records-from-to-s-only
 < Records from {what} to {with} s only
@@ -64081,8 +64452,8 @@ plural other:
 > Lo que tocaba esta tabla de ondas ya no está
 
 # tables.choose-an-oscillator-a-module-or-a
-< Choose an oscillator, a module or a modulator that reads a wavetable first
-> Elegir antes un oscilador, un módulo o un modulador que lea una tabla de ondas
+< Choose an oscillator, a module or a modulator that reads a wavetable on its page first
+> Elegir antes en su página un oscilador, un módulo o un modulador que lea una tabla de ondas
 
 # waves.this-instrument-reads-no-tables
 < This instrument reads no tables
@@ -66106,6 +66477,7 @@ plural other:
 # volts.ties.side-input
 < side input
 > entrada lateral
+~ lateral
 
 # volts.ties.hears
 < Hears {key_name}{when}
@@ -67306,6 +67678,7 @@ plural other:
 # wires.missing
 < {name} (missing)
 > {name} (falta)
+~ ¿{name}?
 
 # wires.from
 < from
@@ -68060,6 +68433,7 @@ plural other:
 # wires.set.out
 < {o} out
 > {o} de salida
+~ {o} sale
 
 # wires.set.in
 < {i} in
@@ -68439,9 +68813,9 @@ plural other:
 < Drag up or down to adjust
 > Arrastrar arriba o abajo para ajustar
 
-# workspace.click-or-drag-to-move-the-playhead
-< Click or drag to move the playhead
-> Clic o arrastrar para mover el cabezal
+# workspace.click-or-drag-to-move-the-playhead-2
+< Click or drag to move the playhead. The seconds below mark time
+> Clic o arrastrar para mover el cabezal. Los segundos de debajo marcan tiempo
 
 # workspace.drag-to-move-also-to-other-tracks
 < Drag to move, also to other tracks. Ctrl+drag copies, Ctrl or Shift+click selects more
@@ -69100,6 +69474,10 @@ plural other:
 < Keys for audio clips
 > Teclas de clips de audio
 
+# workspace.click-or-drag-to-move-the-playhead
+< Click or drag to move the playhead
+> Clic o arrastrar para mover el cabezal
+
 # workspace.clip.double-click-adds-a-marker-drag-a
 < double-click adds a marker, drag a marker or onset to move it, right-click removes
 > doble clic añade un marcador, arrastrar mueve un marcador o ataque, clic derecho quita
@@ -69354,10 +69732,12 @@ plural other:
 # workspace.curves.time-grid
 < Time grid {parts}
 > Cuadrícula de tiempo {parts}
+~ Tiempo {parts}
 
 # workspace.curves.level-grid
 < Level grid {parts}
 > Cuadrícula de nivel {parts}
+~ Nivel {parts}
 
 # workspace.curves.upside-down
 < Upside down
@@ -69456,9 +69836,9 @@ plural other:
 < No devices on this track
 > No hay dispositivos en esta pista
 
-# workspace.device.press-f7-to-design-its-sound-or
-< Press F7 to design its sound, or F6 for the mixer.
-> Pulsar F7 para diseñar su sonido, o F6 para el mezclador.
+# workspace.device.add-at-the-left-puts-one-here
+< “Add” at the left puts one here. Ctrl+B looks for sounds and effects.
+> «Añadir», a la izquierda, pone uno aquí. Ctrl+B busca sonidos y efectos.
 
 # workspace.device.no-sound-devices-in-this-layer
 < No sound devices in this layer
@@ -70017,6 +70397,7 @@ plural other:
 # workspace.keys-page.lower-is-louder-slide-to-bend
 < Lower is louder. Slide to bend
 > Más abajo es más fuerte. Deslizar para doblar
+~ Abajo, más fuerte. Deslizar dobla
 
 # workspace.keys-page.lower-is-louder-slide-to-play-the
 < Lower is louder. Slide to play the keys on the way
@@ -71855,6 +72236,7 @@ plural other:
 # workspace.roll.snap
 < snap
 > cuadrícula
+~ imán
 
 # workspace.roll.preview-off
 < Preview off

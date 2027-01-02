@@ -916,7 +916,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
         let part = share(d, label, &value, (11., 11.), cw - 16., 6.);
         let most = if crate::lang::now().is_some() { cw - 22. - part } else { cw * 0.56 };
         let value = fit(d, &value, 11., most);
-        let room = cw - 22. - d.measure(&value, 11.);
+        let room = cw - 22. - d.measure(&value, 11.).min(most);
         let label = fit(d, label, 11., room);
         d.text(cx + 8., mid, 11., &label, TEXT);
         d.right(cx + cw - 8., mid, 11., &value, if on { HOT } else { MID });

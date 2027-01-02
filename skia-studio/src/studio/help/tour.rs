@@ -14,6 +14,8 @@ struct Count {
     devices: usize,
     notes: usize,
     levels: f64,
+    /// Of the project, and higher after every edit.
+    number: u64,
 }
 struct Step {
     /// Its topic has the title and the text.
@@ -26,6 +28,10 @@ struct Step {
     done: fn(&Studio, &Count) -> bool,
 }
 fn arrange(a: &mut Studio) -> Result<()> {
+    if a.start_shown() {
+        // The list of projects lies over what the tour is about.
+        a.start_leave()?;
+    }
     a.layout_show(Shape::Arrange)
 }
 fn control(a: &Studio, sheet: Sheet, group: &str, label: &str) -> Option<Action> {
@@ -110,11 +116,9 @@ const STEPS: &[Step] = &[
             a.browser_show(browser::Place::Panel, None)
         },
         at: &[|_| Some(Action::Library(browser::Part::Field))],
-        // Something was found and used.
-        done: |a, c| {
-            let now = a.tour_count();
-            now.tracks > c.tracks || now.devices > c.devices
-        },
+        // Something was found and used. That may be a device, and as well an effect
+        // for notes, a modulator, another sound of the instrument or a clip.
+        done: |a, c| a.now.id > c.number,
     },
     Step {
         id: "tour.launcher",
@@ -138,6 +142,10 @@ const STEPS: &[Step] = &[
     Step {
         id: "tour.recording",
         begin: |a| {
+            if a.live.running {
+                // What an earlier step had launched keeps a recording away.
+                a.pause()?;
+            }
             arrange(a)?;
             a.focus_panel();
             a.action(Tab(Page::Tools(1)))
@@ -197,6 +205,17 @@ impl Tour {
     pub fn is_done(&self) -> bool {
         self.done.is_some()
     }
+    /// The word that says so.
+    pub fn done_word(&self) -> &'static str {
+        match self.at + 1 == STEPS.len() {
+            true => "done-last",
+            false => "done",
+        }
+    }
+    /// It is about the whole browser, and its results have to stay in sight.
+    pub fn browses(&self) -> bool {
+        self.id() == BROWSER
+    }
 }
 /// Time to see that it worked.
 const PAUSE: Duration = Duration::from_millis(1200);
@@ -215,6 +234,7 @@ impl Studio {
             notes: lanes().map(notes).sum(),
             levels: tracks.iter().map(|t| t.lane.volume).sum::<f64>()
                 + self.now.session.master as f64,
+            number: self.now.id,
         }
     }
     pub(in crate::studio) fn tour_start(&mut self) -> Result<()> {
@@ -295,6 +315,11 @@ impl Studio {
                 self.status = said!("{e:#}", e);
             }
         }
+    }
+    /// The topic of the step that is on show.
+    #[cfg(test)]
+    pub fn tour_at(&self) -> Option<&'static str> {
+        self.desk.help.tour.as_ref().map(Tour::id)
     }
     /// As if the pause after a step was over.
     #[cfg(test)]

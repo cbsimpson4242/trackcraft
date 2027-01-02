@@ -4,7 +4,7 @@ order: 10
 
 # page.transport
 title: Transport
-see: page.arranger, page.recording, page.tempo, page.markers
+see: guide.no-sound, page.arranger, page.recording, page.tempo, page.markers
 Die Leiste unter der Reihe der Projekte. Sie startet, stoppt und nimmt auf und zeigt den Platz des Abspielkopfs, [page.tempo|Tempo und Taktart] dort und den Pegel des Masters.
 <transport.play> spielt ab dem Abspielkopf und macht dort Pause. <transport.stop> hält an und geht zurück an den Anfang des Songs. Wohin der Abspielkopf in beiden Fällen geht, sagt die [page.settings|Seite Einstellungen]. Solange der Loop an ist, wiederholt sich die markierte Zeit, oder der ganze Song, wenn keine Zeit markiert ist.
 - Klick oder zieh auf dem Lineal über den Spuren, um den Abspielkopf zu bewegen. Während der Wiedergabe geht der Klang von dort weiter.

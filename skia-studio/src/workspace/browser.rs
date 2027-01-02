@@ -87,16 +87,24 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     let (left, width) = (x + 9., PANEL - 18.);
     d.bold(left, y + 16., 12., "Browser", if keys { TEXT } else { MID });
     let mut right = x + PANEL - 8.;
-    for (k, label, lit) in [
+    let keyed = [
         (Key::Close, "Close", false),
         (Key::Swap, "Window", false),
         (Key::All, if v.studio.parading() { "Stop" } else { "All" }, v.studio.parading()),
         (Key::Auto, "Hear", v.settings.browser.hear),
         (Key::Fit, "In tempo", v.settings.browser.fit),
-    ] {
-        // As wide while it says "Stop", so that nothing beside it moves.
-        let widest = if k == Key::All { "Stop" } else { label };
-        let kw = d.measure(widest, 10.) + 10.;
+    ];
+    // As wide while it says "Stop", so that nothing beside it moves.
+    let wide = |(k, label, _): &(Key, &'static str, bool)| {
+        let word = if *k == Key::All { "Stop" } else { label };
+        d.measure(word, 10.).max(d.measure(label, 10.)) + 10.
+    };
+    let wide = keyed.each_ref().map(wide);
+    // Longer words share the room that the heading leaves.
+    let free = right - left - d.measure_bold("Browser", 12.) - 10. - 3. * keyed.len() as f32;
+    let share = (free / wide.iter().sum::<f32>()).min(1.);
+    for ((k, label, lit), kw) in keyed.into_iter().zip(wide) {
+        let kw = kw * share;
         right -= kw;
         small(d, v, k, right, y + 6., kw, label, lit);
         right -= 3.;

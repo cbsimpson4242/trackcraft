@@ -4,7 +4,7 @@ order: 30
 
 # page.mixer
 title: Mixer
-see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation
+see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation, guide.fade-out
 Ein Kanalzug für jede Spur, jeden Ordner und jeden Bus, und rechts der Master. Jeder hat einen Fader, ein Panorama, eine Pegelanzeige, Stumm, Solo, seinen Ausgang, Sends und die eingefügten Geräte. Auch der Cue und die Seite des [page.cue|Crossfaders] sind dort.
 Zieh einen Fader auf oder ab, und klick rechts auf ihn für 0 dB. Die Zahl über der Pegelanzeige ist die bisher höchste Spitze. Sie wird rot, wenn der Pegel einmal über 0 dB ging; ein Klick löscht sie. Inserts stehen von oben nach unten in der Reihenfolge, in der der Klang sie durchläuft. Klick auf einen, um ihn zu öffnen, zieh ihn an einen anderen Platz, und schalte ihn mit einem Rechtsklick aus.
 Auf der Tastatur wählen <mixer.left> und <mixer.right> einen Kanalzug, <mixer.next-part> geht durch seine Regler, und Auf und Ab verstellen sie.
@@ -12,6 +12,7 @@ Lass auf dem Master etwas Luft unter 0 dB. Eine zu laute Spur wird besser vor ih
 - „Stems“ oben im Master-Kanalzug zeigt an der Stelle von all diesen [guide.stems-view|einen Kanalzug für jeden Stem-Typ] und geht wieder zurück.
 - Das Dreieck auf dem Kanalzug eines Instruments mit [page.mixer-layers|Layern oder Pads] zeigt für jedes davon einen Kanalzug.
 - „Zeigen“ im Master-Kanalzug öffnet eine Liste dessen, was dieser Mixer noch zeigen kann, etwa [page.mixer-meters|hohe Pegelanzeigen], [page.mixer-devices|Bilder der Geräte], [page.mixer-remotes|Fernregler] oder [page.mixer-lanes|Automations-Lanes unter den Kanalzügen]. Jedes Fenster wählt für sich und behält seine Wahl. <mixer.show> tut dasselbe.
+- <mixer.add-send> schickt den Kanalzug an einen Bus. Sind mehrere Spuren ausgewählt, gehen sie alle an denselben.
 - Hat ein Kanalzug mehr Inserts oder Sends, als Platz ist, zählt seine letzte Zeile die unsichtbaren. Klick darauf, um die nächsten zu sehen, oder geh mit <mixer.next-part> durch alle.
 - Die Lautheit des Mixes wird ab dem Beginn der Wiedergabe gemessen. Sie ist, was Hörer bemerken, mehr als Spitzen.
 ! go.mixer

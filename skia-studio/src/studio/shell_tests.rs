@@ -149,6 +149,10 @@ pub fn at(a: &Studio, frame: u64, row: usize) -> (f32, f32) {
     let y = h.y + a.arrange.above(row) - a.arrange.above(a.first) + high / 2.;
     (x, y)
 }
+/// The song of an editor, for tests outside of it.
+pub fn song_in(a: &mut Studio) -> &mut Session {
+    &mut a.now.session
+}
 /// A project with this many short, silent tracks.
 pub fn wide(n: usize) -> Result<Studio> {
     let one = session::create("Track".into(), |w| {

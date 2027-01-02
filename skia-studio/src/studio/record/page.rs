@@ -13,7 +13,7 @@ impl Studio {
     pub fn punch_marked(&mut self) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
         let want = self.arrange.range.or(self.arrange.cycle);
-        let (a, b) = want.context("Mark some time on the ruler, or a loop, first")?;
+        let (a, b) = want.context("Mark some time, or a loop, first: drag along the seconds under the bar numbers")?;
         (self.panel.punch_in, self.panel.punch_out) = (Some(a), Some(b));
         self.status = said!(
             "Records from {what:.2} to {with:.2} s only",
@@ -33,7 +33,7 @@ impl Studio {
             return Some(commands::TAKING);
         }
         let none = self.arrange.range.is_none() && self.arrange.cycle.is_none();
-        none.then_some("Mark some time on the ruler, or a loop, first")
+        none.then_some("Mark some time, or a loop, first: drag along the seconds under the bar numbers")
     }
     pub(in crate::studio) fn phrase_refusal(&self) -> Option<&'static str> {
         if self.live.running {

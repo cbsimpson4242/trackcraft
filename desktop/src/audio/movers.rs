@@ -140,15 +140,14 @@ impl Mover {
 
 pub(super) fn all(
     s: &Session,
-    start: u64,
-    cycle: bool,
+    when: deck::When,
     map: &Arc<[session::Section]>,
 ) -> Vec<Mover> {
     let one = |rail: Rail| {
         let bank = (slots(s, rail), follow(s, rail));
         Mover {
             rail,
-            deck: deck::Deck::alone(rail.number(), bank, s, start, cycle, map.clone()),
+            deck: deck::Deck::alone(rail.number(), bank, s, when, map.clone()),
             params: moved(s, rail),
             told: Some(0),
             held: None,

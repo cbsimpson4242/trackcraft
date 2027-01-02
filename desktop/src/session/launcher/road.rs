@@ -156,11 +156,17 @@ impl Road {
     /// rate.
     /// `map` has the sections of `s`.
     pub fn of(s: &Session, cycle: bool, map: &Arc<[Section]>) -> Self {
-        let (map, (from, to)) = match &s.origin {
-            Some(o) => (o.sections.clone(), o.range),
-            None => (map.clone(), s.cycle_range()),
+        Self::within(s, cycle.then(|| s.lap()), map)
+    }
+    /// The same for whoever knows already what is repeated.
+    pub fn within(s: &Session, lap: Option<Lap>, map: &Arc<[Section]>) -> Self {
+        let (map, lap) = match &s.origin {
+            Some(o) => {
+                let (from, to) = o.range;
+                (o.sections.clone(), lap.map(|_| Lap { from, to }))
+            }
+            None => (map.clone(), lap),
         };
-        let lap = cycle.then_some(Lap { from, to });
         Self {
             gauge: Gauge::new(s.rate, lap),
             map,

@@ -4,7 +4,7 @@ order: 10
 
 # page.transport
 title: Transporte
-see: page.arranger, page.recording, page.tempo, page.markers
+see: guide.no-sound, page.arranger, page.recording, page.tempo, page.markers
 La barra bajo la fila de proyectos. Inicia, detiene y graba, y muestra el lugar del cabezal, el [page.tempo|tempo y el compás] que hay allí y el nivel del máster.
 <transport.play> reproduce desde el cabezal y hace allí la pausa. <transport.stop> detiene y vuelve al principio de la canción. La [page.settings|página de ajustes] dice adónde va el cabezal en ambos casos. Mientras el bucle está activado, se repite el tiempo marcado, o toda la canción si no hay tiempo marcado.
 - Haz clic o arrastra en la regla sobre las pistas para mover el cabezal. Durante la reproducción el sonido sigue desde allí.

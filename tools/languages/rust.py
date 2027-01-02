@@ -188,6 +188,8 @@ def around(all_, i):
 
 WORDS = re.compile(r'[^\W\d_]{2}')
 KEYS = re.compile(r'(?!.* [a-z]{2})((Ctrl|Alt|Shift|Keypad|Space)(\+| (?![a-z]{2})))+.{1,12}|Keypad')
+# One or several names of commands or of topics of the help.
+IDS = re.compile(r'[a-z]+\.[A-Za-z][\w-]*( [a-z]+\.[A-Za-z][\w-]*)*')
 PLACE = re.compile(r'(\{\{|\}\})|\{([A-Za-z_]\w*)(?::[^}]*)?\}')
 
 
@@ -249,7 +251,7 @@ def _is_text(all_, i, text, to, part):
     if after[:1] == ['.'] and after[1] in ('len', 'bytes', 'as_bytes', 'parse', 'contains', 'chars'):
         return False
     bare = text.strip()
-    if KEYS.fullmatch(bare):
+    if KEYS.fullmatch(bare) or IDS.fullmatch(bare):
         return False
     if not re.search(r'\s', bare) and not re.match(r'[^\W\d_a-z]|“', bare):
         # A name for the program itself, unless it is what a branch comes to.

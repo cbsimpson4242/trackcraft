@@ -6,7 +6,7 @@ use super::{
     rules::{numbered, parts, same_places, Part, Rule},
     *,
 };
-use std::sync::OnceLock;
+use std::{borrow::Cow, sync::OnceLock};
 
 const FILES: [(&str, &str); 2] = [
     ("de", include_str!("../../../skia-studio/src/help/de/interface.lang")),
@@ -287,13 +287,31 @@ fn a_name_is_found_in_both_languages() {
     assert_eq!(english("Track"), None);
 }
 #[test]
+fn a_text_that_is_put_together_can_be_shorter_as_well() {
+    let missing = Texts::all().all.iter().find(|e| e.text == "{name} (missing)").unwrap().name;
+    let add = Texts::all().all.iter().find(|e| e.text == "Add" && !e.name.contains('@')).unwrap().name;
+    let file = |less: &str| format!("language: X\ncode: x\n# {add}\n> Hinzufügen\n~ Neu\n# {missing}\n> {{name}} (fehlt)\n{less}");
+    let less = |file: &str, name: &'static str| {
+        holding(Some(read(file)), || shorter(&told!("{name} (missing)", name)).map(Cow::into_owned))
+    };
+    // In its own wording, with a shorter word in its place, or with both.
+    assert_eq!(less(&file("~ {name}?"), "Out 42").as_deref(), Some("Out 42?"));
+    assert_eq!(less(&file(""), "Add").as_deref(), Some("Neu (fehlt)"));
+    assert_eq!(less(&file("~ {name}?"), "Add").as_deref(), Some("Neu?"));
+    assert_eq!(less(&file(""), "Out 42"), None);
+    // One that loses what stands in its place is none.
+    assert_eq!(less(&file("~ fehlt"), "Out 42"), None);
+    assert_eq!(read(&file("~ fehlt")).report.lines.len(), 1);
+}
+#[test]
 fn a_shorter_wording_is_there_for_where_a_word_has_no_room() {
     let name = |text: &str| Texts::all().all.iter().find(|e| e.text == text && !e.name.contains('@')).unwrap().name;
     let (add, stop) = (name("Add"), name("Settings"));
     let file = |short: &str| format!("language: X\ncode: x\n# {add}\n> Hinzufügen\n~ {short}\n# {stop}\n> Einstellungen\n");
     let t = read(&file("Neu"));
     holding(Some(t), || {
-        assert_eq!((shorter("Hinzufügen"), shorter("Einstellungen"), shorter("Neu")), (Some("Neu"), None, None));
+        let less = |word| shorter(word).map(Cow::into_owned);
+        assert_eq!((less("Hinzufügen"), less("Einstellungen"), less("Neu")), (Some("Neu".into()), None, None));
         assert_eq!(say("Add"), "Hinzufügen");
     });
     assert!(t.report.lines.is_empty());

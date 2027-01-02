@@ -41,6 +41,7 @@ order: 0
 = more: {0} für mehr
 = step: Schritt {0} von {1}
 = done: Geschafft. Der nächste Schritt folgt.
+= done-last: Geschafft.
 = begin: Start
 = next: Weiter
 = finish: Fertig

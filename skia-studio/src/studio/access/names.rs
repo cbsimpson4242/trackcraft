@@ -1367,7 +1367,7 @@ impl Studio {
             N::PadAdd => Card::new(Role::Button, "Add to this pad", self.group("Pad")),
             N::Strip(i, k) => {
                 let s = self.strips().into_iter().nth(i)?;
-                let mut rooms = self.group("Layers");
+                let mut rooms = self.group(crate::lang::twice::LAYER_LIST);
                 rooms.push(room(format!("layer {i}"), Role::Panel, s.name.clone()));
                 match k {
                     Knob::Name => Card::new(Role::Button, "Choose this layer", rooms),

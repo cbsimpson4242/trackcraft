@@ -140,9 +140,9 @@ def look(english, own, glossary):
             wrong.append(f'{at}: it needs {" and ".join(f or "one text" for f in forms)}')
             continue
         whole = text.key()[2]
-        if e.short is not None and (forms != [''] or lang.places(whole) or '\n' in e.short
+        if e.short is not None and (forms != [''] or lang.places(e.short) != lang.places(whole) or '\n' in e.short
                                     or not 0 < len(e.short) < len(e.own[''])):
-            wrong.append(f'{at}: its shorter wording is not shorter, or the text has places or forms: {e.short}')
+            wrong.append(f'{at}: its shorter wording is not shorter, or has other places, or the text has forms: {e.short}')
         for form, words in e.own.items():
             # A form for exactly one may say "a clip" and leave the number out.
             if lang.places(words) != lang.places(whole) and \
@@ -154,7 +154,8 @@ def look(english, own, glossary):
                 wrong.append(f'{at}: it begins or ends with a space, or the English does')
             if len(words) > len(whole) * 4 + 60:
                 wrong.append(f'{at}: it is far too long')
-            if glossary:
+            # What people ask for is in their words, and not in those of the program.
+            if glossary and not e.name.startswith('asked.'):
                 wrong += [f'{at}: “{term}” is {" or ".join(glossary.terms[term])}, not as in: {words}'
                           for term in glossary.missed(whole, words) if term not in e.other]
     have = {e.name for e in own.entries}

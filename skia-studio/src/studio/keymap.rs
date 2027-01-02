@@ -9,7 +9,7 @@ use super::{
     older,
 };
 use crate::session;
-use crate::lang::{say, twice, Context as _, Show};
+use crate::lang::{self, say, twice, Context as _, Show};
 use anyhow::Result;
 use sdl2::keyboard::{Keycode as K, Mod};
 use serde_json::{json, Map, Value};
@@ -251,7 +251,13 @@ pub fn brief(chords: &[Chord]) -> String {
             format!("{held}{}", say("Page Up / Down"))
         }
         _ if held.is_empty() => all.join(", "),
-        _ => format!("{held}{}", all.join(" / ")),
+        _ => {
+            let text = |all: &[String]| format!("{held}{}", all.join(" / "));
+            let less = |k: &String| lang::shorter(k).map_or_else(|| k.clone(), Into::into);
+            let whole = text(&all);
+            lang::could_be(&whole, || text(&all.iter().map(less).collect::<Vec<_>>()));
+            whole
+        }
     }
 }
 

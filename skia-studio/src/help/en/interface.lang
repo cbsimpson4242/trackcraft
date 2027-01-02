@@ -7806,8 +7806,11 @@ plural other:
 # lang.file.it-needs-one-text-and-no-forms
 < it needs one text and no forms
 
+# lang.file.its-shorter-wording-is-not-shorter-or
+< its shorter wording is not shorter, or has other places
+
 # lang.file.only-a-text-without-places-and-forms
-< only a text without places and forms can have a shorter wording
+< a text with forms cannot have a shorter wording
 
 # lang.file.its-shorter-wording-is-not-shorter
 < its shorter wording is not shorter
@@ -7907,6 +7910,9 @@ plural other:
 
 # lang.twice.key@sidechain
 < Key
+
+# lang.twice.layers@list
+< Layers
 
 # lang.twice.space@key
 < Space
@@ -14964,9 +14970,6 @@ plural other:
 # arrange.clip-color
 < Clip color
 
-# arrange.mark-some-time-on-the-ruler-first
-< Mark some time on the ruler first
-
 # arrange.copy-something-first
 < Copy something first
 
@@ -15096,6 +15099,267 @@ plural other:
 
 # arrange.row-height
 < Row height {zoom}%
+
+# asked.louder-loud-volume-boost-turn-up-quiet
+< louder, loud, volume, boost, turn up, quiet, quieter, softer, level
+
+# asked.turn-down
+< turn down
+
+# asked.too-loud-clip-red-clipping-red-light
+< too loud, clip red, clipping, red light, distort, distorted, distortion
+
+# asked.loudness-export-mastering-master-song
+< loudness export, mastering, master song
+
+# asked.no-sound-hear-nothing-not-hear-cant
+< no sound, hear nothing, not hear, cant hear, silent, silence, no audio, mute everything
+
+# asked.sound-card-speaker-speakers-headphone
+< sound card, speaker, speakers, headphone, headphones, output
+
+# asked.crackle-crackling-crackles-stutter-stuttering
+< crackle, crackling, crackles, stutter, stuttering, glitch, glitches, dropout, dropouts, pops, clicks noise, gaps, slow computer, cpu, processor, lag, lagging
+
+# asked.latency-delay-play-delay-hear-delay-key
+< latency, delay play, delay hear, delay key, delay when, late, behind
+
+# asked.record-recording-record-voice-sing-vocal
+< record, recording, record voice, sing, vocal, vocals, voice, record guitar
+
+# asked.microphone-mic-plug-in-plug-guitar-input
+< microphone, mic, plug in, plug guitar, input, guitar
+
+# asked.hear-myself-monitor-monitoring
+< hear myself, monitor, monitoring
+
+# asked.record-again-another-take-second-take
+< record again, another take, second take
+
+# asked.best-part-best-take-comp-comping
+< best part, best take, comp, comping
+
+# asked.count-in-count-in-countdown-precount
+< count in, count-in, countdown, precount
+
+# asked.click-track-click-metronome-beat-hear
+< click track, click, metronome, beat hear
+
+# asked.connect-keyboard-midi-keyboard-keyboard
+< connect keyboard, midi keyboard, keyboard nothing, keyboard work, controller, midi device, usb keyboard
+
+# asked.computer-keyboard-play-keyboard-typing
+< computer keyboard, play keyboard, typing keyboard, play notes, play piano, piano, letters
+
+# asked.split-keyboard-two-instruments-both
+< split keyboard, two instruments, both instruments, layer instruments
+
+# asked.stuck-note-note-hanging-hanging-panic-stop
+< stuck note, note hanging, hanging, panic, stop notes
+
+# asked.drum-drums-beat-drum-beat-drum-machine
+< drum, drums, beat, drum beat, drum machine, kick, snare, hihat, hat
+
+# asked.instrument-synth-synthesizer-sound-sounds
+< instrument, synth, synthesizer, sound, sounds, bass, strings, organ, sample, samples, preset, loops
+
+# asked.add-track-new-track-another-track-make
+< add track, new track, another track, make track
+
+# asked.effect-effects-fx-add-effect
+< effect, effects, fx, add effect
+
+# asked.reverb-room-hall-space-wet
+< reverb, room, hall, space, wet
+
+# asked.echo-delay-repeats
+< echo, delay, repeats
+
+# asked.eq-equalizer-equaliser-treble-muddy-tone
+< eq, equalizer, equaliser, treble, muddy, tone
+
+# asked.compressor-compress-compression-punch-punchy
+< compressor, compress, compression, punch, punchy
+
+# asked.limiter-limit
+< limiter, limit
+
+# asked.noise-remove-noise-hiss-hum-background-noise
+< noise, remove noise, hiss, hum, background, noise gate, gate
+
+# asked.chorus-flanger-phaser-tremolo-distortion-add
+< chorus, flanger, phaser, tremolo, distortion add, overdrive, filter, deesser, widen, wide, wider, vocoder
+
+# asked.sidechain-side-chain-duck-ducking-pump
+< sidechain, side chain, duck, ducking, pump, pumping
+
+# asked.plugin-plugins-plug-in-vst-vst3-clap
+< plugin, plugins, plug-in, vst, vst3, clap
+
+# asked.tune-tune-vocal-out-tune-false-note
+< tune, tune vocal, out tune, false note, wrong note, off key, pitch correct, pitch correction
+
+# asked.transpose-pitch-up-pitch-down-pitch-higher
+< transpose, pitch up, pitch down, pitch, higher, lower note, octave
+
+# asked.change-key-key-song-key-scale-which
+< change key, key song, key, scale, which key
+
+# asked.slower-faster-speed-tempo-bpm-speed-up
+< slower, faster, speed, tempo, bpm, speed up, slow down
+
+# asked.speed-clip-slower-clip-stretch-stretch-clip
+< speed clip, slower clip, stretch, stretch clip, time stretch, fit tempo, match tempo
+
+# asked.time-signature-3-4-6-8-waltz
+< time signature, 3/4, 6/8, waltz, meter, beats bar
+
+# asked.off-time-out-time-timing-in-time
+< off time, out time, timing, in time, quantise, quantize, tighten, on beat, sloppy
+
+# asked.swing-groove-shuffle-human-humanize
+< swing, groove, shuffle, human, humanize
+
+# asked.loop-loop-section-play-again-over-and
+< loop, loop section, play again, over and over
+
+# asked.repeat-repeat-section-duplicate-duplicate
+< repeat, repeat section, duplicate, duplicate section, same again, chorus again
+
+# asked.copy-paste-copy-paste
+< copy, paste, copy paste
+
+# asked.undo-mistake-go-back-take-back-revert
+< undo, mistake, go back, take back, revert, oops
+
+# asked.yesterday-older-version-old-version-earlier
+< yesterday, older version, old version, earlier version, go back yesterday, backup, crash, crashed, lost, recover, restore
+
+# asked.cut-cut-clip-split-chop-slice-divide
+< cut, cut clip, split, chop, slice, divide
+
+# asked.trim-shorten-shorter-clip-crop-length-clip
+< trim, shorten, shorter clip, crop, length clip
+
+# asked.move-clip-move-drag-shift
+< move clip, move, drag, shift
+
+# asked.join-glue-merge-combine-consolidate
+< join, glue, merge, combine, consolidate
+
+# asked.remove-silence-delete-section-remove-section
+< remove silence, delete section, remove section, delete bars, shorten song, cut out
+
+# asked.insert-silence-add-bars-make-room-empty
+< insert silence, add bars, make room, empty bars, longer song
+
+# asked.verse-chorus-part-section-parts-marker-name
+< verse, chorus part, section, parts, marker, name part
+
+# asked.backwards-backward-reverse
+< backwards, backward, reverse
+
+# asked.fade-fade-out-fade-in-fadeout-end
+< fade, fade out, fade in, fadeout, end song, ending
+
+# asked.crossfade-cross-fade-smooth-cut-blend
+< crossfade, cross fade, smooth cut, blend
+
+# asked.chord-chords-melody-write-notes-draw-notes
+< chord, chords, melody, write notes, draw notes, piano roll, midi notes, edit notes
+
+# asked.volume-over-time-turn-over-time-change
+< volume over time, turn over time, change over time, automate, automation, knob move
+
+# asked.wobble-lfo-modulate-modulation-move-itself
+< wobble, lfo, modulate, modulation, move itself
+
+# asked.mute-silence-track-turn-off-track
+< mute, silence track, turn off track
+
+# asked.solo-only-one-track-hear-one
+< solo, only one track, hear one
+
+# asked.delete-track-remove-track
+< delete track, remove track
+
+# asked.send-track-send-reverb-send-echo-send
+< send track, send reverb, send echo, send bus, reverb bus, share reverb
+
+# asked.group-folder-submix-bus
+< group, folder, submix, bus
+
+# asked.rename-name-track
+< rename, name track
+
+# asked.color-colour
+< color, colour
+
+# asked.pan-left-right-one-side-balance
+< pan, left right, one side, balance
+
+# asked.mp3-wav-flac-save-as-mp3-save
+< mp3, wav, flac, save as mp3, save as wav, bounce song, render, export, make file, finish song, audio file
+
+# asked.share-share-song-send-song-send-friend
+< share, share song, send song, send friend, upload, burn
+
+# asked.stems-each-track-file-separate-tracks-export
+< stems, each track file, separate tracks, export tracks
+
+# asked.vocals-song-remove-vocal-karaoke-separate
+< vocals song, remove vocal, karaoke, separate song, instrumental
+
+# asked.midi-file-import-midi-open-midi-load
+< midi file, import midi, open midi, load midi
+
+# asked.open-load-import-import-audio-open-wav
+< open, load, import, import audio, open wav, open mp3, load song, add song, add file, insert audio, load wav
+
+# asked.where-files-find-files-my-files-lost
+< where files, find files, my files, lost files, where saved, missing file, folder files, where project
+
+# asked.save-save-song-keep
+< save, save song, keep
+
+# asked.start-over-new-song-blank-begin-again
+< start over, new song, blank, begin again, empty project, new project
+
+# asked.other-program-another-program-move-program
+< other program, another program, move program
+
+# asked.dark-dark-mode-light-mode-bright-theme
+< dark, dark mode, light mode, bright, theme, colours program, skin
+
+# asked.bigger-text-text-bigger-text-small-bigger
+< bigger text, text bigger, text small, bigger, font, too small, read, larger, tiny
+
+# asked.full-screen-fullscreen
+< full screen, fullscreen
+
+# asked.two-screen-second-screen-second-monitor-two
+< two screen, second screen, second monitor, two monitor, two window
+
+# asked.zoom-see-more-see-whole-whole-song
+< zoom, see more, see whole, whole song
+
+# asked.shortcut-shortcuts-hotkey-hotkeys-keys-list
+< shortcut, shortcuts, hotkey, hotkeys, keys list, which key, change shortcut
+
+# asked.help-learn-tutorial-manual-how-start-beginner
+< help, learn, tutorial, manual, how start, beginner, first song, begin
+
+# asked.settings-preferences-options
+< settings, preferences, options
+
+# asked.tune-guitar-tuner
+< tune guitar, tuner
+
+# asked.live-perform-launch-launcher-jam
+< live, perform, launch, launcher, jam
+
+# asked.a-about-am-an-and-any-are
+< a, about, am, an, and, any, are, as, at, be, but, can, change, could, do, does, for, from, get, give, has, have, how, i, if, im, in, into, is, it, its, just, like, make, me, my, need, of, on, one, or, please, put, set, should, so, some, something, than, that, the, them, there, this, to, use, want, was, way, what, when, where, which, while, why, will, with, would, you, your
 
 # audio.instruments.parts.clips
 < Clips
@@ -22250,7 +22514,7 @@ plural other:
 < Add strip send
 
 # commands.send-this-strip-to-the-next-bus
-< Send this strip to the next bus, or to a new return
+< Send this strip, or all selected tracks, to the next bus or to a new return
 
 # commands.remove-strip-send
 < Remove strip send
@@ -25527,6 +25791,12 @@ plural other:
 
 # commands.close-the-palette-or-the-shortcuts-page
 < Close the palette or the shortcuts page
+
+# commands.the-master-has-no-curve-effects-on
+< The master has no curve. “Effects on the whole mix” puts a bus before it, whose fader has one
+
+# commands.mark-some-time-first-drag-along-the
+< Mark some time first: drag along the seconds under the bar numbers
 
 # commands.wait-for-the-current-file-to-finish
 < Wait for the current file to finish
@@ -37902,9 +38172,6 @@ plural other:
 # instrument.sound-loaded
 < Sound loaded
 
-# instrument.music
-< Music
-
 # instrument.choose-a-sample-for-pad
 < Choose a sample for pad {number}
 
@@ -43219,6 +43486,9 @@ plural other:
 # panels.empty-session-r-record-ctrl-i-browse
 < Empty session  •  R record  •  Ctrl+I browse  •  Drop audio
 
+# instrument.music
+< Music
+
 # panels.file-list-changed
 < File list changed
 
@@ -44370,8 +44640,8 @@ plural other:
 # record.page.how-takes-are-recorded-f2-returns-to
 < How takes are recorded   •   F2 returns to Takes
 
-# record.page.mark-some-time-on-the-ruler-or
-< Mark some time on the ruler, or a loop, first
+# record.page.mark-some-time-or-a-loop-first
+< Mark some time, or a loop, first: drag along the seconds under the bar numbers
 
 # record.page.records-from-to-s-only
 < Records from {what} to {with} s only
@@ -47746,7 +48016,7 @@ plural other:
 < What played this wavetable is gone
 
 # tables.choose-an-oscillator-a-module-or-a
-< Choose an oscillator, a module or a modulator that reads a wavetable first
+< Choose an oscillator, a module or a modulator that reads a wavetable on its page first
 
 # waves.this-instrument-reads-no-tables
 < This instrument reads no tables
@@ -50999,8 +51269,8 @@ plural other:
 # workspace.drag-up-or-down-to-adjust
 < Drag up or down to adjust
 
-# workspace.click-or-drag-to-move-the-playhead
-< Click or drag to move the playhead
+# workspace.click-or-drag-to-move-the-playhead-2
+< Click or drag to move the playhead. The seconds below mark time
 
 # workspace.drag-to-move-also-to-other-tracks
 < Drag to move, also to other tracks. Ctrl+drag copies, Ctrl or Shift+click selects more
@@ -51490,6 +51760,9 @@ plural other:
 # workspace.clip.keys-for-audio-clips
 < Keys for audio clips
 
+# workspace.click-or-drag-to-move-the-playhead
+< Click or drag to move the playhead
+
 # workspace.clip.double-click-adds-a-marker-drag-a
 < double-click adds a marker, drag a marker or onset to move it, right-click removes
 
@@ -51745,8 +52018,8 @@ plural other:
 # workspace.device.no-devices-on-this-track
 < No devices on this track
 
-# workspace.device.press-f7-to-design-its-sound-or
-< Press F7 to design its sound, or F6 for the mixer.
+# workspace.device.add-at-the-left-puts-one-here
+< “Add” at the left puts one here. Ctrl+B looks for sounds and effects.
 
 # workspace.device.no-sound-devices-in-this-layer
 < No sound devices in this layer

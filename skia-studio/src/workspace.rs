@@ -170,6 +170,8 @@ pub const PIANO: f32 = 92.;
 pub use fingers::lens;
 pub use pins::PINS;
 pub use radial::STRIP_KEYS;
+#[cfg(test)]
+pub use help::note_words;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
 /// Shortest arrangement that keeps six usable rows.
@@ -382,7 +384,7 @@ fn trim(label: &str, size: f32, max: f32, measure: impl Fn(&str, f32) -> f32) ->
     let measure = |s: &str| measure(s, size);
     // Then there may be a shorter wording for it.
     if let Some(short) = lang::shorter(label).filter(|s| measure(s) <= max) {
-        crate::paint::fitting::cut(label, short);
+        crate::paint::fitting::cut(label, &short);
         return short.into();
     }
     let mut chars: Vec<char> = label.chars().collect();
@@ -2415,7 +2417,7 @@ const LENT: f32 = 45.;
 /// both have room.
 fn shorter(d: &Draw<'_>, t: &Tool, room: f32) -> Option<(String, String, f32)> {
     lang::now()?;
-    let short = |text: &str| lang::shorter(text).unwrap_or(text).to_string();
+    let short = |text: &str| lang::shorter(text).map_or_else(|| text.into(), String::from);
     let (label, value) = (short(&t.label.said()), short(&t.value));
     let wide = |s: f32| d.measure(own(&label), s) + d.measure(own(&value), s);
     let size = SIZES.into_iter().find(|s| !value.is_empty() && wide(*s) <= room)?;
@@ -2451,10 +2453,11 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
     let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
     let least = SIZES[SIZES.len() - 1];
     // A choice in words is shown whole or not at all, or in its shorter wording.
-    let says = match d.measure(&t.value, least) <= inner {
-        true => &*t.value,
-        false => lang::shorter(&t.value).unwrap_or(&t.value),
+    let less = match d.measure(&t.value, least) <= inner {
+        true => None,
+        false => lang::shorter(&t.value),
     };
+    let says = less.as_deref().unwrap_or(&t.value);
     let choice = t.value.starts_with(char::is_alphabetic) && d.measure(own(says), least) <= inner;
     // Two lines need more height where letters have signs above them.
     let signs = lang::now().is_some() && !(t.label.said().is_ascii() && t.value.is_ascii());
@@ -2889,7 +2892,7 @@ fn hint(a: Action) -> &'static str {
         Action::Master => "Drag up or down to set master volume",
         Action::ToggleFx(_) => "Turn this device on or off",
         Action::Amount(_) | Action::Feedback(_) | Action::Mix(_) => "Drag up or down to adjust",
-        Action::Seek => "Click or drag to move the playhead",
+        Action::Seek => "Click or drag to move the playhead. The seconds below mark time",
         Action::Clip(..) => {
             "Drag to move, also to other tracks. Ctrl+drag copies, Ctrl or Shift+click selects more"
         }
@@ -3037,10 +3040,10 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             if text.is_empty() {
                 text = help.about;
             } else if tool && !help.about.is_empty() {
-                text += &told!("   •   {about}", about = help.about);
+                text = told!("{text}   •   {about}", text, about = help.about);
             }
             if !help.keys.is_empty() {
-                text += &told!(" ({keys})", keys = help.keys);
+                text = told!("{text} ({keys})", text, keys = help.keys);
             }
         }
         text

@@ -50,6 +50,7 @@ twice! {
     TONALITY: "music" "Key";
     TONALITY_FROM: "music" "Key from";
     KEYED_BY: "sidechain" "Key";
+    LAYER_LIST: "list" "Layers";
     KEY_SPACE: "key" "Space";
     KEY_DELETE: "key" "Delete";
     KEY_INSERT: "key" "Insert";

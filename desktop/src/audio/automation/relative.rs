@@ -153,9 +153,15 @@ pub(super) fn info(s: &Session, owner: Owner, layer: Layer, of: &Param) -> Optio
         Layer::Add => range(-1., 1., Taper::Lin, Unit::Offset),
         Layer::Scale => PART,
     };
+    let name = told!("{name} {sign} {layer}", name = base.name, sign = layer.sign(), layer = layer.name());
+    // Where longer words have no room, the sign says it alone.
+    crate::lang::could_be(&name, || {
+        let of = crate::lang::shorter(&base.name);
+        format!("{} {}", of.as_deref().unwrap_or(&base.name), layer.sign())
+    });
     Some(Info {
         group: base.group,
-        name: told!("{name} {sign} {layer}", name = base.name, sign = layer.sign(), layer = layer.name()),
+        name,
         scale,
     })
 }

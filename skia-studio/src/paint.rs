@@ -164,6 +164,11 @@ impl Draw<'_> {
         let (t, b) = span(y, h, self.sy, rule);
         Rect::new(l / self.sx, t / self.sy, r / self.sx, b / self.sy)
     }
+    /// The pixels that `rect` fills for these bounds: left, top, right, bottom.
+    pub fn snapped(&self, x: f32, y: f32, w: f32, h: f32) -> [i32; 4] {
+        let ((l, r), (t, b)) = (span(x, w, self.sx, true), span(y, h, self.sy, true));
+        [l, t, r, b].map(|v| v as i32)
+    }
     /// Logical position of the nearest physical column.
     pub fn px(&self, x: f32) -> f32 {
         edge(x, self.sx) / self.sx

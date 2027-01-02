@@ -8,6 +8,7 @@ use super::{
     Place,
 };
 use crate::studio::{
+    asked,
     commands::{registry, Run},
     controls,
     palette::score,
@@ -110,6 +111,7 @@ impl Index {
     /// The best matches for a search, first of all those by name.
     pub fn find(&self, query: &str) -> Vec<Found> {
         const MOST: usize = 200;
+        const EXACT: i32 = 500;
         let low = query.trim().to_lowercase();
         let mut hits: Vec<(i32, usize)> = vec![];
         for (i, (f, worth)) in self.all.iter().enumerate() {
@@ -129,7 +131,9 @@ impl Index {
                     Some(own) if !low.is_empty() && own.starts_with(&low) => 40,
                     _ => 0,
                 };
-                hits.push((s + worth + begins, i));
+                // Its very name comes before all that is meant by other words.
+                let whole = f.place.row.is_none() && f.title.to_lowercase() == low;
+                hits.push((s + worth + begins + if whole { EXACT } else { 0 }, i));
             }
         }
         // Topics that only speak of it come last. Every word has to be there.
@@ -144,6 +148,29 @@ impl Index {
             };
             if low.len() > 1 && low.split_whitespace().all(has) {
                 hits.push((0, *i));
+            }
+        }
+        // Other words for the same, as people ask for it. Without the words that
+        // say nothing, names may still fit.
+        for (id, worth) in asked::topics(query) {
+            let own = |(f, _): &(Found, i32)| f.place == Place::topic(id);
+            let Some(i) = self.all.iter().position(own) else {
+                continue;
+            };
+            match hits.iter_mut().find(|h| h.1 == i) {
+                Some(h) => h.0 = h.0.max(worth + 60),
+                None => hits.push((worth + 60, i)),
+            }
+        }
+        let plain = asked::plain(query);
+        if !plain.is_empty() && plain != low {
+            for (i, (f, worth)) in self.all.iter().enumerate() {
+                if f.place.row.is_some() || hits.iter().any(|h| h.1 == i) {
+                    continue;
+                }
+                if let Some(s) = score(&plain, &f.title, &f.side, "", "") {
+                    hits.push((s + worth - 30, i));
+                }
             }
         }
         hits.sort_by_key(|(s, i)| (-s, *i));

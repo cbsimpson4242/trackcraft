@@ -118,7 +118,8 @@ class Checks(unittest.TestCase):
         self.assertIn('> Der Clip ist weg\n~ Weg\n', lang.File(text).write())
         self.wrong(text.replace('~ Weg', '~ Der Clip ist jetzt weg'), 'is not shorter')
         self.wrong(text.replace('~ Weg', '~ Weg\n~ Fort'), 'two shorter')
-        self.wrong(GERMAN.replace('verschoben: {name}', 'verschoben: {name}\n~ Weg'), 'is not shorter')
+        self.wrong(GERMAN.replace('verschoben: {name}', 'verschoben: {name}\n~ Weg'), 'has other places')
+        self.assertEqual(told(GERMAN.replace('verschoben: {name}', 'verschoben: {name}\n~ {name}: {place}')), ([], 0))
 
     def test_a_term_may_mean_something_else(self):
         text = GERMAN.replace('< The clip is gone\n> Der Clip', '< The clip is gone\n; not clip\n> Die Klammer')

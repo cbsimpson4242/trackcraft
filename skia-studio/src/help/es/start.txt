@@ -19,7 +19,7 @@ Tres disposiciones reparten el espacio. <view.arrange> muestra el arreglo sobre 
 
 # guide.sound-path
 title: El camino del sonido
-see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
+see: guide.no-sound, page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
 Una pista reproduce clips, y cada clip contiene audio o notas. Las notas pasan primero por los [page.notefx|efectos de notas] de la pista y luego van a su [page.instruments|instrumento], que las convierte en sonido. El audio se salta ambos.
 Desde ahí el sonido recorre los dispositivos de la pista en el orden en que están, de izquierda a derecha. Después del último vienen el fader y el panorama. Luego va a su salida: el máster, o un [page.buses|bus] que reúne varias pistas. Los envíos sacan una copia para otro bus, antes o después del fader.
 El máster es la última parada antes del dispositivo de audio y antes de una [page.export|exportación]. Lo que oyes es lo que se exporta, salvo el metrónomo, el [page.cue|cue], las señales que solo monitorizas y las pistas que suenan en una [panel.track-ports|salida propia]. Los niveles de tus [page.audio-monitors|altavoces y auriculares] vienen después de todo esto.
@@ -54,7 +54,7 @@ Deja el puntero un momento sobre un control y aparece una nota con su nombre, va
 
 # guide.first-song
 title: Una primera canción
-see: guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
+see: guide.no-sound, guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
 Este es un camino desde un proyecto vacío hasta un archivo. El orden es cosa tuya, y cada paso se puede deshacer.
 - Empieza un proyecto con <file.new>. Se abre en una pestaña propia.
 - Abre la página MIDI con <go.midi> y elige «Secuencia nueva». Esto añade una pista con una secuencia vacía y un instrumento.
@@ -163,3 +163,35 @@ Otros idiomas son carpetas de archivos de texto dentro de la carpeta «languages
 ! panel.*
 ## Teclas del manual
 ! manual.*
+
+# guide.fade-out
+title: Un fundido de salida para toda la canción
+see: page.automation, page.mixer, page.buses, page.clips, page.export
+Una canción que baja hasta desaparecer necesita una sola curva de automatización para todo. El fader del máster no tiene ninguna, así que la mezcla entera pasa antes por un bus propio.
+- Pulsa <plugin.mix>. Ahora toda la mezcla pasa por el bus «Mix» de camino al máster.
+- Abre el mezclador con <go.mixer> y haz clic en el fader de «Mix» con Alt pulsada. La [page.automation|página de automatización] muestra su curva, que aún está vacía.
+- Haz clic donde empieza el fundido, en 0 dB. Haz clic otra vez donde debe terminar la canción y arrastra ese punto hasta abajo del todo.
+- Escucha el final. <automation.shape> cambia cómo se dobla la línea entre los dos puntos.
+Para hacer el fundido de un solo clip, arrastra el tirador de su esquina superior. Para una pista, haz clic en su propio fader con Alt pulsada.
+
+# guide.no-sound
+title: ¿Por qué no hay sonido?
+see: guide.sound-path, page.audio-device, page.audio-monitors, page.mixer, page.ports, page.instruments, guide.playing
+Pulsa <transport.play> y mira el medidor del máster, arriba a la derecha. Dice en qué mitad del camino se pierde el sonido.
+## El medidor se mueve y no se oye nada
+La canción suena, pero no llega a tus altavoces.
+- Pulsa <go.audio> y mira en «Dispositivo de salida». Elige el que tiene conectados tus altavoces o auriculares. El dispositivo solo se puede cambiar mientras nada suena.
+- <audio.main> vuelve a encender los altavoces principales y <audio.phones> los auriculares, si se [page.audio-monitors|apagaron aquí].
+- Sube el volumen del ordenador y el de los propios altavoces.
+## El medidor está quieto
+La canción no produce sonido, o algo lo retiene.
+- ¿Está el cabezal detrás del último clip? <transport.stop> vuelve al principio.
+- <track.clear-mutes> deja que todas las pistas se oigan de nuevo. <track.clear-solos> hace lo mismo si un solo en algún sitio calla a las demás.
+- Mira los faders con <go.mixer>, también el del máster.
+- Una pista de notas necesita un instrumento; si no, sus notas se conservan y no se oyen. Elige uno en el [page.browser|navegador] con <file.library>.
+- Un clip que lo dice detrás de su nombre está silenciado. Selecciónalo, y <arrange.mute> deja que se oiga de nuevo.
+- Una pista que suena en [panel.track-ports|una salida propia] se oye allí y no en el máster.
+## Las teclas de un teclado conectado no suenan
+Pulsa <go.ports>, elige tu dispositivo en «Puerto» y activa «Notas» en «Usar para». Después selecciona una pista con un instrumento. En cuanto hay pistas armadas para notas, solo esas oyen las teclas. Sin dispositivo, <keys.piano> te deja tocar con las letras del ordenador: si las oyes, el sonido funciona y lo que falta es el puerto. Hay más sobre ambas cosas en [guide.playing|Qué oyes cuando tocas].
+## Cruje o tiene huecos
+Eso es un búfer demasiado pequeño para lo que el ordenador tiene que hacer. Elige uno mayor en la [page.audio-device|página del dispositivo de audio], o [guide.bounce|convierte en audio las partes terminadas].
