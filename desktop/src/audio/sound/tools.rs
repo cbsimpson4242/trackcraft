@@ -138,6 +138,8 @@ pub(super) struct Tone {
     /// A square summed up makes a triangle.
     sum: f32,
     sweep: f64,
+    /// Frames that a click still lasts.
+    click: usize,
 }
 /// Seconds a sweep takes from 20 Hz to 20 kHz.
 pub const SWEEP: f64 = 10.;
@@ -149,6 +151,7 @@ impl Tone {
             pink: [0.; 7],
             sum: 0.,
             sweep: 0.,
+            click: 0,
         }
     }
     /// White noise through poles spread over the band, which falls by three
@@ -221,7 +224,15 @@ impl Device for Tone {
                 3 => (2. * t - 1. - corner(t, step)) as f32,
                 4 => self.dice.roll() * loud,
                 5 => self.pink(),
-                6 => f32::from(turned),
+                6 => {
+                    // As long at every rate, or it would be quieter at a higher.
+                    if turned {
+                        self.click = p.rate.fold();
+                    }
+                    let on = self.click > 0;
+                    self.click = self.click.saturating_sub(1);
+                    f32::from(on)
+                }
                 _ => (std::f64::consts::TAU * t).xsin() as f32,
             };
             let x = x * p.amp(0, i);

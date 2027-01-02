@@ -7,6 +7,8 @@
 //! acts on both channels at once.
 use crate::audio::exact::Exact;
 
+/// Up to this length all of it lies in the nearest cache, in whatever order.
+const NATURAL: usize = 4096;
 /// One size of complex transform. `run` never allocates.
 pub(super) struct Fft {
     n: usize,
@@ -20,12 +22,17 @@ impl Fft {
     pub fn new(n: usize) -> Self {
         assert!(n.is_power_of_two() && n >= 4);
         let bits = n.trailing_zeros();
-        let swaps = (0..n as u32)
+        let mut swaps: Box<[_]> = (0..n as u32)
             .filter_map(|i| {
                 let j = i.reverse_bits() >> (32 - bits);
                 (i < j).then_some((i, j))
             })
             .collect();
+        if n > NATURAL {
+            // Eight places side by side with the eight that their swaps reach,
+            // and not all over memory. In any order they give the same.
+            swaps.sort_by_key(|&(i, _)| ((i & (n as u32 / 8 - 1)) >> 3, i));
+        }
         let (mut cos, mut sin) = (vec![], vec![]);
         let mut h = 2;
         while h < n {
@@ -60,9 +67,10 @@ impl Fft {
     pub fn run(&self, re: &mut [f32], im: &mut [f32]) {
         let n = self.n;
         let (re, im) = (&mut re[..n], &mut im[..n]);
-        for &(i, j) in &self.swaps {
-            re.swap(i as usize, j as usize);
-            im.swap(i as usize, j as usize);
+        for part in [&mut *re, &mut *im] {
+            for &(i, j) in &self.swaps {
+                part.swap(i as usize, j as usize);
+            }
         }
         // The first pass has no twiddles.
         for (r, i) in re.chunks_exact_mut(2).zip(im.chunks_exact_mut(2)) {

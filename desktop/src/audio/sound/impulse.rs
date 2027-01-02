@@ -599,8 +599,8 @@ fn kernel(m: &Module, rate: Rate) -> Arc<Kernels> {
         }
     };
     let made = Arc::new(Kernels {
-        own: Arc::new(Kernel::new(&own)),
-        cross: cross.map(|h| Arc::new(Kernel::new(&h))),
+        own: Arc::new(Kernel::new(&own, rate)),
+        cross: cross.map(|h| Arc::new(Kernel::new(&h, rate))),
     });
     known.push((key, file, Arc::downgrade(&made)));
     made
