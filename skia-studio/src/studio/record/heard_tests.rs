@@ -201,6 +201,19 @@ fn a_take_of_notes_sounds_as_it_did_when_it_was_played() -> Result<()> {
     }
     Ok(())
 }
+/// A plug-in as the instrument, behind which everything else is the same.
+#[test]
+fn a_take_through_a_plugin_sounds_as_it_did_when_it_was_played() -> Result<()> {
+    let _setup = audio::plugins::tests::setup();
+    let mut t = keys();
+    t.lane.plugin = Some(audio::plugins::studio_tests::studio("multi"));
+    let (live, back, r) = both(t, &PLAYED)?;
+    assert!(loud(&live) > 0.01 && loud(&back) > 0.01);
+    let struck = PLAYED.iter().filter(|k| k.2 > 0).map(|k| (k.0, k.1));
+    assert_eq!(r.notes(0), struck.collect::<Vec<_>>());
+    assert_eq!(shift(&live, &back), Ok(LATER as usize));
+    Ok(())
+}
 /// Between two ticks a note moves by half of one at most, and nothing else
 /// about the sound is another.
 #[test]
