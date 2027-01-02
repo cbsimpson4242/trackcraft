@@ -153,10 +153,10 @@ Order matters: a compressor before an equalizer hears other levels than one behi
 # page.sound
 title: Sound page
 see: page.device, page.devices, page.modulation, page.buses, page.plugins
-Where devices are added, ordered and set by the numbers. It opens with the sheet Device. “Page” turns to the others: Modules, Modulation, Sources and Library.
+Where devices are added, ordered and set by the numbers. It opens with the sheet Device. “Page” turns to the others: Modules and Library.
 “Add or remove” adds a device behind the chosen one. “Family” and “Type” then choose which it is. “Sound of” switches between the track and the buses. The Library sheet loads finished sounds and keeps your own.
 A split sends the sound through up to four chains side by side: all of it, the middle and the sides, left and right, or bands of frequencies. Devices can stand inside each chain, and up to 16 containers can lie inside each other, or eight with layers.
-The older modulation sheets with two LFOs, a follower and macros still work. The [page.modulation|modulators] can do more and are easier to assign.
+“Modulate” on the Modules sheet goes to the [page.modulation|modulator] that moves the chosen setting, and adds an LFO if there is none. A sound in the library keeps the modulators that move it.
 ! go.sound
 
 # page.device
@@ -292,7 +292,7 @@ Some settings end where they begin, such as the phase of a slow wave, the root o
 In a built-in instrument each note can have a movement of its own. Elsewhere there is one movement for the whole track.
 A drawn modulator shows its curve or steps. Click for a point and drag it, and right-click to remove it. “Edit curve” opens the [panel.curves|curve window], with more room, a grid and pictures of other curves.
 ! go.modulators
-! modulator.point-add modulator.point-remove modulator.name-knob modulator.around modulator.down
+! modulator.point-add modulator.point-remove modulator.name-knob modulator.around modulator.down modulator.gently
 ## Kinds to add
 ! modulator.new.*
 

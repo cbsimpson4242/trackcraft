@@ -4,7 +4,7 @@
 //! A `State` is moved on by any number of frames at once and then read. How
 //! the way is divided makes no difference while the settings stand still, so
 //! the size of a block never changes the outcome.
-use super::{fine, kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
+use super::{eased, fine, kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
 use crate::audio::exact::Exact;
 use crate::{
     audio::{automation::ease, modular::dsp::Table},
@@ -372,10 +372,10 @@ impl State {
             }
             Kind::Random => {
                 let beats = p[0] >= 0.5;
-                let rate = if beats {
-                    1. / Lengths::beats(p[2])
-                } else {
-                    p[1] as f64
+                let rate = match beats {
+                    true if p[eased::LENGTH] >= 1. / 64. => 1. / p[eased::LENGTH] as f64,
+                    true => 1. / Lengths::beats(p[2]),
+                    false => p[1] as f64,
                 };
                 self.turn(now, dt, p[5] >= 0.5, beats, rate);
             }
@@ -556,6 +556,12 @@ impl State {
                     x = lerp(level(i - 1), x, f / p[2]);
                 }
                 one(ranged(2. * x - 1., p[4]))
+            }
+            Kind::Random if p[eased::FIXED] >= 0.5 && p[5] < 0.5 => {
+                // Counted from one, as nothing stands for numbers of its own.
+                let seed = p[eased::FIXED].round() as u32 - 1;
+                let x = eased::series(seed, self.cycles(now, false), p[3]);
+                one(if p[4] >= 0.5 { (x + 1.) / 2. } else { x })
             }
             Kind::Random => {
                 let noted = p[5] >= 0.5;

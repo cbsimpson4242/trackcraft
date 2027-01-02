@@ -217,6 +217,24 @@ impl Waves {
         }
         f32::from_bits(self.cell(lane, frame).load(Relaxed))
     }
+    /// The same for a writer that says nothing about where it has come to.
+    pub fn raw(&self, lane: usize, frame: i64) -> f32 {
+        f32::from_bits(self.cell(lane, frame).load(Relaxed))
+    }
+    /// What was heard last stands for all that came before, where time is counted
+    /// anew. The cells of both counts are the same ones, so nothing is moved.
+    pub fn hold(&self, lane: usize, was: i64, now: i64) {
+        let last = self.raw(lane, was - 1);
+        (now - self.depth()..now).for_each(|frame| self.put(lane, frame, last));
+    }
+    pub fn wipe(&self, lane: usize) {
+        (0..self.depth()).for_each(|frame| self.put(lane, frame, 0.));
+    }
+    /// All that both have room for, up to a frame.
+    pub fn copy(&self, (to, end): (usize, i64), old: &Self, from: usize) {
+        let first = end - self.depth().min(old.depth());
+        (first..end).for_each(|frame| self.put(to, frame, old.raw(from, frame)));
+    }
     /// Go on from another one, whose lanes are known by `from`.
     pub fn follow(&self, old: &Self, from: impl Fn(usize) -> Option<usize>) {
         if self.lanes == 0 || old.lanes == 0 {
@@ -269,6 +287,18 @@ mod tests {
             waves.done(now + 1);
             assert_eq!((waves.at(0, now), waves.at(0, now - 1), waves.at(1, now)), (-0.25, last, 0.75));
             waves.put(0, now, last);
+        }
+    }
+    #[test]
+    fn what_was_heard_last_stands_where_time_is_counted_anew() {
+        let waves = Waves::new(2, 2_048);
+        for frame in 0..9_000 {
+            waves.put(0, frame, frame as f32);
+            waves.put(1, frame, 7.);
+        }
+        waves.hold(0, 9_000, 100);
+        for back in 1..=2_048 {
+            assert_eq!((waves.raw(0, 100 - back), waves.raw(1, 100 - back)), (8_999., 7.), "{back}");
         }
     }
 }
