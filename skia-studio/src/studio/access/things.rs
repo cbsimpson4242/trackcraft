@@ -1075,6 +1075,25 @@ impl Studio {
             return Some(self.tell_inside(s, at, i));
         }
         s.entry(at, "found search", "Search the browser", &b.filter.text);
+        // The window shows all columns at once, the panel one in place of the
+        // results.
+        let all = b.shown == Some(crate::studio::browser::Place::Popup);
+        for (k, f) in Facet::ALL.iter().enumerate() {
+            if !all && k != b.focus {
+                continue;
+            }
+            let (values, chosen) = (b.column(k), b.filter.chosen(*f));
+            let list = room(format!("values {k}"), Role::List, format!("Only with this {}", f.name()));
+            // Without the keys no value is marked, and those in view count.
+            let (mark, top) = b.values[k];
+            let (mark, near) = if k == b.focus { (Some(mark), mark) } else { (None, top) };
+            s.list_near(at, &list, values.len(), mark, near, |i| {
+                let (name, n) = &values[i];
+                let on = if chosen.contains(name) { "chosen" } else { "" };
+                let name = say::list([name.as_str(), &say::count(*n as usize, "result"), on]);
+                Row::new(format!("value {k} {i}"), name, Way::Value(k, i))
+            });
+        }
         let list = room("results", Role::List, "Results");
         s.list(at, &list, b.count(), Some(b.at), |i| {
             let item = b.found.as_ref().and_then(|f| f.item(i));
@@ -1096,17 +1115,6 @@ impl Studio {
             }
             r
         });
-        if let Some(f) = Facet::ALL.get(b.focus) {
-            let (k, values) = (b.focus, b.column(b.focus));
-            let chosen = b.filter.chosen(*f);
-            let list = room("column", Role::List, format!("Only with this {}", f.name()));
-            s.list(at, &list, values.len(), Some(b.values[k].0), |i| {
-                let (name, n) = &values[i];
-                let on = if chosen.contains(name) { "chosen" } else { "" };
-                let name = say::list([name.as_str(), &say::count(*n as usize, "result"), on]);
-                Row::new(format!("value {k} {i}"), name, Way::Value(k, i))
-            });
-        }
         if let Some(f) = &b.form {
             let at = s.room(s.frame, &room("form", Role::Dialog, f.title.clone()));
             s.tree.nodes[at].state |= State::MODAL;
@@ -1125,7 +1133,7 @@ impl Studio {
         if b.focus < Facet::ALL.len() {
             let i = b.values[b.focus].0;
             return Some(match b.column(b.focus).is_empty() {
-                true => Focus::Key("column".into()),
+                true => Focus::Key(format!("values {}", b.focus)),
                 false => Focus::Key(format!("value {} {i}", b.focus)),
             });
         }

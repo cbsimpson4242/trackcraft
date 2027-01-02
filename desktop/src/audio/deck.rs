@@ -18,6 +18,7 @@ use super::{
     *,
 };
 use session::{
+    alike::alike,
     carried::Carry,
     events::Pass,
     launcher::{
@@ -155,6 +156,18 @@ impl Reel {
         let mut new = self.mirror();
         new.media.take_if(|_| played);
         new
+    }
+    /// Whether a clip finds the same sound here as in another one, between two
+    /// frames of its source.
+    pub fn same(&self, other: &Self, clip: &Clip, from: u64, to: u64) -> bool {
+        let pair = match clip.audio {
+            true => (&self.tape, &other.tape),
+            false => (&self.media, &other.media),
+        };
+        match pair {
+            (Some(a), Some(b)) => a.same(b, from, to),
+            (a, b) => a.is_none() && b.is_none(),
+        }
     }
     /// The same, for a hand-over away from it. Nothing is left here.
     pub fn leave(&mut self) -> Self {
@@ -390,6 +403,10 @@ enum State {
     Stopped,
     Playing(Voice),
 }
+/// How many tails that are over wait for the next graph.
+const SPENT: usize = 16;
+/// The most that fade out at once.
+const TAILS: usize = 8;
 #[derive(Clone)]
 struct Tail {
     state: State,
@@ -426,6 +443,9 @@ pub(super) struct Deck {
     rise: Option<u64>,
     even: bool,
     tails: Vec<Tail>,
+    /// Those that are over. They hold files and lists of clips, which are given
+    /// back with the graph that this deck leaves and not by the audio thread.
+    spent: Vec<Tail>,
     /// What was playing before the last transitions, with the frames they came
     /// on. Another graph reads some frames again to get devices in time.
     past: VecDeque<(u64, State)>,
@@ -459,6 +479,9 @@ impl Deck {
     /// One that does the same from here on, and tells nobody.
     pub fn mirror(&mut self) -> Self {
         let mut deck = self.clone();
+        deck.spent = Vec::with_capacity(SPENT);
+        // A copy of a list has room for what is in it and no more.
+        deck.tails.reserve_exact(self.tails.capacity().max(TAILS) - self.tails.len());
         for (new, old) in deck.tails.iter_mut().zip(&mut self.tails) {
             new.reel = old.reel.as_mut().map(Reel::mirror);
         }
@@ -494,7 +517,8 @@ impl Deck {
             state: State::Arrangement,
             rise: None,
             even: false,
-            tails: Vec::with_capacity(8),
+            tails: Vec::with_capacity(TAILS),
+            spent: Vec::with_capacity(SPENT),
             past: VecDeque::with_capacity(8),
             again: false,
             pending: VecDeque::with_capacity(8),
@@ -783,7 +807,8 @@ impl Deck {
             road: self.road.clone(),
             bank: self.bank.clone(),
             state: self.state.clone(),
-            tails: Vec::with_capacity(8),
+            tails: Vec::with_capacity(TAILS),
+            spent: Vec::with_capacity(SPENT),
             past: self.past.clone(),
             pending: self.pending.clone(),
             take: None,
@@ -797,9 +822,27 @@ impl Deck {
     pub fn surrender(&mut self) -> (Vec<Option<Arc<Clip>>>, u8) {
         (std::mem::take(&mut self.bank), self.follow)
     }
+    /// Keep only some of the tails.
+    fn clear_tails(&mut self, on: impl Fn(&Tail) -> bool) {
+        while let Some(k) = self.tails.iter().position(|t| !on(t)) {
+            let over = self.tails.remove(k);
+            self.spend(over);
+        }
+    }
+    fn spend(&mut self, tail: Tail) {
+        // Only what holds something, and no more than there is room for.
+        if (tail.reel.is_some() || tail.clips.is_some()) && self.spent.len() < SPENT {
+            self.spent.push(tail);
+        }
+    }
+    /// Leave what is over to a deck that goes away.
+    pub fn give_back(&mut self, old: &mut Self) {
+        std::mem::swap(&mut self.spent, &mut old.spent);
+    }
     fn begin_tail(&mut self, at: u64, reel: Option<Reel>, even: bool) {
         if self.tails.len() == self.tails.capacity() {
-            self.tails.remove(0);
+            let first = self.tails.remove(0);
+            self.spend(first);
         }
         self.tails.push(Tail {
             state: self.state.clone(),
@@ -1073,7 +1116,7 @@ impl Deck {
             self.time = self.advance(at, end, None).max(at + 1);
         }
         let blend = self.rate.long(BLEND);
-        self.tails.retain(|t| t.since + blend > end);
+        self.clear_tails(|t| t.since + blend > end);
     }
     /// Add frames `from..to` to `dst`. No transition lies between them.
     #[allow(clippy::too_many_arguments)]
@@ -1161,7 +1204,7 @@ impl Deck {
             }
             .lay(&tail.state, None, ramps)?;
         }
-        self.tails.retain(|t| t.since + blend > to);
+        self.clear_tails(|t| t.since + blend > to);
         Ok(())
     }
 
@@ -1180,12 +1223,13 @@ impl Deck {
             .unwrap_or(slot)
     }
     /// Change the slots as `install` does, and hand over from the clips and the
-    /// file of another graph where the stretch of a sound has changed.
+    /// file of another graph where the stretch of a sound has changed, or where
+    /// an edit of the arrangement is heard right now.
     pub fn restretch(
         &mut self,
         bank: Vec<Option<Arc<Clip>>>,
         follow: u8,
-        reel: &mut Reel,
+        (reel, next): (&mut Reel, &Reel),
         clips: (&mut Vec<Clip>, &[Clip]),
     ) {
         let other = |a: &Clip, b: &Clip| {
@@ -1204,7 +1248,12 @@ impl Deck {
         let changed = clips.0.len() == clips.1.len()
             && clips.0.iter().zip(clips.1).any(|(a, b)| other(a, b))
             || slots.flat_map(|(a, b)| a.as_ref().zip(b.as_ref())).any(|(a, b)| other(a, b));
-        if !changed {
+        let edited = matches!(self.state, State::Arrangement) && {
+            let from = self.time.saturating_sub(self.shift);
+            let range = (from, from + self.rate.long(BLEND));
+            !alike(clips.0, clips.1, range, |c, (a, b)| next.same(reel, c, a, b))
+        };
+        if !changed && !edited {
             return self.install(bank, follow, None, None, false);
         }
         let at = self.time;
@@ -1248,7 +1297,7 @@ impl Deck {
         let (old, same) = (old.filter(|_| !joins), same || joins);
         if old.is_some() && !same {
             // A hand-over still under way may need what the new file lacks.
-            self.tails.retain(|t| t.reel.is_some());
+            self.clear_tails(|t| t.reel.is_some());
         }
         let old = self.retract().or(old);
         let bank = std::mem::replace(&mut self.bank, bank);
