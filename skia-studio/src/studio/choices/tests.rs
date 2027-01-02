@@ -132,6 +132,29 @@ fn typing_narrows_a_list_to_what_begins_so() -> Result<()> {
     Ok(())
 }
 
+/// The keys may be at a send that is not drawn, or that the next strip does
+/// not have. The list is at the strip all the same and says what it is for.
+#[test]
+fn a_new_send_is_asked_for_at_its_strip() -> Result<()> {
+    let mut a = song(3)?;
+    click(&mut a, Strip(Part::AddSend(0)))?;
+    take(&mut a, "Room")?;
+    for n in [0, 1] {
+        a.mixer_select(n)?;
+        see(&mut a);
+        let out = Strip(Part::Output(n as u16));
+        let out = *a.hits.iter().rev().find(|h| h.action == out).unwrap();
+        key(&mut a, "N")?;
+        let c = a.desk.choices.as_ref().context("no list")?;
+        assert_eq!(c.title, "Add strip send");
+        let [x, ..] = c.spot.context("not at a control")?;
+        assert!((out.x - 20. ..out.x + out.w).contains(&x), "{x} {out:?}");
+        key(&mut a, "Esc")?;
+    }
+    assert_eq!(a.mixer.spot, mixer::Spot::Volume);
+    Ok(())
+}
+
 /// What is typed stays where it is, also in a list that is above its control.
 #[test]
 fn the_field_stays_in_place_while_a_list_gets_shorter() -> Result<()> {

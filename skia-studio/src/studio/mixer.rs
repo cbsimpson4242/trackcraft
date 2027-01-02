@@ -760,6 +760,10 @@ impl Studio {
                 self.mixer.here = Some(self.mixer_row());
             }
         }
+        // It may have fewer sends and devices than the one before.
+        if !self.spots().contains(&self.mixer.spot) {
+            self.mixer.spot = Spot::Volume;
+        }
         self.mixer_reveal();
         Ok(())
     }

@@ -582,7 +582,9 @@ impl Studio {
             Hand::Pointer(h, ..) => Some(h),
             Hand::Keys => self.keys_spot(),
         };
-        let title = hit.and_then(|h| self.choice_title(h.action));
+        // A command that has no control in reach says what it is for.
+        let named = self.desk.asking.map(|i| commands::registry().list[i].name.to_string());
+        let title = named.or_else(|| hit.and_then(|h| self.choice_title(h.action)));
         // Where those that are selected differ, none of it is what they are.
         let mixed = match hit.map(|h| h.action) {
             Some(Action::Inspect(inspector::Part::Row(i))) => {
@@ -617,7 +619,13 @@ impl Studio {
             Some(f) => Overlay(Spot::Row(f.at as u16)),
             None => self.help_focus()?,
         };
-        self.hits.iter().rev().find(|h| h.action == a).copied()
+        let find = |a: Action| self.hits.iter().rev().find(|h| h.action == a).copied();
+        let strip = || {
+            let Strip(_) = a else { return None };
+            // A send or a device that is out of sight is still of this strip.
+            find(Strip(mixer::Part::Output(self.mixer.at as u16)))
+        };
+        find(a).or_else(strip)
     }
     fn choice_title(&self, a: Action) -> Option<String> {
         Some(match a {

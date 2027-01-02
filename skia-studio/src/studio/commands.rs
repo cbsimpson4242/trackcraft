@@ -2433,6 +2433,11 @@ fn asks(c: &Command, chord: Option<Chord>) -> bool {
     c.defaults.iter().any(enter)
         && chord.is_none_or(|k| enter(&k) || !c.defaults.contains(&k))
 }
+/// Whether such a command is for one choice alone. The others are for the
+/// control that has the keys.
+fn named(c: &Command) -> bool {
+    matches!(c.run, Run::Control(..)) || c.id == "mixer.add-send" || CHOICES.contains(&&*c.id)
+}
 pub(super) const NO_TRACKS: &str = "Record or import a track first";
 /// A curve belongs to something that plays ahead of the master.
 pub(super) const WHOLE_SONG: &str =
@@ -2510,6 +2515,8 @@ pub(super) const QUICK: [&str; 44] = [
 #[derive(Default)]
 pub struct Desk {
     pub map: Keymap,
+    /// The command whose list is asked for, where it is for one choice alone.
+    pub(super) asking: Option<usize>,
     pub palette: Option<palette::Palette>,
     /// What a control can be, over everything else.
     pub choices: Option<choices::Choices>,
@@ -2895,11 +2902,14 @@ impl Studio {
             });
         }
         if !repeat && asks(c, Some(chord)) {
-            return self.by_hand(choices::Hand::Keys, |a| match c.run {
+            self.desk.asking = named(c).then_some(i);
+            let done = self.by_hand(choices::Hand::Keys, |a| match c.run {
                 // The list itself stays open until it is known what is taken.
                 Run::List(_) | Run::Text(_) => a.key_run(i, chord, false),
                 _ => a.by_choice(move |a| a.key_run(i, chord, false)),
             });
+            self.desk.asking = None;
+            return done;
         }
         self.key_run(i, chord, repeat)
     }
@@ -2952,8 +2962,14 @@ impl Studio {
     /// Run it for a button or a row that was chosen by hand. What works a
     /// control shows the list of it then, and what goes one on still does.
     pub(super) fn command_by_hand(&mut self, i: usize) -> Result<()> {
-        match asks(&registry().list[i], None) {
-            true => self.by_choice(move |a| a.perform(i)),
+        let c = &registry().list[i];
+        match asks(c, None) {
+            true => {
+                self.desk.asking = named(c).then_some(i);
+                let done = self.by_choice(move |a| a.perform(i));
+                self.desk.asking = None;
+                done
+            }
             false => choices::by_steps(|| self.perform(i)),
         }
     }
