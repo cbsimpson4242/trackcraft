@@ -10,6 +10,7 @@ use super::{
 use session::{Clip, Rate, Track};
 
 mod change;
+mod measure;
 
 /// Without optimization there is only time for a few of them.
 const SLOW: bool = cfg!(debug_assertions);
